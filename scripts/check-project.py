@@ -7,7 +7,11 @@ Checks:
      `,,` between list items (CI run 47773729733: "project is corrupt"),
      which regex checks cannot see, so the syntax is validated here.
   1. Every .swift file referenced in project.pbxproj exists on disk, and
-     every .swift file on disk is referenced (Sources/ only).
+     every .swift file on disk is referenced (Sources/ only). Every
+     file reference's group chain resolves to a path that exists, and
+     target membership is right (app excludes the plugin layer,
+     plugin excludes App/*) — a rotated generator template once
+     resolved core files under Sources/AlohaUI/ (CI 48871346100).
   2. Every L.string("...") key used in Sources/AlohaUI exists
      in BOTH Localizable.strings files (zh-Hans + en).
   3. manifest.json parses; id / entryClass / binaryPath agree with
@@ -269,6 +273,87 @@ check("App/Info.plist" in pbxproj, "app Info.plist is the app target's INFOPLIST
 check(os.path.exists(os.path.join(ROOT, "App", "Assets.xcassets", "AppIcon.appiconset", "Icon-1024.png")),
       "app icon exists")
 check("com.gnoix.plugin.aloha" in pbxproj, "plugin bundle id unchanged")
+
+# 1d. Resolved paths: every file reference's group chain + path must
+# exist on disk. Name-only checks above cannot see a group mix-up —
+# CI run 48871346100 failed "Build input files cannot be found"
+# because the generator's template arguments were rotated (core
+# files resolved under Sources/AlohaUI/, UI files under
+# Sources/AlohaSoundC/) while every basename still matched disk.
+# Resolve like Xcode: sourceTree "<group>" = parent group's
+# resolved path + own path (name-only groups contribute nothing);
+# BUILT_PRODUCTS_DIR / SOURCE_ROOT refs (products, GnoixPluginKit)
+# are build outputs / external, skipped.
+if _pbx is not None:
+    _parent = {}
+    for _oid, _obj in _objects.items():
+        if isinstance(_obj, dict) and _obj.get("isa") in ("PBXGroup", "PBXVariantGroup"):
+            for _child in _obj.get("children", []):
+                _parent[_child] = _oid
+
+    def _resolved(oid, seen=()):
+        obj = _objects.get(oid, {})
+        if obj.get("sourceTree") not in (None, "<group>"):
+            return None  # BUILT_PRODUCTS_DIR / SOURCE_ROOT: external
+        own = obj.get("path", "")
+        pid = _parent.get(oid)
+        if pid is None or pid in seen:
+            return own
+        base = _resolved(pid, seen + (oid,))
+        if base is None:
+            return None
+        return os.path.join(base, own) if own else base
+
+    _bad_paths = []
+    _resolved_by_id = {}
+    for _oid, _obj in _objects.items():
+        if isinstance(_obj, dict) and _obj.get("isa") == "PBXFileReference":
+            _rel = _resolved(_oid)
+            _resolved_by_id[_oid] = _rel
+            if _rel is not None and not os.path.exists(os.path.join(ROOT, _rel)):
+                _bad_paths.append(_rel)
+    check(not _bad_paths,
+          f"every pbxproj file reference resolves to an existing path "
+          f"({sum(1 for v in _resolved_by_id.values() if v is not None)} checked)")
+    for _rel in sorted(_bad_paths):
+        print("  missing on disk:", _rel)
+
+    # Target membership by resolved path: app target must not compile
+    # the plugin layer; plugin target must not compile App/*.
+    def _target_sources(name):
+        for _obj in _objects.values():
+            if isinstance(_obj, dict) and _obj.get("isa") == "PBXNativeTarget" \
+                    and _obj.get("name") == name:
+                paths = set()
+                for _phase_id in _obj.get("buildPhases", []):
+                    _phase = _objects.get(_phase_id, {})
+                    if _phase.get("isa") != "PBXSourcesBuildPhase":
+                        continue
+                    for _bf_id in _phase.get("files", []):
+                        _ref = _objects.get(_bf_id, {}).get("fileRef")
+                        _rel = _resolved_by_id.get(_ref)
+                        if _rel:
+                            paths.add(_rel)
+                return paths
+        return set()
+
+    _app_src = _target_sources("Aloha")
+    _plugin_src = _target_sources("AlohaPlugin")
+    check(bool(_app_src) and bool(_plugin_src), "both targets have a Sources phase")
+    check(not {p for p in _app_src if os.path.basename(p) in
+               ("AlohaPluginEntry.swift", "AlohaModule.swift")},
+          "app target excludes AlohaPluginEntry/AlohaModule")
+    check({p for p in _app_src if p.startswith("App/")} ==
+          {os.path.join("App", n) for n in os.listdir(os.path.join(ROOT, "App"))
+           if n.endswith(".swift")},
+          "app target compiles exactly the App/*.swift files")
+    check(not {p for p in _plugin_src if p.startswith("App/")},
+          "plugin target excludes App/*")
+    check({"Sources/AlohaUI/AlohaPluginEntry.swift",
+           "Sources/AlohaUI/AlohaModule.swift"} <= _plugin_src,
+          "plugin target compiles the plugin layer")
+    check(all(os.path.exists(os.path.join(ROOT, p)) for p in _app_src | _plugin_src),
+          "every Sources-phase input exists on disk")
 
 # 2. localization keys
 # `L.string` keys are found by scanning to the call's matching

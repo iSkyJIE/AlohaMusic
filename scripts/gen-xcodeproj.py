@@ -890,24 +890,35 @@ pbxproj = """// !$*UTF8*$!
 \trootObject = 100000000000000000000001 /* Project object */;
 }
 """ % (
+    # Argument order MUST match the template placeholders top to
+    # bottom: build files, framework product, file refs, kit build,
+    # plist, then group children (AlohaCore, AlohaUI, AlohaSoundC,
+    # App, Resources), variant/kit/product refs, plugin Resources
+    # phase, app Resources phase, plugin Sources phase, app Sources
+    # phase, then the strings variant groups. A rotated order here
+    # put core files under Sources/AlohaUI/, UI files under
+    # Sources/AlohaSoundC/ and swapped the two targets' phases
+    # (CI run 48871346100: "Build input files cannot be found").
+    # check-project.py now resolves every group path + file ref
+    # against disk, so a repeat fails locally, not in CI.
     build_files,
     FRAMEWORK_PRODUCT,
     file_refs,
     KIT_BUILD,
     PLIST_REF,
-    app_children,
     core_children,
     plugin_children,
     c_children,
+    app_children,
     resources_group_children,
     INFOPLIST_VARIANT,
     KIT_REF,
     FRAMEWORK_PRODUCT,
     FRAMEWORK_PRODUCT,
-    app_resources_files,
     resources_phase_files,
-    app_sources_files,
+    app_resources_files,
     sources_files,
+    app_sources_files,
     STRINGS_VARIANT,
     STRINGS_ZH,
     STRINGS_EN,
