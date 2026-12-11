@@ -18,12 +18,16 @@ import os
 /// `NWPathMonitor`-backed connectivity. Starts monitoring on
 /// creation; reads are lock-guarded snapshots of the last path.
 final class NetworkMonitor: AlohaNetworkMonitoring, @unchecked Sendable {
-    private let monitor = NWPathMonitor()
+    private nonisolated(unsafe) let monitor = NWPathMonitor()
     private let lock = NSLock()
-    private var connected = true
-    private var wifi = false
+    // Lock-guarded snapshots, written from the monitor's queue:
+    // nonisolated(unsafe) because the @MainActor protocol would
+    // otherwise isolate them (and the initializer) to the main
+    // actor, but `live()` builds this off it.
+    private nonisolated(unsafe) var connected = true
+    private nonisolated(unsafe) var wifi = false
 
-    init() {
+    nonisolated init() {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             lock.lock()
@@ -65,7 +69,17 @@ struct AppEnvironment: AlohaContext {
     let dataDirectory: URL
     let preferences: any AlohaPreferences
     let logger: any AlohaLogging
-    let network: any AlohaNetworkMonitoring
+    // Set once at launch, read on the main actor through the
+    // @MainActor `AlohaContext.network` requirement.
+    nonisolated(unsafe) let network: any AlohaNetworkMonitoring
+
+    init(dataDirectory: URL, preferences: any AlohaPreferences,
+         logger: any AlohaLogging, network: any AlohaNetworkMonitoring) {
+        self.dataDirectory = dataDirectory
+        self.preferences = preferences
+        self.logger = logger
+        self.network = network
+    }
 
     static func live() -> AppEnvironment {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
