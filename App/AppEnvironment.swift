@@ -34,12 +34,12 @@ final class NetworkMonitor: AlohaNetworkMonitoring, @unchecked Sendable {
         monitor.start(queue: DispatchQueue(label: "com.aloha.music.network"))
     }
 
-    var isConnected: Bool {
+    @MainActor var isConnected: Bool {
         lock.lock(); defer { lock.unlock() }
         return connected
     }
 
-    var isWiFi: Bool {
+    @MainActor var isWiFi: Bool {
         lock.lock(); defer { lock.unlock() }
         return wifi
     }
