@@ -440,7 +440,7 @@ private struct PluginContextAdapter: AlohaContext {
     var dataDirectory: URL { host.storage.dataDirectory }
     var preferences: any AlohaPreferences { PluginPreferencesAdapter(host.preferences) }
     var logger: any AlohaLogging { PluginLoggerAdapter(host: host) }
-    var network: any AlohaNetworkMonitoring { PluginNetworkAdapter(host.network) }
+    @MainActor var network: any AlohaNetworkMonitoring { PluginNetworkAdapter(host.network) }
 }
 
 // MARK: - Host Now Playing provider (1.0.19, bar off in 1.0.20)

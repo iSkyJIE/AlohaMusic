@@ -52,5 +52,8 @@ protocol AlohaContext {
     var dataDirectory: URL { get }
     var preferences: any AlohaPreferences { get }
     var logger: any AlohaLogging { get }
-    var network: any AlohaNetworkMonitoring { get }
+    /// Main-actor: the monitor itself is (see above), and
+    /// building the plugin's adapter around the host monitor
+    /// must happen there too.
+    @MainActor var network: any AlohaNetworkMonitoring { get }
 }
