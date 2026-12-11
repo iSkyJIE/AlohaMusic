@@ -1,0 +1,82 @@
+import Foundation
+import Network
+import os
+
+// MARK: - App environment (native services for the standalone app)
+//
+// Shared code consumes `AlohaContext` (Sources/AlohaUI/
+// AlohaContext.swift): in the plugin the host's injected context is
+// adapted to it; here the app owns the same four services natively:
+//
+// - data directory: `Application Support/AlohaMusic/` in the app's
+//   own sandbox (playlists, favorites, downloads, history, lyrics,
+//   LX sources, extensions, health).
+// - preferences: `UserDefaults.standard`, same `aloha.*` keys.
+// - logger: `os.Logger`.
+// - network: an `NWPathMonitor` wrapper.
+
+/// `NWPathMonitor`-backed connectivity. Starts monitoring on
+/// creation; reads are lock-guarded snapshots of the last path.
+final class NetworkMonitor: AlohaNetworkMonitoring, @unchecked Sendable {
+    private let monitor = NWPathMonitor()
+    private let lock = NSLock()
+    private var connected = true
+    private var wifi = false
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            lock.lock()
+            connected = path.status == .satisfied
+            wifi = path.usesInterfaceType(.wifi)
+            lock.unlock()
+        }
+        monitor.start(queue: DispatchQueue(label: "com.aloha.music.network"))
+    }
+
+    var isConnected: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return connected
+    }
+
+    var isWiFi: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return wifi
+    }
+}
+
+/// Thin `os.Logger` facade keeping the shared call shape
+/// (`log(_:level:tag:)`).
+struct AlohaLogger: AlohaLogging {
+    private let logger = Logger(subsystem: "com.aloha.music", category: "Aloha")
+
+    func log(_ message: String, level: AlohaLogLevel, tag: String) {
+        switch level {
+        case .info: logger.info("[\(tag, privacy: .public)] \(message, privacy: .public)")
+        case .warn: logger.warning("[\(tag, privacy: .public)] \(message, privacy: .public)")
+        case .error: logger.error("[\(tag, privacy: .public)] \(message, privacy: .public)")
+        }
+    }
+}
+
+/// The four app-owned services, handed to the view model and the
+/// stores at launch.
+struct AppEnvironment: AlohaContext {
+    let dataDirectory: URL
+    let preferences: any AlohaPreferences
+    let logger: any AlohaLogging
+    let network: any AlohaNetworkMonitoring
+
+    static func live() -> AppEnvironment {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = support.appendingPathComponent("AlohaMusic", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return AppEnvironment(
+            dataDirectory: directory,
+            preferences: UserDefaults.standard,
+            logger: AlohaLogger(),
+            network: NetworkMonitor()
+        )
+    }
+}
