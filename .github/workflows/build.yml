@@ -1,0 +1,99 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  core-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.1.2"
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev pkg-config
+      - run: bash scripts/build-core-linux.sh
+      - run: python3 scripts/check-project.py
+      - name: Live InnerTube check
+        env:
+          ALOHA_LIVE_ID_1: PLBDG_SqWeA_ukMhs6frqIh-yXMdhlVC3h
+          ALOHA_LIVE_ID_2: PL6NdkXsPL07KN01gH2vucrHCEyyNmVEx4
+          ALOHA_SPOTIFY_LIVE_ID: 37i9dQZF1DXcBWIGoYBM5M
+          ALOHA_LIVE_SEARCH: 1
+        run: swift test --filter LiveVerificationTests
+
+  plugin-ios:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          XCODE26="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$XCODE26" ]; then echo "No Xcode 26 found on runner"; ls -d /Applications/Xcode_*.app; exit 1; fi
+          echo "Selecting $XCODE26"
+          sudo xcode-select -s "$XCODE26"
+          xcodebuild -version
+      - name: Check out Gnoix host (for GnoixPluginKit)
+        uses: actions/checkout@v4
+        with:
+          repository: iSkyJIE/Gnoix
+          path: Gnoix
+      - name: Install CocoaPods dependencies
+        run: |
+          cd Gnoix
+          pod install
+      - name: Add shared scheme for GnoixPluginKit
+        run: |
+          mkdir -p Gnoix/Gnoix.xcodeproj/xcshareddata/xcschemes
+          cat > Gnoix/Gnoix.xcodeproj/xcshareddata/xcschemes/GnoixPluginKit.xcscheme <<'SCHEME_EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <Scheme LastUpgradeVersion = "1640" version = "1.7">
+             <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES" buildArchitectures = "Automatic">
+                <BuildActionEntries>
+                   <BuildActionEntry buildForTesting = "YES" buildForRunning = "YES" buildForProfiling = "YES" buildForArchiving = "YES" buildForAnalyzing = "YES">
+                      <BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "B1A000000000000000000001" BuildableName = "GnoixPluginKit.framework" BlueprintName = "GnoixPluginKit" ReferencedContainer = "container:Gnoix.xcodeproj">
+                      </BuildableReference>
+                   </BuildActionEntry>
+                </BuildActionEntries>
+             </BuildAction>
+          </Scheme>
+          SCHEME_EOF
+      - name: Build GnoixPluginKit.framework
+        run: |
+          xcodebuild -workspace Gnoix/Gnoix.xcworkspace -scheme GnoixPluginKit -configuration Release -destination "generic/platform=iOS" -derivedDataPath "$PWD/GnoixDerivedData" CODE_SIGNING_ALLOWED=NO build
+          KIT_FRAMEWORK="$PWD/GnoixDerivedData/Build/Products/Release-iphoneos/GnoixPluginKit.framework"
+          if [ ! -d "$KIT_FRAMEWORK" ]; then echo "error: GnoixPluginKit.framework not found at $KIT_FRAMEWORK" >&2; ls -R "$PWD/GnoixDerivedData/Build/Products/Release-iphoneos" || true; exit 1; fi
+          echo "GnoixPluginKit.framework at: $KIT_FRAMEWORK"
+      - name: Package plugin
+        run: |
+          KIT_DIR="$PWD/GnoixDerivedData/Build/Products/Release-iphoneos"
+          GNOIX_PATH="$KIT_DIR" bash scripts/package-plugin.sh
+      - name: Upload .gnoixplugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aloha-gnoixplugin
+          path: build/*.gnoixplugin.zip
+          retention-days: 14
+
+  app-ios:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          XCODE26="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$XCODE26" ]; then echo "No Xcode 26 found on runner"; ls -d /Applications/Xcode_*.app; exit 1; fi
+          echo "Selecting $XCODE26"
+          sudo xcode-select -s "$XCODE26"
+          xcodebuild -version
+      - name: Package IPA
+        run: bash scripts/package-ipa.sh
+      - name: Upload .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aloha-ipa
+          path: build/Aloha-*.ipa
+          retention-days: 14
