@@ -430,8 +430,8 @@ private struct PluginLoggerAdapter: AlohaLogging {
 private final class PluginNetworkAdapter: AlohaNetworkMonitoring {
     private let host: any GnoixNetworkMonitoring
     init(_ host: any GnoixNetworkMonitoring) { self.host = host }
-    var isConnected: Bool { host.isConnected }
-    var isWiFi: Bool { host.isWiFi }
+    @MainActor var isConnected: Bool { host.isConnected }
+    @MainActor var isWiFi: Bool { host.isWiFi }
 }
 
 private struct PluginContextAdapter: AlohaContext {

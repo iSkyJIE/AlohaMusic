@@ -35,6 +35,9 @@ protocol AlohaLogging {
 
 /// Connectivity asked about before fetching (channel subscription
 /// refresh, playlist auto-sync).
+/// Main-actor isolated: the host's monitor is, and every caller
+/// (home view model, subscription refresh) already runs there.
+@MainActor
 protocol AlohaNetworkMonitoring: AnyObject {
     var isConnected: Bool { get }
     var isWiFi: Bool { get }

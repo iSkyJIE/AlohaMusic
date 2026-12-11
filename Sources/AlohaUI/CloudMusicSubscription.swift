@@ -45,8 +45,8 @@ final class CloudMusicSubscription: ObservableObject {
     }
 
     private final class OfflineNetwork: AlohaNetworkMonitoring {
-        var isConnected: Bool { false }
-        var isWiFi: Bool { false }
+        @MainActor var isConnected: Bool { false }
+        @MainActor var isWiFi: Bool { false }
     }
 
     // MARK: Cache
