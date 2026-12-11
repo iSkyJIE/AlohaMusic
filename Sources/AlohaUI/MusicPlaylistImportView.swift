@@ -482,10 +482,10 @@ struct MusicPlaylistImportView: View {
             source: tracks.first?.source
         )
         do {
-            let store = PlaylistStore(directory: viewModel.context.storage.dataDirectory)
+            let store = PlaylistStore(directory: viewModel.context.dataDirectory)
             _ = try await store.add(created)
             if let cover {
-                try? MusicPlaylistArtwork.save(cover, id: created.playlistId, directory: viewModel.context.storage.dataDirectory)
+                try? MusicPlaylistArtwork.save(cover, id: created.playlistId, directory: viewModel.context.dataDirectory)
             }
             await viewModel.reload()
             saved = created
@@ -500,7 +500,7 @@ struct MusicPlaylistImportView: View {
             // (1.0.99, G2) Yingxia `MusicPlaylistImportView.savedState`
             // (`MusicPlaylistImportView.swift:333-336`): the list's own
             // photo at twice the row size, else its first song's cover.
-            PlaylistArtwork(playlistId: playlist.playlistId, directory: viewModel.context.storage.dataDirectory, size: 96) {
+            PlaylistArtwork(playlistId: playlist.playlistId, directory: viewModel.context.dataDirectory, size: 96) {
                 if let cover = playlist.tracks.first?.coverURL {
                     CachedCoverImage(url: cover) { image in
                         image.resizable().scaledToFill()

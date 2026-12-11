@@ -218,7 +218,7 @@ private let decodedPlaylistArtwork = NSCache<NSString, UIImage>()
 /// A playlist's cover (Yingxia `PlaylistArtwork`, `App/MusicPlaylistViews.swift:11-33`, HEAD 1e1ac37):
 /// the photo it was given, else the caller's fallback (the first song's cover, as every call site
 /// draws it today). `revision` redraws it after a new photo is saved or the old one removed.
-/// `directory` is the module's data directory (`viewModel.context.storage.dataDirectory`).
+/// `directory` is the module's data directory (`viewModel.context.dataDirectory`).
 struct PlaylistArtwork<Fallback: View>: View {
     let playlistId: String
     let directory: URL
