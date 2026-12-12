@@ -751,6 +751,10 @@
 "settings.iCloud.pulled" = "已从 iCloud 更新，重新打开页面生效。";
 "settings.iCloud.unavailableNote" = "当前构建没有 iCloud 权限，同步不可用，本机数据不受影响。";
 "settings.iCloud.note" = "在同一 iCloud 账户的设备间同步设置、歌单、收藏与播放历史。账号、密码与已缓存歌曲只留本机。";
+"settings.iCloud.chooseFolder" = "选择 iCloud Drive 文件夹";
+"settings.iCloud.folder" = "同步文件夹";
+"settings.iCloud.removeFolder" = "移除文件夹";
+"settings.iCloud.pickFolderPrompt" = "当前构建没有 iCloud 容器，请在“文件”中选择一个 iCloud Drive 文件夹来同步。";
 "settings.backup.title" = "备份与恢复";
 "settings.backup.file" = "备份文件";
 "settings.backup.export" = "导出备份…";
