@@ -365,7 +365,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // player reads the live settings); no restart is needed.
 
 enum SettingsRoute: Hashable {
-    case iCloud, appearance, sources, backup, diagnostics
+    case iCloud, appearance, playback, lyrics, sources, backup, diagnostics
 }
 
 struct SettingsView: View {
@@ -448,6 +448,8 @@ struct SettingsView: View {
                 switch route {
                 case .iCloud: AlohaICloudSyncView(settingsStore: settingsStore, dataDirectory: dataDirectory)
                 case .appearance: appearancePage
+                case .playback: playbackPage
+                case .lyrics: lyricsPage
                 case .sources: sourcesPage
                 case .backup: AlohaBackupView(settingsStore: settingsStore, dataDirectory: dataDirectory,
                                               lxSources: lxSources, extSources: extSources)
@@ -484,6 +486,7 @@ struct SettingsView: View {
                 .settingsGlassRows(store: settingsStore, glow: true)
             storageSection
             syncAppearanceTiles
+            musicSettingsTiles
             Group {
                 librarySection
                 advancedSection
@@ -557,6 +560,34 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             .settingsCardRow()
+        }
+    }
+
+    /// 音乐设置 (Jack 2026-12-11 22:07/22:09 HST): project
+    /// settings above/below are Aloha-wide; music settings are
+    /// their own pages, restored after the 通用 removal deleted
+    /// the entries (pages themselves were never deleted).
+    /// Form: Yingxia 通用 shortcut tile row (SettingsView.swift:
+    /// 1792-1804, ShortcutTile SettingsDashboard.swift:335-349),
+    /// 播放 = Yingxia Playback shortcut (k-sliders-indigo,
+    /// :1796); 歌词 is Aloha's music page beside it. Distinct
+    /// from 外观与标签栏 — no music options merged there.
+    private var musicSettingsTiles: some View {
+        Section {
+            HStack(spacing: 10) {
+                Button { route = .playback } label: {
+                    AlohaShortcutTile(symbol: "slider.horizontal.3", tint: .indigo,
+                                      title: L.string("settings.playback.title"))
+                }
+                Button { route = .lyrics } label: {
+                    AlohaShortcutTile(symbol: "text.quote", tint: .orange,
+                                      title: L.string("lyrics.title"))
+                }
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow()
+        } header: {
+            Text(L.string("settings.general"))
         }
     }
 
