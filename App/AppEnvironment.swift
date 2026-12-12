@@ -55,6 +55,7 @@ struct AlohaLogger: AlohaLogging {
     private let logger = Logger(subsystem: "com.aloha.music", category: "Aloha")
 
     func log(_ message: String, level: AlohaLogLevel, tag: String) {
+        AlohaDiagnostics.shared.record(message, level: "\(level)", tag: tag)
         switch level {
         case .info: logger.info("[\(tag, privacy: .public)] \(message, privacy: .public)")
         case .warn: logger.warning("[\(tag, privacy: .public)] \(message, privacy: .public)")

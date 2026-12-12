@@ -319,7 +319,8 @@ private struct AppMorePage: View {
                 extSources: model.extSources,
                 healthStore: model.healthStore,
                 player: viewModel.player,
-                ownModel: MusicOwnModel.shared)
+                ownModel: MusicOwnModel.shared,
+                dataDirectory: model.environment.dataDirectory)
         }
     }
 }
