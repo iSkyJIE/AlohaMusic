@@ -1346,6 +1346,8 @@ struct AlohaStorageCard: View {
 @MainActor
 final class AlohaCloudSync: ObservableObject {
     static let enabledKey = "aloha.iCloudSync.enabled"
+    static let folderBookmarkKey = "aloha.iCloudSync.folderBookmark"
+    static let folderNameKey = "aloha.iCloudSync.folderName"
     static let containerID = "iCloud.com.aloha.music"
     static let syncedFiles = ["playlists.json", "favorites.json", "playback-history.json"]
 
@@ -1353,6 +1355,10 @@ final class AlohaCloudSync: ObservableObject {
         didSet { UserDefaults.standard.set(enabled, forKey: Self.enabledKey) }
     }
     @Published private(set) var message: String?
+    /// Name of the user-picked iCloud Drive folder (fallback
+    /// when the ubiquity container is unavailable), if any.
+    @Published private(set) var pickedFolderName: String? =
+        UserDefaults.standard.string(forKey: AlohaCloudSync.folderNameKey)
 
     private let settingsStore: PluginSettingsStore
     private let dataDirectory: URL?
@@ -1370,10 +1376,66 @@ final class AlohaCloudSync: ObservableObject {
         if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// The Drive folder, or nil without entitlement/iCloud.
-    nonisolated static var driveDirectory: URL? {
+    /// The ubiquity container's Drive folder, or nil without
+    /// entitlement/iCloud (unsigned IPA / plugin host).
+    nonisolated static var containerDirectory: URL? {
         FileManager.default.url(forUbiquityContainerIdentifier: containerID)?
             .appendingPathComponent("Documents/AlohaSync", isDirectory: true)
+    }
+
+    /// The folder the user picked in the Files app (an iCloud
+    /// Drive folder), resolved from its security-scoped
+    /// bookmark — the fallback when there is no container.
+    /// Bookmark mechanism: `LocalFolders.bookmarkData/resolve`
+    /// (precedent `MusicLocalViews.swift:85` folder picker).
+    nonisolated static var pickedDirectory: URL? {
+        guard let bookmark = UserDefaults.standard.data(forKey: folderBookmarkKey)
+        else { return nil }
+        var stale = false
+        guard let url = try? LocalFolders.resolve(bookmark, stale: &stale)
+        else { return nil }
+        if stale, let fresh = try? LocalFolders.bookmarkData(url) {
+            UserDefaults.standard.set(fresh, forKey: folderBookmarkKey)
+        }
+        return url
+    }
+
+    /// The sync folder: container when available, else the
+    /// picked folder. Callers doing IO must go through
+    /// `withDrive` so picked-folder access is started/stopped.
+    nonisolated static var driveDirectory: URL? {
+        containerDirectory ?? pickedDirectory
+    }
+
+    /// Runs `body` with the sync folder, starting
+    /// security-scoped access around IO for a picked folder.
+    private func withDrive<T>(_ body: (URL) -> T) -> T? {
+        if let container = Self.containerDirectory { return body(container) }
+        guard let picked = Self.pickedDirectory else { return nil }
+        let scoped = picked.startAccessingSecurityScopedResource()
+        defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+        return body(picked)
+    }
+
+    /// Remembers a folder picked in the Files app.
+    func setPickedFolder(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let bookmark = try? LocalFolders.bookmarkData(url) else {
+            message = L.string("settings.iCloud.unavailableNote")
+            return
+        }
+        UserDefaults.standard.set(bookmark, forKey: Self.folderBookmarkKey)
+        UserDefaults.standard.set(url.lastPathComponent, forKey: Self.folderNameKey)
+        pickedFolderName = url.lastPathComponent
+        AlohaDiagnostics.shared.record("iCloud sync folder picked: \(url.lastPathComponent)",
+                                       level: "info", tag: "Sync")
+    }
+
+    func removePickedFolder() {
+        UserDefaults.standard.removeObject(forKey: Self.folderBookmarkKey)
+        UserDefaults.standard.removeObject(forKey: Self.folderNameKey)
+        pickedFolderName = nil
     }
 
     static var isAvailable: Bool { driveDirectory != nil }
@@ -1408,24 +1470,26 @@ final class AlohaCloudSync: ObservableObject {
     /// Push local state to iCloud Drive (toggle-on / Sync Now).
     func push() {
         guard enabled else { return }
-        guard let drive = Self.driveDirectory, let dataDirectory else {
-            message = L.string("settings.iCloud.unavailableNote")
+        guard Self.driveDirectory != nil, let dataDirectory else {
+            message = L.string("settings.iCloud.pickFolderPrompt")
             return
         }
         var settings = settingsStore.settings
         settings.channelKeys = [:]
         settings.hywKey = ""
         var ok = true
-        if let data = try? JSONEncoder().encode(settings) {
-            ok = coordinatedWrite(data, to: drive.appendingPathComponent("settings.json")) && ok
-        }
-        for name in Self.syncedFiles {
-            if let data = try? Data(contentsOf: dataDirectory.appendingPathComponent(name)) {
-                ok = coordinatedWrite(data, to: drive.appendingPathComponent(name)) && ok
+        _ = withDrive { drive in
+            if let data = try? JSONEncoder().encode(settings) {
+                ok = coordinatedWrite(data, to: drive.appendingPathComponent("settings.json")) && ok
             }
+            for name in Self.syncedFiles {
+                if let data = try? Data(contentsOf: dataDirectory.appendingPathComponent(name)) {
+                    ok = coordinatedWrite(data, to: drive.appendingPathComponent(name)) && ok
+                }
+            }
+            let stamp = Data(String(Date().timeIntervalSince1970).utf8)
+            ok = coordinatedWrite(stamp, to: drive.appendingPathComponent("stamp.txt")) && ok
         }
-        let stamp = Data(String(Date().timeIntervalSince1970).utf8)
-        ok = coordinatedWrite(stamp, to: drive.appendingPathComponent("stamp.txt")) && ok
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "aloha.sync.stamp")
         message = L.string(ok ? "settings.iCloud.synced" : "settings.iCloud.unavailableNote")
         AlohaDiagnostics.shared.record("iCloud Drive sync push ok=\(ok)",
@@ -1434,7 +1498,9 @@ final class AlohaCloudSync: ObservableObject {
 
     /// Watch the Drive folder; pull when a newer stamp lands.
     func startWatching() {
-        guard enabled, Self.isAvailable, query == nil else { return }
+        guard enabled, Self.isAvailable else { return }
+        guard Self.containerDirectory != nil else { pullIfNewer(); return }
+        guard query == nil else { return }
         let query = NSMetadataQuery()
         query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
         query.predicate = NSPredicate(format: "%K ENDSWITH %@", NSMetadataItemFSNameKey, "stamp.txt")
@@ -1448,7 +1514,11 @@ final class AlohaCloudSync: ObservableObject {
     }
 
     func pullIfNewer() {
-        guard enabled, let drive = Self.driveDirectory, let dataDirectory else { return }
+        guard enabled, Self.driveDirectory != nil, let dataDirectory else { return }
+        _ = withDrive { drive in pull(from: drive, dataDirectory: dataDirectory) }
+    }
+
+    private func pull(from drive: URL, dataDirectory: URL) {
         // Materialize placeholders before reading.
         for name in Self.syncedFiles + ["settings.json", "stamp.txt"] {
             try? FileManager.default.startDownloadingUbiquitousItem(
@@ -1480,6 +1550,7 @@ struct AlohaICloudSyncView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     let dataDirectory: URL?
     @StateObject private var sync: AlohaCloudSync
+    @State private var pickingFolder = false
 
     init(settingsStore: PluginSettingsStore, dataDirectory: URL?) {
         self.settingsStore = settingsStore
@@ -1511,6 +1582,27 @@ struct AlohaICloudSyncView: View {
                         sync.push()
                     }
                     .disabled(!sync.enabled)
+                    // Folder-picker fallback: without a ubiquity
+                    // container, sync through an iCloud Drive
+                    // folder picked in the Files app.
+                    if let name = sync.pickedFolderName {
+                        HStack {
+                            Text(L.string("settings.iCloud.folder"))
+                            Spacer()
+                            Text(name).foregroundStyle(.secondary)
+                        }
+                        Button(role: .destructive) {
+                            sync.removePickedFolder()
+                        } label: {
+                            Text(L.string("settings.iCloud.removeFolder"))
+                        }
+                    }
+                    Button {
+                        pickingFolder = true
+                    } label: {
+                        Label(L.string("settings.iCloud.chooseFolder"),
+                              systemImage: "folder")
+                    }
                 } footer: {
                     Text(sync.message ?? L.string("settings.iCloud.note"))
                 }
@@ -1520,6 +1612,13 @@ struct AlohaICloudSyncView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.iCloud.title"))
         .navigationBarTitleDisplayMode(.inline)
+        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result {
+                sync.setPickedFolder(url)
+                sync.pullIfNewer()
+                sync.push()
+            }
+        }
         .task { sync.startWatching() }
     }
 }
