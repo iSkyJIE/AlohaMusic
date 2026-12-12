@@ -870,3 +870,5 @@
 "sources.add.paste" = "Paste or type a link";
 "sources.add.pastePrompt" = "Paste anything with a link in it";
 "sources.cancel" = "Cancel";
+
+"settings.music.title" = "Music Settings";
