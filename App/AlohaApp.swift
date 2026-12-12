@@ -7,13 +7,15 @@ import SwiftUI
 // a system TabView (Yingxia App/RootView.swift:393-398, iOS 18+
 // Tab; :426-428 classic fallback) whose items the system renders
 // as the bottom bar on iPhone and the vertical sidebar on
-// iPhone Duo. Yingxia's phone bar is up to four sections plus
-// More (App/MoreView.swift:6-19, PhoneTabs.barSlots = 4, More
-// appended in RootView.swift:108); Aloha has no video/novels, so
-// the bar is Home (Yingxia .music, icon music.note,
-// RootView.swift:29) / Discover (.discover, safari.fill, :26) /
-// My Playlists / More (.more, ellipsis, :36). The 1.0.140
-// Search/Liked/Settings tabs move into More, as in Yingxia.
+// iPhone Duo. Yingxia's phone bar is four sections plus More
+// appended last (App/MoreView.swift:18 barSlots = 4,
+// RootView.swift:105) — five visible slots, the last the
+// ellipsis More button while sections overflow (Jack
+// 2026-12-11 19:35 HST); Duo's inner display (regular both
+// ways) holds seven plus More (MoreView.swift:20,31-33).
+// Music order: Home / Discover / My Playlists / Global
+// Search in the bar; History / Favorites / Cache / Settings
+// overflow into More (wide bar: only Settings).
 // Re-tapping the current tab pops its stack to root. The plugin
 // has no TabView — the host provides its tab bar — so this lives
 // in the app target only. Every tab shares the one view model;
@@ -38,6 +40,8 @@ private typealias MainTab = AlohaMainTab
 private struct AlohaMainNavigation: View {
     @ObservedObject var viewModel: AlohaViewModel
     let model: AppModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var selection: MainTab =
         MainTab(rawValue: UserDefaults.standard.string(forKey: "aloha.launchTab") ?? "")
         ?? .home
@@ -45,35 +49,40 @@ private struct AlohaMainNavigation: View {
     @AppStorage("aloha.tabLabels") private var showsTabLabels = true
     @AppStorage("aloha.tabBarCollapses") private var collapsesTabBar = true
     @AppStorage("aloha.appearance") private var appearance = "system"
-    @State private var homePath = NavigationPath()
-    @State private var discoverPath = NavigationPath()
-    @State private var playlistsPath = NavigationPath()
-    @State private var morePath = NavigationPath()
+    @State private var paths: [MainTab: NavigationPath] = [:]
 
-    /// Re-tapping the current tab pops its stack to root.
+    /// Yingxia `PhoneTabs.arranged` (App/MoreView.swift:84-88)
+    /// + More appended (RootView.swift:105): first `slots`
+    /// sections in the bar, the rest in More, ellipsis last.
+    private var slots: Int {
+        MainTab.barSlots(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
+    }
+    private var barTabs: [MainTab] { MainTab.barTabs(slots: slots) }
+    private var moreTabs: [MainTab] { MainTab.moreTabs(slots: slots) }
+
+    private func pathBinding(_ tab: MainTab) -> Binding<NavigationPath> {
+        Binding(get: { paths[tab] ?? NavigationPath() },
+                set: { paths[tab] = $0 })
+    }
+
+    /// Re-tapping the current tab pops its stack to root. A
+    /// launch/overflow section not in the bar shows as More.
     private var selectionBinding: Binding<MainTab> {
         Binding(
-            get: { selection },
+            get: { barTabs.contains(selection) ? selection : .more },
             set: { tab in
-                if tab == selection {
-                    switch tab {
-                    case .home: homePath = NavigationPath()
-                    case .discover: discoverPath = NavigationPath()
-                    case .playlists: playlistsPath = NavigationPath()
-                    case .more: morePath = NavigationPath()
-                    }
-                }
+                if tab == selection { paths[tab] = NavigationPath() }
                 selection = tab
             })
     }
 
     var body: some View {
         // Tab order/labels/collapse/launch page from Settings
-        // › 外观 (Yingxia PhoneTabs, MoreView.swift:6-19;
+        // › 外观 (Yingxia PhoneTabs, MoreView.swift:8-89;
         // labels RootView.swift:494; collapse GlassKit.swift:
         // 307-310).
         TabView(selection: selectionBinding) {
-            ForEach(MainTab.storedOrder) { tab in
+            ForEach(barTabs) { tab in
                 tabContent(tab)
                     .tabItem {
                         Label(showsTabLabels ? tab.title : "",
@@ -93,17 +102,44 @@ private struct AlohaMainNavigation: View {
     private func tabContent(_ tab: MainTab) -> some View {
         switch tab {
         case .home:
-            AlohaRootView(viewModel: viewModel, homePath: $homePath)
+            AlohaRootView(viewModel: viewModel, homePath: pathBinding(.home))
         case .discover:
-            tabStack(path: $discoverPath) {
+            tabStack(path: pathBinding(.discover)) {
                 MusicBrowseView(viewModel: viewModel)
                     .task { await viewModel.browseModel.load() }
             }
         case .playlists:
-            tabStack(path: $playlistsPath) { MyPlaylistsView(viewModel: viewModel) }
+            tabStack(path: pathBinding(.playlists)) { MyPlaylistsView(viewModel: viewModel) }
+        case .search:
+            tabStack(path: pathBinding(.search)) { AppSearchPage(viewModel: viewModel) }
+        case .history:
+            tabStack(path: pathBinding(.history)) { HistoryAllView(viewModel: viewModel) }
+        case .favorites:
+            tabStack(path: pathBinding(.favorites)) { LikedSongsView(viewModel: viewModel) }
+        case .cache:
+            tabStack(path: pathBinding(.cache)) {
+                MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                                   player: viewModel.player, viewModel: viewModel)
+            }
+        case .settings:
+            tabStack(path: pathBinding(.settings)) { settingsPage }
         case .more:
-            tabStack(path: $morePath) { AppMorePage(viewModel: viewModel, model: model) }
+            tabStack(path: pathBinding(.more)) {
+                AppMorePage(viewModel: viewModel, model: model, entries: moreTabs)
+            }
         }
+    }
+
+    private var settingsPage: some View {
+        SettingsView(
+            settingsStore: model.settingsStore,
+            subscription: model.subscription,
+            lxSources: model.lxSources,
+            extSources: model.extSources,
+            healthStore: model.healthStore,
+            player: viewModel.player,
+            ownModel: MusicOwnModel.shared,
+            dataDirectory: model.environment.dataDirectory)
     }
 
     /// One main-navigation stack: album/artist destinations,
@@ -169,9 +205,10 @@ private enum MoreLayout: String, CaseIterable, Identifiable {
 /// More (Yingxia App/MoreView.swift:183-248): the sections not
 /// in the tab bar as two-column tiles on the themed canvas
 /// (`screenBackdrop`, GlassKit.swift:712-714; Aloha
-/// `ThemeBackdrop`, Classic included). Jack's five cards only:
-/// Global Search / Playback History / Favorites / Cache /
-/// Settings. Pairs per row, an odd last tile spans the row
+/// `ThemeBackdrop`, Classic included). Overflow only (Jack
+/// 2026-12-11 19:35 HST): phone bar History / Favorites /
+/// Cache / Settings; wide Duo bar Settings alone. Pairs per
+/// row, an odd last tile spans the row
 /// (MoreView.swift:208-218); Settings is that wide tile and
 /// shows the version, as Yingxia's wide Settings tile does
 /// (MoreView.swift:363-366). The big-card settings page comes
@@ -182,10 +219,12 @@ private struct AppMorePage: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject var downloadsStore: DownloadsStore
     let model: AppModel
+    let entries: [MainTab]
     @State private var historyCount: Int?
 
-    init(viewModel: AlohaViewModel, model: AppModel) {
+    init(viewModel: AlohaViewModel, model: AppModel, entries: [MainTab]) {
         self.viewModel = viewModel
+        self.entries = entries
         self.downloadsStore = viewModel.downloadsStore
         self.model = model
     }
@@ -193,62 +232,40 @@ private struct AppMorePage: View {
 
     private var settings: PluginSettings { viewModel.settingsStore.settings }
 
-    /// The five More destinations, shared by both layouts so
-    /// tiles and list never drift (same titles/icons/tints/
-    /// counts/actions).
-    private enum MoreEntry: CaseIterable {
-        case search, history, favorites, cache, settings
-    }
-
-    private func title(_ entry: MoreEntry) -> String {
-        switch entry {
-        case .search: L.string("more.globalSearch")
-        case .history: L.string("more.history")
-        case .favorites: L.string("more.favorites")
-        case .cache: L.string("more.cache")
-        case .settings: L.string("nav.settings")
-        }
-    }
-
-    private func icon(_ entry: MoreEntry) -> String {
-        switch entry {
-        case .search: "magnifyingglass"
-        case .history: "clock.arrow.circlepath"
-        case .favorites: "heart.fill"
-        case .cache: "arrow.down.circle.fill"
-        case .settings: "slider.horizontal.3"
-        }
-    }
-
-    private func tint(_ entry: MoreEntry) -> Color {
+    /// Overflow destinations, shared by both layouts so tiles
+    /// and list never drift (same titles/icons/tints/counts/
+    /// actions).
+    private func tint(_ entry: MainTab) -> Color {
+        // Yingxia glyphTint (MoreView.swift:100-121).
         switch entry {
         case .search: Color(red: 0.36, green: 0.60, blue: 1.0)
         case .history: settings.themeAmber
         case .favorites: Color(red: 0.95, green: 0.38, blue: 0.42)
         case .cache: settings.themeTeal
-        case .settings: Color(white: 0.56)
+        default: Color(white: 0.56)
         }
     }
 
-    private func count(_ entry: MoreEntry) -> Int? {
+    private func count(_ entry: MainTab) -> Int? {
         switch entry {
-        case .search, .settings: nil
         case .history: historyCount
         case .favorites: viewModel.favorites.tracks.count
             + viewModel.favorites.collections.count
             + viewModel.favorites.artists.count
         case .cache: downloadsStore.tracks.count
+        default: nil
         }
     }
 
     @ViewBuilder
-    private func destination(_ entry: MoreEntry) -> some View {
+    private func destination(_ entry: MainTab) -> some View {
         switch entry {
         case .search: AppSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
         case .favorites: LikedSongsView(viewModel: viewModel)
         case .cache: MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
                                          player: viewModel.player, viewModel: viewModel)
+        case .home, .discover, .playlists, .more: EmptyView()
         case .settings: SettingsView(
             settingsStore: model.settingsStore,
             subscription: model.subscription,
@@ -264,13 +281,13 @@ private struct AppMorePage: View {
     /// Every entry pushes in the More tab's stack, Settings
     /// included (no floating sheet).
     @ViewBuilder
-    private func entryLink<Label: View>(_ entry: MoreEntry, @ViewBuilder label: () -> Label) -> some View {
+    private func entryLink<Label: View>(_ entry: MainTab, @ViewBuilder label: () -> Label) -> some View {
         NavigationLink { destination(entry) } label: { label() }
             .buttonStyle(LiftButtonStyle())
     }
 
-    private func tile(_ entry: MoreEntry) -> some View {
-        MoreTile(title: title(entry), icon: icon(entry), tint: tint(entry),
+    private func tile(_ entry: MainTab) -> some View {
+        MoreTile(title: entry.title, icon: entry.symbol, tint: tint(entry),
                  count: count(entry),
                  version: entry == .settings
                      ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
@@ -283,11 +300,11 @@ private struct AppMorePage: View {
     /// chevron; 52pt row, 14pt radius, primary 6% fill.
     /// Settings shows no count/version in list form
     /// (:276-282: badge or count only).
-    private func row(_ entry: MoreEntry) -> some View {
+    private func row(_ entry: MainTab) -> some View {
         HStack(spacing: 12) {
-            SectionGlyph(icon: icon(entry), tint: tint(entry), size: 26)
+            SectionGlyph(icon: entry.symbol, tint: tint(entry), size: 26)
                 .frame(width: 30, height: 30)
-            Text(title(entry)).font(.body.weight(.medium)).lineLimit(1)
+            Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
             Spacer(minLength: 8)
             if let count = count(entry) {
                 Text(count, format: .number).font(.subheadline).monospacedDigit()
@@ -309,7 +326,7 @@ private struct AppMorePage: View {
                     // One list of rows: name, count, chevron
                     // (MoreView.swift:199-207).
                     LazyVStack(spacing: 2) {
-                        ForEach(MoreEntry.allCases, id: \.self) { entry in
+                        ForEach(entries, id: \.self) { entry in
                             entryLink(entry) { row(entry) }
                         }
                     }
@@ -318,9 +335,9 @@ private struct AppMorePage: View {
                     // Pairs; an odd last tile spans the row
                     // instead of leaving a hole
                     // (MoreView.swift:208-218).
-                    ForEach(Array(stride(from: 0, to: MoreEntry.allCases.count, by: 2)), id: \.self) { start in
+                    ForEach(Array(stride(from: 0, to: entries.count, by: 2)), id: \.self) { start in
                         HStack(spacing: 12) {
-                            let row = MoreEntry.allCases[start..<min(start + 2, MoreEntry.allCases.count)]
+                            let row = entries[start..<min(start + 2, entries.count)]
                             ForEach(row, id: \.self) { entry in
                                 entryLink(entry) { tile(entry) }
                             }
