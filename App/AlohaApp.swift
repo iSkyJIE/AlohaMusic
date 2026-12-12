@@ -113,6 +113,15 @@ private struct AlohaMainNavigation: View {
     }
 }
 
+/// Yingxia `MoreLayout` (App/MoreView.swift:177-181): tiles
+/// or one list of rows, remembered (`more.layout`,
+/// MoreView.swift:188-190; Aloha key `aloha.moreLayout`).
+private enum MoreLayout: String, CaseIterable, Identifiable {
+    case tiles, list
+    var id: String { rawValue }
+    var title: String { self == .tiles ? L.string("more.layout.tiles") : L.string("more.layout.list") }
+}
+
 /// More (Yingxia App/MoreView.swift:183-248): the sections not
 /// in the tab bar as two-column tiles on the themed canvas
 /// (`screenBackdrop`, GlassKit.swift:712-714; Aloha
@@ -136,60 +145,146 @@ private struct AppMorePage: View {
         self.model = model
     }
     @State private var showSettings = false
+    @AppStorage("aloha.moreLayout") private var layout = MoreLayout.tiles
 
     private var settings: PluginSettings { viewModel.settingsStore.settings }
+
+    /// The five More destinations, shared by both layouts so
+    /// tiles and list never drift (same titles/icons/tints/
+    /// counts/actions).
+    private enum MoreEntry: CaseIterable {
+        case search, history, favorites, cache, settings
+    }
+
+    private func title(_ entry: MoreEntry) -> String {
+        switch entry {
+        case .search: L.string("more.globalSearch")
+        case .history: L.string("more.history")
+        case .favorites: L.string("more.favorites")
+        case .cache: L.string("more.cache")
+        case .settings: L.string("nav.settings")
+        }
+    }
+
+    private func icon(_ entry: MoreEntry) -> String {
+        switch entry {
+        case .search: "magnifyingglass"
+        case .history: "clock.arrow.circlepath"
+        case .favorites: "heart.fill"
+        case .cache: "arrow.down.circle.fill"
+        case .settings: "slider.horizontal.3"
+        }
+    }
+
+    private func tint(_ entry: MoreEntry) -> Color {
+        switch entry {
+        case .search: Color(red: 0.36, green: 0.60, blue: 1.0)
+        case .history: settings.themeAmber
+        case .favorites: Color(red: 0.95, green: 0.38, blue: 0.42)
+        case .cache: settings.themeTeal
+        case .settings: Color(white: 0.56)
+        }
+    }
+
+    private func count(_ entry: MoreEntry) -> Int? {
+        switch entry {
+        case .search, .settings: nil
+        case .history: historyCount
+        case .favorites: viewModel.favorites.tracks.count
+            + viewModel.favorites.collections.count
+            + viewModel.favorites.artists.count
+        case .cache: downloadsStore.tracks.count
+        }
+    }
+
+    @ViewBuilder
+    private func destination(_ entry: MoreEntry) -> some View {
+        switch entry {
+        case .search: AppSearchPage(viewModel: viewModel)
+        case .history: HistoryAllView(viewModel: viewModel)
+        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .cache: MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                                         player: viewModel.player, viewModel: viewModel)
+        case .settings: EmptyView()
+        }
+    }
+
+    /// One entry as a tile or a row; Settings presents its
+    /// sheet (it owns its NavigationStack), the rest push.
+    @ViewBuilder
+    private func entryLink<Label: View>(_ entry: MoreEntry, @ViewBuilder label: () -> Label) -> some View {
+        if entry == .settings {
+            Button { showSettings = true } label: { label() }
+                .buttonStyle(.plain)
+        } else {
+            NavigationLink { destination(entry) } label: { label() }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func tile(_ entry: MoreEntry) -> some View {
+        MoreTile(title: title(entry), icon: icon(entry), tint: tint(entry),
+                 count: count(entry),
+                 version: entry == .settings
+                     ? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+                     : nil)
+    }
+
+    /// Yingxia `MoreRow` (App/MoreView.swift:248-289): icon,
+    /// name, count, chevron; 52pt row, 14pt radius,
+    /// primary 6% fill. Settings shows its version where the
+    /// count would sit, as the wide tile does.
+    private func row(_ entry: MoreEntry) -> some View {
+        HStack(spacing: 12) {
+            SectionGlyph(icon: icon(entry), tint: tint(entry), size: 30)
+                .frame(width: 30, height: 30)
+            Text(title(entry)).font(.body.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            if entry == .settings,
+               let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+                Text(version).font(.subheadline).monospacedDigit()
+                    .foregroundStyle(.secondary).lineLimit(1)
+            } else if let count = count(entry) {
+                Text(count, format: .number).font(.subheadline).monospacedDigit()
+                    .foregroundStyle(.secondary).lineLimit(1)
+            }
+            Image(systemName: "chevron.forward")
+                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 14).frame(height: 52)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.primary.opacity(0.06)) }
+        .contentShape(.rect(cornerRadius: 14))
+    }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    NavigationLink {
-                        AppSearchPage(viewModel: viewModel)
-                    } label: {
-                        MoreTile(title: L.string("more.globalSearch"), icon: "magnifyingglass",
-                                 tint: Color(red: 0.36, green: 0.60, blue: 1.0), count: nil)
+                if layout == .list {
+                    // One list of rows: name, count, chevron
+                    // (MoreView.swift:199-207).
+                    LazyVStack(spacing: 2) {
+                        ForEach(MoreEntry.allCases, id: \.self) { entry in
+                            entryLink(entry) { row(entry) }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    NavigationLink {
-                        HistoryAllView(viewModel: viewModel)
-                    } label: {
-                        MoreTile(title: L.string("more.history"), icon: "clock.arrow.circlepath",
-                                 tint: settings.themeAmber, count: historyCount)
+                    .padding(.horizontal, 2)
+                } else {
+                    // Pairs; the odd last tile (Settings) spans
+                    // the row (MoreView.swift:208-218).
+                    HStack(spacing: 12) {
+                        entryLink(.search) { tile(.search) }
+                        entryLink(.history) { tile(.history) }
                     }
-                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 12) {
+                        entryLink(.favorites) { tile(.favorites) }
+                        entryLink(.cache) { tile(.cache) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    entryLink(.settings) { tile(.settings) }
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 12) {
-                    NavigationLink {
-                        LikedSongsView(viewModel: viewModel)
-                    } label: {
-                        MoreTile(title: L.string("more.favorites"), icon: "heart.fill",
-                                 tint: Color(red: 0.95, green: 0.38, blue: 0.42),
-                                 count: viewModel.favorites.tracks.count
-                                     + viewModel.favorites.collections.count
-                                     + viewModel.favorites.artists.count)
-                    }
-                    .buttonStyle(.plain)
-                    NavigationLink {
-                        MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                                           player: viewModel.player, viewModel: viewModel)
-                    } label: {
-                        MoreTile(title: L.string("more.cache"), icon: "arrow.down.circle.fill",
-                                 tint: settings.themeTeal, count: downloadsStore.tracks.count)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                // Settings keeps our own settings page as-is; it
-                // owns its NavigationStack and Done button, so it
-                // presents as a sheet, as from the home toolbar.
-                Button { showSettings = true } label: {
-                    MoreTile(title: L.string("nav.settings"), icon: "slider.horizontal.3",
-                             tint: Color(white: 0.56), count: nil,
-                             version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
-                }
-                .buttonStyle(.plain)
-                .fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)
             .frame(maxWidth: 1240)
@@ -201,6 +296,20 @@ private struct AppMorePage: View {
         .alohaPlayerInset(player: viewModel.player)
         .navigationTitle(L.string("nav.more"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker(L.string("more.layout"), selection: $layout) {
+                        ForEach(MoreLayout.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(L.string("more.layout"),
+                          systemImage: layout == .tiles ? "list.bullet" : "square.grid.2x2")
+                }
+                .accessibilityIdentifier("more.layout")
+            }
+        }
         .task { historyCount = await viewModel.loadAllHistory().count }
         .sheet(isPresented: $showSettings) {
             SettingsView(
