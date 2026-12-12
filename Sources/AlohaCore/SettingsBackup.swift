@@ -46,7 +46,9 @@ public struct AlohaBackupFile: Codable, Equatable {
             let prefix = directory + "/"
             guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { continue }
             let leaf = String(name.dropFirst(prefix.count))
-            return !leaf.isEmpty && !leaf.contains("/") && !leaf.contains("..")
+            let stem = String(leaf.dropLast(suffix.count))
+            return !stem.isEmpty && stem != "." && stem != ".."
+                && !leaf.contains("/") && !leaf.contains("..")
         }
         return false
     }
