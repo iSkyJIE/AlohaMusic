@@ -1,0 +1,20 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    paths: [coda-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          unzip -o coda-bootstrap.zip
+          rm coda-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m "Coda disclaimer accounts plugins"
+          git push
