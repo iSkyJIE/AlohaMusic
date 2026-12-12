@@ -505,7 +505,7 @@ struct SettingsView: View {
                 case .sources: sourcesPage
                 case .backup: AlohaBackupView(settingsStore: settingsStore, dataDirectory: dataDirectory,
                                               lxSources: lxSources, extSources: extSources)
-                case .diagnostics: AlohaDiagnosticsView(accent: settingsStore.settings.themeAccent)
+                case .diagnostics: AlohaDiagnosticsView(settingsStore: settingsStore)
                 }
             }
             .navigationTitle(L.string(startsAtMusicSettings ? "settings.music.title" : "settings.title"))
@@ -2570,21 +2570,31 @@ final class AlohaDiagnostics: @unchecked Sendable {
 }
 
 struct AlohaDiagnosticsView: View {
-    // Yingxia DiagnosticsView (SettingsView.swift:3720-4050):
-    // 运行记录 header + subtitle, pause/refresh/export actions,
-    // search, level chips with counts, latest-first rows
-    // (time / level badge / module / message), detail sheet,
-    // status bar. No clear action (Yingxia has none).
-    let accent: Color
+    // Yingxia `DiagnosticsView` (App/SettingsView.swift:3720-3933,
+    // HEAD bdd83ff2) re-ported exactly: heading + action row in
+    // one ViewThatFits, ONE settings card holding filters /
+    // divider / log list / divider / status bar, caption note,
+    // dropped + error lines below the card. Aloha's real merged
+    // log sources (MusicDiagnostics + AlohaDiagnostics) feed it;
+    // colours take the colour theme (accent / amber / rose from
+    // the settings) where Yingxia takes Brand (Jack's theme
+    // rule), and the card is Jack's settings glass row over the
+    // theme canvas + glow, as every settings sub-page.
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var entries: [AlohaDiagnostics.Entry] = []
-    @State private var search = ""
     @State private var level = "all"
-    @State private var paused = false
-    @State private var selected: AlohaDiagnostics.Entry?
+    @State private var search = ""
+    @State private var live = true
     @State private var dropped = 0
-    @State private var fileError: String?
+    @State private var error: String?
     @State private var exportURL: URL?
     @State private var exporting = false
+    @State private var selected: AlohaDiagnostics.Entry?
+
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var amber: Color { settingsStore.settings.themeAmber }
+    private var rose: Color { Color(red: 0.95, green: 0.38, blue: 0.42) }
 
     /// Both real log sources merged, newest last: the core
     /// MusicDiagnostics producers (playback, database, sound…)
@@ -2604,14 +2614,245 @@ struct AlohaDiagnosticsView: View {
         return (core + settings).sorted { $0.date < $1.date }.suffix(1000).map { $0 }
     }
 
-    private func refresh() {
-        entries = Self.mergedEntries()
-        dropped = MusicDiagnostics.shared.dropped
-        fileError = MusicDiagnostics.shared.fileError
+    private var filtered: [AlohaDiagnostics.Entry] {
+        entries.reversed().filter {
+            (level == "all" || $0.level == level) &&
+            (search.isEmpty || "\($0.tag) \($0.message)".localizedCaseInsensitiveContains(search))
+        }
     }
 
-    /// Yingxia export(): writes the retained logs to a file
-    /// the ShareLink then shares (Log Files menu).
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            // One ViewThatFits, never one inside another: the
+            // nested pair made iOS 27 lay the page out forever,
+            // so opening it froze the app (Yingxia :3742-3748).
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top) { heading; Spacer(minLength: 24); actionRow }
+                VStack(alignment: .leading, spacing: 16) { heading; actionRow }
+                VStack(alignment: .leading, spacing: 16) { heading; VStack(alignment: .leading, spacing: 8) { actionButtons } }
+            }
+            VStack(spacing: 0) {
+                filters.padding(16)
+                Divider()
+                logList
+                Divider()
+                HStack(spacing: 8) {
+                    Image(systemName: live ? "circle.fill" : "pause.circle.fill")
+                        .font(.system(size: live ? 6 : 11))
+                        .foregroundStyle(live ? accent : .secondary)
+                    Text(live ? L.string("settings.diagnostics.live")
+                              : L.string("settings.diagnostics.paused"))
+                    Spacer()
+                    Text("\(filtered.count) / \(entries.count)").monospacedDigit()
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, AlohaDiagnosticGrid.inset).padding(.vertical, 12)
+            }
+            // Yingxia `.settingsCard(radius: SettingsStyle.radius)`
+            // (:3762-3763): Jack's settings card over the glow.
+            .background { SettingsGlassRowView(onGlow: true) }
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            Text(L.string("settings.diagnostics.note"))
+                .font(.caption).foregroundStyle(.secondary)
+            if dropped > 0 {
+                Label(String(format: L.string("settings.diagnostics.dropped"), dropped),
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(amber)
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(rose)
+                    .textSelection(.enabled)
+            }
+        }
+        // Yingxia :3772-3774: gutter padding, maxWidth frame,
+        // screenBackdrop — Aloha's theme canvas + glow.
+        .padding(16)
+        .frame(maxWidth: 1240).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            ThemeCanvas(palette: settingsStore.settings.themePalette,
+                        dark: colorScheme == .dark).ignoresSafeArea()
+            SettingsGlowView(settings: settingsStore.settings)
+        }
+        .navigationTitle(L.string("settings.diagnostics.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $selected) { entry in
+            AlohaDiagnosticDetail(entry: entry, tint: levelTint(entry.level))
+        }
+        .task {
+            refresh()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { break }
+                if live { refresh() }
+            }
+        }
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L.string("settings.diagnostics.activity")).font(.title2.weight(.bold))
+            Text(L.string("settings.diagnostics.subtitle"))
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 8) { actionButtons }
+    }
+
+    // Yingxia actionButtons (:3797-3818) with Aloha's
+    // GlassButtonStyle for `controlButton()`.
+    @ViewBuilder private var actionButtons: some View {
+        Button { live.toggle() } label: {
+            ControlButtonLabel(title: live ? L.string("settings.diagnostics.pause")
+                                           : L.string("settings.diagnostics.resume"),
+                               systemImage: live ? "pause.fill" : "play.fill")
+        }
+        .buttonStyle(GlassButtonStyle(tint: accent))
+        Button { refresh() } label: {
+            Image(systemName: "arrow.clockwise").frame(width: 16, height: 16)
+        }
+        .buttonStyle(GlassButtonStyle(tint: accent))
+        .accessibilityLabel(L.string("settings.diagnostics.refresh"))
+        .help(L.string("settings.diagnostics.refresh"))
+        Menu {
+            Button { exportLogs() } label: {
+                Label(L.string("settings.diagnostics.export"), systemImage: "square.and.arrow.up")
+            }.disabled(exporting)
+            if let exportURL {
+                ShareLink(item: exportURL) {
+                    Label(L.string("settings.diagnostics.share"), systemImage: "square.and.arrow.up")
+                }
+            }
+        } label: {
+            ControlButtonLabel(title: exporting ? L.string("settings.diagnostics.exporting")
+                                                : L.string("settings.diagnostics.logFiles"),
+                               systemImage: "doc.text")
+        }
+        .buttonStyle(GlassButtonStyle(tint: accent))
+    }
+
+    private var filters: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(L.string("settings.diagnostics.search"), text: $search)
+                    .textFieldStyle(.plain).autocorrectionDisabled()
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.string("settings.diagnostics.clearSearch"))
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    levelButton("all", title: L.string("settings.diagnostics.allLogs"),
+                                count: entries.count, color: accent)
+                    ForEach(["debug", "info", "warning", "error"], id: \.self) { item in
+                        levelButton(item, title: levelTitle(item),
+                                    count: entries.filter { $0.level == item }.count,
+                                    color: levelTint(item))
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+            .padding(.horizontal, -6)
+        }
+    }
+
+    // Yingxia levelButton iOS branch (:3847-3861).
+    private func levelButton(_ value: String, title: String, count: Int, color: Color) -> some View {
+        Button { level = value } label: {
+            HStack(spacing: 7) {
+                if value != "all" { Circle().fill(color).frame(width: 5, height: 5) }
+                Text(title).fontWeight(.semibold)
+                Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                    .frame(minWidth: 26, alignment: .trailing)
+            }
+            .font(.caption).padding(.horizontal, 12).padding(.vertical, 8)
+            .background(level == value ? color.opacity(0.14) : .clear, in: Capsule())
+            .overlay { Capsule().strokeBorder(level == value ? color.opacity(0.35) : .clear, lineWidth: 1) }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(level == value ? .isSelected : [])
+    }
+
+    // Yingxia LogLevel tint/title (:3949-3967).
+    private func levelTint(_ level: String) -> Color {
+        switch level {
+        case "info": accent
+        case "warning": amber
+        case "error": rose
+        default: .secondary
+        }
+    }
+
+    private func levelTitle(_ level: String) -> String {
+        switch level {
+        case "info": L.string("settings.diagnostics.infoLogs")
+        case "warning": L.string("settings.diagnostics.warningLogs")
+        case "error": L.string("settings.diagnostics.errorLogs")
+        default: L.string("settings.diagnostics.debugLogs")
+        }
+    }
+
+    private var logList: some View {
+        let visible = filtered
+        return GeometryReader { geometry in
+            let compact = geometry.size.width < AlohaDiagnosticGrid.compactWidth
+            VStack(spacing: 0) {
+                if !compact {
+                    HStack(alignment: .firstTextBaseline, spacing: AlohaDiagnosticGrid.gap) {
+                        Text(L.string("settings.diagnostics.logTime"))
+                            .frame(width: AlohaDiagnosticGrid.time, alignment: .leading)
+                        Text(L.string("settings.diagnostics.logLevel"))
+                            .frame(width: AlohaDiagnosticGrid.level, alignment: .leading)
+                        Text(L.string("settings.diagnostics.logModule"))
+                            .frame(width: AlohaDiagnosticGrid.module, alignment: .leading)
+                        Text(L.string("settings.diagnostics.logMessage"))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Color.clear.frame(width: AlohaDiagnosticGrid.accessory, height: 1)
+                    }
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .padding(.horizontal, AlohaDiagnosticGrid.inset).frame(height: 36)
+                    .background(Color.primary.opacity(0.025))
+                    Divider()
+                }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(visible) { entry in
+                            Button { selected = entry } label: {
+                                AlohaDiagnosticRow(entry: entry, compact: compact,
+                                                   tint: levelTint(entry.level))
+                                    .foregroundStyle(.primary)
+                            }
+                            .glassRow()
+                            Divider().padding(.horizontal, AlohaDiagnosticGrid.inset)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .overlay {
+                    if visible.isEmpty {
+                        emptyState(symbol: "waveform.path",
+                                   title: L.string("settings.diagnostics.empty"),
+                                   message: search.isEmpty && level == "all"
+                                       ? L.string("settings.diagnostics.emptyNote")
+                                       : L.string("settings.diagnostics.emptyFilter"),
+                                   settings: settingsStore.settings)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Yingxia export() (:3898-3910): writes the retained logs
+    /// to a file the ShareLink then shares (Log Files menu).
     private func exportLogs() {
         exporting = true
         Task {
@@ -2626,227 +2867,125 @@ struct AlohaDiagnosticsView: View {
                 try text.write(to: url, atomically: true, encoding: .utf8)
                 exportURL = url
             } catch {
-                fileError = error.localizedDescription
+                self.error = error.localizedDescription
             }
         }
     }
 
-    private var filtered: [AlohaDiagnostics.Entry] {
-        entries.reversed().filter {
-            (level == "all" || $0.level == level)
-                && (search.isEmpty
-                    || "\($0.tag) \($0.message)".localizedCaseInsensitiveContains(search))
-        }
+    private func refresh() {
+        let fresh = Self.mergedEntries()
+        if entries.last?.id != fresh.last?.id { entries = fresh }
+        dropped = MusicDiagnostics.shared.dropped
+        error = MusicDiagnostics.shared.fileError
     }
+}
 
-    private func count(_ level: String) -> Int {
-        level == "all" ? entries.count : entries.filter { $0.level == level }.count
-    }
+// One grid for the header and every row (Yingxia
+// DiagnosticGrid, SettingsView.swift:3970-3978).
+private enum AlohaDiagnosticGrid {
+    static let inset: CGFloat = 16
+    static let gap: CGFloat = 12
+    static let time: CGFloat = 76
+    static let level: CGFloat = 76
+    static let module: CGFloat = 112
+    static let accessory: CGFloat = 12
+    static let compactWidth: CGFloat = 620
+}
 
-    private func levelColor(_ level: String) -> Color {
-        switch level {
-        case "error": return .red
-        case "warning": return .orange
-        case "info": return accent
-        default: return .secondary
-        }
-    }
-
+// Yingxia DiagnosticRow iOS branch (SettingsView.swift:3980-4047).
+private struct AlohaDiagnosticRow: View {
+    let entry: AlohaDiagnostics.Entry
+    let compact: Bool
+    let tint: Color
+    @State private var hovering = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L.string("settings.diagnostics.activity"))
-                        .font(.title2.weight(.bold))
-                    Text(L.string("settings.diagnostics.subtitle"))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    paused.toggle()
-                } label: {
-                    Label(paused ? L.string("settings.diagnostics.resume")
-                                          : L.string("settings.diagnostics.pause"),
-                          systemImage: paused ? "play.fill" : "pause.fill")
-                }
-                Button { refresh() } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .accessibilityLabel(L.string("settings.diagnostics.refresh"))
-                // Yingxia Log Files menu (S:3818-3831): Export
-                // Logs writes the file, Share Logs shares it.
-                Menu {
-                    Button { exportLogs() } label: {
-                        Label(L.string("settings.diagnostics.export"),
-                              systemImage: "square.and.arrow.up")
+        Group {
+            if compact {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: AlohaDiagnosticGrid.gap) {
+                        timestamp.frame(width: AlohaDiagnosticGrid.time, alignment: .leading)
+                        badge.frame(width: AlohaDiagnosticGrid.level, alignment: .leading)
+                        module
+                        Spacer(minLength: 0)
                     }
-                    .disabled(exporting)
-                    if let exportURL {
-                        ShareLink(item: exportURL) {
-                            Label(L.string("settings.diagnostics.share"),
-                                  systemImage: "square.and.arrow.up")
-                        }
-                    }
-                } label: {
-                    Label(exporting ? L.string("settings.diagnostics.exporting")
-                                    : L.string("settings.diagnostics.logFiles"),
-                          systemImage: "doc.text")
+                    message.lineLimit(2, reservesSpace: true)
                 }
-            }
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(L.string("settings.diagnostics.search"), text: $search)
-                    .autocorrectionDisabled()
-                if !search.isEmpty {
-                    Button { search = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(Color.primary.opacity(0.045),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(["all", "debug", "info", "warning", "error"], id: \.self) { item in
-                        Button { level = item } label: {
-                            HStack(spacing: 5) {
-                                if item != "all" {
-                                    Circle().fill(levelColor(item))
-                                        .frame(width: 5, height: 5)
-                                }
-                                Text(item == "all"
-                                     ? L.string("settings.diagnostics.allLogs") : item)
-                                Text("\(count(item))").monospacedDigit()
-                                    .frame(minWidth: 26)
-                            }
-                            .font(.caption)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(level == item
-                                        ? levelColor(item).opacity(0.14) : Color.clear,
-                                        in: Capsule())
-                            .overlay {
-                                Capsule().stroke(level == item
-                                                 ? levelColor(item).opacity(0.35)
-                                                 : Color.primary.opacity(0.12))
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            if filtered.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "waveform.path")
-                        .font(.title).foregroundStyle(.secondary)
-                    Text(L.string("settings.diagnostics.empty"))
-                    Text(search.isEmpty && level == "all"
-                                  ? L.string("settings.diagnostics.emptyNote")
-                                  : L.string("settings.diagnostics.emptyFilter"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.vertical, 12)
             } else {
-                List(filtered) { entry in
-                    Button { selected = entry } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text(entry.date, format: .dateTime
-                                    .hour().minute().second())
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                Text(entry.level.uppercased())
-                                    .font(.system(size: 10, weight: .semibold,
-                                                  design: .monospaced))
-                                    .foregroundStyle(levelColor(entry.level))
-                                    .frame(width: 60, height: 20)
-                                    .background(levelColor(entry.level).opacity(0.12),
-                                                in: RoundedRectangle(cornerRadius: 5))
-                                Text(entry.tag)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary).lineLimit(1)
-                                Spacer()
-                                Image(systemName: "chevron.forward")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            Text(entry.message)
-                                .font(.system(size: 12, design: .monospaced))
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .padding(.vertical, 6)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                HStack(alignment: .firstTextBaseline, spacing: AlohaDiagnosticGrid.gap) {
+                    timestamp.frame(width: AlohaDiagnosticGrid.time, alignment: .leading)
+                    badge.frame(width: AlohaDiagnosticGrid.level, alignment: .leading)
+                    module.frame(width: AlohaDiagnosticGrid.module, alignment: .leading)
+                    message.lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10)).foregroundStyle(.tertiary)
+                        .frame(width: AlohaDiagnosticGrid.accessory)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .frame(height: 44)
             }
-            HStack(spacing: 6) {
-                Image(systemName: paused ? "pause.circle" : "circle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(paused ? Color.secondary : Color.green)
-                Text(paused ? L.string("settings.diagnostics.paused")
-                                     : L.string("settings.diagnostics.live"))
+        }
+        .padding(.horizontal, AlohaDiagnosticGrid.inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(hovering ? Color.primary.opacity(0.04) : .clear)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+    private var timestamp: some View {
+        Text(entry.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
+            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+    private var badge: some View {
+        Text(entry.level.uppercased())
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .foregroundStyle(tint).frame(width: 60, height: 20)
+            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+    }
+    private var module: some View {
+        Text(entry.tag).font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary).lineLimit(1)
+    }
+    private var message: some View {
+        let preview = entry.message.split(whereSeparator: \.isWhitespace).filter {
+            !$0.hasPrefix("session=") && !$0.hasPrefix("request=") && !$0.hasPrefix("command=")
+        }.joined(separator: " ")
+        return Text(preview)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(.primary.opacity(0.88))
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// Yingxia DiagnosticDetail iOS branch (SettingsView.swift:4049-4072).
+private struct AlohaDiagnosticDetail: View {
+    let entry: AlohaDiagnostics.Entry
+    let tint: Color
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Text(entry.level.uppercased())
+                    .font(.caption.weight(.semibold)).foregroundStyle(tint)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .glassSurface(.regular.tint(tint.opacity(0.15)), in: Capsule())
+                Text(entry.tag).font(.headline)
                 Spacer()
-                Text("\(filtered.count) / \(entries.count)").monospacedDigit()
+                Button(L.string("settings.done")) { dismiss() }
+                    .buttonStyle(GlassButtonStyle(tint: tint))
             }
-            .font(.caption).foregroundStyle(.secondary)
-            Text(L.string("settings.diagnostics.note"))
+            Text(entry.date.formatted(date: .abbreviated, time: .standard))
                 .font(.caption).foregroundStyle(.secondary)
-            if dropped > 0 {
-                Label(String(format: L.string("settings.diagnostics.dropped"), dropped),
-                      systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
-            }
-            if let fileError {
-                Text(fileError).font(.caption).foregroundStyle(.red)
+            ScrollView {
+                Text(entry.message)
+                    .font(.system(.body, design: .monospaced))
                     .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(18)
             }
+            .contentPanel(cornerRadius: 14)
         }
-        .padding(16)
-        .navigationTitle(L.string("settings.diagnostics.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $selected) { entry in
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Text(entry.level.uppercased())
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(levelColor(entry.level))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(levelColor(entry.level).opacity(0.12), in: Capsule())
-                    Text(entry.tag).font(.headline)
-                    Spacer()
-                    Button("OK") { selected = nil }
-                }
-                Text(entry.date, style: .date).font(.caption)
-                    .foregroundStyle(.secondary)
-                ScrollView {
-                    Text(entry.message)
-                        .font(.body.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(18)
-                .background(Color.primary.opacity(0.05),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .padding(24)
-            .presentationDetents([.medium, .large])
-        }
-        .task {
-            refresh()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                if !paused {
-                    let fresh = Self.mergedEntries()
-                    if fresh.last?.id != entries.last?.id { refresh() }
-                }
-            }
-        }
+        .padding(24)
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -2913,6 +3052,24 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .favorites: "k-heart-rose"
         case .cache: "k-download-teal"
         case .settings, .more: "k-settings-gray"
+        }
+    }
+    /// Yingxia `AppSection.glyphTint` (MoreView.swift:92-113):
+    /// each section's own tile colour — home is Yingxia's
+    /// music section (pink), discover violet, search blue,
+    /// history amber, favorites rose, cache/downloads teal,
+    /// settings/more grey. Playlists has no Yingxia section;
+    /// indigo matches its k-playlist-indigo artwork.
+    var glyphTint: Color {
+        switch self {
+        case .home: Color(red: 1.0, green: 0.34, blue: 0.56)
+        case .discover: Color(red: 0.43, green: 0.48, blue: 1.0)
+        case .playlists: Color(red: 0.42, green: 0.50, blue: 1.0)
+        case .search: Color(red: 0.36, green: 0.60, blue: 1.0)
+        case .history: Color(red: 1.0, green: 0.76, blue: 0.30)
+        case .favorites: Color(red: 0.95, green: 0.38, blue: 0.42)
+        case .cache: Color(red: 0.20, green: 0.84, blue: 0.80)
+        case .settings, .more: Color(white: 0.56)
         }
     }
     /// Sections in the user's order (More itself is not a
@@ -3053,6 +3210,9 @@ struct AlohaAppearancePage: View {
                         Text(L.string("settings.appearance.systemLanguage")).tag("")
                         Text("English").tag("en")
                         Text("简体中文").tag("zh-Hans")
+                        Text("繁體中文").tag("zh-Hant")
+                        Text("日本語").tag("ja")
+                        Text("한국어").tag("ko")
                     } label: {
                         SettingsFormLabel(symbol: "globe", tint: .blue,
                                           title: L.string("settings.appearance.language"),
@@ -3073,7 +3233,7 @@ struct AlohaAppearancePage: View {
                     // `AlohaContentText.display(_:)`
                     // (Localization.swift), reading
                     // `aloha.contentScript`.
-                    if !AppLanguage.isCurrentlyEnglish() {
+                    if AlohaContentText.offered {
                         Toggle(isOn: $showsContentInAppScript) {
                             SettingsFormLabel(
                                 symbol: "character.textbox", tint: .blue,
@@ -3308,7 +3468,7 @@ struct AlohaTabBarEditorPage: View {
                         ForEach(bar + more) { tab in
                             HStack(spacing: 12) {
                                 SectionGlyph(icon: tab.symbol,
-                                             tint: settingsStore.settings.themeAccent, size: 30)
+                                             tint: tab.glyphTint, size: 30)
                                 Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
                             }
                             .padding(.vertical, 3)
@@ -3524,7 +3684,7 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
             let tabReg = UICollectionView.CellRegistration<UICollectionViewListCell, AlohaMainTab> { cell, _, tab in
                 cell.contentConfiguration = UIHostingConfiguration {
                     HStack(spacing: 12) {
-                        SectionGlyph(icon: tab.symbol, tint: accent, size: 30)
+                        SectionGlyph(icon: tab.symbol, tint: tab.glyphTint, size: 30)
                         Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 0)
                     }

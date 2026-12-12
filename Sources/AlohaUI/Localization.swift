@@ -22,19 +22,35 @@ import GnoixPluginKit
 
 /// The one language decision every localized surface shares.
 enum AppLanguage {
-    static func isCurrentlyEnglish() -> Bool {
-        #if ALOHA_APP
-        // Settings › 外观 › 语言 override (Yingxia AppLanguage,
-        // SettingsView.swift:4993-5016): "" follows the system.
+    /// Yingxia `L10n.supportedLanguages`
+    /// (Sources/TVCore/Localization.swift:7) and
+    /// `AppLanguage.choices` (App/SettingsView.swift:4997):
+    /// English, Simplified, Traditional, Japanese, Korean.
+    static let supported = ["en", "zh-Hans", "zh-Hant", "ja", "ko"]
+
+    /// The language the interface is shown in: the Settings
+    /// override (`aloha.language`) when it names a supported
+    /// language, else the system's first preferred language
+    /// matched against the supported five (Yingxia
+    /// `L10n.resolvedLanguage`, Localization.swift:9-14).
+    /// In the plugin the host owns the system choice, so a
+    /// non-English host resolves through the same preferred
+    /// list and falls back to Simplified Chinese.
+    static func resolvedLanguage() -> String {
         let override = UserDefaults.standard.string(forKey: "aloha.language") ?? ""
-        if override == "en" { return true }
-        if override.hasPrefix("zh") { return false }
-        guard let first = Locale.preferredLanguages.first else { return true }
-        return !first.hasPrefix("zh")
+        if supported.contains(override) { return override }
+        #if ALOHA_APP
+        return Bundle.preferredLocalizations(from: supported,
+                                             forPreferences: Locale.preferredLanguages).first ?? "en"
         #else
-        return LanguageManager.isCurrentlyEnglish()
+        if LanguageManager.isCurrentlyEnglish() { return "en" }
+        let match = Bundle.preferredLocalizations(from: supported,
+                                                  forPreferences: Locale.preferredLanguages).first
+        return match == "en" ? "zh-Hans" : (match ?? "zh-Hans")
         #endif
     }
+
+    static func isCurrentlyEnglish() -> Bool { resolvedLanguage() == "en" }
 }
 
 private enum AlohaBundle {
@@ -56,17 +72,18 @@ private enum AlohaBundle {
 public enum L {
     /// Localised string for `key`, following the effective language.
     public static func string(_ key: String) -> String {
-        let english = AppLanguage.isCurrentlyEnglish()
-        let language = english ? "en" : "zh-Hans"
+        let language = AppLanguage.resolvedLanguage()
         if let bundle = AlohaBundle.localizedBundle(for: language) {
             let value = bundle.localizedString(forKey: key, value: nil, table: nil)
             if value != key { return value }
         }
-        // Fallback: the other language, then the key itself.
-        let fallbackLanguage = english ? "zh-Hans" : "en"
-        if let bundle = AlohaBundle.localizedBundle(for: fallbackLanguage) {
-            let value = bundle.localizedString(forKey: key, value: nil, table: nil)
-            if value != key { return value }
+        // Fallback: English, then Simplified Chinese, then the
+        // key itself.
+        for fallbackLanguage in ["en", "zh-Hans"] where fallbackLanguage != language {
+            if let bundle = AlohaBundle.localizedBundle(for: fallbackLanguage) {
+                let value = bundle.localizedString(forKey: key, value: nil, table: nil)
+                if value != key { return value }
+            }
         }
         return key
     }
@@ -109,23 +126,7 @@ enum AlohaContentText {
     /// The setting means something only when the app is shown in Chinese.
     static var offered: Bool { ["zh-Hans", "zh-Hant"].contains(resolvedLanguage()) }
 
-    /// The app's language for script purposes. Aloha ships only
-    /// English and Simplified Chinese strings, so a Traditional
-    /// interface is read from the language override
-    /// (`aloha.language`, when it names zh-Hant) or the system's
-    /// preferred Chinese script; anything else Chinese resolves
-    /// to Simplified, the shipped script.
-    static func resolvedLanguage() -> String {
-        let override = UserDefaults.standard.string(forKey: "aloha.language") ?? ""
-        if override == "zh-Hant" || override == "zh-Hans" || override == "en" { return override }
-        if AppLanguage.isCurrentlyEnglish() { return "en" }
-        for language in Locale.preferredLanguages {
-            if language.hasPrefix("zh-Hant") || language.hasPrefix("zh-HK")
-                || language.hasPrefix("zh-TW") || language.hasPrefix("zh-MO") { return "zh-Hant" }
-            if language.hasPrefix("zh") { return "zh-Hans" }
-        }
-        return "zh-Hans"
-    }
+    static func resolvedLanguage() -> String { AppLanguage.resolvedLanguage() }
 
     /// `enabled` nil reads the setting.
     static func display(_ text: String, language: String? = nil, enabled: Bool? = nil) -> String {

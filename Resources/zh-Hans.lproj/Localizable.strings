@@ -723,7 +723,7 @@
 "sound.preset.loudness" = "响度";
 "sound.preset.smallSpeakers" = "小喇叭";
 "sound.preset.lateNight" = "深夜";
-"nav.home" = "首页";
+"nav.home" = "音乐";
 "nav.search" = "搜索";
 "nav.liked" = "喜欢";
 "nav.settings" = "设置";
@@ -774,7 +774,7 @@
 "settings.diagnostics.all" = "全部";
 "settings.diagnostics.empty" = "暂无日志";
 "settings.diagnostics.search" = "搜索日志";
-"settings.diagnostics.export" = "导出";
+"settings.diagnostics.export" = "导出日志";
 "settings.diagnostics.clear" = "清空";
 "settings.sourcesAccounts.extensions" = "扩展";
 "settings.backup.webdav.server" = "WebDAV 服务器";
@@ -801,8 +801,8 @@
 "settings.diagnostics.resume" = "继续更新";
 "settings.diagnostics.refresh" = "刷新";
 "settings.diagnostics.allLogs" = "全部日志";
-"settings.diagnostics.emptyNote" = "插件活动会显示在这里。";
-"settings.diagnostics.emptyFilter" = "换个级别或搜索词试试。";
+"settings.diagnostics.emptyNote" = "插件运行后，记录会显示在这里。";
+"settings.diagnostics.emptyFilter" = "试试其他级别或搜索词。";
 "settings.diagnostics.live" = "最新在前 · 每 2 秒更新";
 "settings.diagnostics.paused" = "已暂停更新";
 "settings.diagnostics.note" = "显示本次运行最近 1,000 条记录，导出包含保留的历史日志。";
@@ -885,3 +885,12 @@
 "lx.update.failed" = "更新失败。";
 "sources.copy" = "拷贝";
 "sources.off" = "关";
+"settings.diagnostics.debugLogs" = "调试";
+"settings.diagnostics.infoLogs" = "信息";
+"settings.diagnostics.warningLogs" = "警告";
+"settings.diagnostics.errorLogs" = "错误";
+"settings.diagnostics.logTime" = "时间";
+"settings.diagnostics.logLevel" = "日志级别";
+"settings.diagnostics.logModule" = "模块";
+"settings.diagnostics.logMessage" = "内容";
+"settings.diagnostics.clearSearch" = "清除搜索";

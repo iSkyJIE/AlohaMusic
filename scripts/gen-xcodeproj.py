@@ -186,6 +186,9 @@ KIT_BUILD = "200000000000000000000020"
 STRINGS_VARIANT = "300000000000000000000021"
 STRINGS_ZH = "300000000000000000000022"
 STRINGS_EN = "300000000000000000000023"
+STRINGS_HANT = "300000000000000000000030"
+STRINGS_JA = "300000000000000000000031"
+STRINGS_KO = "300000000000000000000032"
 PLIST_REF = "300000000000000000000024"
 
 # Loose Resources bundled into the framework (1.0.27): the studio
@@ -251,6 +254,9 @@ APP_PLIST_REF = "300000000000000000001101"
 INFOPLIST_VARIANT = "300000000000000000001102"
 INFOPLIST_ZH = "300000000000000000001103"
 INFOPLIST_EN = "300000000000000000001104"
+INFOPLIST_HANT = "300000000000000000001110"
+INFOPLIST_JA = "300000000000000000001111"
+INFOPLIST_KO = "300000000000000000001112"
 APP_INFOPLIST_BUILD = "200000000000000000001102"
 # Kubai artwork catalog (Resources/Kubai.xcassets), compiled
 # into BOTH targets so plugin + app render the same icons.
@@ -265,12 +271,12 @@ APP_KUBAI_BUILD = "200000000000000000001106"
 _all_ids = (
     list(core_refs.values()) + list(plugin_refs.values())
     + list(core_builds.values()) + list(plugin_builds.values())
-    + [KIT_REF, KIT_BUILD, STRINGS_VARIANT, STRINGS_ZH, STRINGS_EN, PLIST_REF]
+    + [KIT_REF, KIT_BUILD, STRINGS_VARIANT, STRINGS_ZH, STRINGS_EN, STRINGS_HANT, STRINGS_JA, STRINGS_KO, PLIST_REF]
     + RESOURCE_IDS + RESOURCE_BUILDS + C_IDS + C_BUILDS
     + list(app_refs.values()) + list(app_builds.values())
     + list(app_shared_builds.values())
     + [APP_C_BUILD, APP_STRINGS_BUILD, ASSETS_REF, ASSETS_BUILD,
-       APP_PLIST_REF, INFOPLIST_VARIANT, INFOPLIST_ZH, INFOPLIST_EN,
+       APP_PLIST_REF, INFOPLIST_VARIANT, INFOPLIST_ZH, INFOPLIST_EN, INFOPLIST_HANT, INFOPLIST_JA, INFOPLIST_KO,
        APP_INFOPLIST_BUILD, KUBAI_REF, KUBAI_BUILD, APP_KUBAI_BUILD] + APP_RESOURCE_BUILDS
 )
 assert len(_all_ids) == len(set(_all_ids)), \
@@ -348,6 +354,10 @@ file_refs += (
 file_refs += (
     "\n\t\t%s /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = \"en.lproj/Localizable.strings\"; sourceTree = \"<group>\"; };"
     % STRINGS_EN)
+for _lang, _id in (("zh-Hant", STRINGS_HANT), ("ja", STRINGS_JA), ("ko", STRINGS_KO)):
+    file_refs += (
+        "\n\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = \"%s\"; path = \"%s.lproj/Localizable.strings\"; sourceTree = \"<group>\"; };"
+        % (_id, _lang, _lang, _lang))
 file_refs += (
     "\n\t\t%s /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = \"$(GNOIX_PATH)/GnoixPluginKit.framework\"; sourceTree = SOURCE_ROOT; };"
     % KIT_REF)
@@ -379,6 +389,10 @@ file_refs += (
 file_refs += (
     "\n\t\t%s /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = \"en.lproj/InfoPlist.strings\"; sourceTree = \"<group>\"; };"
     % INFOPLIST_EN)
+for _lang, _id in (("zh-Hant", INFOPLIST_HANT), ("ja", INFOPLIST_JA), ("ko", INFOPLIST_KO)):
+    file_refs += (
+        "\n\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = \"%s\"; path = \"%s.lproj/InfoPlist.strings\"; sourceTree = \"<group>\"; };"
+        % (_id, _lang, _lang, _lang))
 
 app_children = ",\n".join(
     ["\t\t\t\t%s /* %s */" % (app_refs[f], f) for f in APP_FILES] +
@@ -602,6 +616,9 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tknownRegions = (
 \t\t\t\ten,
 \t\t\t\tzh-Hans,
+\t\t\t\tzh-Hant,
+\t\t\t\tja,
+\t\t\t\tko,
 \t\t\t\tBase,
 \t\t\t);
 \t\t\tmainGroup = 100000000000000000000006;
@@ -659,6 +676,9 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tchildren = (
 \t\t\t\t%s /* zh-Hans */,
 \t\t\t\t%s /* en */,
+\t\t\t\t%s /* zh-Hant */,
+\t\t\t\t%s /* ja */,
+\t\t\t\t%s /* ko */,
 \t\t\t);
 \t\t\tname = Localizable.strings;
 \t\t\tsourceTree = "<group>";
@@ -668,6 +688,9 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tchildren = (
 \t\t\t\t%s /* zh-Hans */,
 \t\t\t\t%s /* en */,
+\t\t\t\t%s /* zh-Hant */,
+\t\t\t\t%s /* ja */,
+\t\t\t\t%s /* ko */,
 \t\t\t);
 \t\t\tname = InfoPlist.strings;
 \t\t\tsourceTree = "<group>";
@@ -945,9 +968,15 @@ pbxproj = """// !$*UTF8*$!
     STRINGS_VARIANT,
     STRINGS_ZH,
     STRINGS_EN,
+    STRINGS_HANT,
+    STRINGS_JA,
+    STRINGS_KO,
     INFOPLIST_VARIANT,
     INFOPLIST_ZH,
     INFOPLIST_EN,
+    INFOPLIST_HANT,
+    INFOPLIST_JA,
+    INFOPLIST_KO,
 )
 
 out = os.path.join(ROOT, "Aloha.xcodeproj", "project.pbxproj")

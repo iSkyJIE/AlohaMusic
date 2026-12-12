@@ -401,7 +401,7 @@ for sub in ("Sources/AlohaUI",):
     for name in os.listdir(os.path.join(ROOT, sub)):
         if name.endswith(".swift"):
             used_keys |= lstring_keys(open(os.path.join(ROOT, sub, name)).read())
-for lang in ("zh-Hans", "en"):
+for lang in ("en", "zh-Hans", "zh-Hant", "ja", "ko"):
     path = os.path.join(ROOT, "Resources", f"{lang}.lproj", "Localizable.strings")
     text = open(path).read()
     defined = set(re.findall(r'^"([^"]+)" =', text, re.M))
