@@ -2760,29 +2760,72 @@ struct AlohaDiagnosticsView: View {
 /// （启动页面/编辑标签栏） and the app's TabView. Raw values
 /// persist in `aloha.launchTab` / `aloha.tabOrder`.
 enum AlohaMainTab: String, CaseIterable, Identifiable {
-    case home, discover, playlists, more
+    // Yingxia `PhoneTabs` (App/MoreView.swift:8-89, HEAD
+    // 2b7beb9): the phone bar holds `barSlots` = 4 sections
+    // (:18), then More is appended last (RootView.swift:105)
+    // — five visible slots, the last the ellipsis More button
+    // whenever sections overflow (Jack 2026-12-11 19:35 HST).
+    // Duo's inner display (regular both ways) is
+    // `wideBarSlots` = 7 (:20, slots :31-33). `arranged`
+    // (:84-88): sections keep their order, the bar takes the
+    // first `slots`, More takes the rest. Music order mapping
+    // Yingxia's standard (MoreView.swift:35: home/discover/
+    // live/search in bar; music/history/favorites/downloads/
+    // settings in More): home/discover/my-playlists/search in
+    // the bar; history/favorites/cache/settings overflow into
+    // More. On the wide bar seven fit, so only settings
+    // overflows.
+    case home, discover, playlists, search, history, favorites, cache, settings, more
     var id: String { rawValue }
     var title: String {
         switch self {
         case .home: L.string("nav.home")
         case .discover: L.string("browse.title")
         case .playlists: L.string("home.myPlaylists")
+        case .search: L.string("more.globalSearch")
+        case .history: L.string("more.history")
+        case .favorites: L.string("more.favorites")
+        case .cache: L.string("more.cache")
+        case .settings: L.string("nav.settings")
         case .more: L.string("nav.more")
         }
     }
     var symbol: String {
+        // Yingxia AppSection.icon (RootView.swift:24-41).
         switch self {
         case .home: "music.note"
         case .discover: "safari.fill"
         case .playlists: "music.note.list"
+        case .search: "magnifyingglass"
+        case .history: "clock.arrow.circlepath"
+        case .favorites: "heart.fill"
+        case .cache: "arrow.down.circle.fill"
+        case .settings: "slider.horizontal.3"
         case .more: "ellipsis"
         }
     }
+    /// Sections in the user's order (More itself is not a
+    /// section; an old stored "more" is dropped, missing
+    /// sections append in standard order — Yingxia
+    /// `init(stored:)`, MoreView.swift:58-75).
     static var storedOrder: [AlohaMainTab] {
-        let stored = (UserDefaults.standard.string(forKey: "aloha.tabOrder") ?? "")
-            .split(separator: ",").compactMap { AlohaMainTab(rawValue: String($0)) }
-        let missing = allCases.filter { !stored.contains($0) }
-        return stored + missing
+        var stored: [AlohaMainTab] = []
+        for tab in (UserDefaults.standard.string(forKey: "aloha.tabOrder") ?? "")
+            .split(separator: ",").compactMap({ AlohaMainTab(rawValue: String($0)) })
+        where tab != .more && !stored.contains(tab) { stored.append(tab) }
+        return stored + allCases.filter { $0 != .more && !stored.contains($0) }
+    }
+    /// Bar places for these size classes (Yingxia
+    /// `PhoneTabs.slots`, MoreView.swift:31-33).
+    static func barSlots(horizontal: UserInterfaceSizeClass?,
+                         vertical: UserInterfaceSizeClass?) -> Int {
+        horizontal == .regular && vertical == .regular ? 7 : 4
+    }
+    static func barTabs(slots: Int) -> [AlohaMainTab] {
+        Array(storedOrder.prefix(slots)) + [.more]
+    }
+    static func moreTabs(slots: Int) -> [AlohaMainTab] {
+        Array(storedOrder.dropFirst(slots))
     }
 }
 
@@ -2995,7 +3038,8 @@ struct AlohaAppIconPage: View {
 }
 
 /// Edit Tab Bar (Yingxia TabBarEditor, MoreView.swift:430+):
-/// drag to reorder the four main tabs; order persists and
+/// drag to reorder the main sections (bar first, then
+/// More's overflow); order persists and
 /// the TabView follows it.
 struct AlohaTabBarEditorPage: View {
     @ObservedObject var settingsStore: PluginSettingsStore

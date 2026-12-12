@@ -149,6 +149,10 @@ private enum SearchPlatformFilter: Hashable {
 
 struct MusicSearchView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// Past searches, observed directly so the empty page's
+    /// chips redraw when one is recorded/cleared (the view
+    /// model does not republish its nested observable).
+    @ObservedObject private var recentSearches: RecentSearches
     /// The home page's search field (Yingxia `MusicView.query`,
     /// `MusicView.swift:12,83`): this view mounts when it is
     /// non-empty and unmounts when it clears, so typing shows
@@ -223,6 +227,7 @@ struct MusicSearchView: View {
 
     init(viewModel: AlohaViewModel, query: Binding<String>, submitToken: Binding<Int>) {
         self.viewModel = viewModel
+        self.recentSearches = viewModel.recentSearches
         _query = query
         _submitToken = submitToken
     }
@@ -620,13 +625,70 @@ struct MusicSearchView: View {
         List {
             importSuggestionSection
 
+            // Recent searches on the empty page (Yingxia
+            // `recentSearches`, App/MusicView.swift:63-72 at
+            // HEAD 2b7beb9: shown while the field is empty;
+            // `RecentSearches`, App/GlassKit.swift:1218-1257:
+            // headline + Clear, newest eight chips, tap
+            // re-searches at once, long-press Delete). The
+            // home page shows its own copy while its field is
+            // in use; Global Search mounts this view with an
+            // empty field, so the history lives here too —
+            // without it a submitted search left no history
+            // on this page (Jack 2026-12-11 19:33 HST).
+            // Recording stays Yingxia's: on submit and on a
+            // chip tap (`remember`, MusicView.swift:56-59;
+            // cap/dedupe SearchHistory.swift:6-15, limit 20),
+            // via `submitSearch` / the tap below.
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !recentSearches.queries.isEmpty {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(L.string("search.recentTitle")).font(.headline)
+                            Spacer()
+                            Button(L.string("home.clear")) { recentSearches.clear() }
+                                .buttonStyle(.plain)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        ScrollStrip {
+                            GlassGroup(spacing: 8) {
+                                HStack(spacing: 8) {
+                                    ForEach(recentSearches.queries.prefix(8), id: \.self) { item in
+                                        Button {
+                                            query = item
+                                            recentSearches.add(item)
+                                            submitToken += 1
+                                        } label: { Text(item) }
+                                        .buttonStyle(GlassChipStyle(
+                                            selected: false,
+                                            tint: viewModel.settingsStore.settings.themeAccent))
+                                        .contextMenu {
+                                            Button(role: .destructive) {
+                                                recentSearches.remove(item)
+                                            } label: {
+                                                Label(L.string("home.delete"), systemImage: "trash")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 6)
+                        }
+                        .padding(.horizontal, -6)
+                    }
+                    .padding(.bottom, 8)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 0, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
+
             // Yingxia `MusicView` (`MusicView.swift:74,76`): the
             // kind chips and the filters only show once something
-            // is searched. With an empty field this view is not
-            // mounted at all — the home page shows the recent
-            // searches instead (`MusicView.swift:46-56`,
-            // `AlohaHomeView.recentSearchChips`), so there is no
-            // recent-searches section here.
+            // is searched. With an empty field the recent
+            // searches show above instead (see there).
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 kindChipsSection
                 filterSection
