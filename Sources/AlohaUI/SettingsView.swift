@@ -3012,6 +3012,21 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     // overflows.
     case home, discover, playlists, search, history, favorites, cache, settings, more
     var id: String { rawValue }
+    /// Yingxia `AppSection.launchChoices` (App/RootView.swift:
+    /// 14-15): "Pages the app can open on: places one browses
+    /// from, not Search, Settings or a folded tab" — home,
+    /// discover, live, music, manga, novels, sites, files,
+    /// favorites, downloads. Aloha's sections map: music →
+    /// home （音乐）, favorites → favorites, downloads → cache;
+    /// playlists is Aloha's own browse place. Search, history,
+    /// settings and More are not launch pages (Jack 2026-12-12
+    /// 01:22 HST: options must correspond to our tab bar).
+    /// Listed in the user's own tab order (`storedOrder`), so
+    /// the picker follows 编辑标签栏.
+    static var launchChoices: [AlohaMainTab] {
+        let choices: [AlohaMainTab] = [.home, .discover, .playlists, .favorites, .cache]
+        return storedOrder.filter { choices.contains($0) }
+    }
     var title: String {
         switch self {
         case .home: L.string("nav.home")
@@ -3249,12 +3264,22 @@ struct AlohaAppearancePage: View {
                 }
                 #if ALOHA_APP
                 Section {
-                    Picker(selection: $launchTab) {
+                    // A stored page no longer offered (search,
+                    // history, settings from before) reads as
+                    // 音乐， Yingxia `openingSection` fallback
+                    // (App/Store.swift:224-226).
+                    Picker(selection: Binding(
+                        get: { AlohaMainTab.launchChoices.contains(
+                                   AlohaMainTab(rawValue: launchTab) ?? .more)
+                               ? launchTab : AlohaMainTab.home.rawValue },
+                        set: { launchTab = $0 })) {
                         // Yingxia `launchChoices` minus hidden
-                        // sections (:3098); Aloha has no hidden
-                        // sections, and More is not a launch
-                        // page.
-                        ForEach(AlohaMainTab.allCases.filter { $0 != .more }) {
+                        // sections (SettingsView.swift:3101-3102);
+                        // Aloha has no hidden sections. Only the
+                        // browse places of our tab bar, in the
+                        // user's tab order — not search, history,
+                        // settings or More (RootView.swift:14-15).
+                        ForEach(AlohaMainTab.launchChoices) {
                             Text($0.title).tag($0.rawValue)
                         }
                     } label: {
