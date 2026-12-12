@@ -993,8 +993,9 @@ struct AlohaHomeView: View {
     /// republication every 5 s of playback.
     @State private var showSettings = false
 
-    init(viewModel: AlohaViewModel) {
+    init(viewModel: AlohaViewModel, externalPath: Binding<NavigationPath>? = nil) {
         self.viewModel = viewModel
+        self.externalPath = externalPath
         _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
 
