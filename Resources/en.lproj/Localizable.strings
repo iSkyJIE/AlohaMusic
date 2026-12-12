@@ -309,6 +309,8 @@
 "health.probeAll" = "Check All";
 "health.probing" = "Probing…";
 "history.title" = "Recently Played";
+"history.empty" = "No Playback History";
+"history.emptyMessage" = "Songs you play will show up here.";
 "search.filter.title" = "Filters";
 "search.filter.version" = "Version";
 "search.filter.version.all" = "All";
