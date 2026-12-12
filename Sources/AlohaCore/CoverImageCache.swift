@@ -63,7 +63,7 @@ public actor CoverImageCache {
 
     public typealias Fetcher = @Sendable (URL) async throws -> Data
 
-    private let directory: URL
+    public nonisolated let directory: URL
     private let fetch: Fetcher
     private let now: @Sendable () -> Date
     private let diskByteLimit: Int
@@ -96,6 +96,10 @@ public actor CoverImageCache {
                 entries[key]?.lastAccess = now
                 return entry.data
             }
+        }
+
+        func clear() {
+            lock.withLock { entries = [:]; bytes = 0 }
         }
 
         func set(key: String, data: Data, now: Date) {
@@ -206,6 +210,19 @@ public actor CoverImageCache {
         } catch {
             pending[key] = nil
             return nil
+        }
+    }
+
+    /// Storage page 删除图片缓存 (Coda `ImageCache.clear`,
+    /// StorageSpaceModel.swift:158-160): memory and disk both go;
+    /// downloaded songs' covers live in the downloads store and
+    /// are untouched.
+    public func clear() {
+        memory.clear()
+        pending = [:]
+        let fm = FileManager.default
+        for file in (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
+            try? fm.removeItem(at: file)
         }
     }
 

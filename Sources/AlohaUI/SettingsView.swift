@@ -414,7 +414,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // player reads the live settings); no restart is needed.
 
 enum SettingsRoute: Hashable {
-    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics
+    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage
 }
 
 struct SettingsView: View {
@@ -506,6 +506,7 @@ struct SettingsView: View {
                 case .backup: AlohaBackupView(settingsStore: settingsStore, dataDirectory: dataDirectory,
                                               lxSources: lxSources, extSources: extSources)
                 case .diagnostics: AlohaDiagnosticsView(settingsStore: settingsStore)
+                case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory)
                 }
             }
             .navigationTitle(L.string("settings.title"))
@@ -580,10 +581,13 @@ struct SettingsView: View {
 
     private var storageSection: some View {
         Section {
-            AlohaStorageCard(dataDirectory: dataDirectory,
-                             accent: settingsStore.settings.themeAccent,
-                             cyan: settingsStore.settings.themeCyan)
-                .settingsCardRow()
+            Button { route = .storage } label: {
+                AlohaStorageCard(dataDirectory: dataDirectory,
+                                 accent: settingsStore.settings.themeAccent,
+                                 cyan: settingsStore.settings.themeCyan)
+            }
+            .buttonStyle(AlohaSettingsCardButtonStyle())
+            .settingsCardRow()
         }
     }
 
@@ -1544,6 +1548,411 @@ struct AlohaStorageCard: View {
             sum += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
         }
         return sum
+    }
+}
+
+
+// MARK: Storage detail (Coda 存储空间， Jack 2026-12-12)
+//
+// Ported from Coda-0.1.5 `StorageSpaceSections`
+// (Sources/Comusic/Features/Pages/StorageSpaceView.swift:15-122),
+// `StorageCapacityBar` (DesignSystem/StorageCapacityBar.swift:5-56)
+// and the usage model (ComusicMusicKit/Storage/StorageUsage.swift:
+// 3-190; Core/Storage/StorageSpaceModel.swift:54-174): device
+// capacity + segmented bar + legend, app total, downloaded row,
+// download-quality picker, then the item rows in Coda's iOS order
+// (`StorageItem.visible`, StorageUsage.swift:36-38) with Coda's
+// titles/details/icons (StorageSpaceView.swift:227-305), delete
+// confirmation (:179-190) and footer (:112-121). Aloha mapping,
+// each item measured on real files: 图片缓存 = CoverImageCache
+// disk folder; 临时文件 = temporary directory (10-minute in-use
+// window kept, StorageSpaceModel.swift:58-60,86); 歌单与曲库快照
+// = channel catalog + source-health snapshots (refetchable);
+// 网络缓存 = URLCache; 诊断记录 = diagnostics.jsonl + runtime
+// log; 下载索引 = downloads index/collections/pending + Artwork;
+// 应用本体 = the Aloha bundle (app bundle / plugin framework);
+// 设置与其他 = the rest of the data directory (playlists,
+// favorites, history, LX/ext scripts, lyrics). Gaps, not invented:
+// Coda's 歌曲缓存 + cache toggle/limit (StorageSpaceView.swift:
+// 80-104) — Aloha has no streaming song cache; 账号资料
+// (StorageUsage.swift:9) — Aloha keeps server credentials in the
+// Keychain, no account files to measure. Frame/theme stay Jack's:
+// glass rows + glow, bar/legend take the theme accent where Coda
+// uses red (StorageCapacityBar.swift:24,42).
+
+@MainActor
+final class AlohaStorageModel: ObservableObject {
+    struct Snapshot {
+        var deviceTotal: Int64 = 0
+        var deviceAvailable: Int64 = 0
+        var downloads: Int64 = 0
+        var items: [Item: Int64] = [:]
+        var appBytes: Int64 { downloads + items.values.reduce(0, +) }
+        var deviceUsed: Int64 { max(0, deviceTotal - max(0, min(deviceTotal, deviceAvailable))) }
+    }
+
+    enum Item: String, CaseIterable, Identifiable {
+        case imageCache, temporary, library, networkCache, diagnostics, offlineIndex, application, other
+        var id: String { rawValue }
+        var isDeletable: Bool {
+            switch self {
+            case .imageCache, .temporary, .library, .networkCache, .diagnostics: true
+            case .offlineIndex, .application, .other: false
+            }
+        }
+        var titleKey: String { "storage.item.\(rawValue)" }
+        var detailKey: String { "storage.item.\(rawValue).detail" }
+        var icon: String {
+            switch self {
+            case .imageCache: "photo.on.rectangle"
+            case .temporary: "clock.arrow.circlepath"
+            case .library: "music.note.list"
+            case .networkCache: "network"
+            case .diagnostics: "stethoscope"
+            case .offlineIndex: "list.bullet.rectangle"
+            case .application: "app"
+            case .other: "gearshape"
+            }
+        }
+    }
+
+    @Published private(set) var snapshot: Snapshot?
+    @Published private(set) var isLoading = false
+    @Published private(set) var clearing: Item?
+    @Published private(set) var message: String?
+    let dataDirectory: URL?
+
+    init(dataDirectory: URL?) { self.dataDirectory = dataDirectory }
+
+    private var downloadsDirectory: URL? {
+        dataDirectory?.appendingPathComponent("Downloads", isDirectory: true)
+    }
+    private var libraryFiles: [URL] {
+        guard let dataDirectory else { return [] }
+        return ["tvbox-music.json", "source-health.json"].map {
+            dataDirectory.appendingPathComponent($0)
+        }
+    }
+    private var diagnosticsFiles: [URL] {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return [base.appendingPathComponent("AlohaMusic/diagnostics.jsonl"),
+                base.appendingPathComponent("AlohaMusic/Logs/runtime-0.jsonl")]
+    }
+    private var offlineIndexURLs: [URL] {
+        guard let downloadsDirectory else { return [] }
+        return ["downloads.json", "downloads-collections.json", "downloads-pending.json", "Artwork"]
+            .map { downloadsDirectory.appendingPathComponent($0) }
+    }
+    private var bundleURL: URL {
+        #if ALOHA_APP
+        Bundle.main.bundleURL
+        #else
+        Bundle(for: AlohaModule.self).bundleURL
+        #endif
+    }
+
+    func reload(clearMessage: Bool = true) async {
+        guard !isLoading else { return }
+        if clearMessage { message = nil }
+        isLoading = true
+        defer { isLoading = false }
+        let dataDirectory = dataDirectory
+        let downloadsDirectory = downloadsDirectory
+        let libraryFiles = libraryFiles
+        let diagnosticsFiles = diagnosticsFiles
+        let offlineIndexURLs = offlineIndexURLs
+        let bundleURL = bundleURL
+        let imageDirectory = CoverImageCache.shared.directory
+        let networkBytes = Int64(URLCache.shared.currentDiskUsage)
+        snapshot = await Task.detached(priority: .utility) {
+            var snap = Snapshot()
+            let volume = try? (dataDirectory ?? bundleURL).resourceValues(
+                forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])
+            snap.deviceTotal = Int64(volume?.volumeTotalCapacity ?? 0)
+            snap.deviceAvailable = Int64(volume?.volumeAvailableCapacity ?? 0)
+            let downloadsTotal = downloadsDirectory.map { AlohaStorageCard.size(of: $0) } ?? 0
+            let offlineIndex = offlineIndexURLs.reduce(Int64(0)) { $0 + Self.size(of: $1) }
+            snap.downloads = max(0, downloadsTotal - offlineIndex)
+            snap.items[.offlineIndex] = offlineIndex
+            snap.items[.imageCache] = AlohaStorageCard.size(of: imageDirectory)
+            snap.items[.temporary] = AlohaStorageCard.size(of: FileManager.default.temporaryDirectory)
+            snap.items[.library] = libraryFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
+            snap.items[.networkCache] = networkBytes
+            snap.items[.diagnostics] = diagnosticsFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
+            snap.items[.application] = AlohaStorageCard.size(of: bundleURL)
+            let dataTotal = dataDirectory.map { AlohaStorageCard.size(of: $0) } ?? 0
+            snap.items[.other] = max(0, dataTotal - downloadsTotal - (snap.items[.library] ?? 0))
+            return snap
+        }.value
+    }
+
+    func clear(_ item: Item) async {
+        guard item.isDeletable, clearing == nil, !isLoading else { return }
+        clearing = item
+        message = nil
+        defer { clearing = nil }
+        var failed = false
+        switch item {
+        case .imageCache:
+            await CoverImageCache.shared.clear()
+        case .temporary:
+            let cutoff = Date().addingTimeInterval(-10 * 60)
+            failed = await Task.detached(priority: .userInitiated) {
+                Self.remove([FileManager.default.temporaryDirectory], keepingModifiedAfter: cutoff)
+            }.value
+        case .library:
+            let files = libraryFiles
+            failed = await Task.detached(priority: .userInitiated) { Self.remove(files) }.value
+        case .networkCache:
+            URLCache.shared.removeAllCachedResponses()
+        case .diagnostics:
+            AlohaDiagnostics.shared.clear()
+            let files = diagnosticsFiles
+            failed = await Task.detached(priority: .userInitiated) { Self.remove(files) }.value
+        case .offlineIndex, .application, .other:
+            return
+        }
+        message = failed ? L.string("storage.clearPartial")
+            : String(format: L.string("storage.cleared"), L.string(item.titleKey))
+        await reload(clearMessage: false)
+    }
+
+    nonisolated static func size(of url: URL) -> Int64 {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return 0 }
+        if isDirectory.boolValue { return AlohaStorageCard.size(of: url) }
+        let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey])
+        return Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? values?.fileSize ?? 0)
+    }
+
+    /// Coda `StorageSpaceModel.remove` (:96-125): folders are
+    /// emptied, files removed, recently written files kept when a
+    /// cutoff is given.
+    nonisolated static func remove(_ urls: [URL], keepingModifiedAfter cutoff: Date? = nil) -> Bool {
+        let manager = FileManager.default
+        var failed = false
+        func delete(_ target: URL) {
+            do { try manager.removeItem(at: target) } catch {
+                if (error as NSError).code != NSFileNoSuchFileError { failed = true }
+            }
+        }
+        func empty(_ directory: URL) {
+            let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]
+            for child in (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? [] {
+                let info = try? child.resourceValues(forKeys: Set(keys))
+                guard let cutoff else { delete(child); continue }
+                if info?.isDirectory == true, info?.isSymbolicLink != true {
+                    empty(child)
+                    if (try? manager.contentsOfDirectory(atPath: child.path))?.isEmpty == true {
+                        try? manager.removeItem(at: child)
+                    }
+                } else if (info?.contentModificationDate ?? .distantFuture) < cutoff {
+                    delete(child)
+                }
+            }
+        }
+        for url in urls {
+            var isDirectory: ObjCBool = false
+            guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
+            if isDirectory.boolValue { empty(url) } else { delete(url) }
+        }
+        return failed
+    }
+}
+
+struct AlohaStorageDetailView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @StateObject private var model: AlohaStorageModel
+    @State private var pendingDeletion: AlohaStorageModel.Item?
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(settingsStore: PluginSettingsStore, dataDirectory: URL?) {
+        self.settingsStore = settingsStore
+        _model = StateObject(wrappedValue: AlohaStorageModel(dataDirectory: dataDirectory))
+    }
+
+    var body: some View {
+        Form {
+            Group {
+            Section {
+                capacityHeader
+                LabeledContent {
+                    Text(model.snapshot.map { format($0.appBytes) } ?? "—")
+                        .font(.body.weight(.semibold)).monospacedDigit()
+                } label: {
+                    Label(L.string("storage.appUsage"), systemImage: "internaldrive")
+                }
+                HStack {
+                    Label(L.string("storage.downloaded"), systemImage: "arrow.down.circle")
+                    Spacer()
+                    Text(model.snapshot.map { format($0.downloads) } ?? "—")
+                        .foregroundStyle(.secondary).monospacedDigit()
+                }
+                Picker(selection: $settingsStore.settings.audioQuality) {
+                    ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
+                        Text(audioQualityLabel(quality)).tag(quality)
+                    }
+                } label: {
+                    Label(L.string("storage.downloadQuality"), systemImage: "waveform")
+                }
+                ForEach(AlohaStorageModel.Item.allCases) { item in
+                    itemRow(item)
+                }
+                if let message = model.message {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text(L.string("downloads.storage"))
+            } footer: {
+                Text(L.string("storage.footer"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("downloads.storage"))
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(pendingDeletion.map {
+                                String(format: L.string("storage.deleteTitle"), L.string($0.titleKey))
+                            } ?? "",
+                            isPresented: Binding(get: { pendingDeletion != nil },
+                                                 set: { if !$0 { pendingDeletion = nil } }),
+                            titleVisibility: .visible, presenting: pendingDeletion) { item in
+            Button(L.string("storage.delete"), role: .destructive) {
+                Task { await model.clear(item) }
+            }
+            Button(L.string("storage.cancel"), role: .cancel) {}
+        } message: { item in
+            Text(L.string(item.detailKey))
+        }
+        .task(id: scenePhase) {
+            if scenePhase == .active, model.clearing == nil {
+                await model.reload()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var capacityHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let snapshot = model.snapshot, snapshot.deviceTotal > 0 {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(deviceName).font(.headline)
+                        Spacer()
+                        capacityText(snapshot)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(deviceName).font(.headline)
+                        capacityText(snapshot)
+                    }
+                }
+                capacityBar(snapshot)
+            } else if model.isLoading {
+                HStack { ProgressView(); Text(L.string("storage.calculating")).foregroundStyle(.secondary) }
+            } else {
+                Text(L.string("storage.capacityUnavailable")).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// Coda `StorageCapacityBar` (:5-56): 18pt segmented bar,
+    /// legend Aloha / 其他已用 / 可用； the app segment takes the
+    /// theme accent instead of Coda's red.
+    private func capacityBar(_ snapshot: AlohaStorageModel.Snapshot) -> some View {
+        let total = Double(max(1, snapshot.deviceTotal))
+        let app = Double(max(0, min(snapshot.deviceUsed, snapshot.appBytes))) / total
+        let other = Double(max(0, snapshot.deviceUsed - min(snapshot.deviceUsed, snapshot.appBytes))) / total
+        let free = Double(snapshot.deviceTotal - snapshot.deviceUsed) / total
+        let accent = settingsStore.settings.themeAccent
+        return VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    accent.frame(width: geometry.size.width * app)
+                    Color.gray.opacity(0.45).frame(width: geometry.size.width * other)
+                    Color.primary.opacity(0.04).frame(width: geometry.size.width * free)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+            }
+            .frame(height: 18)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { legend(accent) }
+                VStack(alignment: .leading, spacing: 8) { legend(accent) }
+            }
+            .font(.caption)
+        }
+    }
+
+    @ViewBuilder
+    private func legend(_ accent: Color) -> some View {
+        legendItem("Aloha", color: accent)
+        legendItem(L.string("storage.legend.otherUsed"), color: .gray.opacity(0.55))
+        legendItem(L.string("storage.legend.available"), color: .primary.opacity(0.12))
+    }
+
+    private func legendItem(_ title: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(title).foregroundStyle(.secondary)
+        }
+    }
+
+    private var deviceName: String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+    }
+
+    private func capacityText(_ snapshot: AlohaStorageModel.Snapshot) -> some View {
+        Text(String(format: L.string("storage.capacity"),
+                    format(snapshot.deviceUsed), format(snapshot.deviceTotal)))
+            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+    }
+
+    private func itemRow(_ item: AlohaStorageModel.Item) -> some View {
+        let bytes = model.snapshot?.items[item]
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(L.string(item.titleKey))
+                        Spacer()
+                        Text(bytes.map(format) ?? "—").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    Text(L.string(item.detailKey))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } icon: {
+                Image(systemName: item.icon)
+            }
+            if item.isDeletable {
+                if model.clearing == item {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(L.string("storage.delete"), role: .destructive) { pendingDeletion = item }
+                        .buttonStyle(.borderless)
+                        .disabled(model.isLoading || model.clearing != nil || (bytes ?? 0) == 0)
+                }
+            }
+        }
+    }
+
+    private func audioQualityLabel(_ quality: AudioQualityPreference) -> String {
+        switch quality {
+        case .losslessFirst: return L.string("settings.audioQuality.losslessFirst")
+        case .losslessOnly: return L.string("settings.audioQuality.losslessOnly")
+        case .high: return L.string("settings.audioQuality.high")
+        case .standard: return L.string("settings.audioQuality.standard")
+        }
+    }
+
+    private func format(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }
 
