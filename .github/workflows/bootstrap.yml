@@ -1,5 +1,6 @@
 name: Bootstrap
 on:
+  workflow_dispatch:
   push:
     paths: [diag-bootstrap.zip]
 permissions:
