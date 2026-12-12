@@ -414,7 +414,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // player reads the live settings); no restart is needed.
 
 enum SettingsRoute: Hashable {
-    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage
+    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts
 }
 
 struct SettingsView: View {
@@ -454,6 +454,9 @@ struct SettingsView: View {
     let startsAtMusicSettings: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    /// Platform accounts (1.0.141, Coda MusicAccountsSection):
+    /// the account card subtitle follows the NetEase login.
+    @ObservedObject private var accountStore = AlohaAccountStore.shared
     @State private var route: SettingsRoute?
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
@@ -510,6 +513,7 @@ struct SettingsView: View {
                                               lxSources: lxSources, extSources: extSources)
                 case .diagnostics: AlohaDiagnosticsView(settingsStore: settingsStore)
                 case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory, viewModel: viewModel)
+                case .accounts: AlohaAccountsView(settingsStore: settingsStore)
                 }
             }
             .navigationTitle(L.string("settings.title"))
@@ -567,18 +571,28 @@ struct SettingsView: View {
         Section {
             // Yingxia AccountHeaderRow (AccountView.swift:849-880):
             // avatar 58, spacing 14/3, title3 semibold, padding v8.
-            HStack(spacing: 14) {
-                AlohaAccountAvatar(accent: settingsStore.settings.themeAccent)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Aloha").font(.title3.weight(.semibold)).foregroundStyle(.primary)
-                    Text(L.string("settings.account.later"))
-                        .font(.subheadline).foregroundStyle(.secondary)
+            // (1.0.141) Tappable into the platform accounts page
+            // (Coda MusicAccountsSection); the subtitle is the
+            // logged-in platform/nickname, or 未登录.
+            Button { route = .accounts } label: {
+                HStack(spacing: 14) {
+                    AlohaAccountAvatar(accent: settingsStore.settings.themeAccent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Aloha").font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                        Text(accountStore.accountCardSubtitle)
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
-                .lineLimit(1)
-                Spacer()
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 8)
-            .accessibilityElement(children: .combine)
+            .settingsFormRowButton()
+            .accessibilityIdentifier("settings.account")
         }
     }
 
@@ -4510,6 +4524,19 @@ struct AlohaSourcesAccountsView: View {
         .navigationTitle(L.string("settings.sourcesAccounts.title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // (1.0.141) Aux navigation button beside "+":
+            // 安装插件 (Coda custom-source install/manage on
+            // Aloha's LX store; see AlohaPluginInstall.swift).
+            if let lxSources {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        AlohaPluginInstallView(settingsStore: settingsStore, store: lxSources)
+                    } label: {
+                        Label(L.string("plugin.install.title"), systemImage: "puzzlepiece.extension")
+                    }
+                    .accessibilityIdentifier("sources.plugins")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button { adding = true } label: {
                     Label(L.string("sources.add"), systemImage: "plus")

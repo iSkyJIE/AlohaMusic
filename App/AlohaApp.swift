@@ -31,6 +31,9 @@ struct AlohaApp: App {
                 AlohaMainNavigation(viewModel: model.viewModel, model: model)
                 NowPlayingPresenter(player: model.viewModel.player, viewModel: model.viewModel)
             }
+            // First-open disclaimer gate (Coda
+            // FirstLaunchOnboarding; AlohaDisclaimer.swift).
+            .alohaDisclaimerGate(accent: model.settingsStore.settings.themeAccent)
         }
     }
 }

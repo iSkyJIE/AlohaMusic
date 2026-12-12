@@ -353,7 +353,13 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         if let viewModel = sharedViewModel {
             MusicOwnModel.install(viewModel)
         }
-        return AnyView(AlohaRootView(viewModel: sharedViewModel(context: context)))
+        // First-open disclaimer gate on the plugin root (Coda
+        // FirstLaunchOnboarding; AlohaDisclaimer.swift) — the
+        // same gate the standalone app mounts on its root.
+        let (settingsStore, _, _, _, _, _, _, _) = sharedStores(context: context)
+        return AnyView(
+            AlohaRootView(viewModel: sharedViewModel(context: context))
+                .alohaDisclaimerGate(accent: settingsStore.settings.themeAccent))
     }
 
     /// Settings page: audio quality, player style, auto-sync

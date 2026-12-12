@@ -127,6 +127,9 @@
 		200000000000000000000838 /* MusicFloatingLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000838 /* MusicFloatingLyrics.swift */; };
 		200000000000000000000839 /* MusicLikedArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000839 /* MusicLikedArtistsView.swift */; };
 		20000000000000000000083A /* KubaiIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083A /* KubaiIcons.swift */; };
+		20000000000000000000083B /* AlohaDisclaimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083B /* AlohaDisclaimer.swift */; };
+		20000000000000000000083C /* AlohaAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083C /* AlohaAccounts.swift */; };
+		20000000000000000000083D /* AlohaPluginInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083D /* AlohaPluginInstall.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000000C00 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -259,6 +262,9 @@
 		200000000000000000002073 /* MusicFloatingLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000838 /* MusicFloatingLyrics.swift */; };
 		200000000000000000002074 /* MusicLikedArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000839 /* MusicLikedArtistsView.swift */; };
 		200000000000000000002075 /* KubaiIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083A /* KubaiIcons.swift */; };
+		200000000000000000002076 /* AlohaDisclaimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083B /* AlohaDisclaimer.swift */; };
+		200000000000000000002077 /* AlohaAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083C /* AlohaAccounts.swift */; };
+		200000000000000000002078 /* AlohaPluginInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083D /* AlohaPluginInstall.swift */; };
 		200000000000000000002F00 /* MusicSound.c in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000400 /* MusicSound.c */; };
 		200000000000000000002F01 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000002F10 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -396,6 +402,9 @@
 		300000000000000000000838 /* MusicFloatingLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicFloatingLyrics.swift; sourceTree = "<group>"; };
 		300000000000000000000839 /* MusicLikedArtistsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLikedArtistsView.swift; sourceTree = "<group>"; };
 		30000000000000000000083A /* KubaiIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KubaiIcons.swift; sourceTree = "<group>"; };
+		30000000000000000000083B /* AlohaDisclaimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaDisclaimer.swift; sourceTree = "<group>"; };
+		30000000000000000000083C /* AlohaAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaAccounts.swift; sourceTree = "<group>"; };
+		30000000000000000000083D /* AlohaPluginInstall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginInstall.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000030 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
@@ -596,7 +605,10 @@
 				300000000000000000000837 /* MusicSoundView.swift */,
 				300000000000000000000838 /* MusicFloatingLyrics.swift */,
 				300000000000000000000839 /* MusicLikedArtistsView.swift */,
-				30000000000000000000083A /* KubaiIcons.swift */
+				30000000000000000000083A /* KubaiIcons.swift */,
+				30000000000000000000083B /* AlohaDisclaimer.swift */,
+				30000000000000000000083C /* AlohaAccounts.swift */,
+				30000000000000000000083D /* AlohaPluginInstall.swift */
 			);
 			path = AlohaUI;
 			sourceTree = "<group>";
@@ -896,6 +908,9 @@
 				200000000000000000000838 /* MusicFloatingLyrics.swift in Sources */,
 				200000000000000000000839 /* MusicLikedArtistsView.swift in Sources */,
 				20000000000000000000083A /* KubaiIcons.swift in Sources */,
+				20000000000000000000083B /* AlohaDisclaimer.swift in Sources */,
+				20000000000000000000083C /* AlohaAccounts.swift in Sources */,
+				20000000000000000000083D /* AlohaPluginInstall.swift in Sources */,
 				200000000000000000000400 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1025,6 +1040,9 @@
 				200000000000000000002073 /* MusicFloatingLyrics.swift in Sources */,
 				200000000000000000002074 /* MusicLikedArtistsView.swift in Sources */,
 				200000000000000000002075 /* KubaiIcons.swift in Sources */,
+				200000000000000000002076 /* AlohaDisclaimer.swift in Sources */,
+				200000000000000000002077 /* AlohaAccounts.swift in Sources */,
+				200000000000000000002078 /* AlohaPluginInstall.swift in Sources */,
 				200000000000000000002F00 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;

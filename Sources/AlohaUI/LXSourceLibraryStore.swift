@@ -289,6 +289,13 @@ final class LXSourceLibraryStore: ObservableObject {
         }
     }
 
+    /// The stored script text for one source (plugin export,
+    /// 1.0.141: Coda CustomSourcesSection export-to-clipboard
+    /// on Aloha's LX store), or nil when it is not on disk.
+    func scriptText(_ source: LXSource) async -> String? {
+        await library.scriptText(source.id)
+    }
+
     func moveToTop(_ source: LXSource) async {
         sources = (try? await library.moveToTop(id: source.id)) ?? sources
     }

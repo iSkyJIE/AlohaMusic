@@ -148,6 +148,9 @@ PLUGIN_FILES = [
     "MusicFloatingLyrics.swift",
     "MusicLikedArtistsView.swift",
     "KubaiIcons.swift",
+    "AlohaDisclaimer.swift",
+    "AlohaAccounts.swift",
+    "AlohaPluginInstall.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
