@@ -731,3 +731,6 @@
 "more.history" = "播放历史";
 "more.favorites" = "收藏";
 "more.cache" = "缓存";
+"more.layout" = "布局";
+"more.layout.tiles" = "磁贴";
+"more.layout.list" = "列表";
