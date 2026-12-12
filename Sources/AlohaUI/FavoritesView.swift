@@ -429,20 +429,20 @@ struct LikedCollectionsView: View {
 /// scale): a 76pt glass disc with the symbol (`StateArt`,
 /// `StateViews.swift:33`), title 20 semibold, message 15
 /// secondary, spacing 16, padding vertical 40, horizontal the
-/// 16pt gutter. The neutral disc ink is `StateTone`'s
-/// (`StateViews.swift:22-27`); a failure uses the problem tone
-/// with a Retry/Reset action button, as Yingxia's `ErrorState`
-/// and filtered-out `EmptyResults` do. The tone's colours are
-/// themed, not fixed: neutral's disc tint is `Brand.cyan` and
-/// problem's is `Brand.amber` (`StateViews.swift:13-20`), and
-/// problem's dark ink IS `Brand.amber` (`:22-27`) — the old
-/// `.orange` / `Color.orange` / `Color.cyan` here were the
-/// system's colours, wrong under a mixed theme (and, for the
-/// problem tone, wrong even in Classic: amber is golden
-/// 1.0/0.76/0.30, not orange). `settings` supplies them; nil
-/// keeps the standard decor colours, so call sites without a
-/// settings store (the search page) still compile — they
-/// should pass their settings too (see the handoff).
+/// 16pt gutter. A failure uses the problem tone with a
+/// Retry/Reset action button, as Yingxia's `ErrorState` and
+/// filtered-out `EmptyResults` do. Jack's override
+/// (2026-12-11, screenshots of the cached-songs and
+/// my-playlists empty pages): the centre disc follows the
+/// colour theme on every page — neutral ink and disc tint
+/// are the theme accent (tint at 0.08), not Yingxia
+/// `StateTone`'s fixed blue ink / `Brand.cyan` tint
+/// (`StateViews.swift:13-27`). The problem tone stays
+/// amber-based: ink and tint are the theme's amber
+/// (`Brand.amber`, golden 1.0/0.76/0.30 in Classic, not
+/// orange) in both appearances. `settings` supplies them;
+/// nil falls back to the default (Classic) settings, and
+/// every call site passes its real settings.
 func emptyState(symbol: String, title: String, message: String?, problem: Bool = false,
                 actionTitle: String? = nil, actionSymbol: String = "arrow.counterclockwise",
                 actionPerform: (() -> Void)? = nil, settings: PluginSettings? = nil,
@@ -453,22 +453,18 @@ func emptyState(symbol: String, title: String, message: String?, problem: Bool =
                 /// The action button is disabled while the page is busy retrying, as Yingxia's `ErrorState` does
                 /// (`StateViews.swift:210-243` — `retry` with `busy`).
                 actionDisabled: Bool = false) -> some View {
-    // Yingxia `StateTone` (`StateViews.swift:13-27`): neutral
-    // ink is fixed (deep blue light / light blue dark), the
-    // disc tints and the problem ink are the theme's decor
-    // colours (`Brand.cyan` / `Brand.amber`).
-    let amber = settings?.themeAmber ?? ThemeRegions.standardDecor[3]
-    let cyan = settings?.themeCyan ?? ThemeRegions.standardDecor[0]
+    // Jack 2026-12-11: neutral ink/tint are the theme accent;
+    // problem ink/tint are the theme amber. Nil settings
+    // means the default theme, never a fixed colour.
+    let settings = settings ?? PluginSettings()
+    let amber = settings.themeAmber
+    let accent = settings.themeAccent
     return VStack(spacing: 16) {
         Image(systemName: symbol)
             .font(.system(size: 76 * 0.4, weight: .semibold))
-            .foregroundStyle(
-                problem
-                    ? Color(light: Color(red: 0.88, green: 0.38, blue: 0.14), dark: amber)
-                    : Color(light: Color(red: 0.20, green: 0.36, blue: 0.88), dark: Color(red: 0.62, green: 0.84, blue: 1.0))
-            )
+            .foregroundStyle(problem ? amber : accent)
             .frame(width: 76, height: 76)
-            .glassSurface(.regular.tint((problem ? amber : cyan).opacity(0.08)), in: Circle())
+            .glassSurface(.regular.tint((problem ? amber : accent).opacity(0.08)), in: Circle())
             .accessibilityHidden(true)
             .padding(.bottom, 6)
         VStack(spacing: 6) {

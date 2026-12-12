@@ -1935,7 +1935,7 @@ struct AlohaHomeView: View {
             StateArtDisc(
                 symbol: "music.note",
                 size: 96,
-                tint: stateToneTint(settings: viewModel.settingsStore.settings)
+                settings: viewModel.settingsStore.settings
             )
             .padding(.bottom, 20 * 0.35)
             VStack(spacing: 20 * 0.4) {
@@ -2136,7 +2136,7 @@ struct MyPlaylistsView: View {
                         StateArtDisc(
                             symbol: "music.note.list",
                             size: 76,
-                            tint: stateToneTint(settings: viewModel.settingsStore.settings)
+                            settings: viewModel.settingsStore.settings
                         )
                         .padding(.bottom, 16 * 0.35)
                         VStack(spacing: 16 * 0.4) {
@@ -2781,37 +2781,25 @@ private struct TrackRowMenu: View {
     }
 }
 
-/// Yingxia `StateTone.neutral` ink (App/StateViews.swift:21-27):
-/// a fixed deep blue, light and dark — the symbol colour on an
-/// empty state's glass disc.
-private let stateToneInk = Color(
-    light: Color(red: 0.20, green: 0.36, blue: 0.88),
-    dark: Color(red: 0.62, green: 0.84, blue: 1.0))
-
-/// Yingxia `StateTone.neutral` tint (App/StateViews.swift:15-20):
-/// `Brand.cyan` — the theme's first decor colour, else the
-/// standard cyan — the faint tint of an empty state's disc.
-/// Delegates to `PluginSettings.themeCyan` (the same decor[0]
-/// computation, `ColorThemes.swift:421-427`).
-private func stateToneTint(settings: PluginSettings) -> Color {
-    settings.themeCyan
-}
-
 /// Yingxia `StateArt` (App/StateViews.swift:33-45): a symbol on a
-/// Liquid Glass disc tinted with the tone's colour. `size` is the
-/// page scale (96) or the section scale (76) —
-/// `StateMessage.art` (StateViews.swift:68-80).
+/// Liquid Glass disc. `size` is the page scale (96) or the
+/// section scale (76) — `StateMessage.art`
+/// (StateViews.swift:68-80). Jack's override (2026-12-11):
+/// ink and disc tint are the colour theme's accent (tint at
+/// 0.08), not Yingxia `StateTone.neutral`'s fixed blue ink /
+/// `Brand.cyan` tint (App/StateViews.swift:15-27) — same rule
+/// as the shared `emptyState` in FavoritesView.swift.
 private struct StateArtDisc: View {
     let symbol: String
     let size: CGFloat
-    let tint: Color
+    let settings: PluginSettings
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: size * 0.4, weight: .semibold))
-            .foregroundStyle(stateToneInk)
+            .foregroundStyle(settings.themeAccent)
             .frame(width: size, height: size)
-            .glassSurface(.regular.tint(tint.opacity(0.08)), in: Circle())
+            .glassSurface(.regular.tint(settings.themeAccent.opacity(0.08)), in: Circle())
             .accessibilityHidden(true)
     }
 }
@@ -3268,7 +3256,7 @@ struct TrackListView: View {
                     StateArtDisc(
                         symbol: noSongs ? "music.note.list" : "magnifyingglass",
                         size: 76,
-                        tint: stateToneTint(settings: viewModel.settingsStore.settings)
+                        settings: viewModel.settingsStore.settings
                     )
                     .padding(.bottom, 16 * 0.35)
                     VStack(spacing: 16 * 0.4) {

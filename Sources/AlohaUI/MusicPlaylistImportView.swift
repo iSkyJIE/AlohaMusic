@@ -276,7 +276,7 @@ struct MusicPlaylistImportView: View {
             ForEach(shown) { item in
                 MusicImportRow(
                     item: item, session: session, matching: session.isWorking,
-                    accent: accent, amber: amber)
+                    accent: accent, amber: amber, settings: viewModel.settingsStore.settings)
             }
         }
     }
@@ -677,6 +677,7 @@ private struct MusicImportRow: View {
     let matching: Bool
     let accent: Color
     let amber: Color
+    let settings: PluginSettings
 
     static func name(_ state: MusicImportMatchState) -> String {
         switch state {
@@ -707,7 +708,7 @@ private struct MusicImportRow: View {
     var body: some View {
         HStack(spacing: 10) {
             NavigationLink {
-                MusicImportChoiceView(id: item.id, session: session, accent: accent)
+                MusicImportChoiceView(id: item.id, session: session, accent: accent, settings: settings)
             } label: {
                 content
             }
@@ -801,6 +802,7 @@ struct MusicImportChoiceView: View {
     let id: Int
     let session: MusicPlaylistImportSession
     let accent: Color
+    let settings: PluginSettings
 
     @Environment(\.dismiss) private var dismiss
 
@@ -851,7 +853,7 @@ struct MusicImportChoiceView: View {
                             symbol: "magnifyingglass",
                             title: L.string("music.import.noSongsFound"),
                             message: L.string("music.import.noSongsFoundMessage"),
-                            settings: nil)
+                            settings: settings)
                     }
                 }
             }

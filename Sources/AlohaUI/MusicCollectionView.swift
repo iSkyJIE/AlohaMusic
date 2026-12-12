@@ -497,7 +497,7 @@ struct MusicCollectionView: View {
         return VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 76 * 0.4, weight: .semibold))
-                .foregroundStyle(Color(light: Color(red: 0.88, green: 0.38, blue: 0.14), dark: amber))
+                .foregroundStyle(amber)
                 .frame(width: 76, height: 76)
                 .glassSurface(.regular.tint(amber.opacity(0.08)), in: Circle())
                 .accessibilityHidden(true)
