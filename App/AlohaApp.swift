@@ -42,9 +42,18 @@ private struct AlohaMainNavigation: View {
     let model: AppModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var selection: MainTab =
-        MainTab(rawValue: UserDefaults.standard.string(forKey: "aloha.launchTab") ?? "")
-        ?? .home
+    /// Yingxia `openingSection` (App/Store.swift:224-226): the
+    /// launch page, unless it is not offered now — then home
+    /// （音乐）. Only `launchChoices` (App/RootView.swift:14-15)
+    /// open the app; a stored search/history/settings from
+    /// before falls back instead of opening a folded tab.
+    @State private var selection: MainTab = {
+        let stored = MainTab(rawValue: UserDefaults.standard.string(forKey: "aloha.launchTab") ?? "")
+        return stored.flatMap { MainTab.launchChoices.contains($0) ? $0 : nil } ?? .home
+    }()
+    /// The launch page is opened once, on first layout, when
+    /// the size classes say which sections the bar holds.
+    @State private var openedLaunchPage = false
     @AppStorage("aloha.tabOrder") private var tabOrder = ""
     @AppStorage("aloha.tabLabels") private var showsTabLabels = true
     @AppStorage("aloha.tabBarCollapses") private var collapsesTabBar = true
@@ -92,11 +101,50 @@ private struct AlohaMainNavigation: View {
             }
         }
         .modifier(TabBarCollapseModifier(enabled: collapsesTabBar))
+        .onChange(of: slots, initial: true) { _, _ in openLaunchPage() }
         .tint(viewModel.settingsStore.settings.themeAccent)
         // Yingxia ColorThemes.swift:425-428: custom scheme wins.
         .preferredColorScheme(viewModel.settingsStore.settings.customScheme
                               ?? (appearance == "light" ? .light
                                   : appearance == "dark" ? .dark : nil))
+    }
+
+    /// Yingxia `openInMore` (App/RootView.swift:470-483),
+    /// called on the opening section at launch (:318-331): a
+    /// launch page folded into More （收藏/缓存 on the phone bar,
+    /// or any choice the tab editor moved there) is pushed on
+    /// More's stack, so the app opens on that page itself, not
+    /// on the More list. A launch page in the bar just selects.
+    private func openLaunchPage() {
+        guard !openedLaunchPage else { return }
+        openedLaunchPage = true
+        guard selection != .more, !barTabs.contains(selection),
+              moreTabs.contains(selection) else { return }
+        paths[.more] = NavigationPath([selection])
+    }
+
+    /// A section's own page pushed in More (Yingxia
+    /// `navigationDestination(for: AppSection.self)`,
+    /// App/RootView.swift:444-447): the same pages the More
+    /// tiles push (`AppMorePage.destination`).
+    @ViewBuilder
+    private func moreDestination(_ tab: MainTab) -> some View {
+        switch tab {
+        case .home:
+            AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
+        case .discover:
+            MusicBrowseView(viewModel: viewModel)
+                .task { await viewModel.browseModel.load() }
+        case .playlists: MyPlaylistsView(viewModel: viewModel)
+        case .search: AppSearchPage(viewModel: viewModel)
+        case .history: HistoryAllView(viewModel: viewModel)
+        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .cache:
+            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                               player: viewModel.player, viewModel: viewModel)
+        case .settings: settingsPage
+        case .more: EmptyView()
+        }
     }
 
     @ViewBuilder
@@ -150,6 +198,11 @@ private struct AlohaMainNavigation: View {
     private func tabStack<Content: View>(path: Binding<NavigationPath>, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack(path: path) {
             content()
+                // Any section can be moved into More, so any
+                // can be pushed there (Yingxia RootView.swift:
+                // 444-447) — the launch page folded into More
+                // opens this way.
+                .navigationDestination(for: MainTab.self) { moreDestination($0) }
                 .navigationDestination(isPresented: Binding(
                     get: { viewModel.albumDestination != nil },
                     set: { if !$0 { viewModel.albumDestination = nil } }
