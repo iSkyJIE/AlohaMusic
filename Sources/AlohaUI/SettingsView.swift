@@ -2198,7 +2198,7 @@ struct AlohaWebDAVRestoreView: View {
 enum AlohaSubscriptionList {
     struct Item { var name: String; var address: String }
 
-    static func items(lx: LXSourceLibraryStore?, ext: ExtLibraryStore?) -> [Item] {
+    @MainActor static func items(lx: LXSourceLibraryStore?, ext: ExtLibraryStore?) -> [Item] {
         var seen = Set<String>(), out: [Item] = []
         for source in lx?.sources ?? [] where !source.updateURL.isEmpty {
             if seen.insert(source.updateURL).inserted {

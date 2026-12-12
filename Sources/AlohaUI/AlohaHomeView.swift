@@ -1966,6 +1966,7 @@ struct AlohaHomeView: View {
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: 420)
+            Group {
             #if ALOHA_APP
             NavigationLink {
                 settingsPage
@@ -1981,6 +1982,7 @@ struct AlohaHomeView: View {
                     .padding(.horizontal, 8)
             }
             #endif
+            }
             // (1.0.52) Yingxia `EmptyPage`'s action button is
             // `.controlButton(prominent:)` (`StateViews.swift:154-155`),
             // filled with `Brand.accent` (`GlassKit.swift:2181-2182`) —
