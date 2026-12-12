@@ -924,3 +924,6 @@
 "storage.item.application.detail" = "Aloha 程序本身，卸载应用后释放。";
 "storage.item.other" = "设置与其他";
 "storage.item.other.detail" = "歌单、收藏、播放历史、音源脚本、歌词与偏好设置。";
+
+"settings.iCloud.driveTitle" = "同步 iCloud Drive";
+"settings.iCloud.driveNote" = "歌单、收藏与播放历史通过 iCloud Drive 文件夹同步。";

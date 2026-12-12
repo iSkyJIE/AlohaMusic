@@ -897,3 +897,6 @@
 "storage.item.application.detail" = "Aloha アプリ自体。アンインストールで解放されます。";
 "storage.item.other" = "設定とその他";
 "storage.item.other.detail" = "プレイリスト、お気に入り、再生履歴、ソーススクリプト、歌詞、設定。";
+
+"settings.iCloud.driveTitle" = "iCloud Driveと同期";
+"settings.iCloud.driveNote" = "プレイリスト、お気に入り、履歴をiCloud Driveフォルダで同期します。";

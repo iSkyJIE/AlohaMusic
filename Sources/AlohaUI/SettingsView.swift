@@ -2223,17 +2223,11 @@ struct AlohaICloudSyncView: View {
                 Section {
                     Toggle(isOn: $sync.enabled) {
                         SettingsFormLabel(symbol: "icloud.fill", tint: .blue,
-                                          title: L.string("settings.iCloud.title"),
+                                          title: L.string("settings.iCloud.driveTitle"),
                                           titleColor: settingsStore.settings.themeAccent)
                     }
                     .onChange(of: sync.enabled) { _, on in
                         if on { sync.startWatching(); sync.pullIfNewer(); sync.push() }
-                    }
-                    HStack(spacing: 8) {
-                        Text(L.string("settings.iCloud.status"))
-                            .foregroundStyle(settingsStore.settings.themeAccent)
-                        Spacer(minLength: 0)
-                        Text(AlohaCloudSync.statusText).foregroundStyle(.secondary)
                     }
                     Button {
                         sync.pullIfNewer()
@@ -2274,7 +2268,7 @@ struct AlohaICloudSyncView: View {
                     }
                     .settingsFormRowButton()
                 } footer: {
-                    Text(sync.message ?? L.string("settings.iCloud.note"))
+                    Text(sync.message ?? L.string("settings.iCloud.driveNote"))
                 }
             }
             .settingsGlassRows(store: settingsStore, glow: true)

@@ -924,3 +924,6 @@
 "storage.item.application.detail" = "The Aloha app itself, freed when the app is uninstalled.";
 "storage.item.other" = "Settings & Other";
 "storage.item.other.detail" = "Playlists, favorites, playback history, source scripts, lyrics and preferences.";
+
+"settings.iCloud.driveTitle" = "Sync iCloud Drive";
+"settings.iCloud.driveNote" = "Playlists, favorites and history sync through your iCloud Drive folder.";

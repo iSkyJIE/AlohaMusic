@@ -897,3 +897,6 @@
 "storage.item.application.detail" = "Aloha 앱 자체로, 앱을 삭제하면 해제됩니다.";
 "storage.item.other" = "설정 및 기타";
 "storage.item.other.detail" = "플레이리스트, 즐겨찾기, 재생 기록, 소스 스크립트, 가사 및 환경설정.";
+
+"settings.iCloud.driveTitle" = "iCloud Drive 동기화";
+"settings.iCloud.driveNote" = "플레이리스트, 즐겨찾기, 기록을 iCloud Drive 폴더로 동기화합니다.";
