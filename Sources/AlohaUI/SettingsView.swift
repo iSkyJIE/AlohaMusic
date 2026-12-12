@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import Security
 
 // MARK: - Glass card settings (1.0.118, Yingxia SettingsDashboard)
 //
@@ -143,6 +144,16 @@ struct SettingsGlassRowView: View {
 }
 
 extension View {
+    /// Yingxia `settingsCardRow()` (SettingsDashboard.swift:125-131):
+    /// card rows sit directly on the glow canvas — transparent
+    /// row background, zero insets, no separator, NO outer
+    /// wrapping card (Jack 2026-12-11: iCloud/外观被套一起了).
+    func settingsCardRow() -> some View {
+        listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+    }
+
     /// Section rows as one frosted card (Yingxia
     /// `settingsRows(glass: true)`): apply to the Form's content
     /// Group. No store (outside Settings): rows stay plain.
@@ -279,6 +290,10 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // apply immediately (the store persists on every change and the
 // player reads the live settings); no restart is needed.
 
+enum SettingsRoute: Hashable {
+    case iCloud, appearance, playback, lyrics, sources, backup, diagnostics
+}
+
 struct SettingsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
@@ -313,6 +328,7 @@ struct SettingsView: View {
     let dataDirectory: URL?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @State private var route: SettingsRoute?
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
@@ -334,6 +350,17 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             settingsForm
+            .navigationDestination(item: $route) { route in
+                switch route {
+                case .iCloud: AlohaICloudSyncView(settingsStore: settingsStore, dataDirectory: dataDirectory)
+                case .appearance: appearancePage
+                case .playback: playbackPage
+                case .lyrics: lyricsPage
+                case .sources: sourcesPage
+                case .backup: AlohaBackupView(settingsStore: settingsStore, dataDirectory: dataDirectory)
+                case .diagnostics: AlohaDiagnosticsView(accent: settingsStore.settings.themeAccent)
+                }
+            }
             .navigationTitle(L.string("settings.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -367,11 +394,15 @@ struct SettingsView: View {
     /// navigation stack.
     private var settingsForm: some View {
         Form {
+            // Yingxia hero (SettingsView.swift:1742-1820): account
+            // is a glass row; storage / status tiles / 通用 tiles
+            // are settingsCardRow — direct on canvas, un-nested.
+            accountSection
+                .settingsGlassRows(store: settingsStore, glow: true)
+            storageSection
+            syncAppearanceTiles
+            generalSection
             Group {
-                accountSection
-                storageSection
-                syncAppearanceTiles
-                generalSection
                 librarySection
                 advancedSection
             }
@@ -420,22 +451,22 @@ struct SettingsView: View {
             AlohaStorageCard(dataDirectory: dataDirectory,
                              accent: settingsStore.settings.themeAccent,
                              cyan: settingsStore.settings.themeCyan)
+                .settingsCardRow()
         }
     }
 
     private var syncAppearanceTiles: some View {
+        // Yingxia S:1768-1791 + StatusTile D:311-333: two
+        // half-width tiles directly on canvas, no outer card,
+        // no chevron. 外观 takes Trakt's slot (Jack).
         Section {
             HStack(spacing: 12) {
-                NavigationLink {
-                    AlohaICloudSyncView(settingsStore: settingsStore, dataDirectory: dataDirectory)
-                } label: {
+                Button { route = .iCloud } label: {
                     AlohaStatusTile(symbol: "icloud.fill", tint: .blue,
                                     title: L.string("settings.iCloud.title"),
                                     status: AlohaCloudSync.statusText)
                 }
-                NavigationLink {
-                    appearancePage
-                } label: {
+                Button { route = .appearance } label: {
                     AlohaStatusTile(symbol: "paintpalette.fill",
                                     tint: settingsStore.settings.themeAccent,
                                     title: L.string("settings.appearance.title"),
@@ -443,23 +474,30 @@ struct SettingsView: View {
                 }
             }
             .buttonStyle(.plain)
+            .settingsCardRow()
         }
     }
 
     private var generalSection: some View {
+        // Yingxia 通用 is a ShortcutTile row, not list rows
+        // (S:1792-1804, D:335-349): 现在观看/播放/外观/助手.
+        // Aloha music tiles: 播放 + 歌词 (外观 already beside
+        // iCloud; 现在观看/助手 are film/AI, dropped).
         Section {
-            NavigationLink {
-                playbackPage
-            } label: {
-                settingsRow(symbol: "play.fill", tint: settingsStore.settings.themeTeal,
-                            title: L.string("settings.playback.title"))
+            HStack(spacing: 10) {
+                Button { route = .playback } label: {
+                    AlohaShortcutTile(symbol: "play.fill",
+                                      tint: settingsStore.settings.themeTeal,
+                                      title: L.string("settings.playback.title"))
+                }
+                Button { route = .lyrics } label: {
+                    AlohaShortcutTile(symbol: "quote.bubble.fill",
+                                      tint: settingsStore.settings.themeAmber,
+                                      title: L.string("lyrics.title"))
+                }
             }
-            NavigationLink {
-                lyricsPage
-            } label: {
-                settingsRow(symbol: "quote.bubble.fill", tint: settingsStore.settings.themeAmber,
-                            title: L.string("lyrics.title"))
-            }
+            .buttonStyle(.plain)
+            .settingsCardRow()
         } header: {
             Text(L.string("settings.general"))
         }
@@ -467,16 +505,12 @@ struct SettingsView: View {
 
     private var librarySection: some View {
         Section {
-            NavigationLink {
-                sourcesPage
-            } label: {
+            Button { route = .sources } label: {
                 settingsRow(symbol: "square.grid.2x2.fill", tint: settingsStore.settings.themeAccent,
                             title: L.string("settings.sourcesAccounts.title"),
                             value: sourcesCountText)
             }
-            NavigationLink {
-                AlohaBackupView(settingsStore: settingsStore, dataDirectory: dataDirectory)
-            } label: {
+            Button { route = .backup } label: {
                 settingsRow(symbol: "externaldrive.badge.timemachine", tint: settingsStore.settings.themeCyan,
                             title: L.string("settings.backup.title"))
             }
@@ -487,9 +521,7 @@ struct SettingsView: View {
 
     private var advancedSection: some View {
         Section {
-            NavigationLink {
-                AlohaDiagnosticsView(accent: settingsStore.settings.themeAccent)
-            } label: {
+            Button { route = .diagnostics } label: {
                 settingsRow(symbol: "doc.text.magnifyingglass", tint: .gray,
                             title: L.string("settings.diagnostics.title"),
                             value: "\(AlohaDiagnostics.shared.entries.count)")
@@ -510,8 +542,19 @@ struct SettingsView: View {
             if let value {
                 Text(value).foregroundStyle(.secondary).monospacedDigit()
             }
+            Image(systemName: "chevron.forward")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
         .contentShape(.rect)
+    }
+
+    private func sourcesCount(_ title: String, _ count: Int) -> some View {
+        VStack(spacing: 2) {
+            Text("\(count)").font(.title3.weight(.bold)).monospacedDigit()
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var sourcesCountText: String {
@@ -540,10 +583,44 @@ struct SettingsView: View {
     }
 
     private var appearancePage: some View {
+        // Yingxia AppearanceSettingsView (S:3033-3128): one
+        // unheaded group of icon rows — 配色主题 (swatchpalette
+        // purple, value = theme name, S:3051-3055), then Aloha's
+        // 歌词外观 row. Gaps (no Aloha equivalent): 应用图标,
+        // 外观 system/light/dark picker (host-owned), 图标样式
+        // Kubai/System, 评分来源, 语言, 媒体徽章, 启动页面,
+        // 标签栏 group — film/host rows, dropped.
         Form {
             Group {
-                colorThemeSection
-                lyricsAppearanceSection
+                Section {
+                    NavigationLink {
+                        ColorThemeSettingsView(settingsStore: settingsStore)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "swatchpalette.fill")
+                                .foregroundStyle(.purple)
+                                .frame(width: 30, height: 30)
+                                .background(Color.purple.opacity(0.14),
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            Text(L.string("Color Theme"))
+                            Spacer()
+                            ColorThemeSwatch(palette: settingsStore.settings.themePalette,
+                                             dark: colorScheme == .dark)
+                                .frame(width: 44, height: 28)
+                            Text(settingsStore.settings.theme.title)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    NavigationLink {
+                        LyricsAppearanceView(settingsStore: settingsStore)
+                    } label: {
+                        settingsRow(symbol: "textformat", tint: settingsStore.settings.themeAmber,
+                                    title: L.string("lyrics.appearance"),
+                                    value: LyricsLook.shared.appearance.isStandard
+                                        ? L.string("lyrics.appearance.default")
+                                        : L.string("lyrics.appearance.custom"))
+                    }
+                }
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
@@ -571,8 +648,21 @@ struct SettingsView: View {
     /// servers, local folders (Yingxia 资料库 › 来源与账号,
     /// film/novel sources dropped).
     private var sourcesPage: some View {
+        // Yingxia 来源与账号 is the Sources library
+        // (SourcesLibraryView.swift:18-21, hero counts
+        // :1134-1188, sections :167-180); music sections only:
+        // 渠道 / 洛雪 / 扩展 / 服务器 / 本地. Film subscriptions,
+        // cloud drives, live, manga, novels dropped.
         Form {
             Group {
+                Section {
+                    HStack(spacing: 12) {
+                        sourcesCount(L.string("settings.sources"), subscription.listing.channels.count)
+                        sourcesCount("LX", lxSources?.sources.count ?? 0)
+                        sourcesCount(L.string("settings.sourcesAccounts.extensions"), extSources?.extensions.count ?? 0)
+                    }
+                }
+
                 if !subscription.listing.channels.isEmpty {
                     channelsSection
                 }
@@ -1140,6 +1230,29 @@ struct AlohaStatusTile: View {
     }
 }
 
+/// Yingxia `ShortcutTile` (SettingsDashboard.swift:335-349):
+/// glyph 42, footnote medium label, padding h6/v16, radius 20,
+/// no chevron/status.
+struct AlohaShortcutTile: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 22))
+                .foregroundStyle(tint)
+                .frame(width: 42, height: 42)
+            Text(title).font(.footnote.weight(.medium)).lineLimit(1)
+                .minimumScaleFactor(0.75).foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 16)
+        .frame(maxWidth: .infinity)
+        .contentPanel(cornerRadius: 20)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Storage slot kept for later (Jack): real total of the data
 /// directory, downloads split out; full Yingxia storage page
 /// comes later. Shape follows Yingxia `StorageUsageCard`
@@ -1160,6 +1273,8 @@ struct AlohaStorageCard: View {
                 Spacer(minLength: 8)
                 Text(total.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
                     .font(.title3.weight(.semibold)).monospacedDigit()
+                Image(systemName: "chevron.forward")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             GeometryReader { proxy in
                 let fraction = total.map { $0 > 0 ? Double(downloads) / Double($0) : 0 } ?? 0
@@ -1178,7 +1293,8 @@ struct AlohaStorageCard: View {
             }
             .font(.footnote)
         }
-        .padding(.vertical, 6)
+        .padding(.horizontal, 24).padding(.vertical, 16)
+        .contentPanel(cornerRadius: 24)
         .task {
             guard let dataDirectory else { return }
             let measured = await Task.detached(priority: .utility) {
@@ -1213,49 +1329,54 @@ struct AlohaStorageCard: View {
     }
 }
 
-// MARK: iCloud sync
+// MARK: iCloud sync (iCloud Drive)
+//
+// Jack 2026-12-11: "iCloud同步可以利用iCloud Drive" — sync
+// files live in the ubiquity container's Documents/AlohaSync
+// (settings.json + playlists/favorites/history), coordinated
+// with NSFileCoordinator, discovered with NSMetadataQuery.
+// Yingxia itself uses KVS (CloudSync.swift:3-12,238-241);
+// Jack's Drive direction governs here. Page shape is
+// Yingxia's ICloudSyncSettingsView (SettingsDashboard.swift:
+// 351-369): one toggle group + scope footer, no account row.
+// Without the container entitlement (unsigned IPA / plugin
+// host) the container is nil: status 不可用， local data
+// untouched, nothing crashes.
 
-/// Music-data sync over `NSUbiquitousKeyValueStore`: settings
-/// (channel keys stripped), playlists, favorites and playback
-/// history files. Last write wins by stamp. Without the iCloud
-/// entitlement (unsigned IPA / plugin host) the store stays
-/// local — status says unavailable, nothing crashes, local
-/// data untouched (Yingxia CloudSync.swift:3-12).
 @MainActor
 final class AlohaCloudSync: ObservableObject {
     static let enabledKey = "aloha.iCloudSync.enabled"
-    private static let stampKey = "aloha.sync.stamp"
-    private static let settingsKey = "aloha.sync.settings"
+    static let containerID = "iCloud.com.aloha.music"
     static let syncedFiles = ["playlists.json", "favorites.json", "playback-history.json"]
 
     @Published var enabled: Bool {
         didSet { UserDefaults.standard.set(enabled, forKey: Self.enabledKey) }
     }
-    @Published private(set) var lastSync: Date?
     @Published private(set) var message: String?
 
     private let settingsStore: PluginSettingsStore
     private let dataDirectory: URL?
+    private var query: NSMetadataQuery?
     private var observer: NSObjectProtocol?
 
     init(settingsStore: PluginSettingsStore, dataDirectory: URL?) {
         self.settingsStore = settingsStore
         self.dataDirectory = dataDirectory
         self.enabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
-        observer = NotificationCenter.default.addObserver(
-            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
-            object: NSUbiquitousKeyValueStore.default, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.pullIfNewer() }
-        }
     }
 
     deinit {
+        query?.stop()
         if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
-    static var isAvailable: Bool {
-        FileManager.default.ubiquityIdentityToken != nil
+    /// The Drive folder, or nil without entitlement/iCloud.
+    nonisolated static var driveDirectory: URL? {
+        FileManager.default.url(forUbiquityContainerIdentifier: containerID)?
+            .appendingPathComponent("Documents/AlohaSync", isDirectory: true)
     }
+
+    static var isAvailable: Bool { driveDirectory != nil }
 
     static var statusText: String {
         guard isAvailable else { return L.string("settings.iCloud.unavailable") }
@@ -1263,60 +1384,95 @@ final class AlohaCloudSync: ObservableObject {
         return L.string(on ? "settings.iCloud.on" : "settings.iCloud.off")
     }
 
-    private var store: NSUbiquitousKeyValueStore { .default }
+    private func coordinatedWrite(_ data: Data, to url: URL) -> Bool {
+        var ok = false
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing,
+                                       error: &coordError) { target in
+            try? FileManager.default.createDirectory(
+                at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            ok = (try? data.write(to: target, options: .atomic)) != nil
+        }
+        return ok && coordError == nil
+    }
 
-    /// Push local state up (called on toggle-on and Sync Now).
+    private func coordinatedRead(_ url: URL) -> Data? {
+        var data: Data?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [],
+                                       error: nil) { target in
+            data = try? Data(contentsOf: target)
+        }
+        return data
+    }
+
+    /// Push local state to iCloud Drive (toggle-on / Sync Now).
     func push() {
         guard enabled else { return }
-        guard Self.isAvailable, let dataDirectory else {
+        guard let drive = Self.driveDirectory, let dataDirectory else {
             message = L.string("settings.iCloud.unavailableNote")
             return
         }
         var settings = settingsStore.settings
         settings.channelKeys = [:]
         settings.hywKey = ""
+        var ok = true
         if let data = try? JSONEncoder().encode(settings) {
-            store.set(data, forKey: Self.settingsKey)
+            ok = coordinatedWrite(data, to: drive.appendingPathComponent("settings.json")) && ok
         }
         for name in Self.syncedFiles {
-            let url = dataDirectory.appendingPathComponent(name)
-            if let data = try? Data(contentsOf: url), data.count < 900_000 {
-                store.set(data, forKey: "aloha.sync.file.\(name)")
+            if let data = try? Data(contentsOf: dataDirectory.appendingPathComponent(name)) {
+                ok = coordinatedWrite(data, to: drive.appendingPathComponent(name)) && ok
             }
         }
-        store.set(Date().timeIntervalSince1970, forKey: Self.stampKey)
-        if store.synchronize() {
-            lastSync = Date()
-            message = L.string("settings.iCloud.synced")
-            AlohaDiagnostics.shared.record("iCloud sync push ok", level: "info", tag: "Sync")
-        } else {
-            message = L.string("settings.iCloud.unavailableNote")
-            AlohaDiagnostics.shared.record("iCloud sync synchronize() = false (no entitlement?)",
-                                           level: "warn", tag: "Sync")
-        }
+        let stamp = Data(String(Date().timeIntervalSince1970).utf8)
+        ok = coordinatedWrite(stamp, to: drive.appendingPathComponent("stamp.txt")) && ok
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "aloha.sync.stamp")
+        message = L.string(ok ? "settings.iCloud.synced" : "settings.iCloud.unavailableNote")
+        AlohaDiagnostics.shared.record("iCloud Drive sync push ok=\(ok)",
+                                       level: ok ? "info" : "warn", tag: "Sync")
     }
 
-    /// Apply remote state when its stamp is newer than ours.
+    /// Watch the Drive folder; pull when a newer stamp lands.
+    func startWatching() {
+        guard enabled, Self.isAvailable, query == nil else { return }
+        let query = NSMetadataQuery()
+        query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
+        query.predicate = NSPredicate(format: "%K ENDSWITH %@", NSMetadataItemFSNameKey, "stamp.txt")
+        observer = NotificationCenter.default.addObserver(
+            forName: .NSMetadataQueryDidUpdate, object: query, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.pullIfNewer() }
+        }
+        self.query = query
+        query.start()
+        pullIfNewer()
+    }
+
     func pullIfNewer() {
-        guard enabled, Self.isAvailable, let dataDirectory else { return }
-        let remoteStamp = store.double(forKey: Self.stampKey)
-        let localStamp = UserDefaults.standard.double(forKey: Self.stampKey)
-        guard remoteStamp > localStamp, remoteStamp > 0 else { return }
-        if let data = store.data(forKey: Self.settingsKey),
+        guard enabled, let drive = Self.driveDirectory, let dataDirectory else { return }
+        // Materialize placeholders before reading.
+        for name in Self.syncedFiles + ["settings.json", "stamp.txt"] {
+            try? FileManager.default.startDownloadingUbiquitousItem(
+                at: drive.appendingPathComponent(name))
+        }
+        guard let stampData = coordinatedRead(drive.appendingPathComponent("stamp.txt")),
+              let remoteStamp = Double(String(decoding: stampData, as: UTF8.self)),
+              remoteStamp > UserDefaults.standard.double(forKey: "aloha.sync.stamp")
+        else { return }
+        if let data = coordinatedRead(drive.appendingPathComponent("settings.json")),
            var remote = try? JSONDecoder().decode(PluginSettings.self, from: data) {
             remote.channelKeys = settingsStore.settings.channelKeys
             remote.hywKey = settingsStore.settings.hywKey
             settingsStore.settings = remote
         }
         for name in Self.syncedFiles {
-            if let data = store.data(forKey: "aloha.sync.file.\(name)") {
+            if let data = coordinatedRead(drive.appendingPathComponent(name)) {
                 try? data.write(to: dataDirectory.appendingPathComponent(name), options: .atomic)
             }
         }
-        UserDefaults.standard.set(remoteStamp, forKey: Self.stampKey)
-        lastSync = Date()
+        UserDefaults.standard.set(remoteStamp, forKey: "aloha.sync.stamp")
         message = L.string("settings.iCloud.pulled")
-        AlohaDiagnostics.shared.record("iCloud sync pulled remote state", level: "info", tag: "Sync")
+        AlohaDiagnostics.shared.record("iCloud Drive sync pulled remote state",
+                                       level: "info", tag: "Sync")
     }
 }
 
@@ -1333,6 +1489,9 @@ struct AlohaICloudSyncView: View {
     }
 
     var body: some View {
+        // Yingxia ICloudSyncSettingsView (D:351-369): single
+        // toggle group, scope footer. Status + Sync Now kept
+        // below the toggle so Drive availability is honest.
         Form {
             Group {
                 Section {
@@ -1340,7 +1499,7 @@ struct AlohaICloudSyncView: View {
                         Label(L.string("settings.iCloud.title"), systemImage: "icloud.fill")
                     }
                     .onChange(of: sync.enabled) { _, on in
-                        if on { sync.pullIfNewer(); sync.push() }
+                        if on { sync.startWatching(); sync.pullIfNewer(); sync.push() }
                     }
                     HStack {
                         Text(L.string("settings.iCloud.status"))
@@ -1361,7 +1520,7 @@ struct AlohaICloudSyncView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.iCloud.title"))
         .navigationBarTitleDisplayMode(.inline)
-        .task { sync.pullIfNewer() }
+        .task { sync.startWatching() }
     }
 }
 
@@ -1432,8 +1591,13 @@ struct AlohaBackupView: View {
     @State private var importing = false
     @State private var pendingRestore: AlohaBackup?
     @State private var message: String?
+    @StateObject private var webdav = AlohaWebDAVBackup()
 
     var body: some View {
+        // Yingxia BackupSettingsView (BackupViews.swift:38-115):
+        // 备份文件 group, then WebDAV group. 订阅列表 group is
+        // film subscriptions — dropped; music sources ride in
+        // the backup file itself.
         Form {
             Group {
                 Section {
@@ -1446,17 +1610,83 @@ struct AlohaBackupView: View {
                             data: (try? encoder.encode(backup)) ?? Data())
                         exporting = true
                     } label: {
-                        Label(L.string("settings.backup.export"), systemImage: "square.and.arrow.up")
+                        Label(L.string("settings.backup.export"),
+                              systemImage: "square.and.arrow.up")
+                            .foregroundStyle(.blue)
                     }
                     Button {
                         importing = true
                     } label: {
-                        Label(L.string("settings.backup.import"), systemImage: "square.and.arrow.down")
+                        Label(L.string("settings.backup.import"),
+                              systemImage: "square.and.arrow.down")
+                            .foregroundStyle(.green)
                     }
                 } header: {
                     Text(L.string("settings.backup.file"))
                 } footer: {
                     Text(message ?? L.string("settings.backup.note"))
+                }
+                Section {
+                    if webdav.isConfigured {
+                        NavigationLink {
+                            AlohaWebDAVServerView(webdav: webdav)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L.string("settings.backup.webdav.server"))
+                                Text(webdav.serverSummary)
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Button {
+                            Task {
+                                await webdav.backupNow(
+                                    backup: AlohaBackup.make(settingsStore: settingsStore,
+                                                             dataDirectory: dataDirectory))
+                            }
+                        } label: {
+                            HStack {
+                                Text(L.string("settings.backup.webdav.now"))
+                                Spacer()
+                                if webdav.busy {
+                                    ProgressView()
+                                } else if let last = webdav.lastSuccess {
+                                    Text(last, style: .relative)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .disabled(webdav.busy)
+                        NavigationLink {
+                            AlohaWebDAVRestoreView(webdav: webdav) { backup in
+                                backup.restore(settingsStore: settingsStore,
+                                               dataDirectory: dataDirectory)
+                                message = L.string("settings.backup.restored")
+                            }
+                        } label: {
+                            Text(L.string("settings.backup.webdav.restore"))
+                        }
+                        Toggle(isOn: $webdav.autoBackup) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L.string("settings.backup.webdav.auto"))
+                                Text(L.string("settings.backup.webdav.daily"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        NavigationLink {
+                            AlohaWebDAVServerView(webdav: webdav)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L.string("settings.backup.webdav.setup"))
+                                Text(L.string("settings.backup.webdav.setupNote"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("WebDAV")
+                } footer: {
+                    Text(webdav.message ?? L.string("settings.backup.webdav.note"))
                 }
             }
             .settingsGlassRows(store: settingsStore, glow: true)
@@ -1511,6 +1741,274 @@ struct AlohaBackupView: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmm"
         return formatter.string(from: Date())
+    }
+}
+
+/// WebDAV backup (Yingxia BackupCenter.swift / WebDAVBackup.swift):
+/// backups in the server's Aloha folder, newest 10 kept, daily
+/// auto-backup when due. Password in Keychain, never in backup.
+@MainActor
+final class AlohaWebDAVBackup: ObservableObject {
+    @Published var serverURL: String {
+        didSet { UserDefaults.standard.set(serverURL, forKey: "aloha.webdav.url") }
+    }
+    @Published var username: String {
+        didSet { UserDefaults.standard.set(username, forKey: "aloha.webdav.user") }
+    }
+    @Published var autoBackup: Bool {
+        didSet { UserDefaults.standard.set(autoBackup, forKey: "aloha.webdav.auto") }
+    }
+    @Published private(set) var busy = false
+    @Published private(set) var message: String?
+    @Published private(set) var lastSuccess: Date?
+
+    init() {
+        serverURL = UserDefaults.standard.string(forKey: "aloha.webdav.url") ?? ""
+        username = UserDefaults.standard.string(forKey: "aloha.webdav.user") ?? ""
+        autoBackup = UserDefaults.standard.bool(forKey: "aloha.webdav.auto")
+        let stamp = UserDefaults.standard.double(forKey: "aloha.webdav.lastSuccess")
+        lastSuccess = stamp > 0 ? Date(timeIntervalSince1970: stamp) : nil
+    }
+
+    var isConfigured: Bool { !serverURL.isEmpty && !username.isEmpty }
+    var serverSummary: String {
+        "\(username) · \(URL(string: serverURL)?.host ?? serverURL)"
+    }
+
+    private var folderURL: URL? {
+        guard let base = URL(string: serverURL) else { return nil }
+        return base.appendingPathComponent("Aloha", isDirectory: true)
+    }
+
+    private func request(_ method: String, _ url: URL, body: Data? = nil) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = method
+        request.httpBody = body
+        let credentials = "\(username):\(AlohaKeychain.password ?? "")"
+        request.setValue("Basic \(Data(credentials.utf8).base64EncodedString())",
+                         forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private func send(_ request: URLRequest) async throws -> (Data, Int) {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// PROPFIND check before saving (Yingxia BV:234-245).
+    func verify() async -> Bool {
+        guard let folder = folderURL else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            var (_, status) = try await send(request("PROPFIND", folder))
+            if status == 404 {
+                (_, status) = try await send(request("MKCOL", folder))
+            }
+            message = (200..<300).contains(status) || status == 207
+                ? nil : L.string("settings.backup.webdav.failed")
+            return message == nil
+        } catch {
+            message = error.localizedDescription
+            return false
+        }
+    }
+
+    func backupNow(backup: AlohaBackup) async {
+        guard let folder = folderURL, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await send(request("MKCOL", folder))
+            let name = "Aloha-\(Self.stamp).json"
+            let data = try JSONEncoder().encode(backup)
+            let (_, status) = try await send(
+                request("PUT", folder.appendingPathComponent(name), body: data))
+            guard (200..<300).contains(status) else {
+                throw NSError(domain: "WebDAV", code: status)
+            }
+            lastSuccess = Date()
+            UserDefaults.standard.set(lastSuccess!.timeIntervalSince1970,
+                                      forKey: "aloha.webdav.lastSuccess")
+            message = L.string("settings.backup.exported")
+            await prune()
+            AlohaDiagnostics.shared.record("WebDAV backup ok", level: "info", tag: "Backup")
+        } catch {
+            message = L.string("settings.backup.webdav.failed")
+            AlohaDiagnostics.shared.record("WebDAV backup failed: \(error.localizedDescription)",
+                                           level: "warn", tag: "Backup")
+        }
+    }
+
+    /// Daily auto-backup when due (Yingxia BC:98-110: ≥22h).
+    func autoBackupIfDue(backup: AlohaBackup) async {
+        guard autoBackup, isConfigured else { return }
+        if let lastSuccess, Date().timeIntervalSince(lastSuccess) < 22 * 3600 { return }
+        await backupNow(backup: backup)
+    }
+
+    func listBackups() async -> [String] {
+        guard let folder = folderURL else { return [] }
+        var request = request("PROPFIND", folder)
+        request.setValue("1", forHTTPHeaderField: "Depth")
+        guard let (data, status) = try? await send(request), status == 207,
+              let text = String(data: data, encoding: .utf8) else { return [] }
+        return text.components(separatedBy: "<D:href>")
+            .compactMap { $0.components(separatedBy: "</D:href>").first }
+            .map { ($0 as NSString).lastPathComponent }
+            .filter { $0.hasPrefix("Aloha-") && $0.hasSuffix(".json") }
+            .sorted(by: >)
+    }
+
+    func download(_ name: String) async -> AlohaBackup? {
+        guard let folder = folderURL,
+              let (data, status) = try? await send(
+                request("GET", folder.appendingPathComponent(name))),
+              (200..<300).contains(status) else { return nil }
+        return try? JSONDecoder().decode(AlohaBackup.self, from: data)
+    }
+
+    private func prune() async {
+        guard let folder = folderURL else { return }
+        for name in await listBackups().dropFirst(10) {
+            _ = try? await send(request("DELETE", folder.appendingPathComponent(name)))
+        }
+    }
+
+    func removeServer() {
+        serverURL = ""
+        username = ""
+        autoBackup = false
+        AlohaKeychain.password = nil
+    }
+
+    private static var stamp: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: Date())
+    }
+}
+
+/// WebDAV password in Keychain only (Yingxia BC:7-42).
+enum AlohaKeychain {
+    private static let service = "com.aloha.music.webdav"
+    static var password: String? {
+        get {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecReturnData as String: true,
+            ]
+            var item: CFTypeRef?
+            guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+                  let data = item as? Data else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+        set {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+            ]
+            SecItemDelete(query as CFDictionary)
+            guard let newValue else { return }
+            var add = query
+            add[kSecValueData as String] = Data(newValue.utf8)
+            add[kSecAttrAccessible as String] =
+                kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(add as CFDictionary, nil)
+        }
+    }
+}
+
+struct AlohaWebDAVServerView: View {
+    @ObservedObject var webdav: AlohaWebDAVBackup
+    @State private var password = ""
+    @State private var confirmRemove = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        // Yingxia WebDAV server page (BV:186-255).
+        Form {
+            Section {
+                TextField("https://dav.jianguoyun.com/dav/", text: $webdav.serverURL)
+                    .keyboardType(.URL).textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField(L.string("settings.backup.webdav.username"), text: $webdav.username)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField(L.string("settings.backup.webdav.password"), text: $password)
+                Button(L.string("settings.backup.webdav.jianguoyun")) {
+                    webdav.serverURL = "https://dav.jianguoyun.com/dav/"
+                }
+            } footer: {
+                Text(L.string("settings.backup.webdav.jianguoyunNote"))
+            }
+            Section {
+                Button {
+                    AlohaKeychain.password = password.isEmpty ? AlohaKeychain.password : password
+                    Task { if await webdav.verify() { dismiss() } }
+                } label: {
+                    HStack {
+                        Text(L.string("settings.backup.webdav.save"))
+                        if webdav.busy { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(webdav.serverURL.isEmpty || webdav.busy)
+            }
+            if webdav.isConfigured {
+                Section {
+                    Button(role: .destructive) {
+                        if confirmRemove {
+                            webdav.removeServer()
+                            dismiss()
+                        } else {
+                            confirmRemove = true
+                        }
+                    } label: {
+                        Text(confirmRemove
+                                      ? L.string("settings.backup.webdav.removeConfirm")
+                                      : L.string("settings.backup.webdav.remove"))
+                    }
+                } footer: {
+                    Text(L.string("settings.backup.webdav.removeNote"))
+                }
+            }
+        }
+        .navigationTitle(L.string("settings.backup.webdav.server"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct AlohaWebDAVRestoreView: View {
+    @ObservedObject var webdav: AlohaWebDAVBackup
+    let restore: (AlohaBackup) -> Void
+    @State private var names: [String] = []
+    @State private var loaded = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        // Yingxia restore list (BV:276-324): newest first.
+        List {
+            if loaded && names.isEmpty {
+                Text(L.string("settings.backup.webdav.empty"))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(names, id: \.self) { name in
+                Button(name) {
+                    Task {
+                        if let backup = await webdav.download(name) {
+                            restore(backup)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(L.string("settings.backup.webdav.restore"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            names = await webdav.listBackups()
+            loaded = true
+        }
     }
 }
 
@@ -1601,10 +2099,17 @@ final class AlohaDiagnostics: @unchecked Sendable {
 }
 
 struct AlohaDiagnosticsView: View {
+    // Yingxia DiagnosticsView (SettingsView.swift:3720-4050):
+    // 运行记录 header + subtitle, pause/refresh/export actions,
+    // search, level chips with counts, latest-first rows
+    // (time / level badge / module / message), detail sheet,
+    // status bar. No clear action (Yingxia has none).
     let accent: Color
     @State private var entries: [AlohaDiagnostics.Entry] = []
     @State private var search = ""
     @State private var level = "all"
+    @State private var paused = false
+    @State private var selected: AlohaDiagnostics.Entry?
 
     private var filtered: [AlohaDiagnostics.Entry] {
         entries.reversed().filter {
@@ -1614,61 +2119,190 @@ struct AlohaDiagnosticsView: View {
         }
     }
 
-    var body: some View {
-        List {
-            Section {
-                Picker(L.string("settings.diagnostics.level"), selection: $level) {
-                    Text(L.string("settings.diagnostics.all")).tag("all")
-                    Text("info").tag("info")
-                    Text("warn").tag("warn")
-                    Text("error").tag("error")
-                }
-                .pickerStyle(.segmented)
-            }
-            Section {
-                if filtered.isEmpty {
-                    Text(L.string("settings.diagnostics.empty"))
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(filtered) { entry in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(entry.level.uppercased())
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(entry.level == "info" ? accent : .orange)
-                            Text(entry.tag).font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Text(entry.date, style: .time)
-                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                        }
-                        Text(entry.message).font(.caption).textSelection(.enabled)
-                    }
-                }
-            } footer: {
-                Text("\(filtered.count) / \(entries.count)")
-            }
+    private func count(_ level: String) -> Int {
+        level == "all" ? entries.count : entries.filter { $0.level == level }.count
+    }
+
+    private func levelColor(_ level: String) -> Color {
+        switch level {
+        case "error": return .red
+        case "warn": return .orange
+        case "info": return accent
+        default: return .secondary
         }
-        .searchable(text: $search, prompt: L.string("settings.diagnostics.search"))
-        .navigationTitle(L.string("settings.diagnostics.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.string("settings.diagnostics.activity"))
+                        .font(.title2.weight(.bold))
+                    Text(L.string("settings.diagnostics.subtitle"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    paused.toggle()
+                } label: {
+                    Label(paused ? L.string("settings.diagnostics.resume")
+                                          : L.string("settings.diagnostics.pause"),
+                          systemImage: paused ? "play.fill" : "pause.fill")
+                }
+                Button {
+                    entries = AlohaDiagnostics.shared.entries
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel(L.string("settings.diagnostics.refresh"))
                 ShareLink(item: AlohaDiagnostics.shared.exportText) {
                     Label(L.string("settings.diagnostics.export"),
                           systemImage: "square.and.arrow.up")
                 }
-                Button(role: .destructive) {
-                    AlohaDiagnostics.shared.clear()
-                    entries = []
-                } label: {
-                    Label(L.string("settings.diagnostics.clear"), systemImage: "trash")
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(L.string("settings.diagnostics.search"), text: $search)
+                    .autocorrectionDisabled()
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Color.primary.opacity(0.045),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(["all", "info", "warn", "error"], id: \.self) { item in
+                        Button { level = item } label: {
+                            HStack(spacing: 5) {
+                                if item != "all" {
+                                    Circle().fill(levelColor(item))
+                                        .frame(width: 5, height: 5)
+                                }
+                                Text(item == "all"
+                                     ? L.string("settings.diagnostics.allLogs") : item)
+                                Text("\(count(item))").monospacedDigit()
+                                    .frame(minWidth: 26)
+                            }
+                            .font(.caption)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(level == item
+                                        ? levelColor(item).opacity(0.14) : Color.clear,
+                                        in: Capsule())
+                            .overlay {
+                                Capsule().stroke(level == item
+                                                 ? levelColor(item).opacity(0.35)
+                                                 : Color.primary.opacity(0.12))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if filtered.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "waveform.path")
+                        .font(.title).foregroundStyle(.secondary)
+                    Text(L.string("settings.diagnostics.empty"))
+                    Text(search.isEmpty && level == "all"
+                                  ? L.string("settings.diagnostics.emptyNote")
+                                  : L.string("settings.diagnostics.emptyFilter"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(filtered) { entry in
+                    Button { selected = entry } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(entry.date, format: .dateTime
+                                    .hour().minute().second())
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                Text(entry.level.uppercased())
+                                    .font(.system(size: 10, weight: .semibold,
+                                                  design: .monospaced))
+                                    .foregroundStyle(levelColor(entry.level))
+                                    .frame(width: 60, height: 20)
+                                    .background(levelColor(entry.level).opacity(0.12),
+                                                in: RoundedRectangle(cornerRadius: 5))
+                                Text(entry.tag)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary).lineLimit(1)
+                                Spacer()
+                                Image(systemName: "chevron.forward")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Text(entry.message)
+                                .font(.system(size: 12, design: .monospaced))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .padding(.vertical, 6)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: paused ? "pause.circle" : "circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(paused ? Color.secondary : Color.green)
+                Text(paused ? L.string("settings.diagnostics.paused")
+                                     : L.string("settings.diagnostics.live"))
+                Spacer()
+                Text("\(filtered.count) / \(entries.count)").monospacedDigit()
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            Text(L.string("settings.diagnostics.note"))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .navigationTitle(L.string("settings.diagnostics.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $selected) { entry in
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text(entry.level.uppercased())
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(levelColor(entry.level))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(levelColor(entry.level).opacity(0.12), in: Capsule())
+                    Text(entry.tag).font(.headline)
+                    Spacer()
+                    Button("OK") { selected = nil }
+                }
+                Text(entry.date, style: .date).font(.caption)
+                    .foregroundStyle(.secondary)
+                ScrollView {
+                    Text(entry.message)
+                        .font(.body.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(18)
+                .background(Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .padding(24)
+            .presentationDetents([.medium, .large])
         }
         .task {
+            entries = AlohaDiagnostics.shared.entries
             while !Task.isCancelled {
-                entries = AlohaDiagnostics.shared.entries
                 try? await Task.sleep(for: .seconds(2))
+                if !paused {
+                    let fresh = AlohaDiagnostics.shared.entries
+                    if fresh.last?.id != entries.last?.id { entries = fresh }
+                }
             }
         }
     }
