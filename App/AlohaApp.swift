@@ -3,17 +3,21 @@ import SwiftUI
 // MARK: - Aloha (standalone app)
 //
 // The real app entry: the app owns its window, navigation and
-// lifecycle. Main navigation (1.0.140, Jack 2026-12-11): the
-// navigation-bar buttons are the main navigation — a TabView
-// whose 首页 / 发现 / 搜索 / 我的歌单 / 喜欢 / 设置 items the
-// system renders as the bottom bar on iPhone and as the
-// vertical sidebar on iPhone Duo. 首页 is the home button:
-// selecting it goes home, re-tapping it pops the home stack
-// to root (same for every tab). The plugin has no TabView —
-// the host provides its tab bar — so this lives in the app
-// target only. Every tab shares the one view model; the
-// full-player presenter mounts at the app root, its covers
-// getting the app window as their container.
+// lifecycle. Main navigation follows Yingxia (Jack 2026-12-11):
+// a system TabView (Yingxia App/RootView.swift:393-398, iOS 18+
+// Tab; :426-428 classic fallback) whose items the system renders
+// as the bottom bar on iPhone and the vertical sidebar on
+// iPhone Duo. Yingxia's phone bar is up to four sections plus
+// More (App/MoreView.swift:6-19, PhoneTabs.barSlots = 4, More
+// appended in RootView.swift:108); Aloha has no video/novels, so
+// the bar is Home (Yingxia .music, icon music.note,
+// RootView.swift:29) / Discover (.discover, safari.fill, :26) /
+// My Playlists / More (.more, ellipsis, :36). The 1.0.140
+// Search/Liked/Settings tabs move into More, as in Yingxia.
+// Re-tapping the current tab pops its stack to root. The plugin
+// has no TabView — the host provides its tab bar — so this lives
+// in the app target only. Every tab shares the one view model;
+// the full-player presenter mounts at the app root.
 
 @main
 struct AlohaApp: App {
@@ -30,7 +34,7 @@ struct AlohaApp: App {
 }
 
 private enum MainTab: Hashable {
-    case home, discover, search, playlists, liked, settings
+    case home, discover, playlists, more
 }
 
 private struct AlohaMainNavigation: View {
@@ -39,12 +43,10 @@ private struct AlohaMainNavigation: View {
     @State private var selection: MainTab = .home
     @State private var homePath = NavigationPath()
     @State private var discoverPath = NavigationPath()
-    @State private var searchPath = NavigationPath()
     @State private var playlistsPath = NavigationPath()
-    @State private var likedPath = NavigationPath()
+    @State private var morePath = NavigationPath()
 
-    /// Re-tapping the current tab pops its stack to root —
-    /// the home button behavior Jack asked for, on every tab.
+    /// Re-tapping the current tab pops its stack to root.
     private var selectionBinding: Binding<MainTab> {
         Binding(
             get: { selection },
@@ -53,10 +55,8 @@ private struct AlohaMainNavigation: View {
                     switch tab {
                     case .home: homePath = NavigationPath()
                     case .discover: discoverPath = NavigationPath()
-                    case .search: searchPath = NavigationPath()
                     case .playlists: playlistsPath = NavigationPath()
-                    case .liked: likedPath = NavigationPath()
-                    case .settings: break
+                    case .more: morePath = NavigationPath()
                     }
                 }
                 selection = tab
@@ -66,31 +66,17 @@ private struct AlohaMainNavigation: View {
     var body: some View {
         TabView(selection: selectionBinding) {
             AlohaRootView(viewModel: viewModel, homePath: $homePath)
-                .tabItem { Label(L.string("nav.home"), systemImage: "house.fill") }
+                .tabItem { Label(L.string("nav.home"), systemImage: "music.note") }
                 .tag(MainTab.home)
             tabStack(path: $discoverPath) { MusicBrowseView(viewModel: viewModel).task { await viewModel.browseModel.load() } }
                 .tabItem { Label(L.string("browse.title"), systemImage: "safari.fill") }
                 .tag(MainTab.discover)
-            tabStack(path: $searchPath) { AppSearchPage(viewModel: viewModel) }
-                .tabItem { Label(L.string("nav.search"), systemImage: "magnifyingglass") }
-                .tag(MainTab.search)
             tabStack(path: $playlistsPath) { MyPlaylistsView(viewModel: viewModel) }
                 .tabItem { Label(L.string("home.myPlaylists"), systemImage: "music.note.list") }
                 .tag(MainTab.playlists)
-            tabStack(path: $likedPath) { LikedSongsView(viewModel: viewModel) }
-                .tabItem { Label(L.string("nav.liked"), systemImage: "heart.fill") }
-                .tag(MainTab.liked)
-            SettingsView(
-                settingsStore: model.settingsStore,
-                subscription: model.subscription,
-                lxSources: model.lxSources,
-                extSources: model.extSources,
-                healthStore: model.healthStore,
-                player: viewModel.player,
-                ownModel: MusicOwnModel.shared)
-                .alohaPlayerInset(player: viewModel.player)
-                .tabItem { Label(L.string("nav.settings"), systemImage: "slider.horizontal.3") }
-                .tag(MainTab.settings)
+            tabStack(path: $morePath) { AppMorePage(viewModel: viewModel, model: model) }
+                .tabItem { Label(L.string("nav.more"), systemImage: "ellipsis") }
+                .tag(MainTab.more)
         }
         .tint(viewModel.settingsStore.settings.themeAccent)
         .preferredColorScheme(viewModel.settingsStore.settings.customScheme)
@@ -127,7 +113,158 @@ private struct AlohaMainNavigation: View {
     }
 }
 
-/// The 搜索 tab: the existing search page with its own field,
+/// More (Yingxia App/MoreView.swift:183-248): the sections not
+/// in the tab bar as two-column tiles on the themed canvas
+/// (`screenBackdrop`, GlassKit.swift:712-714; Aloha
+/// `ThemeBackdrop`, Classic included). Jack's five cards only:
+/// Global Search / Playback History / Favorites / Cache /
+/// Settings. Pairs per row, an odd last tile spans the row
+/// (MoreView.swift:208-218); Settings is that wide tile and
+/// shows the version, as Yingxia's wide Settings tile does
+/// (MoreView.swift:363-366). The big-card settings page comes
+/// later (Jack 2026-12-11 17:16 HST); for now the Settings card
+/// opens the existing SettingsView unchanged.
+private struct AppMorePage: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject var downloadsStore: DownloadsStore
+    let model: AppModel
+    @State private var historyCount: Int?
+
+    init(viewModel: AlohaViewModel, model: AppModel) {
+        self.viewModel = viewModel
+        self.downloadsStore = viewModel.downloadsStore
+        self.model = model
+    }
+    @State private var showSettings = false
+
+    private var settings: PluginSettings { viewModel.settingsStore.settings }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    NavigationLink {
+                        AppSearchPage(viewModel: viewModel)
+                    } label: {
+                        MoreTile(title: L.string("more.globalSearch"), icon: "magnifyingglass",
+                                 tint: Color(red: 0.36, green: 0.60, blue: 1.0), count: nil)
+                    }
+                    .buttonStyle(.plain)
+                    NavigationLink {
+                        HistoryAllView(viewModel: viewModel)
+                    } label: {
+                        MoreTile(title: L.string("more.history"), icon: "clock.arrow.circlepath",
+                                 tint: settings.themeAmber, count: historyCount)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    NavigationLink {
+                        LikedSongsView(viewModel: viewModel)
+                    } label: {
+                        MoreTile(title: L.string("more.favorites"), icon: "heart.fill",
+                                 tint: Color(red: 0.95, green: 0.38, blue: 0.42),
+                                 count: viewModel.favorites.tracks.count
+                                     + viewModel.favorites.collections.count
+                                     + viewModel.favorites.artists.count)
+                    }
+                    .buttonStyle(.plain)
+                    NavigationLink {
+                        MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                                           player: viewModel.player, viewModel: viewModel)
+                    } label: {
+                        MoreTile(title: L.string("more.cache"), icon: "arrow.down.circle.fill",
+                                 tint: settings.themeTeal, count: downloadsStore.tracks.count)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                // Settings keeps our own settings page as-is; it
+                // owns its NavigationStack and Done button, so it
+                // presents as a sheet, as from the home toolbar.
+                Button { showSettings = true } label: {
+                    MoreTile(title: L.string("nav.settings"), icon: "slider.horizontal.3",
+                             tint: Color(white: 0.56), count: nil,
+                             version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: settings) }
+        .alohaPlayerInset(player: viewModel.player)
+        .navigationTitle(L.string("nav.more"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { historyCount = await viewModel.loadAllHistory().count }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(
+                settingsStore: model.settingsStore,
+                subscription: model.subscription,
+                lxSources: model.lxSources,
+                extSources: model.extSources,
+                healthStore: model.healthStore,
+                player: viewModel.player,
+                ownModel: MusicOwnModel.shared)
+        }
+    }
+}
+
+/// Yingxia `MoreTile` (App/MoreView.swift:337-385):
+/// Reminders-style tile — icon and count on top, name below,
+/// washed in the section's colour (`glyphTint`,
+/// MoreView.swift:100-121; search blue / history Brand.amber /
+/// favorites Brand.rose / downloads Brand.teal / settings gray
+/// 0.56). Aloha has no Kubai artwork, so the symbol form
+/// Yingxia itself uses with Icon Style > System Symbols
+/// (`SectionGlyph` size 38 in a 42 frame, MoreView.swift:352).
+private struct MoreTile: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    let count: Int?
+    var version: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 8) {
+                SectionGlyph(icon: icon, tint: tint, size: 38)
+                    .frame(width: 42, height: 42, alignment: .topLeading)
+                Spacer(minLength: 0)
+                if let version {
+                    Text(version).font(.subheadline.weight(.medium)).monospacedDigit()
+                        .foregroundStyle(.secondary).lineLimit(1)
+                } else if let count {
+                    Text(count, format: .number)
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .monospacedDigit().lineLimit(1)
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+                }
+            }
+            Spacer(minLength: 0)
+            Text(title)
+                .font(.body.weight(.semibold)).foregroundStyle(.primary)
+                .lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 104, maxHeight: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(LinearGradient(colors: [tint.opacity(0.24), tint.opacity(0.03)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        .contentPanel(cornerRadius: 22)
+        .contentShape(.rect(cornerRadius: 22))
+    }
+}
+
+/// Global Search: the existing search page with its own field,
 /// focused on arrival. The home page keeps its inline search.
 private struct AppSearchPage: View {
     @ObservedObject var viewModel: AlohaViewModel
@@ -137,14 +274,13 @@ private struct AppSearchPage: View {
 
     var body: some View {
         MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken)
-            .navigationTitle(L.string("nav.search"))
+            .navigationTitle(L.string("more.globalSearch"))
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
             .modifier(SearchFocusModifier(focused: $searchFocused))
             .onSubmit(of: .search) { submitToken += 1 }
             .onAppear { searchFocused = true }
     }
 }
-
 
 /// `searchFocused` is iOS 18+; deployment target is iOS 17,
 /// so focus-on-arrival applies where available.
