@@ -365,7 +365,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // player reads the live settings); no restart is needed.
 
 enum SettingsRoute: Hashable {
-    case iCloud, appearance, playback, lyrics, sources, backup, diagnostics
+    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics
 }
 
 struct SettingsView: View {
@@ -400,13 +400,15 @@ struct SettingsView: View {
     /// call site with no context yet — those cards then show
     /// unavailable instead of guessing a directory.
     let dataDirectory: URL?
+    /// 1.0.139 entry: home 音乐设置 opens the music page directly.
+    let startsAtMusicSettings: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var route: SettingsRoute?
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, startsAtMusicSettings: Bool = false) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -415,6 +417,7 @@ struct SettingsView: View {
         self.player = player
         self.ownModel = ownModel
         self.dataDirectory = dataDirectory
+        self.startsAtMusicSettings = startsAtMusicSettings
     }
 
     private var languageCode: String {
@@ -443,11 +446,12 @@ struct SettingsView: View {
     }
 
     private var settingsContent: some View {
-            settingsForm
+            Group { if startsAtMusicSettings { musicSettingsPage } else { settingsForm } }
             .navigationDestination(item: $route) { route in
                 switch route {
                 case .iCloud: AlohaICloudSyncView(settingsStore: settingsStore, dataDirectory: dataDirectory)
                 case .appearance: appearancePage
+                case .music: musicSettingsPage
                 case .playback: playbackPage
                 case .lyrics: lyricsPage
                 case .sources: sourcesPage
@@ -456,7 +460,7 @@ struct SettingsView: View {
                 case .diagnostics: AlohaDiagnosticsView(accent: settingsStore.settings.themeAccent)
                 }
             }
-            .navigationTitle(L.string("settings.title"))
+            .navigationTitle(L.string(startsAtMusicSettings ? "settings.music.title" : "settings.title"))
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $isShowingTTMLMirrorEditor) {
                 TTMLMirrorEditorView(settingsStore: settingsStore)
@@ -574,6 +578,11 @@ struct SettingsView: View {
     /// from 外观与标签栏 — no music options merged there.
     private var musicSettingsTiles: some View {
         Section {
+            Button { route = .music } label: {
+                settingsRow(symbol: "music.note", tint: .red,
+                            title: L.string("settings.music.title"))
+            }
+            .settingsFormRowButton()
             HStack(spacing: 10) {
                 Button { route = .playback } label: {
                     AlohaShortcutTile(symbol: "slider.horizontal.3", tint: .indigo,
@@ -657,6 +666,40 @@ struct SettingsView: View {
     }
 
     // MARK: Subpages (existing sections, regrouped)
+
+    /// Original music settings page (pre-redo single Form,
+    /// sections 1-9 in the header comment above): restored
+    /// whole (Jack 2026-12-11 22:39 HST), separate from the
+    /// Aloha project settings home.
+    private var musicSettingsPage: some View {
+        Form {
+            Group {
+                audioQualitySection
+                soundSection
+                playerStyleSection
+                autoSyncSection
+                channelsSection
+                lyricsInNowPlayingSection
+                lyricsAppearanceSection
+                ttmlSection
+                lyricsServerSection
+                if let lxSources {
+                    LXSourcesSection(settingsStore: settingsStore, store: lxSources)
+                }
+                if let extSources {
+                    ExtSourcesSection(settingsStore: settingsStore, store: extSources)
+                }
+                if let ownModel {
+                    MusicServersSection(own: ownModel, settingsStore: settingsStore)
+                    MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore)
+                }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("settings.music.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
 
     private var playbackPage: some View {
         Form {
@@ -1309,6 +1352,8 @@ struct AlohaShortcutTile: View {
 /// downloads `StorageCard` (MusicDownloadsView.swift:56-115).
 struct AlohaStorageCard: View {
     let dataDirectory: URL?
+    /// 1.0.139 entry: home 音乐设置 opens the music page directly.
+    let startsAtMusicSettings: Bool
     let accent: Color
     let cyan: Color
     @State private var total: Int64?
@@ -1598,6 +1643,8 @@ final class AlohaCloudSync: ObservableObject {
 struct AlohaICloudSyncView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     let dataDirectory: URL?
+    /// 1.0.139 entry: home 音乐设置 opens the music page directly.
+    let startsAtMusicSettings: Bool
     @StateObject private var sync: AlohaCloudSync
     @State private var pickingFolder = false
 
@@ -1735,6 +1782,8 @@ private struct AlohaBackupDocument: FileDocument {
 struct AlohaBackupView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     let dataDirectory: URL?
+    /// 1.0.139 entry: home 音乐设置 opens the music page directly.
+    let startsAtMusicSettings: Bool
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     @State private var exportDocument: AlohaBackupDocument?

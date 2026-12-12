@@ -1005,7 +1005,8 @@ struct AlohaHomeView: View {
             healthStore: viewModel.healthStore,
             player: viewModel.player,
             ownModel: MusicOwnModel.shared,
-            dataDirectory: viewModel.context.dataDirectory
+            dataDirectory: viewModel.context.dataDirectory,
+            startsAtMusicSettings: true
         )
     }
 
