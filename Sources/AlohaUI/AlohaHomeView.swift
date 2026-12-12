@@ -808,6 +808,7 @@ struct AlohaRootView: View {
     /// here died with the old root view, taking the mini player
     /// and the playback with it.
     @ObservedObject var viewModel: AlohaViewModel
+    var homePath: Binding<NavigationPath>? = nil
     @StateObject private var language = LanguageRefresh()
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -829,7 +830,7 @@ struct AlohaRootView: View {
         // fires is unverifiable here and the mechanism is left
         // untouched; its frequency stays a host-side open
         // question, not a fix in this version.
-        AlohaHomeView(viewModel: viewModel)
+        AlohaHomeView(viewModel: viewModel, externalPath: homePath)
             .id(language.tick)
             // The colour theme (1.0.31, Yingxia ColorThemes):
             // the accent tints the home's controls and the mini
@@ -923,6 +924,13 @@ struct AlohaHomeView: View {
     /// The downloads store is observed directly so the downloads
     /// entry row appears as soon as the first download lands.
     @ObservedObject private var downloadsStore: DownloadsStore
+    /// App main navigation (1.0.140, Jack): the standalone
+    /// app's home tab passes its stack path so re-tapping
+    /// 首页 pops to root. The plugin passes nil and the stack
+    /// keeps its own internal path — plugin behavior unchanged.
+    var externalPath: Binding<NavigationPath>? = nil
+    @State private var internalPath = NavigationPath()
+    private var pathBinding: Binding<NavigationPath> { externalPath ?? $internalPath }
     @State private var searchQuery = ""
     /// Bumped when Return is pressed in the search field: the
     /// embedded search view runs its submit search (remember,
@@ -1032,7 +1040,7 @@ struct AlohaHomeView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: pathBinding) {
             // Yingxia has no search page: the Music page IS the
             // search page (`MusicView.swift:83` —
             // `.catalogSearchable` on the page itself; typing
