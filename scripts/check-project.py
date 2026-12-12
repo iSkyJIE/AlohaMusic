@@ -268,6 +268,13 @@ check("Sources/AlohaSoundC/include" in pbxproj, "AlohaSoundC include path is on 
 # plugin layer excluded, ALOHA_APP defined, own bundle id/plist/icon.
 check("Aloha.app" in pbxproj, "app product Aloha.app is in project.pbxproj")
 check("com.aloha.music" in pbxproj, "app bundle id com.aloha.music is in project.pbxproj")
+# Legacy Sources/AlohaApp (pre-dual-product shell) must never be
+# compiled: explicit file lists only, no synchronized groups that
+# would glob it in (app-ios CI errors MiniPlayerBar not in scope).
+check("PBXFileSystemSynchronized" not in pbxproj,
+      "no synchronized groups globbing legacy dirs into targets")
+check("Sources/AlohaApp" not in pbxproj and "AlohaApp/" not in pbxproj,
+      "legacy Sources/AlohaApp excluded from project")
 check("ALOHA_APP" in pbxproj, "app target defines ALOHA_APP")
 check("App/Info.plist" in pbxproj, "app Info.plist is the app target's INFOPLIST_FILE")
 check(os.path.exists(os.path.join(ROOT, "App", "Assets.xcassets", "AppIcon.appiconset", "Icon-1024.png")),
