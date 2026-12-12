@@ -726,3 +726,8 @@
 "nav.search" = "搜索";
 "nav.liked" = "喜欢";
 "nav.settings" = "设置";
+"nav.more" = "更多";
+"more.globalSearch" = "全局搜索";
+"more.history" = "播放历史";
+"more.favorites" = "收藏";
+"more.cache" = "缓存";
