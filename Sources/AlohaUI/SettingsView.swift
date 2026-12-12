@@ -400,7 +400,6 @@ struct SettingsView: View {
     /// call site with no context yet — those cards then show
     /// unavailable instead of guessing a directory.
     let dataDirectory: URL?
-    /// 1.0.139 entry: home 音乐设置 opens the music page directly.
     let startsAtMusicSettings: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -1352,8 +1351,6 @@ struct AlohaShortcutTile: View {
 /// downloads `StorageCard` (MusicDownloadsView.swift:56-115).
 struct AlohaStorageCard: View {
     let dataDirectory: URL?
-    /// 1.0.139 entry: home 音乐设置 opens the music page directly.
-    let startsAtMusicSettings: Bool
     let accent: Color
     let cyan: Color
     @State private var total: Int64?
@@ -1643,8 +1640,6 @@ final class AlohaCloudSync: ObservableObject {
 struct AlohaICloudSyncView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     let dataDirectory: URL?
-    /// 1.0.139 entry: home 音乐设置 opens the music page directly.
-    let startsAtMusicSettings: Bool
     @StateObject private var sync: AlohaCloudSync
     @State private var pickingFolder = false
 
@@ -1782,8 +1777,6 @@ private struct AlohaBackupDocument: FileDocument {
 struct AlohaBackupView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     let dataDirectory: URL?
-    /// 1.0.139 entry: home 音乐设置 opens the music page directly.
-    let startsAtMusicSettings: Bool
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     @State private var exportDocument: AlohaBackupDocument?
