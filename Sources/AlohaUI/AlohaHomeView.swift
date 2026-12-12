@@ -2519,6 +2519,15 @@ struct HistoryAllView: View {
                     .buttonStyle(GlassButtonStyle())
                 }
                 .padding(.bottom, 8)
+            if entries.isEmpty {
+                // Yingxia `EmptyResults` (App/StateViews.swift:171-198):
+                // themed disc + title + message; history had only
+                // the header when empty (sibling audit 2026-12-11).
+                emptyState(symbol: "clock.arrow.circlepath",
+                           title: L.string("history.empty"),
+                           message: L.string("history.emptyMessage"),
+                           settings: viewModel.settingsStore.settings)
+            }
             ForEach(entries, id: \.id) { entry in
                 // Yingxia `MusicRecentlyPlayedView`
                 // (`MusicView.swift:1488+`): a row is a collection
