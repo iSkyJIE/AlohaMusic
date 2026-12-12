@@ -88,6 +88,56 @@ public enum L {
     }
 }
 
+/// Source text (song titles, artists) shown in the app's Chinese
+/// script (Yingxia `ContentText`,
+/// `Sources/TVCore/Localization.swift:36-55`): catalogs mostly
+/// write Simplified, so without this every row stayed Simplified
+/// under a Traditional interface, and the reverse. Display only:
+/// the raw text is what search, matching and history keep, so a
+/// title still finds itself on its source. The conversion is
+/// Yingxia `NovelScript.convert`
+/// (`Sources/TVCore/NovelReaderStyle.swift:12-23`): the
+/// Hans-Hant / Hant-Hans string transform.
+///
+/// Off unless Settings › Show Source Text in the App's Script
+/// (`aloha.contentScript`) is on: then text stays as the source
+/// wrote it, as before the setting existed.
+enum AlohaContentText {
+    /// Settings › Show Source Text in the App's Script; off by default.
+    static let key = "aloha.contentScript"
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+    /// The setting means something only when the app is shown in Chinese.
+    static var offered: Bool { ["zh-Hans", "zh-Hant"].contains(resolvedLanguage()) }
+
+    /// The app's language for script purposes. Aloha ships only
+    /// English and Simplified Chinese strings, so a Traditional
+    /// interface is read from the language override
+    /// (`aloha.language`, when it names zh-Hant) or the system's
+    /// preferred Chinese script; anything else Chinese resolves
+    /// to Simplified, the shipped script.
+    static func resolvedLanguage() -> String {
+        let override = UserDefaults.standard.string(forKey: "aloha.language") ?? ""
+        if override == "zh-Hant" || override == "zh-Hans" || override == "en" { return override }
+        if AppLanguage.isCurrentlyEnglish() { return "en" }
+        for language in Locale.preferredLanguages {
+            if language.hasPrefix("zh-Hant") || language.hasPrefix("zh-HK")
+                || language.hasPrefix("zh-TW") || language.hasPrefix("zh-MO") { return "zh-Hant" }
+            if language.hasPrefix("zh") { return "zh-Hans" }
+        }
+        return "zh-Hans"
+    }
+
+    /// `enabled` nil reads the setting.
+    static func display(_ text: String, language: String? = nil, enabled: Bool? = nil) -> String {
+        guard !text.isEmpty, enabled ?? isOn else { return text }
+        switch language ?? resolvedLanguage() {
+        case "zh-Hant": return text.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? text
+        case "zh-Hans": return text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
+        default: return text
+        }
+    }
+}
+
 /// Observable language ticker: views subscribe to it and re-render
 /// when the host language changes (plugin). In the app the system
 /// language cannot change while running, so the tick stays 0.

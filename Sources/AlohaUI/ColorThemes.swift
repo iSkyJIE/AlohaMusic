@@ -518,9 +518,10 @@ struct ColorThemeSettingsView: View {
                 }
                 if settingsStore.settings.theme == .custom {
                     Section {
-                        HStack {
-                            Label(L.string("Start From a Theme"), systemImage: "wand.and.stars")
-                            Spacer()
+                        // A row like the others: its label at the leading edge, the menu at the trailing one
+                        // (Yingxia `ColorThemeSettingsView`, App/ColorThemes.swift:534-548; `FormLabel` is
+                        // `SettingsFormLabel` here, tinted with the theme accent for Yingxia's `Brand.accent`).
+                        LabeledContent {
                             Menu(L.string("Choose a Theme")) {
                                 ForEach(ColorTheme.choices.filter { $0 != .custom }) { theme in
                                     Button(theme.title) { settingsStore.startCustomTheme(from: theme, dark: scheme == .dark) }
@@ -528,19 +529,19 @@ struct ColorThemeSettingsView: View {
                             }
                             .fixedSize()
                             .accessibilityIdentifier("colorTheme.startFrom")
+                        } label: {
+                            SettingsFormLabel(symbol: "wand.and.stars", tint: settingsStore.settings.themeAccent,
+                                              title: L.string("Start From a Theme"))
                         }
                         ForEach(CustomThemeElement.editable) { element in
                             ColorPicker(selection: Binding(get: { settingsStore.customThemeColor(element).color },
                                                            set: { settingsStore.setCustomThemeColor(element, to: ThemeRGB($0)) }),
                                         supportsOpacity: false) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: element.symbol)
-                                            .foregroundStyle(settingsStore.customThemeColor(element).color)
-                                        Text(element.title)
-                                    }
-                                    Text(element.detail).font(.caption).foregroundStyle(.secondary)
-                                }
+                                // Yingxia App/ColorThemes.swift:549-558: FormLabel, symbol tinted
+                                // with the element's own colour, detail as the subtitle.
+                                SettingsFormLabel(symbol: element.symbol,
+                                                  tint: settingsStore.customThemeColor(element).color,
+                                                  title: element.title, subtitle: element.detail)
                             }
                             .accessibilityIdentifier("colorTheme.custom.\(element.rawValue)")
                         }

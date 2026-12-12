@@ -645,15 +645,13 @@ struct SettingsView: View {
 
     private var appearancePage: some View {
         // Yingxia AppearanceSettingsView (SettingsView.swift:
-        // 3034-3127) option for option, music mapping:
-        // 应用图标 (app only, alternate icons A/C; plugin host
-        // owns its icon — gap), 配色主题, 外观 system/light/
-        // dark, 语言, 启动页面/编辑标签栏/标签栏标签/滚动时
-        // 收起标签栏 (app tab bar; plugin host owns its bar —
-        // gap), 歌词外观 (Aloha row, kept). Dropped film-only:
-        // 评分来源, 媒体徽章. Gaps stated: 图标样式 (no Kubai
-        // artwork — symbol form only), 内容脚本转换 (no
-        // simplified/traditional conversion in Aloha).
+        // 3034-3127) group for group, music mapping: 应用图标
+        // (app only; plugin host owns its icon — gap), 配色
+        // 主题, 外观， 图标样式， 语言 + 来源文字跟随界面简繁
+        // (Chinese only), 启动页面/编辑标签栏/标签栏标签/
+        // 滚动时收起标签栏 (app tab bar; plugin host owns its
+        // bar — gap), then Aloha's own 歌词外观 row. Dropped
+        // film-only, no dead rows: 评分来源, 媒体徽章.
         AlohaAppearancePage(settingsStore: settingsStore)
     }
 
@@ -2831,15 +2829,29 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
 
 struct AlohaAppearancePage: View {
     @ObservedObject var settingsStore: PluginSettingsStore
-    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("aloha.appearance") private var appearance = "system"
     @AppStorage("aloha.language") private var language = ""
+    @AppStorage("aloha.iconStyle") private var iconStyle = "kubai"
+    @AppStorage("aloha.contentScript") private var showsContentInAppScript = false
     @AppStorage("aloha.launchTab") private var launchTab = "home"
     @AppStorage("aloha.tabLabels") private var showsTabLabels = true
     @AppStorage("aloha.tabBarCollapses") private var collapsesTabBar = true
 
+    /// The language choice the app was opened with, which its
+    /// text is in (Yingxia `AppLanguage.launched`,
+    /// SettingsView.swift:5006-5007). Captured on first access,
+    /// before any pick made on this page can move it.
+    private static let launchedLanguage =
+        UserDefaults.standard.string(forKey: "aloha.language") ?? ""
+
     private var accent: Color { settingsStore.settings.themeAccent }
 
+    // Groups and rows follow Yingxia `AppearanceSettingsView`
+    // (App/SettingsView.swift:3034-3127) in order. Not carried
+    // over, stated: Rating Sources (film scores — music has
+    // none) and Media Badges (4K badges — music has none);
+    // no dead rows for either. The lyrics appearance row is
+    // Aloha's own (Jack kept it), after the Yingxia groups.
     var body: some View {
         Form {
             Group {
@@ -2868,9 +2880,9 @@ struct AlohaAppearancePage: View {
                                               titleColor: accent)
                                 .lineLimit(1).layoutPriority(1)
                             Spacer(minLength: 0)
-                            ColorThemeSwatch(palette: settingsStore.settings.themePalette,
-                                             dark: colorScheme == .dark)
-                                .frame(width: 44, height: 28)
+                            // Value is the theme title only
+                            // (Yingxia FormLink value, :3050);
+                            // no swatch in the row.
                             Text(settingsStore.settings.theme.title)
                                 .foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -2884,23 +2896,21 @@ struct AlohaAppearancePage: View {
                                           title: L.string("settings.appearance.mode"),
                                           titleColor: accent)
                     }
-                    NavigationLink {
-                        LyricsAppearanceView(settingsStore: settingsStore)
+                    // Yingxia `IconStylePicker`
+                    // (SettingsView.swift:882-893): Kubai
+                    // artwork or plain system symbols. The
+                    // rendering side reads `aloha.iconStyle`.
+                    Picker(selection: $iconStyle) {
+                        Text("Kubai").tag("kubai")
+                        Text(L.string("settings.appearance.iconStyleSystem")).tag("system")
                     } label: {
-                        HStack(spacing: 8) {
-                            SettingsFormLabel(symbol: "textformat",
-                                              tint: settingsStore.settings.themeAmber,
-                                              title: L.string("lyrics.appearance"),
-                                              titleColor: accent)
-                                .lineLimit(1).layoutPriority(1)
-                            Spacer(minLength: 0)
-                            Text(LyricsLook.shared.appearance.isStandard
-                                 ? L.string("lyrics.appearance.default")
-                                 : L.string("lyrics.appearance.custom"))
-                                .foregroundStyle(.secondary).lineLimit(1)
-                        }
+                        SettingsFormLabel(symbol: "square.grid.2x2.fill", tint: .indigo,
+                                          title: L.string("settings.appearance.iconStyle"),
+                                          titleColor: accent)
                     }
                 }
+                // Footer only once the pick differs from the
+                // launched language (Yingxia :3068).
                 Section {
                     Picker(selection: $language) {
                         Text(L.string("settings.appearance.systemLanguage")).tag("")
@@ -2912,7 +2922,7 @@ struct AlohaAppearancePage: View {
                                           titleColor: accent)
                     }
                     .onChange(of: language) { _, code in
-                        // Yingxia AppLanguage.choose (S:5011-5013):
+                        // Yingxia AppLanguage.choose (S:5009-5011):
                         // AppleLanguages, effective next launch.
                         if code.isEmpty {
                             UserDefaults.standard.removeObject(forKey: "AppleLanguages")
@@ -2920,13 +2930,36 @@ struct AlohaAppearancePage: View {
                             UserDefaults.standard.set([code], forKey: "AppleLanguages")
                         }
                     }
+                    // Yingxia `ContentText.offered` (:3079): the
+                    // setting means something only in Chinese.
+                    // Conversion itself is
+                    // `AlohaContentText.display(_:)`
+                    // (Localization.swift), reading
+                    // `aloha.contentScript`.
+                    if !AppLanguage.isCurrentlyEnglish() {
+                        Toggle(isOn: $showsContentInAppScript) {
+                            SettingsFormLabel(
+                                symbol: "character.textbox", tint: .blue,
+                                title: L.string("settings.appearance.contentScript"),
+                                subtitle: L.string("settings.appearance.contentScriptNote"),
+                                titleColor: accent)
+                        }
+                    }
                 } footer: {
-                    Text(L.string("settings.appearance.languageNote"))
+                    if language != Self.launchedLanguage {
+                        Text(L.string("settings.appearance.languageNote"))
+                    }
                 }
                 #if ALOHA_APP
                 Section {
                     Picker(selection: $launchTab) {
-                        ForEach(AlohaMainTab.allCases) { Text($0.title).tag($0.rawValue) }
+                        // Yingxia `launchChoices` minus hidden
+                        // sections (:3098); Aloha has no hidden
+                        // sections, and More is not a launch
+                        // page.
+                        ForEach(AlohaMainTab.allCases.filter { $0 != .more }) {
+                            Text($0.title).tag($0.rawValue)
+                        }
                     } label: {
                         SettingsFormLabel(symbol: "house.fill", tint: .green,
                                           title: L.string("settings.appearance.launchPage"),
@@ -2957,14 +2990,41 @@ struct AlohaAppearancePage: View {
                     }
                 }
                 #endif
+                // Aloha extra, after the Yingxia groups: the
+                // lyrics appearance page (Jack kept it; it
+                // also sits in Settings proper).
+                Section {
+                    NavigationLink {
+                        LyricsAppearanceView(settingsStore: settingsStore)
+                    } label: {
+                        HStack(spacing: 8) {
+                            SettingsFormLabel(symbol: "textformat",
+                                              tint: settingsStore.settings.themeAmber,
+                                              title: L.string("lyrics.appearance"),
+                                              titleColor: accent)
+                                .lineLimit(1).layoutPriority(1)
+                            Spacer(minLength: 0)
+                            Text(LyricsLook.shared.appearance.isStandard
+                                 ? L.string("lyrics.appearance.default")
+                                 : L.string("lyrics.appearance.custom"))
+                                .foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.appearance.title"))
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(appearance == "light" ? .light
-                              : appearance == "dark" ? .dark : nil)
+        // No page-level `preferredColorScheme`: Yingxia
+        // applies the appearance once at the root
+        // (ColorThemes.swift:425-428), and Aloha's app root
+        // already does (AlohaApp). The duplicate on this
+        // pushed page also overrode the theme's custom
+        // scheme and made the enclosing presentation
+        // re-evaluate on every pick — the page visibly
+        // expanding/shrinking. Root application stays.
     }
 }
 
@@ -2984,49 +3044,49 @@ enum AlohaAppIcon {
     }
 }
 
+/// Yingxia `AppIconSettingsView` iOS branch
+/// (AppIcons.swift:355-386) + `AppIconTile` (:469-528):
+/// adaptive grid, 64pt icon, selected ring, title and check
+/// below, note (or failure) as the group footer. The ring
+/// and check take the theme accent, not Yingxia's
+/// `systemAccent` (Jack's theme rule).
 struct AlohaAppIconPage: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @State private var current = UIApplication.shared.alternateIconName
     @State private var failure: String?
 
+    private var accent: Color { settingsStore.settings.themeAccent }
+
     var body: some View {
         Form {
             Group {
                 Section {
-                    ForEach(AlohaAppIcon.choices, id: \.art) { choice in
-                        Button {
-                            Task {
-                                do {
-                                    try await UIApplication.shared
-                                        .setAlternateIconName(choice.name)
-                                    current = choice.name
-                                    failure = nil
-                                } catch {
-                                    failure = error.localizedDescription
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 78),
+                                                 spacing: 12, alignment: .top)],
+                              spacing: 18) {
+                        ForEach(AlohaAppIcon.choices, id: \.art) { choice in
+                            Button {
+                                Task {
+                                    do {
+                                        try await UIApplication.shared
+                                            .setAlternateIconName(choice.name)
+                                        current = choice.name
+                                        failure = nil
+                                    } catch {
+                                        failure = error.localizedDescription
+                                    }
                                 }
+                            } label: {
+                                tile(choice)
                             }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(choice.art)
-                                    .resizable().scaledToFill()
-                                    .frame(width: 52, height: 52)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12,
-                                                                style: .continuous))
-                                Text(L.string(choice.titleKey))
-                                    .foregroundStyle(settingsStore.settings.themeAccent)
-                                Spacer(minLength: 0)
-                                if current == choice.name {
-                                    Image(systemName: "checkmark")
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(settingsStore.settings.themeAccent)
-                                }
-                            }
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(
+                                current == choice.name ? .isSelected : [])
                         }
-                        .settingsFormRowButton()
                     }
+                    .padding(.vertical, 10)
                 } footer: {
-                    if let failure { Text(failure) }
+                    Text(failure ?? L.string("settings.appearance.appIconNote"))
                 }
             }
             .settingsGlassRows(store: settingsStore, glow: true)
@@ -3035,43 +3095,195 @@ struct AlohaAppIconPage: View {
         .navigationTitle(L.string("settings.appearance.appIcon"))
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private func tile(_ choice: (name: String?, art: String, titleKey: String)) -> some View {
+        let selected = current == choice.name
+        let shape = RoundedRectangle(cornerRadius: 64 * 0.225, style: .continuous)
+        return VStack(spacing: 6) {
+            Image(choice.art)
+                .resizable().interpolation(.high).scaledToFill()
+                .frame(width: 64, height: 64)
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
+                .padding(4)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 64 * 0.225 + 4, style: .continuous)
+                        .strokeBorder(selected ? accent : .clear, lineWidth: 2.5)
+                }
+            Text(L.string(choice.titleKey))
+                .font(.caption)
+                .foregroundStyle(selected ? .primary : .secondary)
+                .lineLimit(1).minimumScaleFactor(0.8)
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .font(.body)
+                .foregroundStyle(selected ? AnyShapeStyle(accent)
+                                          : AnyShapeStyle(.tertiary))
+        }
+        .frame(width: 78)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
 }
 
-/// Edit Tab Bar (Yingxia TabBarEditor, MoreView.swift:430+):
-/// drag to reorder the main sections (bar first, then
-/// More's overflow); order persists and
-/// the TabView follows it.
+/// Edit Tab Bar (Yingxia `TabBarEditor`, MoreView.swift:
+/// 440-560): two headed groups — 标签栏 / 在“更多”中， with
+/// counts — drag across the boundary, Cancel discards,
+/// Done saves (on disappear, as Yingxia does), Reset
+/// restores the standard order, tab bar hidden, back
+/// hidden. Yingxia backs this with a two-section
+/// `UICollectionView`; here one List `ForEach` carries
+/// header rows (move-disabled) among the tabs so a drag
+/// can cross the boundary in SwiftUI. The bar count is
+/// the screen's slots: a trimmed bar (fewer than slots,
+/// Yingxia `PhoneTabs.trimmed`) needs the app's TabView
+/// to honour a stored count, which it does not yet —
+/// stated gap; order alone persists, in
+/// `aloha.tabOrder`, as before.
 struct AlohaTabBarEditorPage: View {
     @ObservedObject var settingsStore: PluginSettingsStore
-    @State private var tabs = AlohaMainTab.storedOrder
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.editMode) private var editMode
+    @State private var rows: [Row] = []
+    @State private var slots = 4
+    @State private var done = false
+
+    private enum Row: Identifiable, Equatable {
+        case header(more: Bool)
+        case tab(AlohaMainTab)
+        var id: String {
+            switch self {
+            case .header(let more): more ? "header.more" : "header.bar"
+            case .tab(let tab): "tab.\(tab.rawValue)"
+            }
+        }
+    }
+
+    private var tabs: [AlohaMainTab] {
+        rows.compactMap { row -> AlohaMainTab? in
+            if case .tab(let tab) = row { return tab }
+            return nil
+        }
+    }
+    private var barCount: Int {
+        rows.firstIndex(of: .header(more: true)).map { $0 - 1 } ?? tabs.count
+    }
+    private var standard: [AlohaMainTab] {
+        AlohaMainTab.allCases.filter { $0 != .more }
+    }
+    private var footerText: String {
+        L.string(slots > 4 ? "settings.appearance.editTabBarFooterWide"
+                           : "settings.appearance.editTabBarFooter")
+    }
 
     var body: some View {
         List {
             Section {
-                ForEach(tabs) { tab in
-                    HStack(spacing: 12) {
-                        SettingsIconTile(symbol: tab.symbol,
-                                         tint: settingsStore.settings.themeAccent)
-                        Text(tab.title)
-                            .foregroundStyle(settingsStore.settings.themeAccent)
-                    }
-                }
-                .onMove { source, destination in
-                    tabs.move(fromOffsets: source, toOffset: destination)
-                    UserDefaults.standard.set(
-                        tabs.map(\.rawValue).joined(separator: ","),
-                        forKey: "aloha.tabOrder")
-                }
+                ForEach(rows) { row in rowView(row) }
+                .onMove(perform: move)
             } footer: {
-                Text(L.string("settings.appearance.editTabBarFooter"))
+                Text(footerText)
             }
         }
+        .listRowSpacing(8)
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.appearance.editTabBar"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { EditButton() }
-        .onAppear { editMode?.wrappedValue = .active }
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(L.string("settings.appearance.cancel")) { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(L.string("settings.done")) {
+                    done = true; dismiss()
+                }
+                .fontWeight(.semibold)
+            }
+            ToolbarItem(placement: .bottomBar) {
+                Button(L.string("settings.appearance.reset")) {
+                    withAnimation(.smooth) { rows = makeRows(standard) }
+                }
+                .disabled(tabs == standard)
+            }
+        }
+        .onAppear {
+            editMode?.wrappedValue = .active
+            if rows.isEmpty {
+                slots = AlohaMainTab.barSlots(horizontal: horizontalSizeClass,
+                                              vertical: verticalSizeClass)
+                rows = makeRows(AlohaMainTab.storedOrder)
+            }
+        }
+        // Done saves once the page is gone (Yingxia
+        // MoreView.swift:520-523): rebuilding the tab set
+        // mid-pop can bring the editor back or crash.
+        .onDisappear {
+            if done {
+                UserDefaults.standard.set(
+                    tabs.map(\.rawValue).joined(separator: ","),
+                    forKey: "aloha.tabOrder")
+            }
+        }
+    }
+
+    @ViewBuilder private func rowView(_ row: Row) -> some View {
+        switch row {
+        case .header(let more):
+            heading(more: more)
+                .moveDisabled(true)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        case .tab(let tab):
+            HStack(spacing: 12) {
+                SectionGlyph(icon: tab.symbol,
+                             tint: settingsStore.settings.themeAccent,
+                             size: 30)
+                Text(tab.title)
+                    .font(.body.weight(.medium)).lineLimit(1)
+                    .foregroundStyle(settingsStore.settings.themeAccent)
+            }
+            .padding(.vertical, 3)
+            .listRowBackground(
+                SettingsGlassRowView(onGlow: true)
+                    .clipShape(RoundedRectangle(cornerRadius: 16,
+                                                style: .continuous)))
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    private func heading(more: Bool) -> some View {
+        let count = more ? tabs.count - barCount : barCount
+        let title = L.string(more ? "settings.appearance.inMore" : "settings.appearance.tabBar")
+        return Label("\(title) · \(count)",
+                     systemImage: more ? "ellipsis" : "dock.rectangle")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(nil)
+    }
+
+    private func makeRows(_ order: [AlohaMainTab]) -> [Row] {
+        [.header(more: false)]
+            + order.prefix(slots).map(Row.tab)
+            + [.header(more: true)]
+            + order.dropFirst(slots).map(Row.tab)
+    }
+
+    private func move(from source: IndexSet, to destination: Int) {
+        var moved = rows
+        moved.move(fromOffsets: source, toOffset: destination)
+        // Headers stay put in meaning: tabs keep the order
+        // the drag left them in.
+        let order = moved.compactMap { row -> AlohaMainTab? in
+            if case .tab(let tab) = row { return tab }
+            return nil
+        }
+        // Boundary fixed at slots (no trimmed bar yet,
+        // above): dragging into a full bar pushes its
+        // last tab into More, as Yingxia's editor does.
+        withAnimation(.smooth) { rows = makeRows(order) }
     }
 }
 #endif

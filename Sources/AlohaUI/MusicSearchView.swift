@@ -2108,7 +2108,9 @@ struct MusicTrackRow: View {
         let parts = [track.displayArtist, index == nil ? track.album : nil]
             .compactMap { $0 }.filter { !$0.isEmpty }
         guard !parts.isEmpty else { return nil }
-        return parts.joined(separator: " · ")
+        // Display only (Yingxia `ContentText.display`): the raw
+        // artist/album stay what search and matching keep.
+        return AlohaContentText.display(parts.joined(separator: " · "))
     }
 
     /// Version pills (Yingxia `MusicTrackRow`,
@@ -2202,7 +2204,7 @@ struct MusicTrackRow: View {
                         menuContent
                     }
                 }
-                .accessibilityLabel(Text([track.title, track.displayArtist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
+                .accessibilityLabel(Text(AlohaContentText.display([track.title, track.displayArtist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))))
                 .accessibilityAddTraits(picking && picker?.contains(track) == true ? .isSelected : [])
             } else {
                 rowContent
@@ -2253,7 +2255,7 @@ struct MusicTrackRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(track.title)
+                Text(AlohaContentText.display(track.title))
                     .font(.headline)
                     // Yingxia `MusicTrackRow`: the current track's
                     // title takes the theme accent.

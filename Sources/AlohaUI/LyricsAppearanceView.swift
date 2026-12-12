@@ -202,7 +202,7 @@ struct LyricsAppearanceView: View {
                     get: { look.appearance.showsNextLine },
                     set: { look.appearance.showsNextLine = $0 }
                 ))
-                                .accessibilityIdentifier("music.lyricsLook.nextLine")
+                .accessibilityIdentifier("music.lyricsLook.nextLine")
             } footer: {
                 Text(L.string("lyrics.showNextLine.note"))
             }
@@ -284,23 +284,19 @@ struct LyricsFloatingSection: View {
                 get: { look.floating.enabled },
                 set: { look.floating.enabled = $0 }
             ))
-                        .accessibilityIdentifier("music.floatingLyrics")
+            .accessibilityIdentifier("music.floatingLyrics")
             .disabled(!AVPictureInPictureController.isPictureInPictureSupported())
             if look.floating.enabled {
                 Toggle(L.string("lyrics.floating.twoLines"), isOn: Binding(
                     get: { look.floating.twoLines },
                     set: { look.floating.twoLines = $0 }
                 ))
-                                .accessibilityIdentifier("music.floatingLyrics.twoLines")
+                .accessibilityIdentifier("music.floatingLyrics.twoLines")
             }
         } header: {
             Text(L.string("lyrics.floating"))
         } footer: {
-            if AVPictureInPictureController.isPictureInPictureSupported() {
-                Text(L.string("lyrics.floating.note"))
-            } else {
-                Text(L.string("lyrics.floating.unsupported"))
-            }
+            Text(L.string("lyrics.floating.note"))
         }
     }
 }
