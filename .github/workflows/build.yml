@@ -26,15 +26,16 @@ jobs:
         run: swift test --filter LiveVerificationTests
 
   plugin-ios:
-    runs-on: macos-15-intel
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26
+      - name: Select Xcode 27.2 (iOS 27 SDK for iPhone Duo)
         run: |
-          XCODE26="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
-          if [ -z "$XCODE26" ]; then echo "No Xcode 26 found on runner"; ls -d /Applications/Xcode_*.app; exit 1; fi
-          echo "Selecting $XCODE26"
-          sudo xcode-select -s "$XCODE26"
+          XCODE27="$(ls -d /Applications/Xcode_27.2.app /Applications/Xcode_27.1.app 2>/dev/null | head -1)"
+          if [ -z "$XCODE27" ]; then XCODE27="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v beta | sort -V | tail -1)"; fi
+          if [ -z "$XCODE27" ]; then echo "No Xcode 27 found on runner"; ls -d /Applications/Xcode_*.app; exit 1; fi
+          echo "Selecting $XCODE27"
+          sudo xcode-select -s "$XCODE27"
           xcodebuild -version
       - name: Check out Gnoix host (for GnoixPluginKit)
         uses: actions/checkout@v4
@@ -79,15 +80,16 @@ jobs:
           retention-days: 14
 
   app-ios:
-    runs-on: macos-15-intel
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26
+      - name: Select Xcode 27.2 (iOS 27 SDK for iPhone Duo)
         run: |
-          XCODE26="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
-          if [ -z "$XCODE26" ]; then echo "No Xcode 26 found on runner"; ls -d /Applications/Xcode_*.app; exit 1; fi
-          echo "Selecting $XCODE26"
-          sudo xcode-select -s "$XCODE26"
+          XCODE27="$(ls -d /Applications/Xcode_27.2.app /Applications/Xcode_27.1.app 2>/dev/null | head -1)"
+          if [ -z "$XCODE27" ]; then XCODE27="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v beta | sort -V | tail -1)"; fi
+          if [ -z "$XCODE27" ]; then echo "No Xcode 27 found on runner"; ls -d /Applications/Xcode_*.app; exit 1; fi
+          echo "Selecting $XCODE27"
+          sudo xcode-select -s "$XCODE27"
           xcodebuild -version
       - name: Package IPA
         run: bash scripts/package-ipa.sh
