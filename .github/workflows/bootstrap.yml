@@ -1,0 +1,19 @@
+name: Bootstrap
+on:
+  push:
+    paths: [diag-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          unzip -o diag-bootstrap.zip
+          rm diag-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m "Diagnostics editor icons languages Yingxia exact"
+          git push
