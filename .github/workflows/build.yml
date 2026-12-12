@@ -37,6 +37,8 @@ jobs:
           echo "Selecting $XCODE27"
           sudo xcode-select -s "$XCODE27"
           xcodebuild -version
+          XV="$(xcodebuild -version | head -1 | awk '{print $2}')"
+          python3 -c "import sys; v=[int(x) for x in sys.argv[1].split('.')]; sys.exit(0 if v>=[27,1] else 1)" "$XV" || { echo "Xcode $XV < 27.1"; exit 1; }
       - name: Check out Gnoix host (for GnoixPluginKit)
         uses: actions/checkout@v4
         with:
@@ -91,6 +93,8 @@ jobs:
           echo "Selecting $XCODE27"
           sudo xcode-select -s "$XCODE27"
           xcodebuild -version
+          XV="$(xcodebuild -version | head -1 | awk '{print $2}')"
+          python3 -c "import sys; v=[int(x) for x in sys.argv[1].split('.')]; sys.exit(0 if v>=[27,1] else 1)" "$XV" || { echo "Xcode $XV < 27.1"; exit 1; }
       - name: Package IPA
         run: bash scripts/package-ipa.sh
       - name: Upload .ipa
