@@ -86,6 +86,7 @@ CORE_FILES = [
     "MusicLevelling.swift",
     "LookupDatabase.swift",
     "MusicLikedLibrary.swift",
+    "SettingsBackup.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
@@ -790,6 +791,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t100000000000000000000114 /* Debug */ = {
 \t\t\tisa = XCBuildConfiguration;
 \t\t\tbuildSettings = {
+\t\t\t\tASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = \"AppIcon-A AppIcon-C\";
 \t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 \t\t\t\tCODE_SIGN_ENTITLEMENTS = "App/Aloha.entitlements";
 \t\t\t\tCODE_SIGNING_ALLOWED = NO;
@@ -825,6 +827,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t100000000000000000000115 /* Release */ = {
 \t\t\tisa = XCBuildConfiguration;
 \t\t\tbuildSettings = {
+\t\t\t\tASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = \"AppIcon-A AppIcon-C\";
 \t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 \t\t\t\tCODE_SIGN_ENTITLEMENTS = "App/Aloha.entitlements";
 \t\t\t\tCODE_SIGNING_ALLOWED = NO;
