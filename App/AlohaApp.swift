@@ -33,14 +33,18 @@ struct AlohaApp: App {
     }
 }
 
-private enum MainTab: Hashable {
-    case home, discover, playlists, more
-}
+private typealias MainTab = AlohaMainTab
 
 private struct AlohaMainNavigation: View {
     @ObservedObject var viewModel: AlohaViewModel
     let model: AppModel
-    @State private var selection: MainTab = .home
+    @State private var selection: MainTab =
+        MainTab(rawValue: UserDefaults.standard.string(forKey: "aloha.launchTab") ?? "")
+        ?? .home
+    @AppStorage("aloha.tabOrder") private var tabOrder = ""
+    @AppStorage("aloha.tabLabels") private var showsTabLabels = true
+    @AppStorage("aloha.tabBarCollapses") private var collapsesTabBar = true
+    @AppStorage("aloha.appearance") private var appearance = "system"
     @State private var homePath = NavigationPath()
     @State private var discoverPath = NavigationPath()
     @State private var playlistsPath = NavigationPath()
@@ -64,22 +68,42 @@ private struct AlohaMainNavigation: View {
     }
 
     var body: some View {
+        // Tab order/labels/collapse/launch page from Settings
+        // › 外观 (Yingxia PhoneTabs, MoreView.swift:6-19;
+        // labels RootView.swift:494; collapse GlassKit.swift:
+        // 307-310).
         TabView(selection: selectionBinding) {
-            AlohaRootView(viewModel: viewModel, homePath: $homePath)
-                .tabItem { Label(L.string("nav.home"), systemImage: "music.note") }
-                .tag(MainTab.home)
-            tabStack(path: $discoverPath) { MusicBrowseView(viewModel: viewModel).task { await viewModel.browseModel.load() } }
-                .tabItem { Label(L.string("browse.title"), systemImage: "safari.fill") }
-                .tag(MainTab.discover)
-            tabStack(path: $playlistsPath) { MyPlaylistsView(viewModel: viewModel) }
-                .tabItem { Label(L.string("home.myPlaylists"), systemImage: "music.note.list") }
-                .tag(MainTab.playlists)
-            tabStack(path: $morePath) { AppMorePage(viewModel: viewModel, model: model) }
-                .tabItem { Label(L.string("nav.more"), systemImage: "ellipsis") }
-                .tag(MainTab.more)
+            ForEach(MainTab.storedOrder) { tab in
+                tabContent(tab)
+                    .tabItem {
+                        Label(showsTabLabels ? tab.title : "",
+                              systemImage: tab.symbol)
+                    }
+                    .tag(tab)
+            }
         }
+        .modifier(TabBarCollapseModifier(enabled: collapsesTabBar))
         .tint(viewModel.settingsStore.settings.themeAccent)
-        .preferredColorScheme(viewModel.settingsStore.settings.customScheme)
+        .preferredColorScheme(appearance == "light" ? .light
+                              : appearance == "dark" ? .dark
+                              : viewModel.settingsStore.settings.customScheme)
+    }
+
+    @ViewBuilder
+    private func tabContent(_ tab: MainTab) -> some View {
+        switch tab {
+        case .home:
+            AlohaRootView(viewModel: viewModel, homePath: $homePath)
+        case .discover:
+            tabStack(path: $discoverPath) {
+                MusicBrowseView(viewModel: viewModel)
+                    .task { await viewModel.browseModel.load() }
+            }
+        case .playlists:
+            tabStack(path: $playlistsPath) { MyPlaylistsView(viewModel: viewModel) }
+        case .more:
+            tabStack(path: $morePath) { AppMorePage(viewModel: viewModel, model: model) }
+        }
     }
 
     /// One main-navigation stack: album/artist destinations,
@@ -116,6 +140,26 @@ private struct AlohaMainNavigation: View {
 /// Yingxia `MoreLayout` (App/MoreView.swift:177-181): tiles
 /// or one list of rows, remembered (`more.layout`,
 /// MoreView.swift:188-190; Aloha key `aloha.moreLayout`).
+/// Yingxia `LiftButtonStyle` (App/GlassKit.swift:976-993):
+/// press/hover opacity feedback on More tiles and rows.
+/// Yingxia also sets `\.iconActive` for Kubai artwork
+/// animation; Aloha has no Kubai artwork, so that part is
+/// omitted (stated gap).
+private struct LiftButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { LiftBody(configuration: configuration) }
+    struct LiftBody: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+        var body: some View {
+            configuration.label
+                .opacity(configuration.isPressed ? 0.72 : (hovering ? 0.88 : 1))
+                .animation(.smooth(duration: 0.22), value: hovering)
+                .animation(.smooth(duration: 0.15), value: configuration.isPressed)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
 private enum MoreLayout: String, CaseIterable, Identifiable {
     case tiles, list
     var id: String { rawValue }
@@ -131,8 +175,9 @@ private enum MoreLayout: String, CaseIterable, Identifiable {
 /// (MoreView.swift:208-218); Settings is that wide tile and
 /// shows the version, as Yingxia's wide Settings tile does
 /// (MoreView.swift:363-366). The big-card settings page comes
-/// later (Jack 2026-12-11 17:16 HST); for now the Settings card
-/// opens the existing SettingsView unchanged.
+/// later (Jack 2026-12-11 17:16 HST); the Settings card
+/// pushes the card settings page in this tab's stack — no
+/// sheet/floating window (Jack 2026-12-11 19:11 HST).
 private struct AppMorePage: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject var downloadsStore: DownloadsStore
@@ -144,7 +189,6 @@ private struct AppMorePage: View {
         self.downloadsStore = viewModel.downloadsStore
         self.model = model
     }
-    @State private var showSettings = false
     @AppStorage("aloha.moreLayout") private var layout = MoreLayout.tiles
 
     private var settings: PluginSettings { viewModel.settingsStore.settings }
@@ -205,46 +249,47 @@ private struct AppMorePage: View {
         case .favorites: LikedSongsView(viewModel: viewModel)
         case .cache: MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
                                          player: viewModel.player, viewModel: viewModel)
-        case .settings: EmptyView()
+        case .settings: SettingsView(
+            settingsStore: model.settingsStore,
+            subscription: model.subscription,
+            lxSources: model.lxSources,
+            extSources: model.extSources,
+            healthStore: model.healthStore,
+            player: viewModel.player,
+            ownModel: MusicOwnModel.shared,
+            dataDirectory: model.environment.dataDirectory)
         }
     }
 
-    /// One entry as a tile or a row; Settings presents its
-    /// sheet (it owns its NavigationStack), the rest push.
+    /// Every entry pushes in the More tab's stack, Settings
+    /// included (no floating sheet).
     @ViewBuilder
     private func entryLink<Label: View>(_ entry: MoreEntry, @ViewBuilder label: () -> Label) -> some View {
-        if entry == .settings {
-            Button { showSettings = true } label: { label() }
-                .buttonStyle(.plain)
-        } else {
-            NavigationLink { destination(entry) } label: { label() }
-                .buttonStyle(.plain)
-        }
+        NavigationLink { destination(entry) } label: { label() }
+            .buttonStyle(LiftButtonStyle())
     }
 
     private func tile(_ entry: MoreEntry) -> some View {
         MoreTile(title: title(entry), icon: icon(entry), tint: tint(entry),
                  count: count(entry),
                  version: entry == .settings
-                     ? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+                     ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+                         .map { String(format: L.string("more.version"), $0) }
                      : nil)
     }
 
-    /// Yingxia `MoreRow` (App/MoreView.swift:248-289): icon,
-    /// name, count, chevron; 52pt row, 14pt radius,
-    /// primary 6% fill. Settings shows its version where the
-    /// count would sit, as the wide tile does.
+    /// Yingxia `MoreRow` (App/MoreView.swift:248-289): icon
+    /// (SectionGlyph 26 in a 30 frame, :265), name, count,
+    /// chevron; 52pt row, 14pt radius, primary 6% fill.
+    /// Settings shows no count/version in list form
+    /// (:276-282: badge or count only).
     private func row(_ entry: MoreEntry) -> some View {
         HStack(spacing: 12) {
-            SectionGlyph(icon: icon(entry), tint: tint(entry), size: 30)
+            SectionGlyph(icon: icon(entry), tint: tint(entry), size: 26)
                 .frame(width: 30, height: 30)
             Text(title(entry)).font(.body.weight(.medium)).lineLimit(1)
             Spacer(minLength: 8)
-            if entry == .settings,
-               let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-                Text(version).font(.subheadline).monospacedDigit()
-                    .foregroundStyle(.secondary).lineLimit(1)
-            } else if let count = count(entry) {
+            if let count = count(entry) {
                 Text(count, format: .number).font(.subheadline).monospacedDigit()
                     .foregroundStyle(.secondary).lineLimit(1)
             }
@@ -270,20 +315,18 @@ private struct AppMorePage: View {
                     }
                     .padding(.horizontal, 2)
                 } else {
-                    // Pairs; the odd last tile (Settings) spans
-                    // the row (MoreView.swift:208-218).
-                    HStack(spacing: 12) {
-                        entryLink(.search) { tile(.search) }
-                        entryLink(.history) { tile(.history) }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 12) {
-                        entryLink(.favorites) { tile(.favorites) }
-                        entryLink(.cache) { tile(.cache) }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    entryLink(.settings) { tile(.settings) }
+                    // Pairs; an odd last tile spans the row
+                    // instead of leaving a hole
+                    // (MoreView.swift:208-218).
+                    ForEach(Array(stride(from: 0, to: MoreEntry.allCases.count, by: 2)), id: \.self) { start in
+                        HStack(spacing: 12) {
+                            let row = MoreEntry.allCases[start..<min(start + 2, MoreEntry.allCases.count)]
+                            ForEach(row, id: \.self) { entry in
+                                entryLink(entry) { tile(entry) }
+                            }
+                        }
                         .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             .padding(16)
@@ -311,17 +354,7 @@ private struct AppMorePage: View {
             }
         }
         .task { historyCount = await viewModel.loadAllHistory().count }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(
-                settingsStore: model.settingsStore,
-                subscription: model.subscription,
-                lxSources: model.lxSources,
-                extSources: model.extSources,
-                healthStore: model.healthStore,
-                player: viewModel.player,
-                ownModel: MusicOwnModel.shared,
-                dataDirectory: model.environment.dataDirectory)
-        }
+        .onAppear { Task { historyCount = await viewModel.loadAllHistory().count } }
     }
 }
 
@@ -399,6 +432,20 @@ private struct SearchFocusModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.searchFocused(focused)
+        } else {
+            content
+        }
+    }
+}
+
+
+/// iOS 26 tab-bar minimize on scroll (Yingxia GlassKit.swift:
+/// 307-310); a no-op before iOS 26.
+private struct TabBarCollapseModifier: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.tabBarMinimizeBehavior(enabled ? .onScrollDown : .never)
         } else {
             content
         }
