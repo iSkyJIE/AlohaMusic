@@ -126,6 +126,7 @@
 		200000000000000000000837 /* MusicSoundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000837 /* MusicSoundView.swift */; };
 		200000000000000000000838 /* MusicFloatingLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000838 /* MusicFloatingLyrics.swift */; };
 		200000000000000000000839 /* MusicLikedArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000839 /* MusicLikedArtistsView.swift */; };
+		20000000000000000000083A /* KubaiIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083A /* KubaiIcons.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000000C00 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -136,6 +137,7 @@
 		200000000000000000000C05 /* turntable.glb in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C05 /* turntable.glb */; };
 		200000000000000000000C06 /* turntable-walnut.glb in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C06 /* turntable-walnut.glb */; };
 		200000000000000000000400 /* MusicSound.c in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000400 /* MusicSound.c */; };
+		200000000000000000001105 /* Kubai.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000001105 /* Kubai.xcassets */; };
 		200000000000000000001000 /* AlohaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000001000 /* AlohaApp.swift */; };
 		200000000000000000001001 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000001001 /* AppModel.swift */; };
 		200000000000000000001002 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000001002 /* AppEnvironment.swift */; };
@@ -256,6 +258,7 @@
 		200000000000000000002072 /* MusicSoundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000837 /* MusicSoundView.swift */; };
 		200000000000000000002073 /* MusicFloatingLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000838 /* MusicFloatingLyrics.swift */; };
 		200000000000000000002074 /* MusicLikedArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000839 /* MusicLikedArtistsView.swift */; };
+		200000000000000000002075 /* KubaiIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083A /* KubaiIcons.swift */; };
 		200000000000000000002F00 /* MusicSound.c in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000400 /* MusicSound.c */; };
 		200000000000000000002F01 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000002F10 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -267,6 +270,7 @@
 		200000000000000000002F16 /* turntable-walnut.glb in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C06 /* turntable-walnut.glb */; };
 		200000000000000000001100 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000001100 /* Assets.xcassets */; };
 		200000000000000000001102 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000001102 /* InfoPlist.strings */; };
+		200000000000000000001106 /* Kubai.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000001105 /* Kubai.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -391,6 +395,7 @@
 		300000000000000000000837 /* MusicSoundView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSoundView.swift; sourceTree = "<group>"; };
 		300000000000000000000838 /* MusicFloatingLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicFloatingLyrics.swift; sourceTree = "<group>"; };
 		300000000000000000000839 /* MusicLikedArtistsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLikedArtistsView.swift; sourceTree = "<group>"; };
+		30000000000000000000083A /* KubaiIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KubaiIcons.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
@@ -410,6 +415,7 @@
 		300000000000000000001002 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
 		300000000000000000001100 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		300000000000000000001101 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		300000000000000000001105 /* Kubai.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Kubai.xcassets; sourceTree = "<group>"; };
 		300000000000000000001103 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		300000000000000000001104 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -583,7 +589,8 @@
 				300000000000000000000836 /* MusicSoundController.swift */,
 				300000000000000000000837 /* MusicSoundView.swift */,
 				300000000000000000000838 /* MusicFloatingLyrics.swift */,
-				300000000000000000000839 /* MusicLikedArtistsView.swift */
+				300000000000000000000839 /* MusicLikedArtistsView.swift */,
+				30000000000000000000083A /* KubaiIcons.swift */
 			);
 			path = AlohaUI;
 			sourceTree = "<group>";
@@ -621,6 +628,7 @@
 				300000000000000000000C04 /* VinylNoise.png */,
 				300000000000000000000C05 /* turntable.glb */,
 				300000000000000000000C06 /* turntable-walnut.glb */,
+				300000000000000000001105 /* Kubai.xcassets */,
 				300000000000000000001102 /* InfoPlist.strings */,
 			);
 			path = Resources;
@@ -730,6 +738,7 @@
 				200000000000000000000C04 /* VinylNoise.png in Resources */,
 				200000000000000000000C05 /* turntable.glb in Resources */,
 				200000000000000000000C06 /* turntable-walnut.glb in Resources */,
+				200000000000000000001105 /* Kubai.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -747,6 +756,7 @@
 				200000000000000000002F16 /* turntable-walnut.glb in Resources */,
 				200000000000000000001100 /* Assets.xcassets in Resources */,
 				200000000000000000001102 /* InfoPlist.strings in Resources */,
+				200000000000000000001106 /* Kubai.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -876,6 +886,7 @@
 				200000000000000000000837 /* MusicSoundView.swift in Sources */,
 				200000000000000000000838 /* MusicFloatingLyrics.swift in Sources */,
 				200000000000000000000839 /* MusicLikedArtistsView.swift in Sources */,
+				20000000000000000000083A /* KubaiIcons.swift in Sources */,
 				200000000000000000000400 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1004,6 +1015,7 @@
 				200000000000000000002072 /* MusicSoundView.swift in Sources */,
 				200000000000000000002073 /* MusicFloatingLyrics.swift in Sources */,
 				200000000000000000002074 /* MusicLikedArtistsView.swift in Sources */,
+				200000000000000000002075 /* KubaiIcons.swift in Sources */,
 				200000000000000000002F00 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;

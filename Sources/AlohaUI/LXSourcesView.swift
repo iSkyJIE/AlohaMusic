@@ -285,3 +285,125 @@ struct LXSourcesSection: View {
         }
     }
 }
+
+/// Yingxia `LXSourcePage` (App/SettingsView.swift:420-509):
+/// one source's own page — use toggle + detail/cooldown
+/// footer, address + update (only with an origin), remove
+/// with confirmation + note footer. Title is the source name.
+struct AlohaLXSourcePage: View {
+    let settingsStore: PluginSettingsStore
+    @ObservedObject var store: LXSourceLibraryStore
+    let sourceID: String
+    let fallback: LXSource
+    @Environment(\.dismiss) private var dismiss
+    @State private var updating = false
+    @State private var updateMessage: String?
+    @State private var confirmingRemove = false
+    @State private var coolingUntil: Date?
+
+    private var current: LXSource {
+        store.sources.first { $0.id == sourceID } ?? fallback
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: Binding(
+                    get: { current.enabled },
+                    set: { enabled in Task { await store.setEnabled(current, enabled: enabled) } }
+                )) {
+                    SettingsFormLabel(symbol: "music.note",
+                                      tint: current.enabled ? .pink : .gray,
+                                      title: L.string("lx.useThisSource"),
+                                      titleColor: settingsStore.settings.themeAccent)
+                }
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !detail.isEmpty { Text(detail) }
+                    if let coolingUntil {
+                        Text(String(format: L.string("lx.cooling"),
+                                    coolingUntil.formatted(date: .omitted, time: .shortened)))
+                    }
+                }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+
+            if let origin = current.origin, !origin.isEmpty {
+                Section {
+                    LabeledContent {
+                        Text(origin)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
+                    } label: {
+                        SettingsFormLabel(symbol: "link", tint: .blue,
+                                          title: L.string("lx.address"),
+                                          titleColor: settingsStore.settings.themeAccent)
+                    }
+                    Button {
+                        Task { await update() }
+                    } label: {
+                        SettingsActionLabel(symbol: "arrow.clockwise", tint: .blue,
+                                            title: L.string("lx.updateSource"),
+                                            titleColor: settingsStore.settings.themeAccent,
+                                            busy: updating)
+                    }
+                    .disabled(updating)
+                } footer: {
+                    if let updateMessage { Text(updateMessage) }
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    confirmingRemove = true
+                } label: {
+                    SettingsFormLabel(symbol: "trash", tint: .red,
+                                      title: L.string("lx.removeThisSource"),
+                                      titleColor: .red)
+                }
+            } footer: {
+                Text(L.string("lx.footer109"))
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(current.info.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(String(format: L.string("lx.removeConfirm"), current.info.name),
+                            isPresented: $confirmingRemove, titleVisibility: .visible) {
+            Button(L.string("lx.delete"), role: .destructive) {
+                Task {
+                    await store.remove(current)
+                    dismiss()
+                }
+            }
+        }
+        .task {
+            coolingUntil = store.health?.coolingUntil(prefix: "lx:\(sourceID)|")
+        }
+    }
+
+    /// Yingxia detail (MusicPlayerViews.swift:1001-1003):
+    /// version · platforms, empty parts dropped.
+    private var detail: String {
+        var parts: [String] = []
+        if !current.info.version.isEmpty { parts.append(current.info.version) }
+        let platforms = current.platforms.map { L.platformName($0) }.joined(separator: ", ")
+        if !platforms.isEmpty { parts.append(platforms) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func update() async {
+        updating = true
+        defer { updating = false }
+        do {
+            let changed = try await store.update(current)
+            updateMessage = String(format: L.string(changed ? "lx.update.done" : "lx.update.unchanged"),
+                                   current.info.name)
+        } catch {
+            updateMessage = L.string("lx.update.failed")
+        }
+    }
+}

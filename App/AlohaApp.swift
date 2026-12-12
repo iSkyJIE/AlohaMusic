@@ -179,9 +179,8 @@ private struct AlohaMainNavigation: View {
 /// MoreView.swift:188-190; Aloha key `aloha.moreLayout`).
 /// Yingxia `LiftButtonStyle` (App/GlassKit.swift:976-993):
 /// press/hover opacity feedback on More tiles and rows.
-/// Yingxia also sets `\.iconActive` for Kubai artwork
-/// animation; Aloha has no Kubai artwork, so that part is
-/// omitted (stated gap).
+/// Sets `\.iconActive` (GlassKit.swift:839-847) so Kubai
+/// artwork plays while pressed.
 private struct LiftButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { LiftBody(configuration: configuration) }
     struct LiftBody: View {
@@ -189,6 +188,7 @@ private struct LiftButtonStyle: ButtonStyle {
         @State private var hovering = false
         var body: some View {
             configuration.label
+                .environment(\.iconActive, configuration.isPressed || hovering)
                 .opacity(configuration.isPressed ? 0.72 : (hovering ? 0.88 : 1))
                 .animation(.smooth(duration: 0.22), value: hovering)
                 .animation(.smooth(duration: 0.15), value: configuration.isPressed)
@@ -299,7 +299,7 @@ private struct AppMorePage: View {
     }
 
     private func tile(_ entry: MainTab, wide: Bool = false) -> some View {
-        MoreTile(title: entry.title, icon: entry.symbol, tint: tint(entry),
+        MoreTile(title: entry.title, icon: entry.symbol, kubai: entry.kubai, tint: tint(entry),
                  count: count(entry),
                  version: entry == .settings && wide
                      ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
@@ -314,8 +314,7 @@ private struct AppMorePage: View {
     /// (:276-282: badge or count only).
     private func row(_ entry: MainTab) -> some View {
         HStack(spacing: 12) {
-            SectionGlyph(icon: entry.symbol, tint: tint(entry), size: 26)
-                .frame(width: 30, height: 30)
+            MoreRowGlyph(entry: entry, tint: tint(entry))
             Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
             Spacer(minLength: 8)
             if let count = count(entry) {
@@ -395,18 +394,44 @@ private struct AppMorePage: View {
 /// 0.56). Aloha has no Kubai artwork, so the symbol form
 /// Yingxia itself uses with Icon Style > System Symbols
 /// (`SectionGlyph` size 38 in a 42 frame, MoreView.swift:352).
+private struct MoreRowGlyph: View {
+    let entry: MainTab
+    let tint: Color
+    @AppStorage(IconStyle.key) private var style = IconStyle.kubai
+    var body: some View {
+        // Yingxia MoreRow :270-274: kubai GlyphTile 30 /
+        // system SectionGlyph 26 in 30 frame.
+        if style == .kubai {
+            GlyphTile(symbol: entry.kubai, tint: tint, size: 30)
+        } else {
+            SectionGlyph(icon: entry.symbol, tint: tint, size: 26)
+                .frame(width: 30, height: 30)
+        }
+    }
+}
+
 private struct MoreTile: View {
     let title: String
     let icon: String
+    let kubai: String
     let tint: Color
+    @AppStorage(IconStyle.key) private var style = IconStyle.kubai
     let count: Int?
     var version: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 8) {
-                SectionGlyph(icon: icon, tint: tint, size: 38)
-                    .frame(width: 42, height: 42, alignment: .topLeading)
+                // Yingxia MoreTile :348-352: kubai GlyphTile 42 /
+                // system SectionGlyph 38 in 42 frame topLeading.
+                Group {
+                    if style == .kubai {
+                        GlyphTile(symbol: kubai, tint: tint, size: 42)
+                    } else {
+                        SectionGlyph(icon: icon, tint: tint, size: 38)
+                            .frame(width: 42, height: 42, alignment: .topLeading)
+                    }
+                }
                 Spacer(minLength: 0)
                 if let version {
                     Text(version).font(.subheadline.weight(.medium)).monospacedDigit()

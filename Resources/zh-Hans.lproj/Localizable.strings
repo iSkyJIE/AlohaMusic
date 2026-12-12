@@ -874,3 +874,14 @@
 "settings.music.title" = "音乐设置";
 
 "settings.appearance.editTabBarFooterSidebar" = "拖动排序。侧栏按此顺序列出全部分区，顶栏显示排在前面的。";
+
+"settings.appearance.card" = "外观";
+"lx.useThisSource" = "使用此音源";
+"lx.address" = "地址";
+"lx.updateSource" = "更新音源";
+"lx.removeThisSource" = "移除此源";
+"lx.removeConfirm" = "移除“%@”";
+"lx.cooling" = "最近没有响应，%@ 之前会先用其他音源。";
+"lx.update.failed" = "更新失败。";
+"sources.copy" = "拷贝";
+"sources.off" = "关";

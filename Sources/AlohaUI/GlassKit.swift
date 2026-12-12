@@ -343,54 +343,21 @@ extension Color {
     }
 }
 
-/// Yingxia `SectionGlyph` (App/MoreView.swift:138): a
-/// section's symbol on a gradient squircle in its own
-/// colour. Yingxia takes an `AppSection` (its icon and
-/// `glyphTint`); this plugin has no `AppSection`, so the
-/// icon and tint are passed in. Used for the home liked
-/// and downloads link rows (MusicView `MusicLikedLink`
-/// uses it on iOS, `SectionGlyph(section: .favorites,
-/// size: MusicLayout.art)`; `MusicDownloadsLink` the
-/// same with `.downloads`).
+/// Yingxia `SectionGlyph` (App/MoreView.swift:138-151): the
+/// system-form section tile — white symbol at 0.46 on a
+/// gradient squircle radius 0.3. The kubai/system choice is
+/// made at the call site (GlyphTile vs this), as in Yingxia.
 struct SectionGlyph: View {
     let icon: String
     let tint: Color
-    /// Yingxia `MusicLayout.art` (MusicView.swift:339):
-    /// 48pt on iPhone.
     var size: CGFloat = 48
-    /// Settings › Appearance › Icon Style (Yingxia
-    /// `IconStylePicker`, App/SettingsView.swift:882-893;
-    /// `IconStyle`, App/SourcesLibraryView.swift:1744-1754):
-    /// "kubai" or "system", default "system". Yingxia's kubai
-    /// form is its Kubai artwork on a tinted tile
-    /// (`GlyphTile`, App/SourcesLibraryView.swift:1827-1852;
-    /// More rows/tiles switch on it, App/MoreView.swift:270-274,
-    /// 348-352) and its system form is the plain symbol in the
-    /// row's colour (`GlyphTile.symbolImage`, :1846-1854).
-    /// Aloha ships no Kubai artwork, so the kubai form here is
-    /// the closest honest stand-in: the filled glyph in white
-    /// on the tinted rounded tile (the gradient squircle
-    /// above); the system form is the plain symbol in `tint`,
-    /// hierarchical, at `GlyphTile`'s 0.52 size ratio. The
-    /// frame is `size` square in both forms, so rows do not
-    /// move when the style changes.
-    @AppStorage("aloha.iconStyle") private var iconStyle = "kubai"
     var body: some View {
-        if iconStyle != "kubai" {
-            Image(systemName: icon)
-                .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: size, height: size)
-                .background(LinearGradient(colors: [tint.blend(with: .white, by: 0.12), tint.blend(with: .black, by: 0.2)], startPoint: .top, endPoint: .bottom),
-                            in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
-                .accessibilityHidden(true)
-        } else {
-            Image(systemName: icon)
-                .font(.system(size: size * 0.52, weight: .medium))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(tint)
-                .frame(width: size, height: size)
-                .accessibilityHidden(true)
-        }
+        Image(systemName: icon)
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(LinearGradient(colors: [tint.blend(with: .white, by: 0.12), tint.blend(with: .black, by: 0.2)], startPoint: .top, endPoint: .bottom),
+                        in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .accessibilityHidden(true)
     }
 }

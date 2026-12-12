@@ -147,6 +147,7 @@ PLUGIN_FILES = [
     "MusicSoundView.swift",
     "MusicFloatingLyrics.swift",
     "MusicLikedArtistsView.swift",
+    "KubaiIcons.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
@@ -251,6 +252,11 @@ INFOPLIST_VARIANT = "300000000000000000001102"
 INFOPLIST_ZH = "300000000000000000001103"
 INFOPLIST_EN = "300000000000000000001104"
 APP_INFOPLIST_BUILD = "200000000000000000001102"
+# Kubai artwork catalog (Resources/Kubai.xcassets), compiled
+# into BOTH targets so plugin + app render the same icons.
+KUBAI_REF = "300000000000000000001105"
+KUBAI_BUILD = "200000000000000000001105"
+APP_KUBAI_BUILD = "200000000000000000001106"
 
 # Every generated id must be unique and exactly 24 hex chars: a
 # duplicate makes Xcode silently drop a file from the build (see the
@@ -265,7 +271,7 @@ _all_ids = (
     + list(app_shared_builds.values())
     + [APP_C_BUILD, APP_STRINGS_BUILD, ASSETS_REF, ASSETS_BUILD,
        APP_PLIST_REF, INFOPLIST_VARIANT, INFOPLIST_ZH, INFOPLIST_EN,
-       APP_INFOPLIST_BUILD] + APP_RESOURCE_BUILDS
+       APP_INFOPLIST_BUILD, KUBAI_REF, KUBAI_BUILD, APP_KUBAI_BUILD] + APP_RESOURCE_BUILDS
 )
 assert len(_all_ids) == len(set(_all_ids)), \
     "duplicate xcodeproj id: %s" % sorted({i for i in _all_ids if _all_ids.count(i) > 1})
@@ -302,6 +308,9 @@ build_files += "\n" + "\n".join(
 build_files += "\n" + "\n".join(
     "\t\t%s /* %s in Sources */ = {isa = PBXBuildFile; fileRef = %s /* %s */; };"
     % (C_BUILDS[i], name, C_IDS[i], name) for i, (name, _, compiled) in enumerate(C_FILES) if compiled)
+build_files += (
+    "\n\t\t%s /* Kubai.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = %s /* Kubai.xcassets */; };"
+    % (KUBAI_BUILD, KUBAI_REF))
 # App-target build files (dual product): app layer + shared sources
 # + C kernel + resources, all distinct build entries from the
 # plugin target's.
@@ -326,6 +335,9 @@ build_files += (
 build_files += (
     "\n\t\t%s /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = %s /* InfoPlist.strings */; };"
     % (APP_INFOPLIST_BUILD, INFOPLIST_VARIANT))
+build_files += (
+    "\n\t\t%s /* Kubai.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = %s /* Kubai.xcassets */; };"
+    % (APP_KUBAI_BUILD, KUBAI_REF))
 
 file_refs = "\n".join(
     "\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = %s; sourceTree = \"<group>\"; };"
@@ -359,6 +371,9 @@ file_refs += (
     "\n\t\t%s /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; };"
     % APP_PLIST_REF)
 file_refs += (
+    "\n\t\t%s /* Kubai.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Kubai.xcassets; sourceTree = \"<group>\"; };"
+    % KUBAI_REF)
+file_refs += (
     "\n\t\t%s /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = \"zh-Hans\"; path = \"zh-Hans.lproj/InfoPlist.strings\"; sourceTree = \"<group>\"; };"
     % INFOPLIST_ZH)
 file_refs += (
@@ -378,7 +393,8 @@ app_resources_files = ",\n".join(
     ["\t\t\t\t%s /* %s in Resources */" % (APP_RESOURCE_BUILDS[i], name)
      for i, (name, _) in enumerate(RESOURCE_FILES)] +
     ["\t\t\t\t%s /* Assets.xcassets in Resources */" % ASSETS_BUILD,
-     "\t\t\t\t%s /* InfoPlist.strings in Resources */" % APP_INFOPLIST_BUILD])
+     "\t\t\t\t%s /* InfoPlist.strings in Resources */" % APP_INFOPLIST_BUILD,
+     "\t\t\t\t%s /* Kubai.xcassets in Resources */" % APP_KUBAI_BUILD])
 
 # NOTE: items carry NO trailing comma — ",\n".join() supplies the
 # separators. A trailing comma here produced `,,` between items, which
@@ -401,10 +417,12 @@ sources_files = ",\n".join(
 # supplies them — the rest do.
 resources_group_children = ",\n".join(
     ["%s /* Localizable.strings */" % STRINGS_VARIANT] +
-    ["\t\t\t\t%s /* %s */" % (RESOURCE_IDS[i], name) for i, (name, _) in enumerate(RESOURCE_FILES)])
+    ["\t\t\t\t%s /* %s */" % (RESOURCE_IDS[i], name) for i, (name, _) in enumerate(RESOURCE_FILES)] +
+    ["\t\t\t\t%s /* Kubai.xcassets */" % KUBAI_REF])
 resources_phase_files = ",\n".join(
     ["200000000000000000000021 /* Localizable.strings in Resources */"] +
-    ["\t\t\t\t%s /* %s in Resources */" % (RESOURCE_BUILDS[i], name) for i, (name, _) in enumerate(RESOURCE_FILES)])
+    ["\t\t\t\t%s /* %s in Resources */" % (RESOURCE_BUILDS[i], name) for i, (name, _) in enumerate(RESOURCE_FILES)] +
+    ["\t\t\t\t%s /* Kubai.xcassets in Resources */" % KUBAI_BUILD])
 
 pbxproj = """// !$*UTF8*$!
 {

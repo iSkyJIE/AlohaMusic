@@ -155,6 +155,7 @@ private struct AlohaUnclippedListCell: UIViewRepresentable {
 struct AlohaSettingsCardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .environment(\.iconActive, configuration.isPressed)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 1), value: configuration.isPressed)
     }
@@ -198,26 +199,20 @@ extension View {
     func settingsFormRowButton() -> some View { self }
 }
 
-/// Yingxia `SettingsIcon` symbol tile (SettingsView.swift:
-/// 838-846) + `FormMetrics` (:540-546): coloured symbol 14pt
-/// semibold on a grey `tertiarySystemFill` rounded tile
-/// 30x30, radius 30*0.26. Aloha has no Kubai artwork, so the
-/// symbol form Yingxia itself uses (Icon Style > System
-/// Symbols) everywhere.
+/// Yingxia `SettingsIcon` (App/SettingsView.swift:823-854) +
+/// `FormMetrics` (:540-546): kubai artwork 30*1.12=33.6 in a
+/// 30 frame, no plate, grey-tint rows desaturate coloured
+/// art; system symbol 14 semibold on tertiarySystemFill
+/// 30x30 radius 7.8.
 struct SettingsIconTile: View {
     let symbol: String
     var tint: Color = .gray
-    // Yingxia SettingsIcon (SettingsView.swift:826-855) reads
-    // IconStyle: kubai artwork (no plate, 1.12x) vs system
-    // symbol on grey tile. No Kubai art in Aloha (gap): kubai
-    // form is the larger tinted glyph with no plate, system
-    // form Yingxia's grey tile — visibly different everywhere.
-    @AppStorage("aloha.iconStyle") private var iconStyle = "kubai"
+    @AppStorage(IconStyle.key) private var style = IconStyle.kubai
     var body: some View {
-        if iconStyle == "kubai" {
-            Image(systemName: symbol)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(tint == .black ? Color.primary : tint)
+        if style == .kubai, let artwork = KubaiSymbols.artwork(symbol, tint: tint) {
+            IconStyle.image(artwork).resizable().interpolation(.high).scaledToFit()
+                .frame(width: 30 * 1.12, height: 30 * 1.12)
+                .grayscale(tint == .gray && !artwork.hasSuffix("-gray") ? 1 : 0)
                 .frame(width: 30, height: 30)
                 .accessibilityHidden(true)
         } else {
@@ -599,14 +594,13 @@ struct SettingsView: View {
         Section {
             HStack(spacing: 12) {
                 Button { route = .iCloud } label: {
-                    AlohaStatusTile(symbol: "icloud.fill", tint: .blue,
+                    AlohaStatusTile(artwork: "k-cloud-blue",
                                     title: L.string("settings.iCloud.title"),
                                     status: AlohaCloudSync.statusText)
                 }
                 Button { route = .appearance } label: {
-                    AlohaStatusTile(symbol: "paintpalette.fill",
-                                    tint: settingsStore.settings.themeAccent,
-                                    title: L.string("settings.appearance.title"),
+                    AlohaStatusTile(artwork: "k-palette-purple",
+                                    title: L.string("settings.appearance.card"),
                                     status: settingsStore.settings.theme.title)
                 }
             }
@@ -1308,21 +1302,22 @@ struct LyricsServerEditorView: View {
 /// Half-width status tile (Yingxia `StatusTile`,
 /// SettingsDashboard.swift:311-331).
 /// Yingxia account avatar (AccountView.swift:889-910): 58pt;
-/// kubai artwork 64 in 58 frame / system person.crop.circle.fill
-/// hierarchical. No Kubai art (gap): kubai = larger glyph.
+/// kubai k-user-round-indigo 64 in 58 frame / system
+/// person.crop.circle.fill hierarchical Brand.indigo 58.
 struct AlohaAccountAvatar: View {
     let accent: Color
-    @AppStorage("aloha.iconStyle") private var iconStyle = "kubai"
+    @AppStorage(IconStyle.key) private var style = IconStyle.kubai
     var body: some View {
-        if iconStyle == "kubai" {
-            Image(systemName: "person.crop.circle.fill")
-                .resizable().scaledToFit().foregroundStyle(accent)
+        if style == .kubai {
+            IconStyle.image("k-user-round-indigo")
+                .resizable().interpolation(.high).scaledToFit()
                 .frame(width: 64, height: 64).frame(width: 58, height: 58)
                 .accessibilityHidden(true)
         } else {
             Image(systemName: "person.crop.circle.fill")
                 .resizable().scaledToFit()
-                .symbolRenderingMode(.hierarchical).foregroundStyle(accent)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Color(red: 0.42, green: 0.50, blue: 1))
                 .frame(width: 58, height: 58)
                 .accessibilityHidden(true)
         }
@@ -1330,13 +1325,12 @@ struct AlohaAccountAvatar: View {
 }
 
 struct AlohaStatusTile: View {
-    let symbol: String
-    let tint: Color
+    let artwork: String
     let title: String
     let status: String
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionGlyph(icon: symbol, tint: tint, size: 46)
+            GlyphTile(symbol: artwork, tint: .primary, size: 46)
             Spacer(minLength: 14)
             Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
             HStack(spacing: 6) {
@@ -1360,15 +1354,11 @@ struct AlohaStatusTile: View {
 /// glyph 42, footnote medium label, padding h6/v16, radius 20,
 /// no chevron/status.
 struct AlohaShortcutTile: View {
-    let symbol: String
-    let tint: Color
+    let artwork: String
     let title: String
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 22))
-                .foregroundStyle(tint)
-                .frame(width: 42, height: 42)
+            GlyphTile(symbol: artwork, tint: .primary, size: 42)
             Text(title).font(.footnote.weight(.medium)).lineLimit(1)
                 .minimumScaleFactor(0.75).foregroundStyle(.primary)
         }
@@ -2910,6 +2900,21 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .more: "ellipsis"
         }
     }
+    /// Yingxia AppSection.kubai (MoreView.swift:116-134);
+    /// playlists has no Yingxia section: k-playlist-indigo
+    /// (plainSymbols playlist + settings list.and.film map).
+    var kubai: String {
+        switch self {
+        case .home: "k-music-pink"
+        case .discover: "k-compass-violet"
+        case .playlists: "k-playlist-indigo"
+        case .search: "k-search-blue"
+        case .history: "k-history-amber"
+        case .favorites: "k-heart-rose"
+        case .cache: "k-download-teal"
+        case .settings, .more: "k-settings-gray"
+        }
+    }
     /// Sections in the user's order (More itself is not a
     /// section; an old stored "more" is dropped, missing
     /// sections append in standard order — Yingxia
@@ -3908,14 +3913,12 @@ struct AlohaSourcesAccountsView: View {
         [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)]
     }
 
-    // LibraryRow (SourcesLibraryView.swift:2009-2043)
-    private func row(symbol: String, tint: Color, title: String,
+    // LibraryRow (SourcesLibraryView.swift:2053-2085):
+    // GlyphTile rowIcon 34, dimmed rows grey the artwork.
+    private func row(artwork: String, tint: Color, title: String,
                      value: String? = nil, dimmed: Bool = false) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(dimmed ? .secondary : tint)
-                .frame(width: 34, height: 34)
+            GlyphTile(symbol: artwork, tint: dimmed ? .secondary : tint, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
                     .foregroundStyle(accent).lineLimit(1)
@@ -3949,7 +3952,7 @@ struct AlohaSourcesAccountsView: View {
             LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
                 ForEach(channels, id: \.id) { channel in
                     NavigationLink { channelsPage } label: {
-                        row(symbol: "person.crop.circle",
+                        row(artwork: "k-user-round-blue",
                             tint: settingsStore.settings.themeAmber,
                             title: channel.displayName(languageCode: languageCode),
                             value: channel.detail(languageCode: languageCode),
@@ -3968,13 +3971,11 @@ struct AlohaSourcesAccountsView: View {
                 if let lxSources {
                     ForEach(lx) { source in
                         NavigationLink {
-                            Form { LXSourcesSection(settingsStore: settingsStore, store: lxSources) }
-                                .settingsGlassPage(store: settingsStore)
-                                .navigationTitle(L.string("lx.title109"))
-                                .navigationBarTitleDisplayMode(.inline)
+                            AlohaLXSourcePage(settingsStore: settingsStore, store: lxSources,
+                                              sourceID: source.id, fallback: source)
                         } label: {
-                            row(symbol: "music.note", tint: .red, title: source.info.name,
-                                value: source.info.version, dimmed: !source.enabled)
+                            row(artwork: "k-music-pink", tint: source.enabled ? .pink : .gray, title: source.info.name,
+                                value: source.enabled ? nil : L.string("sources.off"), dimmed: !source.enabled)
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
@@ -3984,6 +3985,9 @@ struct AlohaSourcesAccountsView: View {
                                 Label(L.string(source.enabled ? "sources.turnOff" : "sources.turnOn"),
                                       systemImage: source.enabled ? "pause.circle" : "play.circle")
                             }
+                            Button {
+                                UIPasteboard.general.string = "lx " + source.id
+                            } label: { Label(L.string("sources.copy"), systemImage: "doc.on.doc") }
                             Button(role: .destructive) {
                                 Task { await lxSources.remove(source) }
                             } label: { Label(L.string("lx.delete"), systemImage: "trash") }
@@ -3999,7 +4003,7 @@ struct AlohaSourcesAccountsView: View {
                                 .navigationTitle(L.string("ext.title"))
                                 .navigationBarTitleDisplayMode(.inline)
                         } label: {
-                            row(symbol: "puzzlepiece.extension.fill",
+                            row(artwork: "k-puzzle-purple",
                                 tint: settingsStore.settings.themeTeal, title: item.name,
                                 value: item.version, dimmed: !item.enabled)
                         }
@@ -4020,7 +4024,7 @@ struct AlohaSourcesAccountsView: View {
                 }
                 ForEach(servers) { server in
                     Button { editingServer = MusicServerDraft(server) } label: {
-                        row(symbol: "server.rack", tint: accent, title: server.displayName,
+                        row(artwork: "k-server-blue", tint: accent, title: server.displayName,
                             value: [server.summary, server.username]
                                 .filter { !$0.isEmpty }.joined(separator: " · "))
                     }
@@ -4040,7 +4044,7 @@ struct AlohaSourcesAccountsView: View {
                                 .navigationTitle(L.string("music.platform.local"))
                                 .navigationBarTitleDisplayMode(.inline)
                         } label: {
-                            row(symbol: "folder.fill", tint: settingsStore.settings.themeAmber,
+                            row(artwork: "k-folder-blue", tint: settingsStore.settings.themeAmber,
                                 title: folder.name,
                                 value: String(format: L.string("home.tracksCount"), folder.songs))
                         }
