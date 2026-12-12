@@ -3885,7 +3885,7 @@ struct AlohaAppearancePage: View {
 
 #if ALOHA_APP
 /// Alternate app icons (Yingxia AppIcons.swift:319+): the
-/// grunge palm Aloha is the app's own; A/C/D (D 黑胶落日)
+/// grunge palm Aloha is the app's own; A/C/D/E/F/G/H
 /// ship as alternate icon sets.
 enum AlohaAppIcon {
     static let choices: [(name: String?, art: String, titleKey: String)] = [
@@ -3893,6 +3893,10 @@ enum AlohaAppIcon {
         ("AppIcon-A", "IconArt-A", "settings.appearance.iconA"),
         ("AppIcon-C", "IconArt-C", "settings.appearance.iconC"),
         ("AppIcon-D", "IconArt-D", "settings.appearance.iconD"),
+        ("AppIcon-E", "IconArt-E", "settings.appearance.iconE"),
+        ("AppIcon-F", "IconArt-F", "settings.appearance.iconF"),
+        ("AppIcon-G", "IconArt-G", "settings.appearance.iconG"),
+        ("AppIcon-H", "IconArt-H", "settings.appearance.iconH"),
     ]
     static var currentTitle: String {
         let current = UIApplication.shared.alternateIconName
