@@ -823,8 +823,9 @@
 "settings.backup.subscriptions.failed" = "无法添加：%@";
 "settings.appearance.appIcon" = "应用图标";
 "settings.appearance.iconA" = "落日 A";
-"settings.appearance.iconB" = "黑胶落日";
+"settings.appearance.iconB" = "棕榈 Aloha";
 "settings.appearance.iconC" = "落日 C";
+"settings.appearance.iconD" = "黑胶落日";
 "settings.appearance.mode" = "外观";
 "settings.appearance.system" = "跟随系统";
 "settings.appearance.light" = "浅色";

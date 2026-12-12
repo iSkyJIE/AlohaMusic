@@ -799,8 +799,9 @@
 "settings.backup.subscriptions.failed" = "추가할 수 없음: %@";
 "settings.appearance.appIcon" = "앱 아이콘";
 "settings.appearance.iconA" = "선셋 A";
-"settings.appearance.iconB" = "바이닐 선셋";
+"settings.appearance.iconB" = "알로하 팜";
 "settings.appearance.iconC" = "선셋 C";
+"settings.appearance.iconD" = "바이닐 선셋";
 "settings.appearance.mode" = "모양";
 "settings.appearance.system" = "시스템";
 "settings.appearance.light" = "라이트";

@@ -823,8 +823,9 @@
 "settings.backup.subscriptions.failed" = "Couldn't add: %@";
 "settings.appearance.appIcon" = "App Icon";
 "settings.appearance.iconA" = "Sunset A";
-"settings.appearance.iconB" = "Vinyl Sunset";
+"settings.appearance.iconB" = "Aloha Palm";
 "settings.appearance.iconC" = "Sunset C";
+"settings.appearance.iconD" = "Vinyl Sunset";
 "settings.appearance.mode" = "Appearance";
 "settings.appearance.system" = "System";
 "settings.appearance.light" = "Light";

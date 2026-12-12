@@ -799,8 +799,9 @@
 "settings.backup.subscriptions.failed" = "未能加入：%@";
 "settings.appearance.appIcon" = "App 圖像";
 "settings.appearance.iconA" = "落記安本";
-"settings.appearance.iconB" = "黑膠落記";
+"settings.appearance.iconB" = "棕櫚 Aloha";
 "settings.appearance.iconC" = "落記安C";
+"settings.appearance.iconD" = "黑膠落日";
 "settings.appearance.mode" = "外觀";
 "settings.appearance.system" = "系統";
 "settings.appearance.light" = "淺色";

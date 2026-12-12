@@ -799,8 +799,9 @@
 "settings.backup.subscriptions.failed" = "追加できませんでした：%@";
 "settings.appearance.appIcon" = "アプリアイコン";
 "settings.appearance.iconA" = "サンセット A";
-"settings.appearance.iconB" = "バイナルサンセット";
+"settings.appearance.iconB" = "アロハパーム";
 "settings.appearance.iconC" = "サンセット C";
+"settings.appearance.iconD" = "バイナルサンセット";
 "settings.appearance.mode" = "外観";
 "settings.appearance.system" = "システム";
 "settings.appearance.light" = "ライト";
