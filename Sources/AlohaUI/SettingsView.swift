@@ -672,44 +672,18 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// 来源与账号: music only — channels, LX, extensions,
-    /// servers, local folders (Yingxia 资料库 › 来源与账号,
-    /// film/novel sources dropped).
+    /// 来源与账号: Yingxia SourcesLibraryView music mapping
+    /// (see AlohaSourcesAccountsView below). App-first: pushed
+    /// page, aux "+" primaryAction.
     private var sourcesPage: some View {
-        // Yingxia 来源与账号 is the Sources library
-        // (SourcesLibraryView.swift:18-21, hero counts
-        // :1134-1188, sections :167-180); music sections only:
-        // 渠道 / 洛雪 / 扩展 / 服务器 / 本地. Film subscriptions,
-        // cloud drives, live, manga, novels dropped.
-        Form {
-            Group {
-                Section {
-                    HStack(spacing: 12) {
-                        sourcesCount(L.string("settings.sources"), subscription.listing.channels.count)
-                        sourcesCount("LX", lxSources?.sources.count ?? 0)
-                        sourcesCount(L.string("settings.sourcesAccounts.extensions"), extSources?.extensions.count ?? 0)
-                    }
-                }
-
-                if !subscription.listing.channels.isEmpty {
-                    channelsSection
-                }
-                if let lxSources {
-                    LXSourcesSection(settingsStore: settingsStore, store: lxSources)
-                }
-                if let extSources {
-                    ExtSourcesSection(settingsStore: settingsStore, store: extSources)
-                }
-                if let ownModel {
-                    MusicServersSection(own: ownModel, settingsStore: settingsStore)
-                    MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore)
-                }
-            }
-            .settingsGlassRows(store: settingsStore, glow: true)
-        }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.sourcesAccounts.title"))
-        .navigationBarTitleDisplayMode(.inline)
+        AlohaSourcesAccountsView(
+            settingsStore: settingsStore, subscription: subscription,
+            lxSources: lxSources, extSources: extSources, ownModel: ownModel,
+            channelsPage: AnyView(
+                Form { channelsSection }
+                    .settingsGlassPage(store: settingsStore)
+                    .navigationTitle(L.string("settings.sources"))
+                    .navigationBarTitleDisplayMode(.inline)))
     }
 
     // MARK: - 1. Audio quality
@@ -3057,3 +3031,641 @@ struct AlohaTabBarEditorPage: View {
     }
 }
 #endif
+
+
+// MARK: - 来源与账号 (Yingxia SourcesLibraryView, music mapping)
+//
+// App-first (Jack 2026-12-11 19:25 HST: IPA is the primary
+// product): pushed in the app tab's NavigationStack, aux "+"
+// is a primaryAction toolbar item (Yingxia
+// SourcesLibraryView.swift:186-190). Plugin: same page inside
+// the host-presented settings stack; toolbar item still shows.
+//
+// Yingxia structure, element by element:
+// - Hero counts card: LibraryHero plainBody (:1098-1132),
+//   stat (:1148-1171) — counts only, radius 28 (heroRadius
+//   :1036), padding 10, LibrarySurface (:1455-1471) =
+//   contentPanel + white 0.08 stroke. Music stats: 来源 /
+//   账户 / 音乐 (Yingxia: Sources/Subscriptions/Live/Drives;
+//   live/drives dropped, stated).
+// - Search field: SourceFilterField (SearchSourcesEditor.swift
+//   :339-363): magnifier, plain field, clear button, callout,
+//   padding h10/v7, Capsule primary 0.06. Placeholder Yingxia
+//   "Find a source" / 查找订阅中的站点.
+// - Chips: filterChips (:306-330) shown when filters > 2
+//   (:156); LibraryChip (:1370-1392): symbol+name, subheadline
+//   semibold, h14, height 36, glass capsule, selected primary
+//   tint 0.1; chipSpacing 6 (:1035). Kinds LibraryFilter
+//   (:903-945): all square.grid.2x2, accounts
+//   person.crop.circle, music music.note. Dropped kinds:
+//   subscriptions/drives/live/manga/novels (film/novel/live).
+// - Sections: LibrarySection (:1395-1452): title3 bold +
+//   subheadline medium count, headerSpacing, footer footnote
+//   secondary h4. Music section (:626-632): title Music,
+//   count = LX count in Yingxia; Aloha count = all music
+//   rows (LX+ext+servers+folders, stated mapping).
+//   Accounts section (:583-596) count = signed-in; Aloha =
+//   enabled channels (stated mapping), footer adapted.
+// - Rows: LibraryRow (:2009-2043): spacing 14, GlyphTile
+//   rowIcon 34 (:1037), title subheadline semibold, value
+//   caption secondary, chevron footnote semibold tertiary,
+//   padding h16/v12, surface radius cardRadius 22, dimmed
+//   0.7. Grid rowColumns adaptive min 300 spacing 12
+//   (:1045-1047). Kubai glyphs unavailable: SF Symbol form
+//   (music.note red tint for LX as Yingxia extra tint;
+//   colors follow Aloha colour theme per Jack).
+// - Context menu: extraMenu (:680-699) turn on/off, copy,
+//   remove — LX/ext rows.
+// - Add: "+" opens AddSourceSheet (:2101-2300): paste box
+//   (padding 14, radius 16, primary 0.05 + 0.08 stroke),
+//   found links, Add button, other ways (file/server).
+//   Aloha kinds: LX link, ext link, file (.js/.ext), media
+//   server, local folder. LAN/live-plugin ways dropped.
+
+private enum AlohaSourceFilter: String, CaseIterable, Identifiable {
+    case all, accounts, music
+    var id: String { rawValue }
+    var titleKey: String {
+        switch self {
+        case .all: "sources.filter.all"
+        case .accounts: "sources.filter.accounts"
+        case .music: "sources.filter.music"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .all: "square.grid.2x2"
+        case .accounts: "person.crop.circle"
+        case .music: "music.note"
+        }
+    }
+}
+
+struct AlohaSourcesAccountsView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
+    let extSources: ExtLibraryStore?
+    let ownModel: MusicOwnModel?
+    /// Channels section builder lives in SettingsView (toggles
+    /// + key fields); passed in so rows push the real page.
+    let channelsPage: AnyView
+    @State private var query = ""
+    @State private var filter: AlohaSourceFilter = .all
+    @State private var adding = false
+    @State private var editingServer: MusicServerDraft?
+
+    private var languageCode: String { AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans" }
+    private var accent: Color { settingsStore.settings.themeAccent }
+
+    private func matches(_ name: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
+    }
+    private var channels: [CloudChannel] {
+        subscription.listing.channels.filter { matches($0.displayName(languageCode: languageCode)) }
+    }
+    private var lx: [LXSource] { (lxSources?.sources ?? []).filter { matches($0.info.name) } }
+    private var ext: [MusicExtension] { (extSources?.extensions ?? []).filter { matches($0.name) } }
+    private var servers: [MusicServer] { (ownModel?.servers ?? []).filter { matches($0.displayName) } }
+    private var folders: [MusicLocalFolder] { (ownModel?.folders ?? []).filter { matches($0.name) } }
+    private var musicCount: Int {
+        (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
+            + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
+    }
+    private var accountCount: Int {
+        subscription.listing.channels.filter { settingsStore.isChannelEnabled($0.id) }.count
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) {
+                hero
+                searchField
+                chips
+                if filter != .music { accountsSection }
+                if filter != .accounts { musicSection }
+            }
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+            .animation(.smooth(duration: 0.3), value: filter)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background {
+            ThemeCanvas(palette: settingsStore.settings.themePalette,
+                        dark: colorScheme == .dark).ignoresSafeArea()
+            SettingsGlowView(settings: settingsStore.settings)
+        }
+        .tint(accent)
+        .navigationTitle(L.string("settings.sourcesAccounts.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { adding = true } label: {
+                    Label(L.string("sources.add"), systemImage: "plus")
+                }
+                .accessibilityIdentifier("sources.add")
+            }
+        }
+        .sheet(isPresented: $adding) {
+            AlohaAddSourceSheet(settingsStore: settingsStore, lxSources: lxSources,
+                                extSources: extSources, ownModel: ownModel)
+        }
+        .sheet(item: $editingServer) { MusicServerEditor(draft: $0, settingsStore: settingsStore) }
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    // LibraryHero plainBody (SourcesLibraryView.swift:1098-1132)
+    private var hero: some View {
+        HStack(spacing: 0) {
+            stat(musicCount + subscription.listing.channels.count,
+                 L.string("sources.stat.sources"), symbol: "square.grid.2x2", tint: accent)
+            Divider().frame(height: 40)
+            stat(accountCount, L.string("sources.filter.accounts"),
+                 symbol: "person.crop.circle", tint: settingsStore.settings.themeAmber)
+            Divider().frame(height: 40)
+            stat(musicCount, L.string("sources.filter.music"),
+                 symbol: "music.note", tint: .red)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { librarySurface(radius: 28) }
+    }
+
+    private func stat(_ value: Int, _ label: String, symbol: String, tint: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(tint).frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(value)").font(.system(size: 26, weight: .bold, design: .rounded))
+                    .monospacedDigit().contentTransition(.numericText())
+                    .foregroundStyle(accent)
+                Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .layoutPriority(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+    }
+
+    // SourceFilterField (SearchSourcesEditor.swift:339-363)
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(L.string("sources.find"), text: $query)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("sources.clear"))
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(accent)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .accessibilityIdentifier("sources.find")
+    }
+
+    // filterChips + LibraryChip (SourcesLibraryView.swift:306-330,1370-1392)
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(AlohaSourceFilter.allCases) { kind in
+                    Button {
+                        withAnimation(.smooth(duration: 0.3)) { filter = kind }
+                    } label: {
+                        Label(L.string(kind.titleKey), systemImage: kind.symbol)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1).fixedSize()
+                            .foregroundStyle(filter == kind ? accent : .secondary)
+                            .padding(.horizontal, 14).frame(height: 36)
+                            .glassSurface(filter == kind
+                                ? .regular.tint(.primary.opacity(0.1)).interactive()
+                                : .regular.interactive(), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(filter == kind ? [.isSelected] : [])
+                    .accessibilityIdentifier("sources.filter." + kind.rawValue)
+                }
+            }
+            .padding(.vertical, 8)
+        }
+        .padding(.vertical, -8)
+    }
+
+    // LibrarySection (SourcesLibraryView.swift:1395-1452)
+    private func section<Content: View>(title: String, count: Int, footer: String? = nil,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(.title3.weight(.bold)).foregroundStyle(accent)
+                if count > 0 {
+                    Text("\(count)").font(.subheadline.weight(.medium))
+                        .monospacedDigit().foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isHeader)
+            content()
+            if let footer {
+                Text(footer).font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private var rowColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)]
+    }
+
+    // LibraryRow (SourcesLibraryView.swift:2009-2043)
+    private func row(symbol: String, tint: Color, title: String,
+                     value: String? = nil, dimmed: Bool = false) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(dimmed ? .secondary : tint)
+                .frame(width: 34, height: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(accent).lineLimit(1)
+                if let value, !value.isEmpty {
+                    Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { librarySurface(radius: 22) }
+        .opacity(dimmed ? 0.7 : 1)
+        .accessibilityElement(children: .combine)
+    }
+
+    // LibrarySurface (SourcesLibraryView.swift:1455-1471)
+    private func librarySurface(radius: CGFloat) -> some View {
+        Color.clear.contentPanel(cornerRadius: radius)
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(.white.opacity(0.08), lineWidth: 1)
+            }
+    }
+
+    private var accountsSection: some View {
+        section(title: L.string("sources.filter.accounts"), count: accountCount,
+                footer: L.string("sources.accounts.footer")) {
+            LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
+                ForEach(channels, id: \.id) { channel in
+                    NavigationLink { channelsPage } label: {
+                        row(symbol: "person.crop.circle",
+                            tint: settingsStore.settings.themeAmber,
+                            title: channel.displayName(languageCode: languageCode),
+                            value: channel.detail(languageCode: languageCode),
+                            dimmed: !settingsStore.isChannelEnabled(channel.id))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sources.account." + channel.id)
+                }
+            }
+        }
+    }
+
+    private var musicSection: some View {
+        section(title: L.string("sources.filter.music"), count: musicCount) {
+            LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
+                if let lxSources {
+                    ForEach(lx) { source in
+                        NavigationLink {
+                            Form { LXSourcesSection(settingsStore: settingsStore, store: lxSources) }
+                                .settingsGlassPage(store: settingsStore)
+                                .navigationTitle(L.string("lx.title109"))
+                                .navigationBarTitleDisplayMode(.inline)
+                        } label: {
+                            row(symbol: "music.note", tint: .red, title: source.info.name,
+                                value: source.info.version, dimmed: !source.enabled)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                Task { await lxSources.setEnabled(source, enabled: !source.enabled) }
+                            } label: {
+                                Label(L.string(source.enabled ? "sources.turnOff" : "sources.turnOn"),
+                                      systemImage: source.enabled ? "pause.circle" : "play.circle")
+                            }
+                            Button(role: .destructive) {
+                                Task { await lxSources.remove(source) }
+                            } label: { Label(L.string("lx.delete"), systemImage: "trash") }
+                        }
+                        .accessibilityIdentifier("sources.extra.lx." + source.id)
+                    }
+                }
+                if let extSources {
+                    ForEach(ext) { item in
+                        NavigationLink {
+                            Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
+                                .settingsGlassPage(store: settingsStore)
+                                .navigationTitle(L.string("ext.title"))
+                                .navigationBarTitleDisplayMode(.inline)
+                        } label: {
+                            row(symbol: "puzzlepiece.extension.fill",
+                                tint: settingsStore.settings.themeTeal, title: item.name,
+                                value: item.version, dimmed: !item.enabled)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                Task { await extSources.setEnabled(item, enabled: !item.enabled) }
+                            } label: {
+                                Label(L.string(item.enabled ? "sources.turnOff" : "sources.turnOn"),
+                                      systemImage: item.enabled ? "pause.circle" : "play.circle")
+                            }
+                            Button(role: .destructive) {
+                                Task { await extSources.remove(item) }
+                            } label: { Label(L.string("ext.delete"), systemImage: "trash") }
+                        }
+                        .accessibilityIdentifier("sources.extra.ext." + item.id)
+                    }
+                }
+                ForEach(servers) { server in
+                    Button { editingServer = MusicServerDraft(server) } label: {
+                        row(symbol: "server.rack", tint: accent, title: server.displayName,
+                            value: [server.summary, server.username]
+                                .filter { !$0.isEmpty }.joined(separator: " · "))
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            MusicServerLibrary.shared.remove(server.id)
+                        } label: { Label(L.string("own.removeServer"), systemImage: "trash") }
+                    }
+                    .accessibilityIdentifier("sources.extra.server." + server.id)
+                }
+                if let ownModel {
+                    ForEach(folders) { folder in
+                        NavigationLink {
+                            Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
+                                .settingsGlassPage(store: settingsStore)
+                                .navigationTitle(L.string("music.platform.local"))
+                                .navigationBarTitleDisplayMode(.inline)
+                        } label: {
+                            row(symbol: "folder.fill", tint: settingsStore.settings.themeAmber,
+                                title: folder.name,
+                                value: String(format: L.string("home.tracksCount"), folder.songs))
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if !folder.isDocuments {
+                                Button(role: .destructive) { ownModel.removeFolder(folder.id) } label: {
+                                    Label(L.string("lx.delete"), systemImage: "trash")
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("sources.extra.folder." + folder.id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Add a Source (Yingxia AddSourceSheet,
+/// SourcesLibraryView.swift:2101-2300), music kinds only:
+/// paste a link (LX tried first, then extension), add from
+/// file, media server, local folder.
+struct AlohaAddSourceSheet: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let lxSources: LXSourceLibraryStore?
+    let extSources: ExtLibraryStore?
+    let ownModel: MusicOwnModel?
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var text = ""
+    @State private var choosesFile = false
+    @State private var choosesFolder = false
+    @State private var server: MusicServerDraft?
+    @State private var failure: String?
+    @State private var adding = false
+
+    private var links: [String] {
+        text.split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+            .filter { $0.hasPrefix("http://") || $0.hasPrefix("https://") }
+    }
+    private var accent: Color { settingsStore.settings.themeAccent }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    pasteBox
+                    if links.isEmpty {
+                        Text(L.string("sources.add.hint"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(String(format: L.string("sources.add.found"), links.count))
+                                .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            ForEach(links, id: \.self) { link in
+                                HStack(spacing: 12) {
+                                    Image(systemName: "link").font(.body).frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(URL(string: link)?.host() ?? link)
+                                            .font(.subheadline.weight(.semibold)).lineLimit(1)
+                                        Text(link).font(.caption).foregroundStyle(.secondary)
+                                            .lineLimit(1).truncationMode(.middle)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let failure {
+                        Label(failure, systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(action: add) {
+                        HStack(spacing: 8) {
+                            if adding { ProgressView().controlSize(.small) }
+                            Text(adding ? L.string("sources.add.importing") : L.string("sources.add.confirm"))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .disabled(adding || links.isEmpty)
+                    .accessibilityIdentifier("sources.add.confirm")
+                    Divider().padding(.vertical, 4)
+                    otherWays
+                }
+                .padding(.horizontal, 20).padding(.vertical, 20)
+                .frame(maxWidth: 640).frame(maxWidth: .infinity)
+                .animation(.smooth(duration: 0.25), value: links)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background {
+                ThemeCanvas(palette: settingsStore.settings.themePalette,
+                            dark: colorScheme == .dark).ignoresSafeArea()
+            }
+            .navigationTitle(L.string("sources.add"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L.string("sources.cancel")) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .onAppear { focused = true }
+        .fileImporter(isPresented: $choosesFile,
+                      allowedContentTypes: [.javaScript, .plainText, .data]) { result in
+            Task { await addFile(result) }
+        }
+        .fileImporter(isPresented: $choosesFolder, allowedContentTypes: [.folder]) { result in
+            switch result {
+            case .success(let url):
+                do { try ownModel?.addFolder(url); dismiss() }
+                catch { failure = error.localizedDescription }
+            case .failure(let error): failure = error.localizedDescription
+            }
+        }
+        .sheet(item: $server) { MusicServerEditor(draft: $0, settingsStore: settingsStore) }
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var pasteBox: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField(L.string("sources.add.paste"), text: $text,
+                      prompt: Text(L.string("sources.add.pastePrompt")), axis: .vertical)
+                .lineLimit(4...10)
+                .textFieldStyle(.plain)
+                .font(.body)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($focused)
+                .onSubmit(add)
+                .accessibilityIdentifier("sources.add.address")
+            HStack {
+                Spacer(minLength: 0)
+                if text.isEmpty {
+                    PasteButton(payloadType: String.self) { strings in
+                        if let pasted = strings.first { text = pasted }
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                } else {
+                    Button { text = ""; failure = nil } label: {
+                        Label(L.string("sources.clear"), systemImage: "xmark.circle")
+                    }
+                    .buttonStyle(.plain).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(14)
+        .background(.primary.opacity(0.05),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(.primary.opacity(0.08), lineWidth: 1)
+        }
+    }
+
+    private var otherWays: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Button { choosesFile = true } label: {
+                Label(L.string("lx.addFromFile109"), systemImage: "doc.badge.plus")
+            }
+            .disabled(adding)
+            .accessibilityIdentifier("sources.add.file")
+            Button { server = MusicServerDraft() } label: {
+                Label(L.string("own.addServer"), systemImage: "server.rack")
+            }
+            .accessibilityIdentifier("sources.add.server")
+            Button { choosesFolder = true } label: {
+                Label(L.string("own.addFolder"), systemImage: "folder.badge.plus")
+            }
+            .disabled(ownModel == nil)
+            .accessibilityIdentifier("sources.add.folder")
+        }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    private func add() {
+        guard !adding, !links.isEmpty else { return }
+        let pending = links
+        adding = true; failure = nil
+        Task {
+            var failed: [String] = []
+            var reason: String?
+            for link in pending {
+                if await addLink(link) == false {
+                    failed.append(link)
+                    reason = failure
+                }
+            }
+            adding = false
+            if failed.isEmpty {
+                dismiss()
+            } else {
+                text = failed.joined(separator: "\n")
+                failure = reason ?? L.string("sources.add.failed")
+            }
+        }
+    }
+
+    /// LX first, extension second (Yingxia works out the kind
+    /// when adding, AddSourceSheet :2101-2105).
+    private func addLink(_ link: String) async -> Bool {
+        if let lxSources {
+            do { _ = try await lxSources.importFromURL(link); return true }
+            catch { failure = error.localizedDescription }
+        }
+        if let extSources {
+            do { _ = try await extSources.importFromURL(link); return true }
+            catch { failure = error.localizedDescription }
+        }
+        return false
+    }
+
+    private func addFile(_ result: Result<URL, Error>) async {
+        switch result {
+        case .success(let url):
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                if let lxSources {
+                    do { _ = try await lxSources.importFileData(data, fileName: url.lastPathComponent); dismiss(); return }
+                    catch { failure = error.localizedDescription }
+                }
+                if let extSources {
+                    _ = try await extSources.importFileData(data, fileName: url.lastPathComponent)
+                    dismiss(); return
+                }
+                failure = L.string("sources.add.failed")
+            } catch {
+                failure = error.localizedDescription
+            }
+        case .failure(let error):
+            failure = error.localizedDescription
+        }
+    }
+}
