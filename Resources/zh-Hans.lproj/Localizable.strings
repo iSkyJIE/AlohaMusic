@@ -872,3 +872,5 @@
 "sources.cancel" = "取消";
 
 "settings.music.title" = "音乐设置";
+
+"settings.appearance.editTabBarFooterSidebar" = "拖动排序。侧栏按此顺序列出全部分区，顶栏显示排在前面的。";
