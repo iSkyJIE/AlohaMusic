@@ -362,6 +362,8 @@ public final class MusicDiagnostics: @unchecked Sendable {
     private var pending: [MusicDiagnosticEntry] = []
     private var scheduled = false
     private var recent: [MusicDiagnosticEntry] = []
+    private var droppedCount = 0
+    private var lastFileError: String?
     private let capacity: Int
     private let encoder = JSONEncoder()
 
@@ -380,8 +382,8 @@ public final class MusicDiagnostics: @unchecked Sendable {
         if pending.count < capacity { pending.append(entry) }
         else if (level == .error || level == .warning),
                 let index = pending.firstIndex(where: { $0.level == .debug || $0.level == .info }) {
-            pending.remove(at: index); pending.append(entry)
-        }
+            pending.remove(at: index); pending.append(entry); droppedCount += 1
+        } else { droppedCount += 1 }
         let start = !scheduled
         scheduled = true
         lock.unlock()
@@ -409,6 +411,11 @@ public final class MusicDiagnostics: @unchecked Sendable {
         lock.withLock { recent }
     }
 
+    /// Events dropped to overload, and the last log-file
+    /// failure (Yingxia Diagnostics snapshot dropped/fileError).
+    public var dropped: Int { lock.withLock { droppedCount } }
+    public var fileError: String? { lock.withLock { lastFileError } }
+
     private func drain() {
         lock.lock()
         var batch = pending; pending.removeAll(keepingCapacity: true); scheduled = false
@@ -435,6 +442,7 @@ public final class MusicDiagnostics: @unchecked Sendable {
                 }
             } catch {
                 // The log file is best-effort: the in-memory snapshot still holds the entries.
+                self.lock.withLock { self.lastFileError = error.localizedDescription }
             }
         }
     }
