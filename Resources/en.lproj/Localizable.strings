@@ -726,3 +726,8 @@
 "nav.search" = "Search";
 "nav.liked" = "Liked";
 "nav.settings" = "Settings";
+"nav.more" = "More";
+"more.globalSearch" = "Global Search";
+"more.history" = "Playback History";
+"more.favorites" = "Favorites";
+"more.cache" = "Cache";
