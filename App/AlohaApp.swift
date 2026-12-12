@@ -93,9 +93,10 @@ private struct AlohaMainNavigation: View {
         }
         .modifier(TabBarCollapseModifier(enabled: collapsesTabBar))
         .tint(viewModel.settingsStore.settings.themeAccent)
-        .preferredColorScheme(appearance == "light" ? .light
-                              : appearance == "dark" ? .dark
-                              : viewModel.settingsStore.settings.customScheme)
+        // Yingxia ColorThemes.swift:425-428: custom scheme wins.
+        .preferredColorScheme(viewModel.settingsStore.settings.customScheme
+                              ?? (appearance == "light" ? .light
+                                  : appearance == "dark" ? .dark : nil))
     }
 
     @ViewBuilder
@@ -297,10 +298,10 @@ private struct AppMorePage: View {
             .buttonStyle(LiftButtonStyle())
     }
 
-    private func tile(_ entry: MainTab) -> some View {
+    private func tile(_ entry: MainTab, wide: Bool = false) -> some View {
         MoreTile(title: entry.title, icon: entry.symbol, tint: tint(entry),
                  count: count(entry),
-                 version: entry == .settings
+                 version: entry == .settings && wide
                      ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
                          .map { String(format: L.string("more.version"), $0) }
                      : nil)
@@ -350,7 +351,7 @@ private struct AppMorePage: View {
                         HStack(spacing: 12) {
                             let row = entries[start..<min(start + 2, entries.count)]
                             ForEach(row, id: \.self) { entry in
-                                entryLink(entry) { tile(entry) }
+                                entryLink(entry) { tile(entry, wide: row.count == 1) }
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)
