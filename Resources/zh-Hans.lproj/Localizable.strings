@@ -309,6 +309,8 @@
 "health.probeAll" = "全部检测";
 "health.probing" = "正在检测…";
 "history.title" = "最近播放";
+"history.empty" = "还没有播放历史";
+"history.emptyMessage" = "播放过的歌曲会出现在这里。";
 "search.filter.title" = "过滤";
 "search.filter.version" = "版本";
 "search.filter.version.all" = "全部";
