@@ -751,6 +751,10 @@
 "settings.iCloud.pulled" = "Updated from iCloud. Reopen the page to see it.";
 "settings.iCloud.unavailableNote" = "This build has no iCloud entitlement, so sync is unavailable. Local data is untouched.";
 "settings.iCloud.note" = "Keeps settings, playlists, favorites and playback history the same on devices signed in to the same iCloud account. Accounts, passwords and cached songs stay on each device.";
+"settings.iCloud.chooseFolder" = "Choose iCloud Drive Folder";
+"settings.iCloud.folder" = "Sync Folder";
+"settings.iCloud.removeFolder" = "Remove Folder";
+"settings.iCloud.pickFolderPrompt" = "No iCloud container in this build. Choose an iCloud Drive folder in Files to sync through it.";
 "settings.backup.title" = "Backup & Restore";
 "settings.backup.file" = "Backup File";
 "settings.backup.export" = "Export Backup…";
