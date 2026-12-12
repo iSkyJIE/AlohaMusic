@@ -1203,7 +1203,8 @@ struct AlohaHomeView: View {
                     extSources: viewModel.extSources,
                     healthStore: viewModel.healthStore,
                     player: viewModel.player,
-                    ownModel: MusicOwnModel.shared
+                    ownModel: MusicOwnModel.shared,
+                    dataDirectory: viewModel.context.dataDirectory
                 )
             }
             // (1.0.53) No `.navigationDestination(isPresented:)`

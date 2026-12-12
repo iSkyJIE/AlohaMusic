@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: - Glass card settings (1.0.118, Yingxia SettingsDashboard)
 //
@@ -305,12 +306,17 @@ struct SettingsView: View {
     /// itself is the shared `MusicOwnModel.shared`, created once
     /// in the module (`AlohaModule.sharedStores`).
     let ownModel: MusicOwnModel?
+    /// Playlists/favorites/history live here; iCloud sync,
+    /// backup and the storage card read it. Nil only from a
+    /// call site with no context yet — those cards then show
+    /// unavailable instead of guessing a directory.
+    let dataDirectory: URL?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -318,6 +324,7 @@ struct SettingsView: View {
         self.healthStore = healthStore
         self.player = player
         self.ownModel = ownModel
+        self.dataDirectory = dataDirectory
     }
 
     private var languageCode: String {
@@ -361,40 +368,220 @@ struct SettingsView: View {
     private var settingsForm: some View {
         Form {
             Group {
+                accountSection
+                storageSection
+                syncAppearanceTiles
+                generalSection
+                librarySection
+                advancedSection
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+    }
+
+    // MARK: Card page (Yingxia SettingsDashboard hero, fff7c38)
+    //
+    // Yingxia `heroSection` (`App/SettingsView.swift:1742-1820`):
+    // account card, storage card, iCloud + Trakt status tiles
+    // side by side (`StatusTile`, SettingsDashboard.swift:311-331,
+    // minHeight 132, padding 16, radius 24), then grouped rows
+    // under 通用 / 资料库 / 高级. Jack 2026-12-11: account and
+    // storage slots kept for later; 外观 tile sits beside iCloud
+    // (Trakt is film, dropped); 来源与账号 / 备份与恢复 /
+    // 诊断日志 are real pages. Every pre-card setting lands in
+    // 播放 / 外观 / 歌词 / 来源与账号 — none dropped.
+
+    private var accountSection: some View {
+        Section {
+            HStack(spacing: 14) {
+                Circle()
+                    .fill(settingsStore.settings.themeAccent.opacity(0.18))
+                    .frame(width: 56, height: 56)
+                    .overlay {
+                        Image(systemName: "music.note")
+                            .font(.title2)
+                            .foregroundStyle(settingsStore.settings.themeAccent)
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Aloha").font(.headline)
+                    Text(L.string("settings.account.later"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 6)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var storageSection: some View {
+        Section {
+            AlohaStorageCard(dataDirectory: dataDirectory,
+                             accent: settingsStore.settings.themeAccent,
+                             cyan: settingsStore.settings.themeCyan)
+        }
+    }
+
+    private var syncAppearanceTiles: some View {
+        Section {
+            HStack(spacing: 12) {
+                NavigationLink {
+                    AlohaICloudSyncView(settingsStore: settingsStore, dataDirectory: dataDirectory)
+                } label: {
+                    AlohaStatusTile(symbol: "icloud.fill", tint: .blue,
+                                    title: L.string("settings.iCloud.title"),
+                                    status: AlohaCloudSync.statusText)
+                }
+                NavigationLink {
+                    appearancePage
+                } label: {
+                    AlohaStatusTile(symbol: "paintpalette.fill",
+                                    tint: settingsStore.settings.themeAccent,
+                                    title: L.string("settings.appearance.title"),
+                                    status: settingsStore.settings.theme.title)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var generalSection: some View {
+        Section {
+            NavigationLink {
+                playbackPage
+            } label: {
+                settingsRow(symbol: "play.fill", tint: settingsStore.settings.themeTeal,
+                            title: L.string("settings.playback.title"))
+            }
+            NavigationLink {
+                lyricsPage
+            } label: {
+                settingsRow(symbol: "quote.bubble.fill", tint: settingsStore.settings.themeAmber,
+                            title: L.string("lyrics.title"))
+            }
+        } header: {
+            Text(L.string("settings.general"))
+        }
+    }
+
+    private var librarySection: some View {
+        Section {
+            NavigationLink {
+                sourcesPage
+            } label: {
+                settingsRow(symbol: "square.grid.2x2.fill", tint: settingsStore.settings.themeAccent,
+                            title: L.string("settings.sourcesAccounts.title"),
+                            value: sourcesCountText)
+            }
+            NavigationLink {
+                AlohaBackupView(settingsStore: settingsStore, dataDirectory: dataDirectory)
+            } label: {
+                settingsRow(symbol: "externaldrive.badge.timemachine", tint: settingsStore.settings.themeCyan,
+                            title: L.string("settings.backup.title"))
+            }
+        } header: {
+            Text(L.string("settings.library"))
+        }
+    }
+
+    private var advancedSection: some View {
+        Section {
+            NavigationLink {
+                AlohaDiagnosticsView(accent: settingsStore.settings.themeAccent)
+            } label: {
+                settingsRow(symbol: "doc.text.magnifyingglass", tint: .gray,
+                            title: L.string("settings.diagnostics.title"),
+                            value: "\(AlohaDiagnostics.shared.entries.count)")
+            }
+        } header: {
+            Text(L.string("settings.advanced"))
+        }
+    }
+
+    private func settingsRow(symbol: String, tint: Color, title: String, value: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+                .frame(width: 30, height: 30)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(title)
+            Spacer()
+            if let value {
+                Text(value).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+        .contentShape(.rect)
+    }
+
+    private var sourcesCountText: String {
+        let channels = subscription.listing.channels.count
+        let lx = lxSources?.sources.count ?? 0
+        let ext = extSources?.extensions.count ?? 0
+        return "\(channels + lx + ext)"
+    }
+
+    // MARK: Subpages (existing sections, regrouped)
+
+    private var playbackPage: some View {
+        Form {
+            Group {
                 audioQualitySection
                 soundSection
                 playerStyleSection
-                colorThemeSection
                 autoSyncSection
-                // Yingxia `MusicSettingsView`
-                // (`MusicPlayerViews.swift:602`): the channels
-                // section only exists when there are channels.
-                if !subscription.listing.channels.isEmpty {
-                    channelsSection
-                }
+                lyricsInNowPlayingSection
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("settings.playback.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var appearancePage: some View {
+        Form {
+            Group {
+                colorThemeSection
+                lyricsAppearanceSection
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("settings.appearance.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var lyricsPage: some View {
+        Form {
+            Group {
                 lyricsAppearanceSection
                 lyricsInNowPlayingSection
                 ttmlSection
                 lyricsServerSection
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("lyrics.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
 
-                // LX sources (Phase 2): the user's own imported
-                // .js scripts, asked after the channels above when
-                // a track cannot be resolved.
+    /// 来源与账号: music only — channels, LX, extensions,
+    /// servers, local folders (Yingxia 资料库 › 来源与账号,
+    /// film/novel sources dropped).
+    private var sourcesPage: some View {
+        Form {
+            Group {
+                if !subscription.listing.channels.isEmpty {
+                    channelsSection
+                }
                 if let lxSources {
                     LXSourcesSection(settingsStore: settingsStore, store: lxSources)
                 }
-
-                // Extensions (Phase 4): the user's own imported
-                // .ext scripts, asked after the LX sources.
                 if let extSources {
                     ExtSourcesSection(settingsStore: settingsStore, store: extSources)
                 }
-
-                // Music servers, then local music (1.0.93):
-                // Yingxia's settings tail order
-                // (`MusicPlayerViews.swift:716-719`, 65b207d) —
-                // LX sources → extensions → servers → local
-                // folders, the local section last.
                 if let ownModel {
                     MusicServersSection(own: ownModel, settingsStore: settingsStore)
                     MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore)
@@ -402,10 +589,9 @@ struct SettingsView: View {
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
-        // (1.0.118) Glass cards on the theme canvas + glow, every
-        // theme including Classic (Jack 2026-12-11; supersedes
-        // the 2026-12-08 Classic-plain rule for this page).
         .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("settings.sourcesAccounts.title"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     // MARK: - 1. Audio quality
@@ -908,5 +1094,582 @@ struct LyricsServerEditorView: View {
         // A server set for the first time is used at once; one removed stops being asked.
         settingsStore.settings.lyricsAPIEnabled = !trimmed.isEmpty
         dismiss()
+    }
+}
+
+// MARK: - Settings card services (iCloud / backup / diagnostics)
+//
+// Jack 2026-12-11 card settings page. Yingxia references
+// (fff7c38): iCloud page `ICloudSyncSettingsView`
+// (SettingsDashboard.swift:351-370), sync scope note
+// (SettingsView.swift:1037-1038 — accounts/passwords/downloads
+// never sync), KVS stand-in without entitlement
+// (Sources/TVCore/CloudSync.swift:3-12), backup page
+// (BackupViews.swift:25-76, contents note :15-17), diagnostics
+// (SettingsView.swift:3720+, latest 1,000 events).
+
+/// Half-width status tile (Yingxia `StatusTile`,
+/// SettingsDashboard.swift:311-331).
+struct AlohaStatusTile: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let status: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image(systemName: symbol)
+                .font(.system(size: 34))
+                .foregroundStyle(tint)
+                .frame(height: 46, alignment: .leading)
+            Spacer(minLength: 14)
+            Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(status == L.string("settings.iCloud.on")
+                          ? Color(red: 0.19, green: 0.82, blue: 0.35)
+                          : Color.secondary.opacity(0.55))
+                    .frame(width: 8, height: 8)
+                Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(.top, 4)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 132, alignment: .leading)
+        .contentPanel(cornerRadius: 24)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Storage slot kept for later (Jack): real total of the data
+/// directory, downloads split out; full Yingxia storage page
+/// comes later. Shape follows Yingxia `StorageUsageCard`
+/// (SettingsDashboard.swift:231-309) / Aloha's praised
+/// downloads `StorageCard` (MusicDownloadsView.swift:56-115).
+struct AlohaStorageCard: View {
+    let dataDirectory: URL?
+    let accent: Color
+    let cyan: Color
+    @State private var total: Int64?
+    @State private var downloads: Int64 = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(L.string("downloads.storage"))
+                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text(total.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+                    .font(.title3.weight(.semibold)).monospacedDigit()
+            }
+            GeometryReader { proxy in
+                let fraction = total.map { $0 > 0 ? Double(downloads) / Double($0) : 0 } ?? 0
+                HStack(spacing: 2) {
+                    Rectangle().fill(cyan)
+                        .frame(width: downloads > 0 ? max(4, proxy.size.width * fraction) : 0)
+                    Rectangle().fill(Color.primary.opacity(0.08))
+                }
+                .clipShape(Capsule())
+            }
+            .frame(height: 12)
+            HStack(spacing: 18) {
+                legend(cyan, L.string("downloads.offlineCache"), downloads)
+                legend(Color.primary.opacity(0.28), L.string("downloads.other"),
+                       max(0, (total ?? 0) - downloads))
+            }
+            .font(.footnote)
+        }
+        .padding(.vertical, 6)
+        .task {
+            guard let dataDirectory else { return }
+            let measured = await Task.detached(priority: .utility) {
+                (Self.size(of: dataDirectory),
+                 Self.size(of: dataDirectory.appendingPathComponent("Downloads", isDirectory: true)))
+            }.value
+            total = measured.0
+            downloads = measured.1
+        }
+    }
+
+    private func legend(_ color: Color, _ title: String, _ bytes: Int64) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(title).foregroundStyle(.secondary)
+            Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).monospacedDigit()
+        }
+        .lineLimit(1)
+    }
+
+    nonisolated static func size(of directory: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+        guard let walker = FileManager.default.enumerator(
+            at: directory, includingPropertiesForKeys: Array(keys), options: [],
+            errorHandler: { _, _ in true }) else { return 0 }
+        var sum: Int64 = 0
+        while let url = walker.nextObject() as? URL {
+            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            sum += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+        }
+        return sum
+    }
+}
+
+// MARK: iCloud sync
+
+/// Music-data sync over `NSUbiquitousKeyValueStore`: settings
+/// (channel keys stripped), playlists, favorites and playback
+/// history files. Last write wins by stamp. Without the iCloud
+/// entitlement (unsigned IPA / plugin host) the store stays
+/// local — status says unavailable, nothing crashes, local
+/// data untouched (Yingxia CloudSync.swift:3-12).
+@MainActor
+final class AlohaCloudSync: ObservableObject {
+    static let enabledKey = "aloha.iCloudSync.enabled"
+    private static let stampKey = "aloha.sync.stamp"
+    private static let settingsKey = "aloha.sync.settings"
+    static let syncedFiles = ["playlists.json", "favorites.json", "playback-history.json"]
+
+    @Published var enabled: Bool {
+        didSet { UserDefaults.standard.set(enabled, forKey: Self.enabledKey) }
+    }
+    @Published private(set) var lastSync: Date?
+    @Published private(set) var message: String?
+
+    private let settingsStore: PluginSettingsStore
+    private let dataDirectory: URL?
+    private var observer: NSObjectProtocol?
+
+    init(settingsStore: PluginSettingsStore, dataDirectory: URL?) {
+        self.settingsStore = settingsStore
+        self.dataDirectory = dataDirectory
+        self.enabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
+        observer = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: NSUbiquitousKeyValueStore.default, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.pullIfNewer() }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    static var isAvailable: Bool {
+        FileManager.default.ubiquityIdentityToken != nil
+    }
+
+    static var statusText: String {
+        guard isAvailable else { return L.string("settings.iCloud.unavailable") }
+        let on = UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+        return L.string(on ? "settings.iCloud.on" : "settings.iCloud.off")
+    }
+
+    private var store: NSUbiquitousKeyValueStore { .default }
+
+    /// Push local state up (called on toggle-on and Sync Now).
+    func push() {
+        guard enabled else { return }
+        guard Self.isAvailable, let dataDirectory else {
+            message = L.string("settings.iCloud.unavailableNote")
+            return
+        }
+        var settings = settingsStore.settings
+        settings.channelKeys = [:]
+        settings.hywKey = ""
+        if let data = try? JSONEncoder().encode(settings) {
+            store.set(data, forKey: Self.settingsKey)
+        }
+        for name in Self.syncedFiles {
+            let url = dataDirectory.appendingPathComponent(name)
+            if let data = try? Data(contentsOf: url), data.count < 900_000 {
+                store.set(data, forKey: "aloha.sync.file.\(name)")
+            }
+        }
+        store.set(Date().timeIntervalSince1970, forKey: Self.stampKey)
+        if store.synchronize() {
+            lastSync = Date()
+            message = L.string("settings.iCloud.synced")
+            AlohaDiagnostics.shared.record("iCloud sync push ok", level: "info", tag: "Sync")
+        } else {
+            message = L.string("settings.iCloud.unavailableNote")
+            AlohaDiagnostics.shared.record("iCloud sync synchronize() = false (no entitlement?)",
+                                           level: "warn", tag: "Sync")
+        }
+    }
+
+    /// Apply remote state when its stamp is newer than ours.
+    func pullIfNewer() {
+        guard enabled, Self.isAvailable, let dataDirectory else { return }
+        let remoteStamp = store.double(forKey: Self.stampKey)
+        let localStamp = UserDefaults.standard.double(forKey: Self.stampKey)
+        guard remoteStamp > localStamp, remoteStamp > 0 else { return }
+        if let data = store.data(forKey: Self.settingsKey),
+           var remote = try? JSONDecoder().decode(PluginSettings.self, from: data) {
+            remote.channelKeys = settingsStore.settings.channelKeys
+            remote.hywKey = settingsStore.settings.hywKey
+            settingsStore.settings = remote
+        }
+        for name in Self.syncedFiles {
+            if let data = store.data(forKey: "aloha.sync.file.\(name)") {
+                try? data.write(to: dataDirectory.appendingPathComponent(name), options: .atomic)
+            }
+        }
+        UserDefaults.standard.set(remoteStamp, forKey: Self.stampKey)
+        lastSync = Date()
+        message = L.string("settings.iCloud.pulled")
+        AlohaDiagnostics.shared.record("iCloud sync pulled remote state", level: "info", tag: "Sync")
+    }
+}
+
+struct AlohaICloudSyncView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let dataDirectory: URL?
+    @StateObject private var sync: AlohaCloudSync
+
+    init(settingsStore: PluginSettingsStore, dataDirectory: URL?) {
+        self.settingsStore = settingsStore
+        self.dataDirectory = dataDirectory
+        _sync = StateObject(wrappedValue: AlohaCloudSync(settingsStore: settingsStore,
+                                                         dataDirectory: dataDirectory))
+    }
+
+    var body: some View {
+        Form {
+            Group {
+                Section {
+                    Toggle(isOn: $sync.enabled) {
+                        Label(L.string("settings.iCloud.title"), systemImage: "icloud.fill")
+                    }
+                    .onChange(of: sync.enabled) { _, on in
+                        if on { sync.pullIfNewer(); sync.push() }
+                    }
+                    HStack {
+                        Text(L.string("settings.iCloud.status"))
+                        Spacer()
+                        Text(AlohaCloudSync.statusText).foregroundStyle(.secondary)
+                    }
+                    Button(L.string("settings.iCloud.syncNow")) {
+                        sync.pullIfNewer()
+                        sync.push()
+                    }
+                    .disabled(!sync.enabled)
+                } footer: {
+                    Text(sync.message ?? L.string("settings.iCloud.note"))
+                }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("settings.iCloud.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { sync.pullIfNewer() }
+    }
+}
+
+// MARK: Backup & restore
+
+/// One backup file (Yingxia BackupViews.swift:15-17): settings
+/// (keys stripped), playlists, favorites, history, LX/ext
+/// source config. Never passwords or Keychain secrets.
+struct AlohaBackup: Codable {
+    var version = 1
+    var createdAt = Date()
+    var settings: Data?
+    var files: [String: Data] = [:]
+
+    static let fileNames = ["playlists.json", "favorites.json", "playback-history.json",
+                            "lx-sources.json", "extensions.json", "lyrics-imported.json"]
+
+    @MainActor
+    static func make(settingsStore: PluginSettingsStore, dataDirectory: URL?) -> AlohaBackup {
+        var backup = AlohaBackup()
+        var settings = settingsStore.settings
+        settings.channelKeys = [:]
+        settings.hywKey = ""
+        backup.settings = try? JSONEncoder().encode(settings)
+        if let dataDirectory {
+            for name in fileNames {
+                if let data = try? Data(contentsOf: dataDirectory.appendingPathComponent(name)) {
+                    backup.files[name] = data
+                }
+            }
+        }
+        return backup
+    }
+
+    @MainActor
+    func restore(settingsStore: PluginSettingsStore, dataDirectory: URL?) {
+        if let settings,
+           var restored = try? JSONDecoder().decode(PluginSettings.self, from: settings) {
+            restored.channelKeys = settingsStore.settings.channelKeys
+            restored.hywKey = settingsStore.settings.hywKey
+            settingsStore.settings = restored
+        }
+        if let dataDirectory {
+            for (name, data) in files where Self.fileNames.contains(name) {
+                try? data.write(to: dataDirectory.appendingPathComponent(name), options: .atomic)
+            }
+        }
+    }
+}
+
+private struct AlohaBackupDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json, .data] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data()
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+struct AlohaBackupView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let dataDirectory: URL?
+    @State private var exportDocument: AlohaBackupDocument?
+    @State private var exporting = false
+    @State private var importing = false
+    @State private var pendingRestore: AlohaBackup?
+    @State private var message: String?
+
+    var body: some View {
+        Form {
+            Group {
+                Section {
+                    Button {
+                        let backup = AlohaBackup.make(settingsStore: settingsStore,
+                                                      dataDirectory: dataDirectory)
+                        let encoder = JSONEncoder()
+                        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                        exportDocument = AlohaBackupDocument(
+                            data: (try? encoder.encode(backup)) ?? Data())
+                        exporting = true
+                    } label: {
+                        Label(L.string("settings.backup.export"), systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        importing = true
+                    } label: {
+                        Label(L.string("settings.backup.import"), systemImage: "square.and.arrow.down")
+                    }
+                } header: {
+                    Text(L.string("settings.backup.file"))
+                } footer: {
+                    Text(message ?? L.string("settings.backup.note"))
+                }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("settings.backup.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .fileExporter(isPresented: $exporting, document: exportDocument,
+                      contentType: .json,
+                      defaultFilename: "Aloha-Backup-\(Self.dateStamp).json") { result in
+            switch result {
+            case .success:
+                message = L.string("settings.backup.exported")
+                AlohaDiagnostics.shared.record("Backup exported", level: "info", tag: "Backup")
+            case .failure(let error):
+                message = error.localizedDescription
+            }
+            exportDocument = nil
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { result in
+            switch result {
+            case .success(let url):
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url),
+                   let backup = try? JSONDecoder().decode(AlohaBackup.self, from: data) {
+                    pendingRestore = backup
+                } else {
+                    message = L.string("settings.backup.invalid")
+                }
+            case .failure(let error):
+                message = error.localizedDescription
+            }
+        }
+        .confirmationDialog(L.string("settings.backup.confirmTitle"),
+                            isPresented: Binding(get: { pendingRestore != nil },
+                                                 set: { if !$0 { pendingRestore = nil } }),
+                            titleVisibility: .visible) {
+            Button(L.string("settings.backup.restore"), role: .destructive) {
+                pendingRestore?.restore(settingsStore: settingsStore, dataDirectory: dataDirectory)
+                pendingRestore = nil
+                message = L.string("settings.backup.restored")
+                AlohaDiagnostics.shared.record("Backup restored", level: "info", tag: "Backup")
+            }
+            Button(L.string("settings.backup.cancel"), role: .cancel) { pendingRestore = nil }
+        } message: {
+            Text(L.string("settings.backup.confirmNote"))
+        }
+    }
+
+    private static var dateStamp: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmm"
+        return formatter.string(from: Date())
+    }
+}
+
+// MARK: Diagnostics
+
+/// In-app diagnostic log (Yingxia DiagnosticsView,
+/// SettingsView.swift:3720+): ring buffer of the latest 1,000
+/// events, persisted as JSON lines so a crash's run survives.
+/// Fed by both logger adapters; secrets redacted on record.
+final class AlohaDiagnostics: @unchecked Sendable {
+    struct Entry: Codable, Identifiable {
+        var id = UUID()
+        var date = Date()
+        var level: String
+        var tag: String
+        var message: String
+    }
+
+    static let shared = AlohaDiagnostics()
+    private let lock = NSLock()
+    private var storage: [Entry] = []
+    private let capacity = 1000
+
+    private var fileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = base.appendingPathComponent("AlohaMusic", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent("diagnostics.jsonl")
+    }
+
+    private init() {
+        if let text = try? String(contentsOf: fileURL, encoding: .utf8) {
+            let decoder = JSONDecoder()
+            storage = text.split(separator: "\n").suffix(capacity).compactMap {
+                try? decoder.decode(Entry.self, from: Data($0.utf8))
+            }
+        }
+    }
+
+    var entries: [Entry] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func record(_ message: String, level: String, tag: String) {
+        let entry = Entry(level: level, tag: tag, message: Self.redact(message))
+        lock.lock()
+        storage.append(entry)
+        if storage.count > capacity { storage.removeFirst(storage.count - capacity) }
+        let snapshot = storage
+        lock.unlock()
+        let encoder = JSONEncoder()
+        let lines = snapshot.compactMap { try? encoder.encode($0) }
+            .map { String(decoding: $0, as: UTF8.self) }
+            .joined(separator: "\n")
+        try? lines.write(to: fileURL, atomically: true, encoding: .utf8)
+    }
+
+    func clear() {
+        lock.lock()
+        storage = []
+        lock.unlock()
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    var exportText: String {
+        let formatter = ISO8601DateFormatter()
+        return entries.map {
+            "\(formatter.string(from: $0.date)) [\($0.level)] [\($0.tag)] \($0.message)"
+        }.joined(separator: "\n")
+    }
+
+    /// Strip credential-shaped values before anything is kept.
+    static func redact(_ message: String) -> String {
+        var result = message
+        let patterns = [
+            "(?i)(key|token|password|secret|authorization)[\"' ]*[:=][\"' ]*[^\\s\"',}]+",
+            "https?://[^\\s\"']+\\?[^\\s\"']+",
+        ]
+        for pattern in patterns {
+            result = result.replacingOccurrences(
+                of: pattern, with: "[redacted]", options: .regularExpression)
+        }
+        return result
+    }
+}
+
+struct AlohaDiagnosticsView: View {
+    let accent: Color
+    @State private var entries: [AlohaDiagnostics.Entry] = []
+    @State private var search = ""
+    @State private var level = "all"
+
+    private var filtered: [AlohaDiagnostics.Entry] {
+        entries.reversed().filter {
+            (level == "all" || $0.level == level)
+                && (search.isEmpty
+                    || "\($0.tag) \($0.message)".localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Picker(L.string("settings.diagnostics.level"), selection: $level) {
+                    Text(L.string("settings.diagnostics.all")).tag("all")
+                    Text("info").tag("info")
+                    Text("warn").tag("warn")
+                    Text("error").tag("error")
+                }
+                .pickerStyle(.segmented)
+            }
+            Section {
+                if filtered.isEmpty {
+                    Text(L.string("settings.diagnostics.empty"))
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(filtered) { entry in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(entry.level.uppercased())
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(entry.level == "info" ? accent : .orange)
+                            Text(entry.tag).font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Text(entry.date, style: .time)
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        Text(entry.message).font(.caption).textSelection(.enabled)
+                    }
+                }
+            } footer: {
+                Text("\(filtered.count) / \(entries.count)")
+            }
+        }
+        .searchable(text: $search, prompt: L.string("settings.diagnostics.search"))
+        .navigationTitle(L.string("settings.diagnostics.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                ShareLink(item: AlohaDiagnostics.shared.exportText) {
+                    Label(L.string("settings.diagnostics.export"),
+                          systemImage: "square.and.arrow.up")
+                }
+                Button(role: .destructive) {
+                    AlohaDiagnostics.shared.clear()
+                    entries = []
+                } label: {
+                    Label(L.string("settings.diagnostics.clear"), systemImage: "trash")
+                }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                entries = AlohaDiagnostics.shared.entries
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
 }

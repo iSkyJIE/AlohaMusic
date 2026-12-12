@@ -134,7 +134,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
                     return AnyView(Text("请先打开一次Aloha"))
                 }
                 let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = self.sharedStores(context: context)
-                return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player, ownModel: ownModel))
+                return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory))
             }
         ))
     }
@@ -363,7 +363,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     /// turntable skins (1.0.8).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
         let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = sharedStores(context: context)
-        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player, ownModel: ownModel))
+        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory))
     }
 
     public func moduleDidActivate() {
@@ -420,6 +420,7 @@ private final class PluginPreferencesAdapter: AlohaPreferences {
 private struct PluginLoggerAdapter: AlohaLogging {
     let host: GnoixModuleContext
     func log(_ message: String, level: AlohaLogLevel, tag: String) {
+        AlohaDiagnostics.shared.record(message, level: "\(level)", tag: tag)
         switch level {
         case .info: host.logger.log(message, level: .info, tag: tag)
         case .warn, .error: host.logger.log(message, level: .warn, tag: tag)
