@@ -419,7 +419,7 @@
 "downloads.storage" = "저장 공간";
 "downloads.free" = "%@ 사용 가능";
 "downloads.usedByCache" = "캐시에서 사용 중";
-"downloads.offlineCache" = "오프라인 캐시";
+"downloads.offlineCache" = "캐시";
 "downloads.other" = "기타";
 "downloads.freeLabel" = "사용 가능";
 "downloads.availableOnDevice" = "이 기기에서 %@ 사용 가능";

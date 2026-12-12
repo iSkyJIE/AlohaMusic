@@ -419,7 +419,7 @@
 "downloads.storage" = "ストレージ";
 "downloads.free" = "空き %@";
 "downloads.usedByCache" = "キャッシュで使用中";
-"downloads.offlineCache" = "オフラインキャッシュ";
+"downloads.offlineCache" = "キャッシュ";
 "downloads.other" = "その他";
 "downloads.freeLabel" = "空き";
 "downloads.availableOnDevice" = "このデバイスの空き容量 %@";

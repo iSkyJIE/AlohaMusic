@@ -188,7 +188,8 @@ private struct AlohaMainNavigation: View {
             healthStore: model.healthStore,
             player: viewModel.player,
             ownModel: MusicOwnModel.shared,
-            dataDirectory: model.environment.dataDirectory)
+            dataDirectory: model.environment.dataDirectory,
+            viewModel: viewModel)
     }
 
     /// One main-navigation stack: album/artist destinations,
@@ -339,7 +340,8 @@ private struct AppMorePage: View {
             healthStore: model.healthStore,
             player: viewModel.player,
             ownModel: MusicOwnModel.shared,
-            dataDirectory: model.environment.dataDirectory)
+            dataDirectory: model.environment.dataDirectory,
+            viewModel: viewModel)
         }
     }
 

@@ -439,7 +439,7 @@
 "downloads.storage" = "存储空间";
 "downloads.free" = "剩余 %@";
 "downloads.usedByCache" = "已被缓存占用";
-"downloads.offlineCache" = "离线缓存";
+"downloads.offlineCache" = "缓存";
 "downloads.other" = "其他";
 "downloads.freeLabel" = "空闲";
 "downloads.availableOnDevice" = "此设备上可用 %@";

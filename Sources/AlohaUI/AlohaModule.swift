@@ -134,7 +134,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
                     return AnyView(Text("请先打开一次Aloha"))
                 }
                 let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = self.sharedStores(context: context)
-                return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory))
+                return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel(context: context).player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory, viewModel: sharedViewModel(context: context)))
             }
         ))
     }
@@ -363,7 +363,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     /// turntable skins (1.0.8).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
         let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = sharedStores(context: context)
-        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel?.player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory))
+        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel(context: context).player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory, viewModel: sharedViewModel(context: context)))
     }
 
     public func moduleDidActivate() {

@@ -449,6 +449,8 @@ struct SettingsView: View {
     /// call site with no context yet — those cards then show
     /// unavailable instead of guessing a directory.
     let dataDirectory: URL?
+    /// For storage detail 已下载 -> 已缓存的歌曲 page.
+    let viewModel: AlohaViewModel?
     let startsAtMusicSettings: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -456,7 +458,7 @@ struct SettingsView: View {
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, startsAtMusicSettings: Bool = false) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -465,6 +467,7 @@ struct SettingsView: View {
         self.player = player
         self.ownModel = ownModel
         self.dataDirectory = dataDirectory
+        self.viewModel = viewModel
         self.startsAtMusicSettings = startsAtMusicSettings
     }
 
@@ -506,7 +509,7 @@ struct SettingsView: View {
                 case .backup: AlohaBackupView(settingsStore: settingsStore, dataDirectory: dataDirectory,
                                               lxSources: lxSources, extSources: extSources)
                 case .diagnostics: AlohaDiagnosticsView(settingsStore: settingsStore)
-                case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory)
+                case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory, viewModel: viewModel)
                 }
             }
             .navigationTitle(L.string("settings.title"))
@@ -1484,8 +1487,15 @@ struct AlohaStorageCard: View {
     let dataDirectory: URL?
     let accent: Color
     let cyan: Color
-    @State private var total: Int64?
-    @State private var downloads: Int64 = 0
+    @StateObject private var model: AlohaStorageModel
+    init(dataDirectory: URL?, accent: Color, cyan: Color) {
+        self.dataDirectory = dataDirectory; self.accent = accent; self.cyan = cyan
+        _model = StateObject(wrappedValue: AlohaStorageModel(dataDirectory: dataDirectory))
+    }
+    private var total: Int64? { model.snapshot?.appBytes }
+    private var cache: Int64 { model.snapshot?.cacheBytes ?? 0 }
+    private var downloads: Int64 { model.snapshot?.downloads ?? 0 }
+    private var other: Int64 { model.snapshot?.otherBytes ?? 0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1499,33 +1509,30 @@ struct AlohaStorageCard: View {
                     .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             GeometryReader { proxy in
-                let fraction = total.map { $0 > 0 ? Double(downloads) / Double($0) : 0 } ?? 0
+                let sum = max(1, total ?? 0)
                 HStack(spacing: 2) {
-                    Rectangle().fill(cyan)
-                        .frame(width: downloads > 0 ? max(4, proxy.size.width * fraction) : 0)
+                    Rectangle().fill(cyan).frame(width: cache > 0 ? max(4, proxy.size.width * Double(cache) / Double(sum)) : 0)
+                    Rectangle().fill(accent).frame(width: downloads > 0 ? max(4, proxy.size.width * Double(downloads) / Double(sum)) : 0)
                     Rectangle().fill(Color.primary.opacity(0.08))
                 }
                 .clipShape(Capsule())
             }
             .frame(height: 12)
-            HStack(spacing: 18) {
-                legend(cyan, L.string("downloads.offlineCache"), downloads)
-                legend(Color.primary.opacity(0.28), L.string("downloads.other"),
-                       max(0, (total ?? 0) - downloads))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { legends }
+                VStack(alignment: .leading, spacing: 6) { legends }
             }
             .font(.footnote)
         }
         .padding(.horizontal, 24).padding(.vertical, 16)
         .contentPanel(cornerRadius: 24)
-        .task {
-            guard let dataDirectory else { return }
-            let measured = await Task.detached(priority: .utility) {
-                (Self.size(of: dataDirectory),
-                 Self.size(of: dataDirectory.appendingPathComponent("Downloads", isDirectory: true)))
-            }.value
-            total = measured.0
-            downloads = measured.1
-        }
+        .task { await model.reload() }
+    }
+
+    @ViewBuilder private var legends: some View {
+        legend(cyan, L.string("downloads.offlineCache"), cache)
+        legend(accent, L.string("storage.downloaded"), downloads)
+        legend(Color.primary.opacity(0.28), L.string("downloads.other"), other)
     }
 
     private func legend(_ color: Color, _ title: String, _ bytes: Int64) -> some View {
@@ -1588,6 +1595,11 @@ final class AlohaStorageModel: ObservableObject {
         var downloads: Int64 = 0
         var items: [Item: Int64] = [:]
         var appBytes: Int64 { downloads + items.values.reduce(0, +) }
+        /// Card's three small items, summing to appBytes:
+        /// 缓存 = clearable caches, 已下载 = downloads,
+        /// 其他 = index + application + settings/other.
+        var cacheBytes: Int64 { [.imageCache, .temporary, .library, .networkCache, .diagnostics].reduce(0) { $0 + (items[$1] ?? 0) } }
+        var otherBytes: Int64 { max(0, appBytes - downloads - cacheBytes) }
         var deviceUsed: Int64 { max(0, deviceTotal - max(0, min(deviceTotal, deviceAvailable))) }
     }
 
@@ -1764,11 +1776,14 @@ final class AlohaStorageModel: ObservableObject {
 struct AlohaStorageDetailView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @StateObject private var model: AlohaStorageModel
+    let viewModel: AlohaViewModel?
+    @State private var showCachedSongs = false
     @State private var pendingDeletion: AlohaStorageModel.Item?
     @Environment(\.scenePhase) private var scenePhase
 
-    init(settingsStore: PluginSettingsStore, dataDirectory: URL?) {
+    init(settingsStore: PluginSettingsStore, dataDirectory: URL?, viewModel: AlohaViewModel? = nil) {
         self.settingsStore = settingsStore
+        self.viewModel = viewModel
         _model = StateObject(wrappedValue: AlohaStorageModel(dataDirectory: dataDirectory))
     }
 
@@ -1783,12 +1798,19 @@ struct AlohaStorageDetailView: View {
                 } label: {
                     Label(L.string("storage.appUsage"), systemImage: "internaldrive")
                 }
-                HStack {
-                    Label(L.string("storage.downloaded"), systemImage: "arrow.down.circle")
-                    Spacer()
-                    Text(model.snapshot.map { format($0.downloads) } ?? "—")
-                        .foregroundStyle(.secondary).monospacedDigit()
+                Button { showCachedSongs = true } label: {
+                    HStack {
+                        Label(L.string("storage.downloaded"), systemImage: "arrow.down.circle")
+                        Spacer()
+                        Text(model.snapshot.map { format($0.downloads) } ?? "—")
+                            .foregroundStyle(.secondary).monospacedDigit()
+                        Image(systemName: "chevron.forward")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .disabled(viewModel == nil)
                 Picker(selection: $settingsStore.settings.audioQuality) {
                     ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
                         Text(audioQualityLabel(quality)).tag(quality)
@@ -1815,6 +1837,12 @@ struct AlohaStorageDetailView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("downloads.storage"))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showCachedSongs) {
+            if let viewModel {
+                MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                                   player: viewModel.player, viewModel: viewModel)
+            }
+        }
         .confirmationDialog(pendingDeletion.map {
                                 String(format: L.string("storage.deleteTitle"), L.string($0.titleKey))
                             } ?? "",

@@ -439,7 +439,7 @@
 "downloads.storage" = "Storage";
 "downloads.free" = "%@ free";
 "downloads.usedByCache" = "used by the cache";
-"downloads.offlineCache" = "Offline Cache";
+"downloads.offlineCache" = "Cache";
 "downloads.other" = "Other";
 "downloads.freeLabel" = "Free";
 "downloads.availableOnDevice" = "%@ available on this device";

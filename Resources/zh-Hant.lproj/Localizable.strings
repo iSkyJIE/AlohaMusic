@@ -419,7 +419,7 @@
 "downloads.storage" = "儲存空間";
 "downloads.free" = "可用 %@";
 "downloads.usedByCache" = "已被快取佔用";
-"downloads.offlineCache" = "離線快取";
+"downloads.offlineCache" = "快取";
 "downloads.other" = "其他";
 "downloads.freeLabel" = "可用";
 "downloads.availableOnDevice" = "本機可用 %@";
