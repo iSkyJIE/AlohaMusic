@@ -24,6 +24,11 @@ import GnoixPluginKit
 enum AppLanguage {
     static func isCurrentlyEnglish() -> Bool {
         #if ALOHA_APP
+        // Settings › 外观 › 语言 override (Yingxia AppLanguage,
+        // SettingsView.swift:4993-5016): "" follows the system.
+        let override = UserDefaults.standard.string(forKey: "aloha.language") ?? ""
+        if override == "en" { return true }
+        if override.hasPrefix("zh") { return false }
         guard let first = Locale.preferredLanguages.first else { return true }
         return !first.hasPrefix("zh")
         #else

@@ -993,6 +993,22 @@ struct AlohaHomeView: View {
     /// republication every 5 s of playback.
     @State private var showSettings = false
 
+    /// The settings page: pushed in the app, sheet in the
+    /// plugin (host presentation). Pass the own model
+    /// (1.0.96): without it servers/local never render.
+    private var settingsPage: some View {
+        SettingsView(
+            settingsStore: viewModel.settingsStore,
+            subscription: viewModel.subscription,
+            lxSources: viewModel.lxSources,
+            extSources: viewModel.extSources,
+            healthStore: viewModel.healthStore,
+            player: viewModel.player,
+            ownModel: MusicOwnModel.shared,
+            dataDirectory: viewModel.context.dataDirectory
+        )
+    }
+
     init(viewModel: AlohaViewModel, externalPath: Binding<NavigationPath>? = nil) {
         self.viewModel = viewModel
         self.externalPath = externalPath
@@ -1181,6 +1197,18 @@ struct AlohaHomeView: View {
                     .accessibilityIdentifier("music.import")
                 }
                 ToolbarItem(placement: .primaryAction) {
+                    #if ALOHA_APP
+                    // App: pushed page, no floating sheet
+                    // (Jack 2026-12-11 19:11 HST).
+                    NavigationLink {
+                        settingsPage
+                    } label: {
+                        Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
+                            .labelStyle(.iconOnly)
+                            .glassCircleButton()
+                    }
+                    .accessibilityLabel(L.string("home.musicSettings"))
+                    #else
                     Button {
                         showSettings = true
                     } label: {
@@ -1189,24 +1217,14 @@ struct AlohaHomeView: View {
                             .glassCircleButton()
                     }
                     .accessibilityLabel(L.string("home.musicSettings"))
+                    #endif
                 }
             }
+            #if !ALOHA_APP
             .sheet(isPresented: $showSettings) {
-                // (1.0.96) Pass the own model: without it the
-                // servers + local sections never rendered here
-                // (`SettingsView` gates them on `ownModel`), so
-                // Jack saw no servers/local in this sheet.
-                SettingsView(
-                    settingsStore: viewModel.settingsStore,
-                    subscription: viewModel.subscription,
-                    lxSources: viewModel.lxSources,
-                    extSources: viewModel.extSources,
-                    healthStore: viewModel.healthStore,
-                    player: viewModel.player,
-                    ownModel: MusicOwnModel.shared,
-                    dataDirectory: viewModel.context.dataDirectory
-                )
+                settingsPage
             }
+            #endif
             // (1.0.53) No `.navigationDestination(isPresented:)`
             // for the history-all and my-playlists rows any more:
             // they are plain NavigationLinks now (see
@@ -1948,12 +1966,21 @@ struct AlohaHomeView: View {
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: 420)
+            #if ALOHA_APP
+            NavigationLink {
+                settingsPage
+            } label: {
+                Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
+                    .padding(.horizontal, 8)
+            }
+            #else
             Button {
                 showSettings = true
             } label: {
                 Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
                     .padding(.horizontal, 8)
             }
+            #endif
             // (1.0.52) Yingxia `EmptyPage`'s action button is
             // `.controlButton(prominent:)` (`StateViews.swift:154-155`),
             // filled with `Brand.accent` (`GlassKit.swift:2181-2182`) —
