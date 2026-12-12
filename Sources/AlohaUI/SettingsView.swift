@@ -508,7 +508,7 @@ struct SettingsView: View {
                 case .diagnostics: AlohaDiagnosticsView(settingsStore: settingsStore)
                 }
             }
-            .navigationTitle(L.string(startsAtMusicSettings ? "settings.music.title" : "settings.title"))
+            .navigationTitle(L.string("settings.title"))
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $isShowingTTMLMirrorEditor) {
                 TTMLMirrorEditorView(settingsStore: settingsStore)
@@ -681,17 +681,23 @@ struct SettingsView: View {
     /// whole (Jack 2026-12-11 22:39 HST), separate from the
     /// Aloha project settings home.
     private var musicSettingsPage: some View {
+        // Restored exactly as 1.0.140 (Jack 2026-12-12):
+        // section order, rows and title as that build's
+        // settingsForm (commit bb05e77).
         Form {
             Group {
                 audioQualitySection
-                soundSection
+                music140SoundSection
                 playerStyleSection
+                colorThemeSection
                 autoSyncSection
-                channelsSection
+                if !subscription.listing.channels.isEmpty {
+                    channelsSection
+                }
+                music140LyricsAppearanceSection
                 lyricsInNowPlayingSection
-                lyricsAppearanceSection
-                ttmlSection
-                lyricsServerSection
+                music140TtmlSection
+                music140LyricsServerSection
                 if let lxSources {
                     LXSourcesSection(settingsStore: settingsStore, store: lxSources)
                 }
@@ -706,9 +712,105 @@ struct SettingsView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("settings.music.title"))
+        .navigationTitle(L.string("settings.title"))
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private var music140SoundSection: some View {
+            Section {
+                NavigationLink {
+                    MusicSoundForm(accent: settingsStore.settings.themeAccent,
+                                   amber: settingsStore.settings.themeAmber,
+                                   settingsStore: settingsStore)
+                        .navigationTitle(L.string("sound.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    HStack {
+                        Label(L.string("sound.title"), systemImage: "slider.vertical.3")
+                        Spacer()
+                        Text(MusicSoundController.shared.summary)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("music.settings.sound")
+            }
+        }
+
+    private var music140LyricsAppearanceSection: some View {
+            Section {
+                NavigationLink {
+                    LyricsAppearanceView(settingsStore: settingsStore)
+                } label: {
+                    HStack {
+                        Text(L.string("lyrics.appearance"))
+                        Spacer()
+                        Text(lookValue).foregroundStyle(.secondary)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("music.lyricsLook.open")
+            } header: {
+                Text(L.string("lyrics.title"))
+            } footer: {
+                Text(L.string("lyrics.appearance.note"))
+            }
+        }
+
+    private var music140TtmlSection: some View {
+            Section {
+                Toggle(L.string("settings.ttml.enabled"), isOn: $settingsStore.settings.onlineTTMLLyrics)
+                                Button {
+                    isShowingTTMLMirrorEditor = true
+                } label: {
+                    HStack {
+                        Text(L.string("settings.ttml.address"))
+                        Spacer()
+                        Text(ttmlSource)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                // Yingxia `MusicOnlineLyricsSection`
+                // (`MusicOnlineLyricsSettings.swift:38-39`).
+                .accessibilityIdentifier("music.lyrics.address")
+                .accessibilityValue(ttmlSource)
+                Link(L.string("settings.ttml.link"), destination: URL(string: "https://github.com/amll-dev/amll-ttml-db")!)
+            } header: {
+                Text(L.string("settings.ttml.title"))
+            } footer: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L.string("settings.ttml.footnote1"))
+                    Text(L.string("settings.ttml.footnote2"))
+                }
+            }
+        }
+
+    private var music140LyricsServerSection: some View {
+            Section {
+                Toggle(L.string("lyrics.server.use"), isOn: $settingsStore.settings.lyricsAPIEnabled)
+                                    .disabled(settingsStore.settings.lyricsAPIAddress.isEmpty)
+                    .accessibilityIdentifier("music.lyricsServer.enabled")
+                Button {
+                    isShowingLyricsServerEditor = true
+                } label: {
+                    HStack {
+                        Text(L.string("lyrics.server.address"))
+                        Spacer()
+                        Text(serverAddressValue)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .accessibilityIdentifier("music.lyricsServer.address")
+            } header: {
+                Text(L.string("lyrics.server"))
+            } footer: {
+                Text(L.string("lyrics.server.note"))
+            }
+        }
 
     private var playbackPage: some View {
         Form {
