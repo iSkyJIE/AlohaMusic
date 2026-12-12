@@ -731,3 +731,6 @@
 "more.history" = "Playback History";
 "more.favorites" = "Favorites";
 "more.cache" = "Cache";
+"more.layout" = "Layout";
+"more.layout.tiles" = "Tiles";
+"more.layout.list" = "List";
