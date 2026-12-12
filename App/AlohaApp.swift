@@ -242,6 +242,7 @@ private struct AppMorePage: View {
         case .history: settings.themeAmber
         case .favorites: Color(red: 0.95, green: 0.38, blue: 0.42)
         case .cache: settings.themeTeal
+        case .playlists: settings.themeAccent
         default: Color(white: 0.56)
         }
     }
@@ -253,6 +254,7 @@ private struct AppMorePage: View {
             + viewModel.favorites.collections.count
             + viewModel.favorites.artists.count
         case .cache: downloadsStore.tracks.count
+        case .playlists: viewModel.playlists.count
         default: nil
         }
     }
@@ -265,7 +267,16 @@ private struct AppMorePage: View {
         case .favorites: LikedSongsView(viewModel: viewModel)
         case .cache: MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
                                          player: viewModel.player, viewModel: viewModel)
-        case .home, .discover, .playlists, .more: EmptyView()
+        // Overflow sections keep their real pages (Jack
+        // 2026-12-11 22:16 HST: My Playlists from More was a
+        // blank page — this switch returned EmptyView for
+        // home/discover/playlists). Yingxia More pushes the
+        // section's own page (App/MoreView.swift:183-248).
+        case .home: AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
+        case .discover: MusicBrowseView(viewModel: viewModel)
+            .task { await viewModel.browseModel.load() }
+        case .playlists: MyPlaylistsView(viewModel: viewModel)
+        case .more: EmptyView()
         case .settings: SettingsView(
             settingsStore: model.settingsStore,
             subscription: model.subscription,
