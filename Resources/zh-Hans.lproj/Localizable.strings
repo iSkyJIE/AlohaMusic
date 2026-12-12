@@ -722,3 +722,7 @@
 "sound.preset.loudness" = "响度";
 "sound.preset.smallSpeakers" = "小喇叭";
 "sound.preset.lateNight" = "深夜";
+"nav.home" = "首页";
+"nav.search" = "搜索";
+"nav.liked" = "喜欢";
+"nav.settings" = "设置";
