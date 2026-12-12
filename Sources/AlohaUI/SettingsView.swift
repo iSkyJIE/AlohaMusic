@@ -111,10 +111,8 @@ struct SettingsGlowView: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) { drift = true }
-        }
+        // Jack 2026-12-11 23:23 HST: page slowly expands/shrinks —
+        // glow stays static (no 16s drift animation).
     }
 
     private func bloom(_ color: Color, radius: CGFloat, opacity: Double) -> some View {
@@ -122,6 +120,43 @@ struct SettingsGlowView: View {
             .fill(RadialGradient(colors: [color.opacity(opacity), color.opacity(opacity * 0.35), color.opacity(0)],
                                  center: .center, startRadius: 0, endRadius: radius))
             .frame(width: radius * 2, height: radius * 2)
+    }
+}
+
+
+/// Yingxia `UnclippedListCell` (SettingsDashboard.swift:137-172).
+private struct AlohaUnclippedListCell: UIViewRepresentable {
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+    func updateUIView(_ anchor: Anchor, context: Context) {}
+    static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.release() }
+    final class Anchor: UIView {
+        private weak var cell: UICollectionViewCell?
+        private var clipped: NSKeyValueObservation?
+        private var wasClipping = true
+        override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false; accessibilityElementsHidden = true }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var view = window == nil ? nil : superview
+            while let current = view, !(current is UICollectionViewCell) { view = current.superview }
+            let found = view as? UICollectionViewCell
+            guard found !== cell else { return }
+            release(); guard let found else { return }
+            cell = found; wasClipping = found.clipsToBounds; found.clipsToBounds = false
+            clipped = found.layer.observe(\.masksToBounds, options: [.new]) { layer, _ in
+                if layer.masksToBounds { layer.masksToBounds = false }
+            }
+        }
+        func release() { clipped?.invalidate(); clipped = nil; cell?.clipsToBounds = wasClipping; cell = nil }
+    }
+}
+
+/// Yingxia `SettingsCardButtonStyle` (SettingsDashboard.swift:102-114).
+struct AlohaSettingsCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 1), value: configuration.isPressed)
     }
 }
 
@@ -149,9 +184,12 @@ extension View {
     /// row background, zero insets, no separator, NO outer
     /// wrapping card (Jack 2026-12-11: iCloud/外观被套一起了).
     func settingsCardRow() -> some View {
+        // Yingxia SettingsDashboard.swift:125-131 incl.
+        // UnclippedListCell (:137-172): cards draw past cell.
         listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
+            .background { AlohaUnclippedListCell() }
     }
 
     /// Yingxia `formRowButton()` (SettingsView.swift:954-960):
@@ -169,14 +207,28 @@ extension View {
 struct SettingsIconTile: View {
     let symbol: String
     var tint: Color = .gray
+    // Yingxia SettingsIcon (SettingsView.swift:826-855) reads
+    // IconStyle: kubai artwork (no plate, 1.12x) vs system
+    // symbol on grey tile. No Kubai art in Aloha (gap): kubai
+    // form is the larger tinted glyph with no plate, system
+    // form Yingxia's grey tile — visibly different everywhere.
+    @AppStorage("aloha.iconStyle") private var iconStyle = "kubai"
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(tint == .black ? Color.primary : tint)
-            .frame(width: 30, height: 30)
-            .background(Color(uiColor: .tertiarySystemFill),
-                        in: RoundedRectangle(cornerRadius: 30 * 0.26, style: .continuous))
-            .accessibilityHidden(true)
+        if iconStyle == "kubai" {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(tint == .black ? Color.primary : tint)
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint == .black ? Color.primary : tint)
+                .frame(width: 30, height: 30)
+                .background(Color(uiColor: .tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 30 * 0.26, style: .continuous))
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -292,9 +344,11 @@ private struct SettingsGlassPageContent<Content: View>: View {
     var body: some View {
         let theme = store.settings
         content
+            .formStyle(.grouped)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
             .scrollContentBackground(.hidden)
             .listSectionSpacing(20)
-            .contentMargins(.top, 14, for: .scrollContent)
             // (1.0.120) Switches, picker values, sliders,
             // links and checkmarks take the theme's accent
             // (Jack 2026-12-11), overriding Yingxia's iOS-green
@@ -489,7 +543,6 @@ struct SettingsView: View {
                 .settingsGlassRows(store: settingsStore, glow: true)
             storageSection
             syncAppearanceTiles
-            musicSettingsTiles
             Group {
                 librarySection
                 advancedSection
@@ -513,23 +566,19 @@ struct SettingsView: View {
 
     private var accountSection: some View {
         Section {
+            // Yingxia AccountHeaderRow (AccountView.swift:849-880):
+            // avatar 58, spacing 14/3, title3 semibold, padding v8.
             HStack(spacing: 14) {
-                Circle()
-                    .fill(settingsStore.settings.themeAccent.opacity(0.18))
-                    .frame(width: 56, height: 56)
-                    .overlay {
-                        Image(systemName: "music.note")
-                            .font(.title2)
-                            .foregroundStyle(settingsStore.settings.themeAccent)
-                    }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Aloha").font(.headline)
+                AlohaAccountAvatar(accent: settingsStore.settings.themeAccent)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Aloha").font(.title3.weight(.semibold)).foregroundStyle(.primary)
                     Text(L.string("settings.account.later"))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
+                .lineLimit(1)
                 Spacer()
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
             .accessibilityElement(children: .combine)
         }
     }
@@ -561,41 +610,8 @@ struct SettingsView: View {
                                     status: settingsStore.settings.theme.title)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AlohaSettingsCardButtonStyle())
             .settingsCardRow()
-        }
-    }
-
-    /// 音乐设置 (Jack 2026-12-11 22:07/22:09 HST): project
-    /// settings above/below are Aloha-wide; music settings are
-    /// their own pages, restored after the 通用 removal deleted
-    /// the entries (pages themselves were never deleted).
-    /// Form: Yingxia 通用 shortcut tile row (SettingsView.swift:
-    /// 1792-1804, ShortcutTile SettingsDashboard.swift:335-349),
-    /// 播放 = Yingxia Playback shortcut (k-sliders-indigo,
-    /// :1796); 歌词 is Aloha's music page beside it. Distinct
-    /// from 外观与标签栏 — no music options merged there.
-    private var musicSettingsTiles: some View {
-        Section {
-            Button { route = .music } label: {
-                settingsRow(symbol: "music.note", tint: .red,
-                            title: L.string("settings.music.title"))
-            }
-            .settingsFormRowButton()
-            HStack(spacing: 10) {
-                Button { route = .playback } label: {
-                    AlohaShortcutTile(symbol: "slider.horizontal.3", tint: .indigo,
-                                      title: L.string("settings.playback.title"))
-                }
-                Button { route = .lyrics } label: {
-                    AlohaShortcutTile(symbol: "text.quote", tint: .orange,
-                                      title: L.string("lyrics.title"))
-                }
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow()
-        } header: {
-            Text(L.string("settings.general"))
         }
     }
 
@@ -1291,6 +1307,28 @@ struct LyricsServerEditorView: View {
 
 /// Half-width status tile (Yingxia `StatusTile`,
 /// SettingsDashboard.swift:311-331).
+/// Yingxia account avatar (AccountView.swift:889-910): 58pt;
+/// kubai artwork 64 in 58 frame / system person.crop.circle.fill
+/// hierarchical. No Kubai art (gap): kubai = larger glyph.
+struct AlohaAccountAvatar: View {
+    let accent: Color
+    @AppStorage("aloha.iconStyle") private var iconStyle = "kubai"
+    var body: some View {
+        if iconStyle == "kubai" {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable().scaledToFit().foregroundStyle(accent)
+                .frame(width: 64, height: 64).frame(width: 58, height: 58)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable().scaledToFit()
+                .symbolRenderingMode(.hierarchical).foregroundStyle(accent)
+                .frame(width: 58, height: 58)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 struct AlohaStatusTile: View {
     let symbol: String
     let tint: Color
@@ -1298,10 +1336,7 @@ struct AlohaStatusTile: View {
     let status: String
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Image(systemName: symbol)
-                .font(.system(size: 34))
-                .foregroundStyle(tint)
-                .frame(height: 46, alignment: .leading)
+            SectionGlyph(icon: symbol, tint: tint, size: 46)
             Spacer(minLength: 14)
             Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
             HStack(spacing: 6) {
@@ -2892,11 +2927,35 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
                          vertical: UserInterfaceSizeClass?) -> Int {
         horizontal == .regular && vertical == .regular ? 7 : 4
     }
+    /// Yingxia `PhoneTabs.arranged` (MoreView.swift:84-89)
+    /// + trimmed storage (:53-82): "bar|more", trailing
+    /// "more" in bar half marks a trimmed bar.
+    static func arranged(slots: Int) -> (bar: [AlohaMainTab], more: [AlohaMainTab]) {
+        let raw = UserDefaults.standard.string(forKey: "aloha.tabOrder") ?? ""
+        let halves = raw.split(separator: "|", omittingEmptySubsequences: false)
+        guard halves.count == 2 else {
+            let order = storedOrder
+            return (Array(order.prefix(slots)), Array(order.dropFirst(slots)))
+        }
+        let barRaw = halves[0].split(separator: ",").map(String.init)
+        let trimmed = barRaw.last == "more"
+        var bar: [AlohaMainTab] = []
+        for tab in barRaw.compactMap(AlohaMainTab.init(rawValue:))
+        where tab != .more && !bar.contains(tab) && bar.count < 7 { bar.append(tab) }
+        var more: [AlohaMainTab] = []
+        let rest = halves[1].split(separator: ",").compactMap { AlohaMainTab(rawValue: String($0)) }
+        for tab in bar + rest + allCases where tab != .more && !bar.contains(tab) && !more.contains(tab) {
+            more.append(tab)
+        }
+        let all = bar + more
+        let places = bar.count < 4 || trimmed ? min(bar.count, slots) : slots
+        return (Array(all.prefix(places)), Array(all.dropFirst(places)))
+    }
     static func barTabs(slots: Int) -> [AlohaMainTab] {
-        Array(storedOrder.prefix(slots)) + [.more]
+        arranged(slots: slots).bar + [.more]
     }
     static func moreTabs(slots: Int) -> [AlohaMainTab] {
-        Array(storedOrder.dropFirst(slots))
+        arranged(slots: slots).more
     }
 }
 
@@ -3198,165 +3257,395 @@ struct AlohaAppIconPage: View {
     }
 }
 
-/// Edit Tab Bar (Yingxia `TabBarEditor`, MoreView.swift:
-/// 440-560): two headed groups — 标签栏 / 在“更多”中， with
-/// counts — drag across the boundary, Cancel discards,
-/// Done saves (on disappear, as Yingxia does), Reset
-/// restores the standard order, tab bar hidden, back
-/// hidden. Yingxia backs this with a two-section
-/// `UICollectionView`; here one List `ForEach` carries
-/// header rows (move-disabled) among the tabs so a drag
-/// can cross the boundary in SwiftUI. The bar count is
-/// the screen's slots: a trimmed bar (fewer than slots,
-/// Yingxia `PhoneTabs.trimmed`) needs the app's TabView
-/// to honour a stored count, which it does not yet —
-/// stated gap; order alone persists, in
-/// `aloha.tabOrder`, as before.
+/// Edit Tab Bar — exact Yingxia port (Jack 2026-12-11
+/// 23:25 HST: no self-drawn substitute). Yingxia
+/// `TabBarEditor` (App/MoreView.swift:440-560) +
+/// `TabBarCollectionView` (:563-783) + `TabBarPreview`
+/// (:153-174) + `TabBarReorder.reconcile`
+/// (Sources/TVCore/TabBarReorder.swift:4-32) +
+/// `PhoneTabs` storage/trimmed (:8-89), mapped to
+/// AlohaMainTab / `aloha.tabOrder` ("bar|more", trimmed
+/// bar marked by trailing "more" in the bar half).
 struct AlohaTabBarEditorPage: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.editMode) private var editMode
-    @State private var rows: [Row] = []
-    @State private var slots = 4
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var bar: [AlohaMainTab] = []
+    @State private var more: [AlohaMainTab] = []
     @State private var done = false
 
-    private enum Row: Identifiable, Equatable {
-        case header(more: Bool)
-        case tab(AlohaMainTab)
-        var id: String {
-            switch self {
-            case .header(let more): more ? "header.more" : "header.bar"
-            case .tab(let tab): "tab.\(tab.rawValue)"
-            }
-        }
+    private var slots: Int {
+        AlohaMainTab.barSlots(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
     }
-
-    private var tabs: [AlohaMainTab] {
-        rows.compactMap { row -> AlohaMainTab? in
-            if case .tab(let tab) = row { return tab }
-            return nil
-        }
-    }
-    private var barCount: Int {
-        rows.firstIndex(of: .header(more: true)).map { $0 - 1 } ?? tabs.count
+    /// Yingxia `PhoneTabs.inUse` (MoreView.swift:26-29).
+    private var sidebar: Bool {
+        if #unavailable(iOS 18) { return false }
+        return horizontalSizeClass != .compact
+            && UIDevice.current.userInterfaceIdiom != .phone
     }
     private var standard: [AlohaMainTab] {
         AlohaMainTab.allCases.filter { $0 != .more }
     }
     private var footerText: String {
-        L.string(slots > 4 ? "settings.appearance.editTabBarFooterWide"
-                           : "settings.appearance.editTabBarFooter")
+        L.string(sidebar ? "settings.appearance.editTabBarFooterSidebar"
+                 : slots > 4 ? "settings.appearance.editTabBarFooterWide"
+                 : "settings.appearance.editTabBarFooter")
     }
 
     var body: some View {
-        List {
-            Section {
-                ForEach(rows) { row in rowView(row) }
-                .onMove(perform: move)
-            } footer: {
-                Text(footerText)
+        Group {
+            if sidebar {
+                // Yingxia sidebar list (MoreView.swift:482-502).
+                List {
+                    Section {
+                        ForEach(bar + more) { tab in
+                            HStack(spacing: 12) {
+                                SectionGlyph(icon: tab.symbol,
+                                             tint: settingsStore.settings.themeAccent, size: 30)
+                                Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
+                            }
+                            .padding(.vertical, 3)
+                            .listRowBackground(SettingsGlassRowView(onGlow: true)
+                                .clipShape(.rect(cornerRadius: 16, style: .continuous)))
+                        }
+                        .onMove(perform: moveSidebar)
+                    } header: {
+                        heading(L.string("settings.appearance.tabBar"), symbol: "dock.rectangle")
+                    } footer: {
+                        Text(footerText)
+                    }
+                }
+                .listRowSpacing(8)
+                .environment(\.editMode, .constant(.active))
+                .scrollContentBackground(.hidden)
+            } else {
+                AlohaTabBarCollectionView(bar: $bar, more: $more, slots: slots,
+                                          footerText: footerText,
+                                          accent: settingsStore.settings.themeAccent,
+                                          palette: settingsStore.settings.themePalette)
+                    .ignoresSafeArea()
             }
         }
-        .listRowSpacing(8)
-        .settingsGlassPage(store: settingsStore, glow: true)
+        .background {
+            ThemeCanvas(palette: settingsStore.settings.themePalette,
+                        dark: colorScheme == .dark).ignoresSafeArea()
+            SettingsGlowView(settings: settingsStore.settings)
+        }
         .navigationTitle(L.string("settings.appearance.editTabBar"))
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .tabBar)
+        .onAppear {
+            guard bar.isEmpty, more.isEmpty else { return }
+            let arranged = AlohaMainTab.arranged(slots: slots)
+            bar = arranged.bar; more = arranged.more
+        }
+        // Done saves once the page is gone (Yingxia :520-523).
+        .onDisappear {
+            if done {
+                var trimmedBar = bar
+                if bar.count < slots { trimmedBar.append(.more) }
+                UserDefaults.standard.set(
+                    trimmedBar.map(\.rawValue).joined(separator: ",")
+                        + "|" + more.map(\.rawValue).joined(separator: ","),
+                    forKey: "aloha.tabOrder")
+            }
+        }
+        .toolbar(sidebar ? .automatic : .hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button(L.string("settings.appearance.cancel")) { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(L.string("settings.done")) {
-                    done = true; dismiss()
-                }
-                .fontWeight(.semibold)
+                Button(L.string("settings.done")) { done = true; dismiss() }
+                    .fontWeight(.semibold)
             }
             ToolbarItem(placement: .bottomBar) {
                 Button(L.string("settings.appearance.reset")) {
-                    withAnimation(.smooth) { rows = makeRows(standard) }
+                    withAnimation(.smooth) {
+                        bar = Array(standard.prefix(slots))
+                        more = Array(standard.dropFirst(slots))
+                    }
                 }
-                .disabled(tabs == standard)
-            }
-        }
-        .onAppear {
-            editMode?.wrappedValue = .active
-            if rows.isEmpty {
-                slots = AlohaMainTab.barSlots(horizontal: horizontalSizeClass,
-                                              vertical: verticalSizeClass)
-                rows = makeRows(AlohaMainTab.storedOrder)
-            }
-        }
-        // Done saves once the page is gone (Yingxia
-        // MoreView.swift:520-523): rebuilding the tab set
-        // mid-pop can bring the editor back or crash.
-        .onDisappear {
-            if done {
-                UserDefaults.standard.set(
-                    tabs.map(\.rawValue).joined(separator: ","),
-                    forKey: "aloha.tabOrder")
+                .disabled(bar + more == standard && bar.count == min(slots, standard.count))
             }
         }
     }
 
-    @ViewBuilder private func rowView(_ row: Row) -> some View {
-        switch row {
-        case .header(let more):
-            heading(more: more)
-                .moveDisabled(true)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-        case .tab(let tab):
-            HStack(spacing: 12) {
-                SectionGlyph(icon: tab.symbol,
-                             tint: settingsStore.settings.themeAccent,
-                             size: 30)
-                Text(tab.title)
-                    .font(.body.weight(.medium)).lineLimit(1)
-                    .foregroundStyle(settingsStore.settings.themeAccent)
-            }
-            .padding(.vertical, 3)
-            .listRowBackground(
-                SettingsGlassRowView(onGlow: true)
-                    .clipShape(RoundedRectangle(cornerRadius: 16,
-                                                style: .continuous)))
-            .listRowSeparator(.hidden)
-        }
-    }
-
-    private func heading(more: Bool) -> some View {
-        let count = more ? tabs.count - barCount : barCount
-        let title = L.string(more ? "settings.appearance.inMore" : "settings.appearance.tabBar")
-        return Label("\(title) · \(count)",
-                     systemImage: more ? "ellipsis" : "dock.rectangle")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
+    private func heading(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             .textCase(nil)
     }
 
-    private func makeRows(_ order: [AlohaMainTab]) -> [Row] {
-        [.header(more: false)]
-            + order.prefix(slots).map(Row.tab)
-            + [.header(more: true)]
-            + order.dropFirst(slots).map(Row.tab)
+    private func moveSidebar(from source: IndexSet, to destination: Int) {
+        var order = bar + more
+        order.move(fromOffsets: source, toOffset: destination)
+        withAnimation(.smooth) {
+            bar = Array(order.prefix(7)); more = Array(order.dropFirst(7))
+        }
+    }
+}
+
+/// Yingxia `TabBarPreview` (MoreView.swift:153-174).
+private struct AlohaTabBarPreview: View {
+    let bar: [AlohaMainTab]
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(bar + [.more]) { item in
+                VStack(spacing: 3) {
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 17, weight: .medium)).frame(height: 22)
+                    Text(item.title)
+                        .font(.system(size: 10, weight: .medium))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .foregroundStyle(item == bar.first ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .frame(maxWidth: .infinity)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 8)
+        .glassSurface(.regular, in: Capsule())
+        .animation(.smooth(duration: 0.3), value: bar)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+@MainActor @Observable private final class AlohaTabBarPreviewModel {
+    var bar: [AlohaMainTab]
+    init(bar: [AlohaMainTab]) { self.bar = bar }
+}
+
+private struct AlohaLiveTabBarPreview: View {
+    let model: AlohaTabBarPreviewModel
+    var body: some View { AlohaTabBarPreview(bar: model.bar) }
+}
+
+/// Yingxia `TabBarCollectionView` (MoreView.swift:563-783):
+/// real two-section UICollectionView list, diffable data
+/// source, reorder across the boundary, preview section.
+private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
+    @Binding var bar: [AlohaMainTab]
+    @Binding var more: [AlohaMainTab]
+    let slots: Int
+    let footerText: String
+    let accent: Color
+    let palette: ThemePalette
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> ContainerController {
+        let collectionView = UICollectionView(frame: .zero, collectionViewLayout: Self.makeLayout())
+        collectionView.backgroundColor = .clear
+        collectionView.allowsSelection = false
+        collectionView.delegate = context.coordinator
+        context.coordinator.configure(collectionView)
+        context.coordinator.apply(bar: bar, more: more, animated: false)
+        return ContainerController(collectionView: collectionView)
     }
 
-    private func move(from source: IndexSet, to destination: Int) {
-        var moved = rows
-        moved.move(fromOffsets: source, toOffset: destination)
-        // Headers stay put in meaning: tabs keep the order
-        // the drag left them in.
-        let order = moved.compactMap { row -> AlohaMainTab? in
-            if case .tab(let tab) = row { return tab }
-            return nil
+    func updateUIViewController(_ controller: ContainerController, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.previewModel.bar = bar
+        context.coordinator.apply(bar: bar, more: more, animated: true)
+    }
+
+    private static func makeLayout() -> UICollectionViewCompositionalLayout {
+        UICollectionViewCompositionalLayout { sectionIndex, environment in
+            var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+            config.backgroundColor = .clear
+            config.showsSeparators = false
+            switch Section(rawValue: sectionIndex) {
+            case .preview:
+                config.headerMode = .none; config.footerMode = .none
+            case .bar:
+                config.headerMode = .supplementary; config.footerMode = .none
+            case .more:
+                config.headerMode = .supplementary; config.footerMode = .supplementary
+            case nil:
+                break
+            }
+            let section = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+            if sectionIndex != Section.preview.rawValue {
+                section.interGroupSpacing = 8
+            }
+            return section
         }
-        // Boundary fixed at slots (no trimmed bar yet,
-        // above): dragging into a full bar pushes its
-        // last tab into More, as Yingxia's editor does.
-        withAnimation(.smooth) { rows = makeRows(order) }
+    }
+
+    enum Section: Int, Hashable, Sendable { case preview = 0, bar = 1, more = 2 }
+    enum Item: Hashable, Sendable {
+        case preview
+        case tab(AlohaMainTab)
+        var tab: AlohaMainTab? { if case .tab(let v) = self { v } else { nil } }
+    }
+
+    final class ContainerController: UIViewController {
+        let collectionView: UICollectionView
+        init(collectionView: UICollectionView) {
+            self.collectionView = collectionView
+            super.init(nibName: nil, bundle: nil)
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+        override func loadView() {
+            view = collectionView
+            setContentScrollView(collectionView)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, UICollectionViewDelegate {
+        var parent: AlohaTabBarCollectionView
+        let previewModel: AlohaTabBarPreviewModel
+        private var dataSource: UICollectionViewDiffableDataSource<Section, Item>?
+
+        init(parent: AlohaTabBarCollectionView) {
+            self.parent = parent
+            previewModel = AlohaTabBarPreviewModel(bar: parent.bar)
+        }
+
+        func configure(_ collectionView: UICollectionView) {
+            let previewReg = UICollectionView.CellRegistration<UICollectionViewListCell, Void> { [previewModel] cell, _, _ in
+                cell.contentConfiguration = UIHostingConfiguration {
+                    AlohaLiveTabBarPreview(model: previewModel)
+                }
+                .margins(.horizontal, 0).margins(.vertical, 4)
+                cell.automaticallyUpdatesBackgroundConfiguration = false
+                cell.backgroundConfiguration = .clear()
+            }
+            let accent = parent.accent
+            let palette = parent.palette
+            let tabReg = UICollectionView.CellRegistration<UICollectionViewListCell, AlohaMainTab> { cell, _, tab in
+                cell.contentConfiguration = UIHostingConfiguration {
+                    HStack(spacing: 12) {
+                        SectionGlyph(icon: tab.symbol, tint: accent, size: 30)
+                        Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 3)
+                }
+                .margins(.horizontal, 16).margins(.vertical, 8)
+                cell.accessories = [.reorder(displayed: .always, options: .init(showsVerticalSeparator: false))]
+                cell.automaticallyUpdatesBackgroundConfiguration = false
+                var bg = UIBackgroundConfiguration.clear()
+                bg.backgroundColor = UIColor { traits in
+                    UIColor(traits.userInterfaceStyle == .dark ? palette.surfaceDark : palette.surfaceLight)
+                }
+                bg.cornerRadius = 16
+                cell.backgroundConfiguration = bg
+            }
+            let headerReg = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+                elementKind: UICollectionView.elementKindSectionHeader
+            ) { cell, _, indexPath in
+                let isMore = indexPath.section == Section.more.rawValue
+                let title = L.string(isMore ? "settings.appearance.inMore"
+                                            : "settings.appearance.tabBar")
+                let symbol = isMore ? "ellipsis" : "dock.rectangle"
+                cell.contentConfiguration = UIHostingConfiguration {
+                    Label(title, systemImage: symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .margins(.horizontal, 16)
+                .margins(.top, isMore ? 10 : 0)
+                .margins(.bottom, 6)
+                cell.automaticallyUpdatesBackgroundConfiguration = false
+                cell.backgroundConfiguration = .clear()
+            }
+            let footerReg = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+                elementKind: UICollectionView.elementKindSectionFooter
+            ) { [weak self] cell, _, _ in
+                let text = self?.parent.footerText ?? ""
+                cell.contentConfiguration = UIHostingConfiguration {
+                    Text(text).font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .margins(.horizontal, 16).margins(.top, 8)
+                cell.automaticallyUpdatesBackgroundConfiguration = false
+                cell.backgroundConfiguration = .clear()
+            }
+            let dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { collectionView, indexPath, item in
+                switch item {
+                case .preview:
+                    collectionView.dequeueConfiguredReusableCell(using: previewReg, for: indexPath, item: ())
+                case .tab(let tab):
+                    collectionView.dequeueConfiguredReusableCell(using: tabReg, for: indexPath, item: tab)
+                }
+            }
+            dataSource.supplementaryViewProvider = { collectionView, kind, indexPath in
+                if kind == UICollectionView.elementKindSectionHeader {
+                    return collectionView.dequeueConfiguredReusableSupplementary(using: headerReg, for: indexPath)
+                }
+                return collectionView.dequeueConfiguredReusableSupplementary(using: footerReg, for: indexPath)
+            }
+            dataSource.reorderingHandlers.canReorderItem = { item in
+                if case .tab = item { return true }
+                return false
+            }
+            dataSource.reorderingHandlers.didReorder = { [weak self] transaction in
+                self?.handleReorder(transaction)
+            }
+            self.dataSource = dataSource
+        }
+
+        func apply(bar: [AlohaMainTab], more: [AlohaMainTab], animated: Bool) {
+            guard let dataSource else { return }
+            let current = dataSource.snapshot()
+            if current.sectionIdentifiers == [.preview, .bar, .more],
+               current.itemIdentifiers(inSection: .bar).compactMap(\.tab) == bar,
+               current.itemIdentifiers(inSection: .more).compactMap(\.tab) == more {
+                return
+            }
+            var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
+            snapshot.appendSections([.preview, .bar, .more])
+            snapshot.appendItems([.preview], toSection: .preview)
+            snapshot.appendItems(bar.map(Item.tab), toSection: .bar)
+            snapshot.appendItems(more.map(Item.tab), toSection: .more)
+            dataSource.apply(snapshot, animatingDifferences: animated)
+        }
+
+        private func handleReorder(_ transaction: NSDiffableDataSourceTransaction<Section, Item>) {
+            let final = transaction.finalSnapshot
+            let proposedBar = final.itemIdentifiers(inSection: .bar).compactMap(\.tab)
+            let proposedMore = final.itemIdentifiers(inSection: .more).compactMap(\.tab)
+            // Yingxia TabBarReorder.reconcile (TVCore:13-32).
+            guard !proposedBar.isEmpty, parent.slots > 0 else { return }
+            var bar = proposedBar
+            var more = proposedMore
+            var overflow: [AlohaMainTab] = []
+            while bar.count > parent.slots {
+                let dropIndex = bar.lastIndex(where: parent.bar.contains) ?? (bar.count - 1)
+                overflow.insert(bar.remove(at: dropIndex), at: 0)
+            }
+            if !overflow.isEmpty { more.insert(contentsOf: overflow, at: 0) }
+            previewModel.bar = bar
+            parent.bar = bar
+            parent.more = more
+            if proposedBar != bar || proposedMore != more {
+                Task { @MainActor [weak self] in
+                    self?.apply(bar: bar, more: more, animated: true)
+                }
+            }
+        }
+
+        func collectionView(
+            _ collectionView: UICollectionView,
+            targetIndexPathForMoveOfItemFromOriginalIndexPath originalIndexPath: IndexPath,
+            atCurrentIndexPath currentIndexPath: IndexPath,
+            toProposedIndexPath proposedIndexPath: IndexPath
+        ) -> IndexPath {
+            if proposedIndexPath.section == Section.preview.rawValue {
+                return IndexPath(item: 0, section: Section.bar.rawValue)
+            }
+            if originalIndexPath.section == Section.bar.rawValue,
+               parent.bar.count <= 1,
+               proposedIndexPath.section != Section.bar.rawValue {
+                return IndexPath(item: 0, section: Section.bar.rawValue)
+            }
+            return proposedIndexPath
+        }
     }
 }
 #endif

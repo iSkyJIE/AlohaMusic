@@ -376,7 +376,7 @@ struct SectionGlyph: View {
     /// move when the style changes.
     @AppStorage("aloha.iconStyle") private var iconStyle = "kubai"
     var body: some View {
-        if iconStyle == "kubai" {
+        if iconStyle != "kubai" {
             Image(systemName: icon)
                 .font(.system(size: size * 0.46, weight: .semibold))
                 .foregroundStyle(.white)

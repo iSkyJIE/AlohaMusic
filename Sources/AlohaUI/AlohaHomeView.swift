@@ -850,7 +850,6 @@ struct AlohaRootView: View {
             // applied. Every other theme passes nil and follows
             // the system.
             .tint(viewModel.settingsStore.settings.themeAccent)
-            .preferredColorScheme(viewModel.settingsStore.settings.customScheme)
             // (1.0.99) The playlist name prompt (G5, Yingxia
             // `MusicPlaylistPromptHost`, `MusicPlaylistViews.swift:90-142`):
             // asked once here, at the root of the window, whenever a
