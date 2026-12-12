@@ -345,8 +345,8 @@ struct AlohaLXSourcePage: View {
                     } label: {
                         SettingsActionLabel(symbol: "arrow.clockwise", tint: .blue,
                                             title: L.string("lx.updateSource"),
-                                            titleColor: settingsStore.settings.themeAccent,
-                                            busy: updating)
+                                            busy: updating,
+                                            titleColor: settingsStore.settings.themeAccent)
                     }
                     .disabled(updating)
                 } footer: {
