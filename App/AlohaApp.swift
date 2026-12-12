@@ -139,8 +139,22 @@ private struct AppSearchPage: View {
         MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken)
             .navigationTitle(L.string("nav.search"))
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
-            .searchFocused($searchFocused)
+            .modifier(SearchFocusModifier(focused: $searchFocused))
             .onSubmit(of: .search) { submitToken += 1 }
             .onAppear { searchFocused = true }
+    }
+}
+
+
+/// `searchFocused` is iOS 18+; deployment target is iOS 17,
+/// so focus-on-arrival applies where available.
+private struct SearchFocusModifier: ViewModifier {
+    var focused: FocusState<Bool>.Binding
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.searchFocused(focused)
+        } else {
+            content
+        }
     }
 }
