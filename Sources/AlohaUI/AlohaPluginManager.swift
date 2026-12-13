@@ -138,7 +138,8 @@ struct AlohaPluginIndex: Codable, Identifiable, Hashable, Sendable {
 }
 
 /// Installs, enables and runs plugins, and registers what they serve.
-/// Aloha ships no plugin and no plugin index.
+/// Aloha ships no plugin; the AlohaMusic plugin index below is the
+/// default source, refreshed dynamically like Coda's plugin sources.
 /// (Coda `PluginManager`, `PluginManager.swift:100-836`.)
 @MainActor
 final class AlohaPluginManager: ObservableObject {
@@ -210,6 +211,12 @@ final class AlohaPluginManager: ObservableObject {
     private var bootstrapTask: Task<Void, Never>?
     private var isBootstrapped = false
 
+    /// Default dynamic plugin source (Jack, 2026-12-12): the index
+    /// lives in iSkyJIE/AppData/AlohaMusic and can be updated there
+    /// without an app release. jsDelivr first, raw GitHub fallback.
+    static let defaultIndexURL = "https://cdn.jsdelivr.net/gh/iSkyJIE/AppData@main/AlohaMusic/index.json"
+    static let defaultIndexFallbackURL = "https://raw.githubusercontent.com/iSkyJIE/AppData/main/AlohaMusic/index.json"
+    private static let defaultIndexRemovedKey = "aloha.plugins.defaultIndexRemoved"
     private static let registryFile = "registry.json"
     private static let startingKey = "aloha.plugins.startingPlugin"
 
@@ -248,6 +255,12 @@ final class AlohaPluginManager: ObservableObject {
             let starts = plugins.filter { $0.isApproved && !crashed.contains($0.id) && isInUse($0) }.compactMap { start($0.id) }
             for start in starts { await start.value }
             isBootstrapped = true
+            // Dynamic plugin source: refresh indexes (and with them
+            // update offers) in the background on every launch.
+            Task { @MainActor in
+                await refreshIndexes()
+                await checkUpdateURLs()
+            }
         }
         bootstrapTask = task
         await task.value
@@ -255,10 +268,20 @@ final class AlohaPluginManager: ObservableObject {
 
     private func load() {
         let url = AlohaPluginDirectories.packages.appendingPathComponent(Self.registryFile)
-        guard let data = try? Data(contentsOf: url), let registry = try? JSONDecoder().decode(Registry.self, from: data) else { return }
-        plugins = registry.plugins.filter { FileManager.default.fileExists(atPath: AlohaPluginDirectories.package($0.id).path) }
-        states = registry.states
-        indexes = registry.indexes
+        if let data = try? Data(contentsOf: url), let registry = try? JSONDecoder().decode(Registry.self, from: data) {
+            plugins = registry.plugins.filter { FileManager.default.fileExists(atPath: AlohaPluginDirectories.package($0.id).path) }
+            states = registry.states
+            indexes = registry.indexes
+        }
+        seedDefaultIndexIfNeeded()
+    }
+
+    /// The AlohaMusic index is present from first launch; removing it
+    /// in the sources page sticks (re-adding the address restores it).
+    private func seedDefaultIndexIfNeeded() {
+        guard !UserDefaults.standard.bool(forKey: Self.defaultIndexRemovedKey),
+              !indexes.contains(where: { $0.url == Self.defaultIndexURL }) else { return }
+        indexes.insert(AlohaPluginIndex(url: Self.defaultIndexURL, name: "AlohaMusic 插件源", entries: [], fetchedAt: nil), at: 0)
     }
 
     private func save() {
@@ -692,6 +715,9 @@ final class AlohaPluginManager: ObservableObject {
             throw InstallError.download(L.string("plugin.error.httpsOnly"))
         }
         let index = try await Self.fetchIndex(url)
+        if index.url == Self.defaultIndexURL {
+            UserDefaults.standard.removeObject(forKey: Self.defaultIndexRemovedKey)
+        }
         indexes.removeAll { $0.url == index.url }
         indexes.append(index)
         save()
@@ -699,6 +725,9 @@ final class AlohaPluginManager: ObservableObject {
     }
 
     func removeIndex(_ url: String) {
+        if url == Self.defaultIndexURL {
+            UserDefaults.standard.set(true, forKey: Self.defaultIndexRemovedKey)
+        }
         indexes.removeAll { $0.url == url }
         save()
         refreshUpdates()
@@ -718,7 +747,15 @@ final class AlohaPluginManager: ObservableObject {
             var name: String?
             var plugins: [AlohaPluginIndex.Entry]
         }
-        let data = try await download(url)
+        let data: Data
+        do {
+            data = try await download(url)
+        } catch {
+            // The default source falls back from jsDelivr to raw GitHub.
+            guard url.absoluteString == defaultIndexURL,
+                  let fallback = URL(string: defaultIndexFallbackURL) else { throw error }
+            data = try await download(fallback)
+        }
         let document = try JSONDecoder().decode(Document.self, from: data)
         return AlohaPluginIndex(url: url.absoluteString, name: document.name ?? url.host ?? url.absoluteString,
                                 entries: document.plugins, fetchedAt: Date())

@@ -181,12 +181,15 @@ extension AlohaScriptPlatform {
         }
     }
 
-    /// `toplistPreview(id:)` (:259-275), first ten rows.
-    func toplistPreview(_ chart: AlohaPluginPlaylist) async throws -> [AlohaPluginSong] {
+    /// `toplistPreview(id:)` (ScriptPlatform+Capabilities.swift:241-255):
+    /// first ten rows, keeping previousRank/growthRatio per row.
+    func toplistPreview(_ chart: AlohaPluginPlaylist) async throws -> [AlohaChartPreviewRow] {
         guard has("coda.charts@1", "getToplistPreview") else { return [] }
         let value = try await call("coda.charts@1", "getToplistPreview", AlohaPluginModels.json(chart))
-        return AlohaPluginModels.items(value).prefix(10).compactMap {
-            AlohaPluginModels.song($0["song"] ?? $0, provider: provider)
+        return AlohaPluginModels.items(value).prefix(10).compactMap { row in
+            guard let song = AlohaPluginModels.song(row["song"] ?? row, provider: provider) else { return nil }
+            return AlohaChartPreviewRow(song: song, previousRank: row["previousRank"]?.int,
+                                        growthRatio: row["growthRatio"]?.double)
         }
     }
 
@@ -667,7 +670,15 @@ extension AlohaPluginManager {
 struct AlohaPluginSectionHeader: View {
     let platform: AlohaScriptPlatform
     let title: String
+    /// Coda section title (Components.swift:126,139
+    /// `Theme.Typography.sectionTitle` = .title2 semibold,
+    /// Theme.swift:75) for 推荐/探索; own music page keeps title3.
+    var codaStyle = false
     var action: (() -> Void)?
+
+    private var titleFont: Font {
+        codaStyle ? .title2.weight(.semibold) : .title3.bold()
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -677,7 +688,7 @@ struct AlohaPluginSectionHeader: View {
             if let action {
                 Button(action: action) {
                     HStack(spacing: 5) {
-                        Text(title).font(.title3.bold()).lineLimit(1)
+                        Text(title).font(titleFont).lineLimit(1)
                         Image(systemName: "chevron.right")
                             .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
                     }
@@ -686,7 +697,7 @@ struct AlohaPluginSectionHeader: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isHeader)
             } else {
-                Text(title).font(.title3.bold()).lineLimit(1)
+                Text(title).font(titleFont).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 0)
@@ -696,13 +707,32 @@ struct AlohaPluginSectionHeader: View {
 
 /// One plugin playlist cover card (148pt shelf card,
 /// CollectionCard's shape; Coda `CoverCardBody`,
-/// HomeView.swift:272-341).
+/// HomeView.swift:282-368). With `badgePlatform` (explore
+/// shelves/grid, ExploreShelves.swift:87-95,128-132) it is
+/// Coda's PlaylistCoverCard (Cards.swift:61-76): 178pt cover
+/// (Theme.Layout.cardSize, Theme.swift:124), radius 22
+/// (Theme.Radius.cover, Theme.swift:47), platform mark
+/// top-leading, play count top-trailing, two-line title
+/// reserving its space, no subtitle.
 struct AlohaPluginPlaylistCard: View {
     let playlist: AlohaPluginPlaylist
     var subtitle: String?
     var width: CGFloat? = 148
+    var badgePlatform: AlohaScriptPlatform?
+    /// Play-count badge is Coda explore/recommend styling only;
+    /// Aloha's own music page shelves keep their own card
+    /// (no badge), so this defaults off there.
+    var showsPlayCount = false
 
-    private var radius: CGFloat { width.map { max(4, $0 * 0.12) } ?? 12 }
+    private var radius: CGFloat {
+        badgePlatform != nil ? 22 : width.map { max(4, $0 * 0.12) } ?? 12
+    }
+    /// Plugin playCount, kept in data by AlohaPluginModels
+    /// (PluginModels.swift:63; Coda PlaylistSummary.playCount
+    /// via PlatformCatalogStore.swift:259,276).
+    private var playCount: Int {
+        playlist.data[AlohaPluginModels.playCountKey]?.int ?? 0
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -725,28 +755,111 @@ struct AlohaPluginPlaylistCard: View {
             .frame(maxWidth: width == nil ? .infinity : nil)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                // CoverCardBody:307-312 + PlayCountBadge
+                // (Components.swift:155-205), padding small=8.
+                if playCount > 0, badgePlatform != nil || showsPlayCount {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text(Self.playCountText(playCount))
+                            .font(.caption2.weight(.semibold)).monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.black.opacity(0.45), in: Capsule())
+                    .padding(8)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                // CoverCardBody:313-320 → CoverPlatformMarks
+                // (PlatformMark.swift:185-237): ratios of cover
+                // side, white glyph on black 0.14 capsule.
+                if let badgePlatform {
+                    GeometryReader { proxy in
+                        let side = proxy.size.width
+                        AlohaPlatformMark(provider: badgePlatform.provider,
+                                          glyph: badgePlatform.descriptor.glyph,
+                                          shortName: badgePlatform.descriptor.shortName,
+                                          name: badgePlatform.descriptor.name,
+                                          size: side * 0.116)
+                            .foregroundStyle(.white)
+                            .padding(side * (0.1413 - 0.116) / 2)
+                            .background(Capsule().fill(.black.opacity(0.14)))
+                            .fixedSize()
+                            .offset(x: side * (0.1063 - 0.1413 / 2),
+                                    y: side * (0.1063 - 0.1413 / 2))
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
             .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(playlist.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                Text(subtitle ?? playlist.data[AlohaPluginModels.copywriterKey]?.string
-                     ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string ?? "")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if badgePlatform != nil {
+                // CoverCardBody:333-338: body medium, 2 lines
+                // reserving space so double rows align.
+                Text(playlist.title).font(.body.weight(.medium))
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.leading)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playlist.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Text(subtitle ?? playlist.data[AlohaPluginModels.copywriterKey]?.string
+                         ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string ?? "")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
         }
         .frame(width: width, alignment: .top)
         .frame(maxWidth: width == nil ? .infinity : nil, alignment: .top)
         .contentShape(.rect)
     }
+
+    /// Formatters.playCount (Models.swift:576-597), verbatim.
+    static func playCountText(_ count: Int) -> String {
+        if Locale.current.language.languageCode?.identifier == "zh" {
+            switch count {
+            case 100_000_000...:
+                return String(format: "%.1f亿", Double(count) / 100_000_000)
+            case 10_000...:
+                return String(format: "%.1f万", Double(count) / 10_000)
+            default:
+                return String(count)
+            }
+        }
+        switch count {
+        case 1_000_000_000...:
+            return String(format: "%.1fB", Double(count) / 1_000_000_000)
+        case 1_000_000...:
+            return String(format: "%.1fM", Double(count) / 1_000_000)
+        case 10_000...:
+            return String(format: "%.1fK", Double(count) / 1_000)
+        default:
+            return String(count)
+        }
+    }
 }
 
 /// One plugin song row: cover, title, artist · album, duration.
+/// One chart preview row with movement data (Coda ToplistPreview,
+/// PlatformCapabilities.swift:119).
+struct AlohaChartPreviewRow {
+    let song: AlohaPluginSong
+    var previousRank: Int?
+    var growthRatio: Double?
+}
+
 struct AlohaPluginSongRow: View {
     let song: AlohaPluginSong
     var rank: Int?
+    /// Chart rows (TrackList.swift:95-97): rank+movement trailing.
+    var chartRank: Int?
+    var previousChartRank: Int?
+    var chartGrowthRatio: Double?
 
     var body: some View {
         HStack(spacing: 12) {
-            if let rank {
+            if chartRank == nil, let rank {
                 Text("\(rank)").font(.subheadline.weight(.semibold)).monospacedDigit()
                     .foregroundStyle(.secondary).frame(width: 24)
             }
@@ -770,13 +883,55 @@ struct AlohaPluginSongRow: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if song.duration > 0 {
+            if let chartRank {
+                // TrackList.swift:467-482: rank over movement, 52pt column.
+                VStack(alignment: .center, spacing: 3) {
+                    Text(String(chartRank))
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .foregroundStyle(chartRank <= 3 ? Color.red : Color.secondary)
+                    chartMovement(rank: chartRank)
+                }
+                .frame(width: 52, alignment: .center)
+            } else if song.duration > 0 {
                 Text(Self.duration(song.duration)).font(.caption).monospacedDigit()
                     .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4)
         .contentShape(.rect)
+    }
+
+    /// TrackList.swift:505-545 chartMovement, verbatim logic.
+    @ViewBuilder
+    private func chartMovement(rank: Int) -> some View {
+        if let ratio = chartGrowthRatio, ratio.isFinite {
+            HStack(spacing: 2) {
+                if ratio != 0 {
+                    Image(systemName: ratio > 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                        .font(.system(size: 7))
+                }
+                Text("\(abs(ratio).formatted(.number.precision(.fractionLength(0...1))))%")
+                    .font(.system(size: 10).monospacedDigit())
+            }
+            .foregroundStyle(ratio > 0 ? Color.red : ratio < 0 ? Color.green : Color.secondary)
+        } else if let previousChartRank {
+            if previousChartRank <= 0 {
+                Text("NEW").font(.system(size: 9, weight: .semibold))
+            } else {
+                let change = previousChartRank - rank
+                HStack(spacing: 2) {
+                    if change != 0 {
+                        Image(systemName: change > 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                            .font(.system(size: 7))
+                    }
+                    Text(change == 0 ? "—" : String(abs(change)))
+                        .font(.system(size: 10).monospacedDigit())
+                }
+                .foregroundStyle(change > 0 ? Color.red : change < 0 ? Color.green : Color.secondary)
+            }
+        } else {
+            Text("—").font(.system(size: 10)).foregroundStyle(.tertiary)
+        }
     }
 
     static func duration(_ seconds: TimeInterval) -> String {
@@ -970,7 +1125,9 @@ struct AlohaRecommendView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("coda.recommend"))
-        .navigationBarTitleDisplayMode(.inline)
+        // Coda pageTitle = .largeTitle.bold() (Theme.swift:74),
+        // tab-root title (AggregateHomeView:54 / SearchView:360-362).
+        .navigationBarTitleDisplayMode(.large)
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await model.load(platforms: platforms, force: true) }
         .task(id: platforms.map(\.provider).joined(separator: "|")) {
@@ -1067,7 +1224,7 @@ struct AlohaRecommendView: View {
         if !features.isEmpty || model.homes.contains(where: \.isLoading) {
             VStack(alignment: .leading, spacing: 12) {
                 Text(L.string("coda.featured.title"))
-                    .font(.title3.bold())
+                    .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
                 ScrollStrip {
                     LazyHStack(alignment: .top, spacing: 14) {
@@ -1247,7 +1404,7 @@ struct AlohaRecommendView: View {
         VStack(alignment: .leading, spacing: 8) {
             switch section.content {
             case .failure(let title, let message):
-                AlohaPluginSectionHeader(platform: platform, title: title)
+                AlohaPluginSectionHeader(platform: platform, title: title, codaStyle: true)
                 HStack(spacing: 12) {
                     Text(message).foregroundStyle(.secondary).lineLimit(2)
                     Button(L.string("coda.retry")) {
@@ -1257,10 +1414,10 @@ struct AlohaRecommendView: View {
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             case .loading(let title):
-                AlohaPluginSectionHeader(platform: platform, title: title)
+                AlohaPluginSectionHeader(platform: platform, title: title, codaStyle: true)
                 ProgressView().frame(maxWidth: .infinity, minHeight: 120)
             case .songs(let tracks, let title):
-                AlohaPluginSectionHeader(platform: platform, title: title) {
+                AlohaPluginSectionHeader(platform: platform, title: title, codaStyle: true) {
                     songsPage = AlohaSongsPageRequest(title: title, platform: platform, songs: tracks)
                 }
                 VStack(spacing: 1) {
@@ -1272,7 +1429,7 @@ struct AlohaRecommendView: View {
                     }
                 }
             case .playlists(let playlists, let slot):
-                AlohaPluginSectionHeader(platform: platform, title: platform.homeTitle(for: slot)) {
+                AlohaPluginSectionHeader(platform: platform, title: platform.homeTitle(for: slot), codaStyle: true) {
                     songsPage = nil
                 }
                 ScrollStrip {
@@ -1287,14 +1444,15 @@ struct AlohaRecommendView: View {
                                     subtitle: slot == "radios"
                                         ? playlist.data[AlohaPluginModels.copywriterKey]?.string
                                             ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string
-                                        : nil)
+                                        : nil,
+                                    showsPlayCount: true)
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
             case .albums(let albums):
-                AlohaPluginSectionHeader(platform: platform, title: L.string("coda.newAlbums"))
+                AlohaPluginSectionHeader(platform: platform, title: L.string("coda.newAlbums"), codaStyle: true)
                 ScrollStrip {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(albums) { album in
@@ -1313,7 +1471,7 @@ struct AlohaRecommendView: View {
                     }
                 }
             case .artists(let artists):
-                AlohaPluginSectionHeader(platform: platform, title: L.string("coda.recommendedArtists"))
+                AlohaPluginSectionHeader(platform: platform, title: L.string("coda.recommendedArtists"), codaStyle: true)
                 ScrollStrip {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(artists) { artist in
@@ -1497,7 +1655,9 @@ struct AlohaExploreView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("coda.explore"))
-        .navigationBarTitleDisplayMode(.inline)
+        // Coda pageTitle = .largeTitle.bold() (Theme.swift:74),
+        // tab-root title (AggregateHomeView:54 / SearchView:360-362).
+        .navigationBarTitleDisplayMode(.large)
         .alohaPlayerInset(player: viewModel.player)
         .task(id: platforms.map(\.provider).joined(separator: "|")) {
             for platform in platforms {
@@ -1584,7 +1744,7 @@ private struct AlohaExploreToplists: View {
     let platforms: [AlohaScriptPlatform]
     @ObservedObject var viewModel: AlohaViewModel
     @State private var charts: [(platform: AlohaScriptPlatform, chart: AlohaPluginPlaylist)] = []
-    @State private var previews: [String: [AlohaPluginSong]] = [:]
+    @State private var previews: [String: [AlohaChartPreviewRow]] = [:]
     @State private var loading = true
 
     var body: some View {
@@ -1593,7 +1753,7 @@ private struct AlohaExploreToplists: View {
                 AlohaToplistsView(platforms: platforms, viewModel: viewModel)
             } label: {
                 HStack(spacing: 5) {
-                    Text(L.string("coda.toplists")).font(.title3.bold())
+                    Text(L.string("coda.toplists")).font(.title2.bold())
                     Image(systemName: "chevron.right")
                         .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
                 }
@@ -1632,8 +1792,19 @@ private struct AlohaExploreToplists: View {
                 AlohaPluginPlaylistView(playlist: chart, platform: platform, viewModel: viewModel)
             } label: {
                 HStack(spacing: 12) {
-                    AlohaPluginPlaylistCard(playlist: chart, subtitle: platform.descriptor.name, width: 44)
-                        .frame(width: 44, height: 44).clipped()
+                    Group {
+                        if let cover = chart.coverURL {
+                            CachedCoverImage(url: cover) { image in image.resizable().scaledToFill() }
+                                placeholder: { Color.secondary.opacity(0.2) }
+                        } else {
+                            ZStack {
+                                Color.secondary.opacity(0.2)
+                                Image(systemName: "music.note.list").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
@@ -1650,12 +1821,16 @@ private struct AlohaExploreToplists: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if let songs, !songs.isEmpty {
+            if let rows = songs, !rows.isEmpty {
                 VStack(spacing: 1) {
-                    ForEach(Array(songs.prefix(10).enumerated()), id: \.offset) { index, song in
+                    ForEach(Array(rows.prefix(10).enumerated()), id: \.offset) { index, row in
                         Button {
-                            alohaPlayPluginSongs(songs, at: index, title: chart.title, viewModel: viewModel)
-                        } label: { AlohaPluginSongRow(song: song, rank: index + 1) }
+                            alohaPlayPluginSongs(rows.map(\.song), at: index, title: chart.title, viewModel: viewModel)
+                        } label: {
+                            AlohaPluginSongRow(song: row.song, chartRank: index + 1,
+                                               previousChartRank: row.previousRank,
+                                               chartGrowthRatio: row.growthRatio)
+                        }
                         .buttonStyle(.plain)
                     }
                 }
@@ -1689,11 +1864,15 @@ private struct AlohaExploreToplists: View {
         guard previews[key] == nil else { return }
         let songs = (try? await platform.toplistPreview(chart)) ?? []
         previews[key] = songs
-        AlohaPluginSongRegistry.shared.remember(songs)
+        AlohaPluginSongRegistry.shared.remember(songs.map(\.song))
     }
 }
 
-/// One category shelf (ExploreShelves.swift:54-104).
+/// One category shelf (ExploreShelves.swift:52-106):
+/// two-row cover shelf (HomeCoverShelf.swift:4-27, rows=2:
+/// column-major pairs, LazyHStack spacing component=16,
+/// column VStack spacing group=24), cardWidth coverSize=178
+/// (ExploreShelves.swift:63-64, HomeView.swift:11-12).
 private struct AlohaExploreCategoryShelf: View {
     let category: AlohaExploreCategory
     @ObservedObject var viewModel: AlohaViewModel
@@ -1705,7 +1884,7 @@ private struct AlohaExploreCategoryShelf: View {
                 AlohaExploreCategoryView(category: category, viewModel: viewModel)
             } label: {
                 HStack(spacing: 5) {
-                    Text(category.title).font(.title3.bold())
+                    Text(category.title).font(.title2.weight(.semibold))
                     Image(systemName: "chevron.right")
                         .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
                 }
@@ -1725,19 +1904,27 @@ private struct AlohaExploreCategoryShelf: View {
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 ScrollStrip {
-                    LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(model.items) { item in
-                            NavigationLink {
-                                AlohaPluginPlaylistView(playlist: item.playlist, platform: item.platform,
-                                                        viewModel: viewModel)
-                            } label: {
-                                AlohaPluginPlaylistCard(playlist: item.playlist,
-                                                        subtitle: item.platform.descriptor.name)
-                            }
-                            .buttonStyle(.plain)
-                            .onAppear {
-                                if item.id == model.items.last?.id {
-                                    Task { await model.loadMore(category) }
+                    LazyHStack(alignment: .top, spacing: 16) {
+                        ForEach(0..<((model.items.count + 1) / 2), id: \.self) { column in
+                            VStack(alignment: .leading, spacing: 24) {
+                                ForEach(column * 2..<min(column * 2 + 2, model.items.count),
+                                        id: \.self) { index in
+                                    let item = model.items[index]
+                                    NavigationLink {
+                                        AlohaPluginPlaylistView(playlist: item.playlist,
+                                                                platform: item.platform,
+                                                                viewModel: viewModel)
+                                    } label: {
+                                        AlohaPluginPlaylistCard(playlist: item.playlist,
+                                                                width: 178,
+                                                                badgePlatform: item.platform)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .onAppear {
+                                        if item.id == model.items.last?.id {
+                                            Task { await model.loadMore(category) }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1767,7 +1954,7 @@ struct AlohaExploreCategoryView: View {
                                                     viewModel: viewModel)
                         } label: {
                             AlohaPluginPlaylistCard(playlist: item.playlist,
-                                                    subtitle: item.platform.descriptor.name, width: nil)
+                                                    width: nil, badgePlatform: item.platform)
                         }
                         .buttonStyle(.plain)
                     }
@@ -1814,7 +2001,7 @@ struct AlohaToplistsView: View {
             VStack(alignment: .leading, spacing: 28) {
                 ForEach(platforms.filter { $0.descriptor.supports("toplists") }, id: \.provider) { platform in
                     VStack(alignment: .leading, spacing: 8) {
-                        AlohaPluginSectionHeader(platform: platform, title: platform.descriptor.name)
+                        AlohaPluginSectionHeader(platform: platform, title: platform.descriptor.name, codaStyle: true)
                         if let charts = chartsByProvider[platform.provider], !charts.isEmpty {
                             ScrollStrip {
                                 LazyHStack(alignment: .top, spacing: 14) {
@@ -1824,7 +2011,8 @@ struct AlohaToplistsView: View {
                                                                     viewModel: viewModel)
                                         } label: {
                                             AlohaPluginPlaylistCard(playlist: chart,
-                                                                    subtitle: platform.descriptor.name)
+                                                                    subtitle: platform.descriptor.name,
+                                                                    showsPlayCount: true)
                                         }
                                         .buttonStyle(.plain)
                                     }
