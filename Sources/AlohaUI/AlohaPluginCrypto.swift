@@ -30,9 +30,9 @@ enum AlohaPluginCrypto {
 
     static func digest(_ algorithm: String, _ data: Data) throws -> Data {
         switch algorithm.lowercased() {
-        case "md5": Data(Insecure.MD5.hash(data: data))
-        case "sha1": Data(Insecure.SHA1.hash(data: data))
-        case "sha256": Data(SHA256.hash(data: data))
+        case "md5": Data(CryptoKit.Insecure.MD5.hash(data: data))
+        case "sha1": Data(CryptoKit.Insecure.SHA1.hash(data: data))
+        case "sha256": Data(CryptoKit.SHA256.hash(data: data))
         case "sha384": Data(SHA384.hash(data: data))
         case "sha512": Data(SHA512.hash(data: data))
         default: throw Failure.invalidArgument("hash \(algorithm)")
@@ -42,9 +42,9 @@ enum AlohaPluginCrypto {
     static func hmac(_ algorithm: String, key: Data, data: Data) throws -> Data {
         let key = SymmetricKey(data: key)
         switch algorithm.lowercased() {
-        case "md5": return Data(HMAC<Insecure.MD5>.authenticationCode(for: data, using: key))
-        case "sha1": return Data(HMAC<Insecure.SHA1>.authenticationCode(for: data, using: key))
-        case "sha256": return Data(HMAC<SHA256>.authenticationCode(for: data, using: key))
+        case "md5": return Data(HMAC<CryptoKit.Insecure.MD5>.authenticationCode(for: data, using: key))
+        case "sha1": return Data(HMAC<CryptoKit.Insecure.SHA1>.authenticationCode(for: data, using: key))
+        case "sha256": return Data(HMAC<CryptoKit.SHA256>.authenticationCode(for: data, using: key))
         case "sha384": return Data(HMAC<SHA384>.authenticationCode(for: data, using: key))
         case "sha512": return Data(HMAC<SHA512>.authenticationCode(for: data, using: key))
         default: throw Failure.invalidArgument("hmac \(algorithm)")

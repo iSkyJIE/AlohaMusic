@@ -264,9 +264,9 @@ enum AlohaPluginModels {
             let encrypted = main["encrypted"]?.bool == true
             switch format {
             case "qrc":
-                lrc = lrc ?? (encrypted ? try AlohaContentDecryption.lyrics(.qrc, text) : text)
+                if lrc == nil { lrc = encrypted ? try AlohaContentDecryption.lyrics(.qrc, text) : text }
             case "krc":
-                lrc = lrc ?? (encrypted ? try AlohaContentDecryption.lyrics(.krc, text) : text)
+                if lrc == nil { lrc = encrypted ? try AlohaContentDecryption.lyrics(.krc, text) : text }
             case "yrc":
                 yrc = text
             default:

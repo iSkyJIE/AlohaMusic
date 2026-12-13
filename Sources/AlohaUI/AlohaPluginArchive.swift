@@ -76,11 +76,11 @@ enum AlohaPluginArchive {
             if relative.hasPrefix(base) { relative = String(relative.dropFirst(base.count)) }
             relative = relative.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard relative != signatureFile, !relative.hasPrefix("."), !relative.contains("/.") else { continue }
-            let hash = SHA256.hash(data: try Data(contentsOf: url))
+            let hash = CryptoKit.SHA256.hash(data: try Data(contentsOf: url))
             lines.append(relative + "\u{0}" + Data(hash).hexString)
         }
         let joined = lines.sorted().joined(separator: "\n")
-        return Data(SHA256.hash(data: Data(joined.utf8))).hexString
+        return Data(CryptoKit.SHA256.hash(data: Data(joined.utf8))).hexString
     }
 
     /// Every file `digest(of:)` covers plus the author signature, by relative

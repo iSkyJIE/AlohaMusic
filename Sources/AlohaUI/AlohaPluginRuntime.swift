@@ -951,7 +951,7 @@ enum AlohaPluginFileInfo {
         let (size, md5) = try await Task.detached(priority: .userInitiated) { () throws -> (Int64, String) in
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
-            var hash = Insecure.MD5()
+            var hash = CryptoKit.Insecure.MD5()
             var length: Int64 = 0
             while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty {
                 try Task.checkCancellation()

@@ -233,6 +233,7 @@ struct AlohaPluginsView: View {
 
 /// The link prompt, the confirmation sheet and errors of one install flow.
 struct AlohaPluginInstallPresenter: ViewModifier {
+    @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var flow: AlohaPluginInstallFlow
 
     func body(content: Content) -> some View {

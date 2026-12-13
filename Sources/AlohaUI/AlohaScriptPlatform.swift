@@ -223,10 +223,10 @@ final class AlohaScriptPlatform: ObservableObject {
         if provider == "netease",
            let token = credentials["MUSIC_U"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !token.isEmpty {
-            return SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+            return CryptoKit.SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
         }
         let canonical = credentials.keys.sorted().map { "\($0)=\(credentials[$0] ?? "")" }.joined(separator: "&")
-        return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
+        return CryptoKit.SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// An account's credentials with its user ID: accounts saved

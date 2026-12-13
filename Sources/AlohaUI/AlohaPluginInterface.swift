@@ -192,6 +192,7 @@ private struct AlohaPluginWebBrowser: UIViewRepresentable {
 /// Hosts plugin pages on the main window.
 struct AlohaPluginInterfaceHost: ViewModifier {
     @ObservedObject private var interface = AlohaPluginInterface.shared
+    @ObservedObject private var toasts = AlohaPluginToastCenter.shared
 
     func body(content: Content) -> some View {
         content
@@ -200,6 +201,66 @@ struct AlohaPluginInterfaceHost: ViewModifier {
                 AlohaPluginWebSessionView(session: session)
                     .interactiveDismissDisabled()
             }
+            .overlay(alignment: .top) {
+                if let toast = toasts.current {
+                    AlohaPluginToastView(toast: toast)
+                        .frame(maxWidth: 460)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(duration: 0.35), value: toasts.current)
+    }
+}
+
+
+// MARK: - Toasts (Coda AccountStore.swift:441-470, MainWindow.swift:1190-1203)
+
+struct AlohaPluginToast: Identifiable, Equatable {
+    let id = UUID()
+    let message: String
+}
+
+@MainActor
+final class AlohaPluginToastCenter: ObservableObject {
+    static let shared = AlohaPluginToastCenter()
+
+    @Published var current: AlohaPluginToast?
+    private var dismissTask: Task<Void, Never>?
+
+    private init() {}
+
+    func show(_ message: String) {
+        current = AlohaPluginToast(message: message)
+        dismissTask?.cancel()
+        dismissTask = Task {
+            let lines = message.split(separator: "\n").count
+            try? await Task.sleep(for: .seconds(min(3 + 1.5 * Double(max(0, lines - 1)), 9)))
+            guard !Task.isCancelled else { return }
+            current = nil
+        }
+    }
+}
+
+private struct AlohaPluginToastView: View {
+    let toast: AlohaPluginToast
+
+    var body: some View {
+        Text(toast.message)
+            .font(.system(size: 12.5, weight: .medium))
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+    }
+}
+
+extension View {
+    func alohaPluginInterfaceHost() -> some View {
+        modifier(AlohaPluginInterfaceHost())
     }
 }
 

@@ -507,7 +507,7 @@ final class AlohaPluginManager: ObservableObject {
     /// format) without installing it.
     nonisolated func stage(_ data: Data, origin: AlohaInstalledPlugin.Origin, expectedSHA256: String? = nil) async throws -> AlohaStagedPlugin {
         if let expectedSHA256, !expectedSHA256.isEmpty {
-            guard Data(SHA256.hash(data: data)).hexString == expectedSHA256.lowercased() else { throw InstallError.digestMismatch }
+            guard Data(CryptoKit.SHA256.hash(data: data)).hexString == expectedSHA256.lowercased() else { throw InstallError.digestMismatch }
         }
         let directory = AlohaPluginDirectories.staging.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
