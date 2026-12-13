@@ -13,7 +13,7 @@ import SwiftUI
 // ellipsis More button while sections overflow (Jack
 // 2026-12-11 19:35 HST); Duo's inner display (regular both
 // ways) holds seven plus More (MoreView.swift:20,31-33).
-// Music order: Home / Discover / My Playlists / Global
+// Music order: Home / My Playlists / Global
 // Search in the bar; History / Favorites / Cache / Settings
 // overflow into More (wide bar: only Settings).
 // Re-tapping the current tab pops its stack to root. The plugin
@@ -138,9 +138,6 @@ private struct AlohaMainNavigation: View {
         switch tab {
         case .home:
             AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
-        case .discover:
-            MusicBrowseView(viewModel: viewModel)
-                .task { if viewModel.subscription.hasOfficialSource { await viewModel.browseModel.load() } }
         case .playlists: MyPlaylistsView(viewModel: viewModel)
         case .search: AppSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
@@ -160,11 +157,6 @@ private struct AlohaMainNavigation: View {
         switch tab {
         case .home:
             AlohaRootView(viewModel: viewModel, homePath: pathBinding(.home))
-        case .discover:
-            tabStack(path: pathBinding(.discover)) {
-                MusicBrowseView(viewModel: viewModel)
-                    .task { if viewModel.subscription.hasOfficialSource { await viewModel.browseModel.load() } }
-            }
         case .playlists:
             tabStack(path: pathBinding(.playlists)) { MyPlaylistsView(viewModel: viewModel) }
         case .search:
@@ -337,11 +329,9 @@ private struct AppMorePage: View {
         // Overflow sections keep their real pages (Jack
         // 2026-12-11 22:16 HST: My Playlists from More was a
         // blank page — this switch returned EmptyView for
-        // home/discover/playlists). Yingxia More pushes the
+        // home/playlists). Yingxia More pushes the
         // section's own page (App/MoreView.swift:183-248).
         case .home: AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
-        case .discover: MusicBrowseView(viewModel: viewModel)
-            .task { if viewModel.subscription.hasOfficialSource { await viewModel.browseModel.load() } }
         case .playlists: MyPlaylistsView(viewModel: viewModel)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)

@@ -28,7 +28,10 @@ final class CloudMusicSubscription: ObservableObject {
     /// The official source the listener added; nil = no
     /// built-in channels/catalogs at all.
     @Published private(set) var officialSourceURL: URL?
-    var hasOfficialSource: Bool { officialSourceURL != nil }
+    var hasOfficialSource: Bool {
+        officialSourceURL != nil
+            || AlohaPluginManager.shared.officialSourcePluginActive
+    }
 
     private let dataDirectory: URL
     private let network: any AlohaNetworkMonitoring

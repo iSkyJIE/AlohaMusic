@@ -3628,11 +3628,11 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     // first `slots`, More takes the rest. Music order mapping
     // Yingxia's standard (MoreView.swift:35: home/discover/
     // live/search in bar; music/history/favorites/downloads/
-    // settings in More): home/discover/my-playlists/search in
+    // settings in More): home/my-playlists/search in
     // the bar; history/favorites/cache/settings overflow into
     // More. On the wide bar seven fit, so only settings
     // overflows.
-    case home, discover, playlists, search, history, favorites, cache, settings, recommend, explore, more
+    case home, playlists, search, history, favorites, cache, settings, recommend, explore, more
     var id: String { rawValue }
     /// Yingxia `AppSection.launchChoices` (App/RootView.swift:
     /// 14-15): "Pages the app can open on: places one browses
@@ -3646,13 +3646,12 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     /// Listed in the user's own tab order (`storedOrder`), so
     /// the picker follows 编辑标签栏.
     static var launchChoices: [AlohaMainTab] {
-        let choices: [AlohaMainTab] = [.home, .discover, .playlists, .favorites, .cache, .recommend, .explore]
+        let choices: [AlohaMainTab] = [.home, .playlists, .favorites, .cache, .recommend, .explore]
         return storedOrder.filter { choices.contains($0) }
     }
     var title: String {
         switch self {
         case .home: L.string("nav.home")
-        case .discover: L.string("browse.title")
         case .playlists: L.string("home.myPlaylists")
         case .search: L.string("more.globalSearch")
         case .history: L.string("more.history")
@@ -3668,7 +3667,6 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         // Yingxia AppSection.icon (RootView.swift:24-41).
         switch self {
         case .home: "music.note"
-        case .discover: "safari.fill"
         case .playlists: "music.note.list"
         case .search: "magnifyingglass"
         case .history: "clock.arrow.circlepath"
@@ -3686,7 +3684,6 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     var kubai: String {
         switch self {
         case .home: "k-music-pink"
-        case .discover: "k-compass-violet"
         case .playlists: "k-playlist-indigo"
         case .search: "k-search-blue"
         case .history: "k-history-amber"
@@ -3706,7 +3703,6 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     var glyphTint: Color {
         switch self {
         case .home: Color(red: 1.0, green: 0.34, blue: 0.56)
-        case .discover: Color(red: 0.43, green: 0.48, blue: 1.0)
         case .playlists: Color(red: 0.42, green: 0.50, blue: 1.0)
         case .search: Color(red: 0.36, green: 0.60, blue: 1.0)
         case .history: Color(red: 1.0, green: 0.76, blue: 0.30)
@@ -4557,6 +4553,7 @@ struct AlohaSourcesAccountsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
+    @ObservedObject private var aggregateMode = AlohaAggregateMode.shared
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     let ownModel: MusicOwnModel?
@@ -4808,20 +4805,28 @@ struct AlohaSourcesAccountsView: View {
     private var musicSection: some View {
         section(title: L.string("sources.filter.music"), count: musicCount) {
             LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
-                if let official = subscription.officialSourceURL,
-                   matches(L.string("sources.official")) || matches(official.host() ?? "")
-                    || matches(official.absoluteString) {
+                // 官方源 row retained in 音乐类 whether it came
+                // from the added address or the 官方源 plugin
+                // (Jack 2026-12-12); only the 6 channel rows
+                // are not listed.
+                if subscription.hasOfficialSource,
+                   matches(L.string("sources.official"))
+                    || matches(subscription.officialSourceURL?.host() ?? "")
+                    || matches(subscription.officialSourceURL?.absoluteString ?? "") {
                     NavigationLink { channelsPage } label: {
                         row(artwork: "k-music-pink", tint: accent,
                             title: L.string("sources.official"),
-                            value: official.host() ?? official.absoluteString)
+                            value: subscription.officialSourceURL?.host()
+                                ?? subscription.officialSourceURL?.absoluteString)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
-                        Button(role: .destructive) {
-                            subscription.removeOfficialSource()
-                        } label: {
-                            Label(L.string("sources.official.remove"), systemImage: "trash")
+                        if subscription.officialSourceURL != nil {
+                            Button(role: .destructive) {
+                                subscription.removeOfficialSource()
+                            } label: {
+                                Label(L.string("sources.official.remove"), systemImage: "trash")
+                            }
                         }
                     }
                     .accessibilityIdentifier("sources.official")

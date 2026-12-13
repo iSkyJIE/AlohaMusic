@@ -224,6 +224,9 @@ final class AlohaViewModel: ObservableObject {
         AlohaPluginManager.shared.objectWillChange.sink { [weak self] in
             self?.objectWillChange.send()
         }.store(in: &cancellables)
+        AlohaAggregateMode.shared.objectWillChange.sink { [weak self] in
+            self?.objectWillChange.send()
+        }.store(in: &cancellables)
         // Refresh the added official source in the background
         // (no-op when none was added; nothing is built in).
         Task { await subscription.refresh() }
@@ -1181,7 +1184,7 @@ struct AlohaHomeView: View {
             // The old `.task` hung on the shelf view itself, so
             // every scroll-away, tab switch and search-and-clear
             // rebuilt it and re-asked the failed catalogs.
-            .task(id: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            .task(id: "\(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)-\(viewModel.subscription.hasOfficialSource)") {
                 if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    viewModel.subscription.hasOfficialSource {
                     await viewModel.browseModel.load()
