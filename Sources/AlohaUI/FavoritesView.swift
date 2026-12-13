@@ -228,6 +228,16 @@ struct LikedSongsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .modifier(PushedSearchField(query: $filter, prompt: L.string("favorites.searchPlaceholder")))
+        .alohaPhoneCoverFlow(
+            title: L.string("home.likedSongs"),
+            items: filteredTracks.enumerated().map { index, track in
+                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
+                                   coverURL: track.coverURLString.flatMap(URL.init(string:)),
+                                   title: track.title, subtitle: track.displayArtist ?? "")
+            },
+            isLoading: false,
+            accent: viewModel.settingsStore.settings.themeAccent,
+            onPlay: { playFiltered(from: $0) })
         .navigationTitle(L.string("home.likedSongs"))
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.

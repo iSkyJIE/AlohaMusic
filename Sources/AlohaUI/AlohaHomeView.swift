@@ -2756,6 +2756,21 @@ struct HistoryAllView: View {
         // section — not "全部最近播放".
         .navigationTitle(L.string("history.title"))
         .navigationBarTitleDisplayMode(.inline)
+        .alohaPhoneCoverFlow(
+            title: L.string("history.title"),
+            items: entries.compactMap(\.track).enumerated().map { index, track in
+                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
+                                   coverURL: track.coverURLString.flatMap(URL.init(string:)),
+                                   title: track.title, subtitle: track.displayArtist ?? "")
+            },
+            isLoading: false,
+            accent: viewModel.settingsStore.settings.themeAccent,
+            onPlay: { index in
+                let trackEntries = entries.filter { $0.track != nil }
+                if trackEntries.indices.contains(index) {
+                    viewModel.playHistoryEntry(trackEntries[index])
+                }
+            })
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         // (1.0.57) ScrollView page, so contentGap 0 — the `.padding(16)` above is the
         // gap (1.0.54 rule: List pages pass 16, ScrollView pages 0). Header to first

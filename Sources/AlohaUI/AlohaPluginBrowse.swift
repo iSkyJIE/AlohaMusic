@@ -2265,6 +2265,16 @@ private struct AlohaPluginSongListPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $filter, prompt: L.string("coda.searchInList"))
         .alohaPlayerInset(player: viewModel.player)
+        .alohaPhoneCoverFlow(
+            title: title,
+            items: displayed.enumerated().map { index, song in
+                AlohaCoverFlowItem(id: "\(index)-\(song.provider)-\(song.id)",
+                                   coverURL: song.coverURL ?? coverURL,
+                                   title: song.title, subtitle: song.artists)
+            },
+            isLoading: isLoading,
+            accent: viewModel.settingsStore.settings.themeAccent,
+            onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })
     }
 }
 

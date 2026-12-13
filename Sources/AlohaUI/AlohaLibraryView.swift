@@ -128,6 +128,7 @@ struct AlohaLibraryView: View {
     @State private var creatingFor: AlohaScriptPlatform?
     @State private var newName = ""
     @State private var cloudPage: AlohaSongsPageRequest?
+    @State private var coverFlowEntry: AlohaLibraryEntry?
     @State private var actionError: String?
 
     private var platforms: [AlohaScriptPlatform] { manager.browsingPlatforms }
@@ -180,6 +181,22 @@ struct AlohaLibraryView: View {
         .navigationDestination(item: $cloudPage) { request in
             AlohaPluginSongsView(request: request, viewModel: viewModel)
         }
+        .navigationDestination(item: $coverFlowEntry) { entry in
+            AlohaPluginPlaylistView(playlist: entry.playlist, platform: entry.platform,
+                                   viewModel: viewModel)
+        }
+        .alohaPhoneCoverFlow(
+            title: L.string("coda.library"),
+            items: entries.map { entry in
+                AlohaCoverFlowItem(
+                    id: entry.id, coverURL: entry.playlist.coverURL,
+                    title: entry.playlist.title,
+                    subtitle: "\(entry.platform.descriptor.name) · \(entry.playlist.trackCount)")
+            },
+            isLoading: false,
+            accent: accent,
+            onPlay: { if entries.indices.contains($0) { play(entries[$0]) } },
+            onOpen: { if entries.indices.contains($0) { coverFlowEntry = entries[$0] } })
         .alert(L.string("coda.library.actionFailed"), isPresented: Binding(
             get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button(L.string("coda.ok"), role: .cancel) {}
