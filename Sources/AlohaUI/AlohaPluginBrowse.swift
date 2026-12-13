@@ -293,8 +293,8 @@ extension AlohaPluginSong {
     /// existing channels can answer too.
     var playlistTrack: PlaylistTrack {
         var catalogIDs: [MusicPlatform: String] = [.ext: provider + "\u{1}" + id]
-        if provider == "qq" { catalogIDs[.qq] = id }
-        if provider == "netease" { catalogIDs[.netease] = id }
+        if provider == "qq" || provider == "aloha-qq" { catalogIDs[.qq] = id }
+        if provider == "netease" || provider == "aloha-netease" { catalogIDs[.netease] = id }
         return PlaylistTrack(
             videoId: "plugin:\(provider):\(id)", title: title,
             artist: artists.isEmpty ? nil : artists,
@@ -428,9 +428,13 @@ enum AlohaYouTubePlugin {
 // without it the official source's catalogs answer as before.
 @MainActor
 enum AlohaChannelPlugin {
+    /// Channel ids (MusicPlatform raw values). Plugin/source
+    /// ids are "aloha-<channel>" so they never overwrite Coda
+    /// platform plugins (qq/netease/…).
     static let ids = ["qq", "netease", "migu", "kuwo", "apple"]
+    static func providerID(_ id: String) -> String { "aloha-" + id }
     static func platform(_ id: String) -> AlohaScriptPlatform? {
-        AlohaPluginManager.shared.browsingPlatforms.first { $0.provider == id }
+        AlohaPluginManager.shared.browsingPlatforms.first { $0.provider == providerID(id) }
     }
     static func isAvailable(_ id: String) -> Bool { platform(id) != nil }
     static func isAvailable(_ platform: MusicPlatform) -> Bool { isAvailable(platform.rawValue) }
@@ -472,7 +476,7 @@ enum AlohaChannelPlugin {
         }
         let value = try await plugin.call("search@1", "searchPlaylists",
                                           .string(query), .number(30), .number(0))
-        return AlohaPluginModels.playlists(value, provider: id).map {
+        return AlohaPluginModels.playlists(value, provider: providerID(id)).map {
             MusicCollection(kind: kind, platform: platform, collectionID: $0.id,
                             title: $0.title,
                             subtitle: $0.data[AlohaPluginModels.creatorNameKey]?.string,
@@ -489,10 +493,10 @@ enum AlohaChannelPlugin {
         let playlist = AlohaPluginPlaylist(
             id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
             ownerID: nil, isOwned: nil, isSubscribed: nil,
-            data: ["playlistId": .string(playlistId)], provider: id)
+            data: ["playlistId": .string(playlistId)], provider: providerID(id))
         let value = try await plugin.call("catalog@1", "getPlaylistDetail",
                                           AlohaPluginModels.json(playlist))
-        let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: id)
+        let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: providerID(id))
         AlohaPluginSongRegistry.shared.remember(songs)
         return (value["title"]?.string, songs.map { track($0, id: id) })
     }
@@ -515,7 +519,7 @@ enum AlohaChannelPlugin {
         guard let plugin = platform("apple") else { throw SourceError.noChannels }
         let value = try await plugin.call("search@1", "searchPlaylists",
                                           .string(query), .number(25), .number(0))
-        return AlohaPluginModels.playlists(value, provider: "apple").map {
+        return AlohaPluginModels.playlists(value, provider: providerID("apple")).map {
             AppleMusicMetadata(kind: .album, collectionID: $0.id, title: $0.title,
                                artist: $0.data[AlohaPluginModels.creatorNameKey]?.string,
                                artworkURLString: $0.coverURL?.absoluteString,

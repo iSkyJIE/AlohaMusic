@@ -391,6 +391,15 @@ final class AlohaAggregateMode: ObservableObject {
         }
     }
 
+    /// Group card (原始 aloha-channels, Jack 2026-12-12):
+    /// one card toggles every source of the plugin together,
+    /// guest semantics as in `toggle` above.
+    func setUsingGuest(_ sources: [String], on: Bool) {
+        if on { guestProviders.formUnion(sources) } else { guestProviders.subtract(sources) }
+        defaults.set(guestProviders.sorted(), forKey: Self.guestKey)
+        if on { for source in sources { setEnabled(true, source: source) } }
+    }
+
     /// `AggregateMode.setEnabled` (:178-187).
     func setEnabled(_ enabled: Bool, source: String) {
         guard enabled != isEnabled(source) else { return }
@@ -468,10 +477,34 @@ struct AlohaAccountCardsSection: View {
     /// presenter alert (:381-383).
     @State private var errorMessage: String?
 
-    private var sources: [(plugin: AlohaInstalledPlugin, source: AlohaPluginManifest.Source)] {
+    /// Card entries: 原始 (aloha-channels) collapses its
+    /// five sources into ONE card (Jack 2026-12-12); every
+    /// other plugin keeps one card per source.
+    private struct CardEntry: Identifiable {
+        let plugin: AlohaInstalledPlugin
+        let sources: [AlohaPluginManifest.Source]
+        var id: String { sources.count == 1 && plugin.id != "aloha-channels" ? sources[0].id : plugin.id }
+        var isGroup: Bool { plugin.id == "aloha-channels" }
+    }
+
+    private var cardEntries: [CardEntry] {
         let needle = query.trimmingCharacters(in: .whitespaces)
-        return manager.enabledSources.filter {
-            needle.isEmpty || $0.source.name.localized.localizedCaseInsensitiveContains(needle)
+        var entries: [CardEntry] = []
+        for entry in manager.enabledSources {
+            if entry.plugin.id == "aloha-channels",
+               let index = entries.firstIndex(where: { $0.plugin.id == "aloha-channels" }) {
+                entries[index] = CardEntry(plugin: entries[index].plugin,
+                                           sources: entries[index].sources + [entry.source])
+            } else {
+                entries.append(CardEntry(plugin: entry.plugin, sources: [entry.source]))
+            }
+        }
+        return entries.filter { entry in
+            needle.isEmpty
+                || entry.plugin.manifest.name.localized.localizedCaseInsensitiveContains(needle)
+                || entry.sources.contains {
+                    $0.name.localized.localizedCaseInsensitiveContains(needle)
+                }
         }
     }
 
@@ -480,8 +513,12 @@ struct AlohaAccountCardsSection: View {
             // One card per platform (Coda cardsSection :60-82,
             // AccountCardEntry.all AccountSwitcherCard.swift:163-172:
             // saved account card, else guest card).
-            ForEach(sources, id: \.source.id) { entry in
-                card(entry.source)
+            ForEach(cardEntries) { entry in
+                if entry.isGroup {
+                    groupCard(entry)
+                } else if let source = entry.sources.first {
+                    card(source)
+                }
             }
             // Actions group (Coda actionsSection :104-144):
             // 登录账号 / 导出登录数据到剪贴板 /
@@ -563,6 +600,39 @@ struct AlohaAccountCardsSection: View {
                 await accounts.refreshValidity(source: entry.source.id)
             }
         }
+    }
+
+    /// 原始 group card: plugin name （原始）, first source's
+    /// palette; on only while all five sources are used,
+    /// tap switches all five together. No login (the
+    /// sources carry no auth@1), so no login/remove menu.
+    @ViewBuilder
+    private func groupCard(_ entry: CardEntry) -> some View {
+        let ids = entry.sources.map(\.id)
+        let isOn = ids.allSatisfy { aggregate.isUsing($0, signedIn: false) }
+        let display = AlohaPluginManifest.Source(
+            id: entry.plugin.id, name: entry.plugin.manifest.name,
+            shortName: entry.plugin.manifest.name,
+            mark: entry.sources.first?.mark, requires: [])
+        Button {
+            aggregate.setUsingGuest(ids, on: !isOn)
+        } label: {
+            AlohaAccountSwitcherCard(source: display, record: nil, isOn: isOn,
+                                     validity: .unknown,
+                                     accent: settingsStore.settings.themeAccent)
+        }
+        .buttonStyle(AlohaAccountCardButtonStyle())
+        .contextMenu {
+            Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
+                   systemImage: isOn ? "minus" : "checkmark") {
+                aggregate.setUsingGuest(ids, on: !isOn)
+            }
+        }
+        .accessibilityIdentifier("accounts." + entry.plugin.id)
+        .accessibilityLabel(entry.plugin.manifest.name.localized)
+        .accessibilityValue(isOn ? L.string("accounts.enabled") : L.string("accounts.disabled"))
+        .accessibilityHint(isOn ? L.string("accounts.hint.disable") : L.string("accounts.hint.enable"))
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : [.isButton])
     }
 
     private struct LoginRequest: Identifiable {

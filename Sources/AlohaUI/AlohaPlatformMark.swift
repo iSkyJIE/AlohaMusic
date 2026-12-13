@@ -59,7 +59,7 @@ struct AlohaPlatformGlyph: Shape {
         let line = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
         var glyph = Path()
         switch provider {
-        case "netease":
+        case "netease", "aloha-netease":
             glyph.move(17.5, 2.95)
             glyph.curve(16.85, 2.3, 16.4, 1.98, 15.55, 1.98)
             glyph.curve(13.9, 1.98, 12.95, 3.3, 13.43, 5.07)
@@ -73,7 +73,7 @@ struct AlohaPlatformGlyph: Shape {
             glyph.curve(6.7, 22.02, 2.5, 17.9, 2.5, 12.73)
             glyph.curve(2.5, 8.7, 4.9, 5.15, 8.38, 3.93)
             return glyph.strokedPath(line).applying(CGAffineTransform(translationX: 0.2, y: -0.25))
-        case "qq":
+        case "qq", "aloha-qq":
             glyph.move(15.94, 4.77)
             glyph.curve(15.41, 6.85, 13.86, 8.52, 11.77, 9.56)
             glyph.line(14.84, 14.74)
