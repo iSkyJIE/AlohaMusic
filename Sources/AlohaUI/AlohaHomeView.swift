@@ -935,6 +935,8 @@ struct AlohaHomeView: View {
     /// The downloads store is observed directly so the downloads
     /// entry row appears as soon as the first download lands.
     @ObservedObject private var downloadsStore: DownloadsStore
+    @ObservedObject private var pluginManager = AlohaPluginManager.shared
+    @ObservedObject private var aggregateMode = AlohaAggregateMode.shared
     /// App main navigation (1.0.140, Jack): the standalone
     /// app's home tab passes its stack path so re-tapping
     /// 首页 pops to root. The plugin passes nil and the stack
@@ -1036,6 +1038,10 @@ struct AlohaHomeView: View {
     /// section exists only with the official source added
     /// (nothing built in, 2026-12-12); then the shelves view
     /// owns its own loading / failure UI.
+    private var hasPluginHome: Bool {
+        pluginManager.browsingPlatforms.contains { !$0.homeBlocks.isEmpty }
+    }
+
     private var homeSections: [HomeSection] {
         // Typed intermediates: one big call with seven member
         // accesses made the compiler give up type-checking this
@@ -1057,7 +1063,7 @@ struct AlohaHomeView: View {
             likedArtistCount: likedArtistCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
-            browseLoaded: viewModel.subscription.hasOfficialSource,
+            browseLoaded: viewModel.subscription.hasOfficialSource || hasPluginHome,
             hasOwnServers: !own.servers.isEmpty,
             showsLocal: own.showsLocal,
             // (1.0.98 G5) The empty decision's real browse and
@@ -1067,7 +1073,7 @@ struct AlohaHomeView: View {
             // Without the official source there is no
             // `.browse` section at all.
             hasDownloads: !viewModel.downloadsStore.tracks.isEmpty,
-            browseHasShelves: viewModel.subscription.hasOfficialSource && !viewModel.browseModel.sections.isEmpty,
+            browseHasShelves: (viewModel.subscription.hasOfficialSource && !viewModel.browseModel.sections.isEmpty) || hasPluginHome,
             browseLoading: viewModel.subscription.hasOfficialSource && viewModel.browseModel.loading
         )
     }
@@ -1555,6 +1561,8 @@ struct AlohaHomeView: View {
             // The "我的歌单" shelf above is untouched.
             MusicOwnLinks(viewModel: viewModel)
         case .browse:
+            VStack(alignment: .leading, spacing: 28) {
+            if viewModel.subscription.hasOfficialSource {
             MusicBrowseShelves(
                 sections: viewModel.subscription.hasOfficialSource ? viewModel.browseModel.sections : [],
                 loading: viewModel.subscription.hasOfficialSource && viewModel.browseModel.loading,
@@ -1564,6 +1572,9 @@ struct AlohaHomeView: View {
                 onRetry: { Task { await viewModel.browseModel.load(bypassBackoff: true) } },
                 onToggleLike: { collection in Task { await viewModel.toggleLike(collection: collection) } })
             .equatable()
+            }
+            AlohaPluginHomeShelves(viewModel: viewModel)
+            }
         case .history:
             // `.history` never reaches here: its title row, rows
             // and See All render in `homeContent` (1.0.135),
@@ -1967,8 +1978,8 @@ struct AlohaHomeView: View {
     /// disc, the 24pt bold title, the 15pt message, the prominent
     /// Music Settings button with its icon. The copy keeps Aloha's
     /// name (Jack's override), not Yingxia's.
-    /// No content source at all: no official source, no channel
-    /// / YouTube plugin in use, no extension. Then the empty
+    /// No catalog content: no official source and no channel
+    /// / YouTube plugin in use (LX/ext alone do not count). Then
     /// state prompts adding a source or plugin instead of
     /// searching (Jack 2026-12-12; Coda no-plugin copy shape,
     /// MusicAccountsSection).
@@ -1976,7 +1987,6 @@ struct AlohaHomeView: View {
         viewModel.subscription.hasOfficialSource
             || AlohaChannelPlugin.anyAvailable
             || AlohaYouTubePlugin.isAvailable
-            || !viewModel.extSources.catalogs().isEmpty
     }
 
     private var emptyState: some View {

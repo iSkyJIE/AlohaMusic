@@ -346,14 +346,23 @@ final class AlohaAggregateMode: ObservableObject {
 
     @Published private(set) var disabledProviders: Set<String>
     @Published private(set) var guestProviders: Set<String>
+    /// No-auth sources the user explicitly switched off
+    /// (Jack 2026-12-12): a plugin with no login (原始
+    /// aloha-channels, youtube) is used by default once
+    /// enabled — enabling it must give content without a
+    /// second card tap. Only an explicit card tap off
+    /// lands here; auth platforms keep Coda guest-off.
+    @Published private(set) var guestOffProviders: Set<String>
 
     private static let disabledKey = "aloha.aggregate.disabledProviders"
     private static let guestKey = "aloha.aggregate.guestProviders"
+    private static let guestOffKey = "aloha.aggregate.guestOffProviders"
     private let defaults = UserDefaults.standard
 
     private init() {
         disabledProviders = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
         guestProviders = Set(defaults.stringArray(forKey: Self.guestKey) ?? [])
+        guestOffProviders = Set(defaults.stringArray(forKey: Self.guestOffKey) ?? [])
     }
 
     /// `AggregateMode.isEnabled` (:143).
@@ -361,33 +370,32 @@ final class AlohaAggregateMode: ObservableObject {
 
     /// `AggregateMode.isUsing` (:148-150), one account per
     /// platform: signed-in card is on while enabled.
-    func isUsing(_ source: String, signedIn: Bool) -> Bool {
-        signedIn ? isEnabled(source) : isUsingGuest(source)
+    func isUsing(_ source: String, signedIn: Bool, noAuth: Bool = false) -> Bool {
+        signedIn ? isEnabled(source) : isUsingGuest(source, noAuth: noAuth)
     }
 
-    /// `AggregateMode.isUsingGuest` (:167).
-    func isUsingGuest(_ source: String) -> Bool {
-        isEnabled(source) && guestProviders.contains(source)
+    /// `AggregateMode.isUsingGuest` (:167); no-auth sources
+    /// default on unless explicitly switched off (above).
+    func isUsingGuest(_ source: String, noAuth: Bool = false) -> Bool {
+        isEnabled(source) && (guestProviders.contains(source)
+            || (noAuth && !guestOffProviders.contains(source)))
     }
 
     /// `AggregateMode.browsingProviders` (:104-106): only
     /// used platforms feed 推荐/探索/搜索.
-    func isBrowsing(_ source: String, signedIn: Bool) -> Bool {
-        isEnabled(source) && (signedIn || guestProviders.contains(source))
+    func isBrowsing(_ source: String, signedIn: Bool, noAuth: Bool = false) -> Bool {
+        signedIn ? isEnabled(source) : isUsingGuest(source, noAuth: noAuth)
     }
 
     /// Card tap (`MusicAccountsSection.swift:176-200`):
     /// account -> `toggle` (:153-164, enable/disable only;
     /// one account per platform, no base switching), guest
     /// -> `toggleGuest` (:170-176).
-    func toggle(_ source: String, signedIn: Bool) {
+    func toggle(_ source: String, signedIn: Bool, noAuth: Bool = false) {
         if signedIn {
             setEnabled(!isUsing(source, signedIn: true), source: source)
         } else {
-            let enable = !isUsingGuest(source)
-            if enable { guestProviders.insert(source) } else { guestProviders.remove(source) }
-            defaults.set(guestProviders.sorted(), forKey: Self.guestKey)
-            if enable { setEnabled(true, source: source) }
+            setUsingGuest([source], on: !isUsingGuest(source, noAuth: noAuth))
         }
     }
 
@@ -395,8 +403,15 @@ final class AlohaAggregateMode: ObservableObject {
     /// one card toggles every source of the plugin together,
     /// guest semantics as in `toggle` above.
     func setUsingGuest(_ sources: [String], on: Bool) {
-        if on { guestProviders.formUnion(sources) } else { guestProviders.subtract(sources) }
+        if on {
+            guestProviders.formUnion(sources)
+            guestOffProviders.subtract(sources)
+        } else {
+            guestProviders.subtract(sources)
+            guestOffProviders.formUnion(sources)
+        }
         defaults.set(guestProviders.sorted(), forKey: Self.guestKey)
+        defaults.set(guestOffProviders.sorted(), forKey: Self.guestOffKey)
         if on { for source in sources { setEnabled(true, source: source) } }
     }
 
@@ -609,7 +624,7 @@ struct AlohaAccountCardsSection: View {
     @ViewBuilder
     private func groupCard(_ entry: CardEntry) -> some View {
         let ids = entry.sources.map(\.id)
-        let isOn = ids.allSatisfy { aggregate.isUsing($0, signedIn: false) }
+        let isOn = ids.allSatisfy { aggregate.isUsing($0, signedIn: false, noAuth: true) }
         let display = AlohaPluginManifest.Source(
             id: entry.plugin.id, name: entry.plugin.manifest.name,
             shortName: entry.plugin.manifest.name,
@@ -658,11 +673,12 @@ struct AlohaAccountCardsSection: View {
     @ViewBuilder
     private func card(_ source: AlohaPluginManifest.Source) -> some View {
         let record = accounts.accounts[source.id]
-        let isOn = aggregate.isUsing(source.id, signedIn: record != nil)
+        let noAuth = !source.requires.contains("auth@1")
+        let isOn = aggregate.isUsing(source.id, signedIn: record != nil, noAuth: noAuth)
         Button {
             // Tap toggles use/don't-use, never login
             // (MusicAccountsSection.swift:176-200).
-            aggregate.toggle(source.id, signedIn: record != nil)
+            aggregate.toggle(source.id, signedIn: record != nil, noAuth: noAuth)
         } label: {
             AlohaAccountSwitcherCard(source: source, record: record, isOn: isOn,
                                      validity: accounts.validity[source.id] ?? .unknown,
@@ -675,7 +691,7 @@ struct AlohaAccountCardsSection: View {
             if record == nil {
                 Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
                        systemImage: isOn ? "minus" : "checkmark") {
-                    aggregate.toggle(source.id, signedIn: false)
+                    aggregate.toggle(source.id, signedIn: false, noAuth: noAuth)
                 }
                 Button(String(format: L.string("accounts.loginPlatform"), source.name.localized),
                        systemImage: "person.badge.plus") { loginSource = source.id }
