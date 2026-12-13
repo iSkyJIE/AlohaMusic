@@ -910,6 +910,24 @@
 
 "settings.iCloud.driveTitle" = "iCloud Driveと同期";
 "settings.iCloud.driveNote" = "プレイリスト、お気に入り、履歴をiCloud Driveフォルダで同期します。";
+"coda.sync.title" = "同期";
+"coda.sync.caption" = "デバイス間で再生を続け、設定を同期します。オンにしたら iCloud Drive のフォルダを選び、すべてのデバイスで同じものを選んでください";
+"coda.sync.accounts" = "アカウントを同期";
+"coda.sync.accountsDetail" = "1台でログイン／ログアウトすると他のデバイスも変わります。オフにしても影響はこのデバイスだけです：アカウントはログインしたまま、このデバイスからアップロードしたログイン情報は iCloud から削除されます";
+"coda.sync.plugins" = "プラグインを同期";
+"coda.sync.pluginsDetail" = "1台でインストール／アンインストール／無効化すると他のデバイスも変わります。オフにしても影響はこのデバイスだけです：インストール済みプラグインは残ります";
+"coda.sync.uploadNow" = "今すぐアップロード";
+"coda.sync.uploaded" = "iCloud にアップロードしました";
+"coda.sync.done" = "同期完了";
+"coda.sync.reconnect" = "再接続";
+"coda.sync.oneFolder" = "同期フォルダは1つだけ選んでください";
+"coda.sync.enableSyncedPlugins" = "同期したプラグインを有効化（%d）";
+"coda.sync.enableSyncedTitle" = "他のデバイスから同期したプラグインを有効化しますか？";
+"coda.sync.enable" = "有効化";
+"coda.sync.enableSyncedDetail" = "これらのプラグインは他のデバイスで有効化されています。今後ほかのデバイスで有効化されたプラグインや更新も、このデバイスで自動的に有効化されます。権限はプラグインページで確認できます。";
+"coda.sync.folderName" = "同期フォルダ：%@";
+"coda.sync.lastSynced" = "前回の同期：%@";
+"coda.sync.change" = "変更";
 
 /* Disclaimer gate, platform accounts, plugin install (1.0.141, Coda port) */
 "disclaimer.title" = "免責事項";

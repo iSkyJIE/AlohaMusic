@@ -937,6 +937,24 @@
 
 "settings.iCloud.driveTitle" = "同步 iCloud Drive";
 "settings.iCloud.driveNote" = "歌单、收藏与播放历史通过 iCloud Drive 文件夹同步。";
+"coda.sync.title" = "同步";
+"coda.sync.caption" = "在设备间接续播放和同步设置。开启后请选择 iCloud Drive 中的文件夹，各设备选同一个";
+"coda.sync.accounts" = "同步账号";
+"coda.sync.accountsDetail" = "在一台设备上登录或退出，其他设备会跟着改变。关闭只影响本机：账号保持登录，本机上传的登录信息会从 iCloud 移除";
+"coda.sync.plugins" = "同步插件";
+"coda.sync.pluginsDetail" = "在一台设备上安装、卸载或停用，其他设备会跟着改变。关闭只影响本机：已安装的插件会保留";
+"coda.sync.uploadNow" = "立即上传";
+"coda.sync.uploaded" = "已上传到 iCloud";
+"coda.sync.done" = "同步完成";
+"coda.sync.reconnect" = "重新连接";
+"coda.sync.oneFolder" = "只能选择一个同步文件夹，请重新选择";
+"coda.sync.enableSyncedPlugins" = "启用同步的插件（%d）";
+"coda.sync.enableSyncedTitle" = "启用其他设备同步的插件？";
+"coda.sync.enable" = "启用";
+"coda.sync.enableSyncedDetail" = "你在其他设备上启用过这些插件。以后在其他设备上启用的插件和更新，也会在本机自动启用。插件的权限可在插件页查看。";
+"coda.sync.folderName" = "同步文件夹：%@";
+"coda.sync.lastSynced" = "上次同步：%@";
+"coda.sync.change" = "更换";
 
 /* Disclaimer gate, platform accounts, plugin install (1.0.141, Coda port) */
 "disclaimer.title" = "免责声明";

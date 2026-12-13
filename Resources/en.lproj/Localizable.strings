@@ -937,6 +937,24 @@
 
 "settings.iCloud.driveTitle" = "Sync iCloud Drive";
 "settings.iCloud.driveNote" = "Playlists, favorites and history sync through your iCloud Drive folder.";
+"coda.sync.title" = "Sync";
+"coda.sync.caption" = "Continue playback and sync settings between devices. When you turn it on, choose a folder in iCloud Drive and pick the same one on every device";
+"coda.sync.accounts" = "Sync Accounts";
+"coda.sync.accountsDetail" = "Signing in or out on one device changes the others too. Turning this off only affects this device: accounts stay signed in, and login info uploaded from this device is removed from iCloud";
+"coda.sync.plugins" = "Sync Plugins";
+"coda.sync.pluginsDetail" = "Installing, uninstalling or disabling on one device changes the others too. Turning this off only affects this device: installed plugins are kept";
+"coda.sync.uploadNow" = "Upload Now";
+"coda.sync.uploaded" = "Uploaded to iCloud";
+"coda.sync.done" = "Sync complete";
+"coda.sync.reconnect" = "Reconnect";
+"coda.sync.oneFolder" = "Choose only one sync folder, then try again";
+"coda.sync.enableSyncedPlugins" = "Enable Synced Plugins (%d)";
+"coda.sync.enableSyncedTitle" = "Enable plugins synced from other devices?";
+"coda.sync.enable" = "Enable";
+"coda.sync.enableSyncedDetail" = "You enabled these plugins on another device. Plugins and updates enabled on other devices will also be enabled here automatically. Plugin permissions are on the plugins page.";
+"coda.sync.folderName" = "Sync folder: %@";
+"coda.sync.lastSynced" = "Last synced: %@";
+"coda.sync.change" = "Change";
 
 /* Disclaimer gate, platform accounts, plugin install (1.0.141, Coda port) */
 "disclaimer.title" = "Disclaimer";

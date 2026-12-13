@@ -910,6 +910,24 @@
 
 "settings.iCloud.driveTitle" = "iCloud Drive 동기화";
 "settings.iCloud.driveNote" = "플레이리스트, 즐겨찾기, 기록을 iCloud Drive 폴더로 동기화합니다.";
+"coda.sync.title" = "동기화";
+"coda.sync.caption" = "기기 간 재생을 이어가고 설정을 동기화합니다. 켜면 iCloud Drive 폴더를 선택하고 모든 기기에서 같은 폴더를 고르세요";
+"coda.sync.accounts" = "계정 동기화";
+"coda.sync.accountsDetail" = "한 기기에서 로그인하거나 로그아웃하면 다른 기기도 바뀝니다. 끄면 이 기기에만 영향을 줍니다: 계정은 로그인 상태로 유지되고, 이 기기에서 올린 로그인 정보는 iCloud에서 제거됩니다";
+"coda.sync.plugins" = "플러그인 동기화";
+"coda.sync.pluginsDetail" = "한 기기에서 설치·제거·비활성화하면 다른 기기도 바뀝니다. 끄면 이 기기에만 영향을 줍니다: 설치된 플러그인은 유지됩니다";
+"coda.sync.uploadNow" = "지금 업로드";
+"coda.sync.uploaded" = "iCloud에 업로드됨";
+"coda.sync.done" = "동기화 완료";
+"coda.sync.reconnect" = "다시 연결";
+"coda.sync.oneFolder" = "동기화 폴더는 하나만 선택하세요";
+"coda.sync.enableSyncedPlugins" = "동기화된 플러그인 활성화 (%d)";
+"coda.sync.enableSyncedTitle" = "다른 기기에서 동기화된 플러그인을 활성화할까요?";
+"coda.sync.enable" = "활성화";
+"coda.sync.enableSyncedDetail" = "다른 기기에서 이 플러그인들을 활성화했습니다. 앞으로 다른 기기에서 활성화한 플러그인과 업데이트도 이 기기에서 자동으로 활성화됩니다. 권한은 플러그인 페이지에서 확인할 수 있습니다.";
+"coda.sync.folderName" = "동기화 폴더: %@";
+"coda.sync.lastSynced" = "마지막 동기화: %@";
+"coda.sync.change" = "변경";
 
 /* Disclaimer gate, platform accounts, plugin install (1.0.141, Coda port) */
 "disclaimer.title" = "면책 조항";

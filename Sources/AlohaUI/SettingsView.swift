@@ -643,7 +643,8 @@ struct SettingsView: View {
                 Button { route = .appearance } label: {
                     AlohaStatusTile(artwork: "k-palette-purple",
                                     title: L.string("settings.appearance.card"),
-                                    status: settingsStore.settings.theme.title)
+                                    status: settingsStore.settings.theme.title,
+                                    dotColor: settingsStore.settings.themeAccent)
                 }
             }
             .buttonStyle(AlohaSettingsCardButtonStyle())
@@ -1564,6 +1565,7 @@ struct AlohaStatusTile: View {
     let artwork: String
     let title: String
     let status: String
+    var dotColor: Color? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             GlyphTile(symbol: artwork, tint: .primary, size: 46)
@@ -1571,9 +1573,9 @@ struct AlohaStatusTile: View {
             Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
             HStack(spacing: 6) {
                 Circle()
-                    .fill(status == L.string("settings.iCloud.on")
+                    .fill(dotColor ?? (status == L.string("settings.iCloud.on")
                           ? Color(red: 0.19, green: 0.82, blue: 0.35)
-                          : Color.secondary.opacity(0.55))
+                          : Color.secondary.opacity(0.55)))
                     .frame(width: 8, height: 8)
                 Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -2111,19 +2113,26 @@ struct AlohaStorageDetailView: View {
     }
 }
 
-// MARK: iCloud sync (iCloud Drive)
+// MARK: iCloud sync (Coda page, iCloud Drive transport)
 //
-// Jack 2026-12-11: "iCloud同步可以利用iCloud Drive" — sync
-// files live in the ubiquity container's Documents/AlohaSync
-// (settings.json + playlists/favorites/history), coordinated
-// with NSFileCoordinator, discovered with NSMetadataQuery.
-// Yingxia itself uses KVS (CloudSync.swift:3-12,238-241);
-// Jack's Drive direction governs here. Page shape is
-// Yingxia's ICloudSyncSettingsView (SettingsDashboard.swift:
-// 351-369): one toggle group + scope footer, no account row.
-// Without the container entitlement (unsigned IPA / plugin
-// host) the container is nil: status 不可用， local data
-// untouched, nothing crashes.
+// Jack 2026-12-12: "iCloud 同步页做成Coda的" — page ported
+// from Coda 0.1.6 `SyncSettingsSection.swift:1-149` (sync
+// toggle + caption, 同步账号/同步插件 choices, waiting-plugin
+// approval, 立即上传/立即同步, folder row, 重新连接, error),
+// inside Aloha's frame/colour theme (Jack's standing rule).
+// This supersedes the Yingxia-shaped Drive-only page; the
+// transport stays Jack's 2026-12-11 Drive direction: files
+// live in the ubiquity container's Documents/AlohaSync, or
+// a Files-picked iCloud Drive folder when there is no
+// container (unsigned IPA / plugin host), coordinated with
+// NSFileCoordinator, discovered with NSMetadataQuery.
+// Synced: settings/playlists/favorites/history always;
+// account logins (coda-login v1 export) and installed
+// plugin packages when their Coda choices are on. Gaps vs
+// Coda SyncService: no playback handoff/checkpoint, no
+// per-record merge (stamp last-write-wins), account logout
+// does not propagate, plugin enable-state does not sync
+// (synced plugins wait for approval here, Coda :62-78).
 
 @MainActor
 final class AlohaCloudSync: ObservableObject {
@@ -2132,6 +2141,14 @@ final class AlohaCloudSync: ObservableObject {
     static let folderNameKey = "aloha.iCloudSync.folderName"
     static let containerID = "iCloud.com.aloha.music"
     static let syncedFiles = ["playlists.json", "favorites.json", "playback-history.json"]
+    // Coda SyncService keys/defaults (:67-69,88-90).
+    static let includesAccountsKey = "aloha.iCloudSync.includesAccounts"
+    static let includesPluginsKey = "aloha.iCloudSync.includesPlugins"
+    static let lastSyncedKey = "aloha.iCloudSync.lastSyncedAt"
+    static let waitingPluginsKey = "aloha.iCloudSync.waitingPlugins"
+    static let syncedPluginIDsKey = "aloha.iCloudSync.syncedPluginIDs"
+
+    enum ManualActivity { case upload, sync }
 
     @Published var enabled: Bool {
         didSet { UserDefaults.standard.set(enabled, forKey: Self.enabledKey) }
@@ -2141,6 +2158,15 @@ final class AlohaCloudSync: ObservableObject {
     /// when the ubiquity container is unavailable), if any.
     @Published private(set) var pickedFolderName: String? =
         UserDefaults.standard.string(forKey: AlohaCloudSync.folderNameKey)
+    /// Coda `includesAccounts/includesPlugins` (SyncService.swift:24-25).
+    @Published private(set) var includesAccounts: Bool
+    @Published private(set) var includesPlugins: Bool
+    @Published private(set) var lastSyncedAt: Date?
+    @Published private(set) var manualActivity: ManualActivity?
+    @Published private(set) var errorMessage: String?
+    /// Synced plugins installed here but not yet approved
+    /// (Coda `pluginsAwaitingApproval`, SyncSettingsSection.swift:62-78).
+    @Published private(set) var waitingPlugins: [AlohaInstalledPlugin] = []
 
     private let settingsStore: PluginSettingsStore
     private let dataDirectory: URL?
@@ -2151,6 +2177,81 @@ final class AlohaCloudSync: ObservableObject {
         self.settingsStore = settingsStore
         self.dataDirectory = dataDirectory
         self.enabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
+        self.includesAccounts = UserDefaults.standard.object(forKey: Self.includesAccountsKey) as? Bool ?? true
+        self.includesPlugins = UserDefaults.standard.object(forKey: Self.includesPluginsKey) as? Bool ?? true
+        self.lastSyncedAt = UserDefaults.standard.object(forKey: Self.lastSyncedKey) as? Date
+        refreshWaitingPlugins()
+    }
+
+    /// Coda `connected/directoryName` (SyncService.swift:19,27).
+    var connected: Bool { Self.driveDirectory != nil }
+    var directoryName: String? {
+        pickedFolderName ?? (Self.containerDirectory != nil ? "AlohaSync" : nil)
+    }
+
+    private func refreshWaitingPlugins() {
+        let waiting = Set(UserDefaults.standard.stringArray(forKey: Self.waitingPluginsKey) ?? [])
+        waitingPlugins = AlohaPluginManager.shared.plugins.filter { waiting.contains($0.id) && !$0.isApproved }
+    }
+
+    /// Coda `approveSyncedPlugins` (SyncSettingsSection.swift:73).
+    func approveWaitingPlugins() {
+        for plugin in waitingPlugins { AlohaPluginManager.shared.approve(plugin.id, legacy: []) }
+        UserDefaults.standard.removeObject(forKey: Self.waitingPluginsKey)
+        refreshWaitingPlugins()
+    }
+
+    /// Coda `enable()` (SyncService.swift:173): false means the
+    /// page must ask for a folder first (:17-18).
+    func enable() -> Bool {
+        guard connected else { return false }
+        enabled = true
+        errorMessage = nil
+        startWatching()
+        Task { await syncNow() }
+        return true
+    }
+
+    func disable() { enabled = false }
+
+    /// Coda `setIncludesAccounts` (:330-336); turning it off
+    /// removes this device's uploaded logins from iCloud
+    /// (SyncSettingsSection.swift:29 detail).
+    func setIncludesAccounts(_ included: Bool) {
+        guard included != includesAccounts else { return }
+        includesAccounts = included
+        UserDefaults.standard.set(included, forKey: Self.includesAccountsKey)
+        if !included {
+            _ = withDrive { drive in
+                try? FileManager.default.removeItem(at: drive.appendingPathComponent("accounts.json"))
+            }
+        } else if enabled { push() }
+    }
+
+    /// Coda `setIncludesPlugins` (:338-344).
+    func setIncludesPlugins(_ included: Bool) {
+        guard included != includesPlugins else { return }
+        includesPlugins = included
+        UserDefaults.standard.set(included, forKey: Self.includesPluginsKey)
+        if included, enabled { push() }
+    }
+
+    /// Coda `uploadNow/syncNow` (:349-380).
+    @discardableResult
+    func uploadNow() async -> Bool {
+        guard manualActivity == nil else { return false }
+        manualActivity = .upload
+        defer { manualActivity = nil }
+        return push()
+    }
+
+    @discardableResult
+    func syncNow() async -> Bool {
+        guard manualActivity == nil else { return false }
+        manualActivity = .sync
+        defer { manualActivity = nil }
+        await pull(force: true)
+        return push()
     }
 
     deinit {
@@ -2249,12 +2350,14 @@ final class AlohaCloudSync: ObservableObject {
         return data
     }
 
-    /// Push local state to iCloud Drive (toggle-on / Sync Now).
-    func push() {
-        guard enabled else { return }
+    /// Push local state to iCloud Drive (toggle-on / 立即上传）.
+    @discardableResult
+    func push() -> Bool {
+        guard enabled else { return false }
         guard Self.driveDirectory != nil, let dataDirectory else {
             message = L.string("settings.iCloud.pickFolderPrompt")
-            return
+            errorMessage = message
+            return false
         }
         var settings = settingsStore.settings
         settings.channelKeys = [:]
@@ -2269,13 +2372,67 @@ final class AlohaCloudSync: ObservableObject {
                     ok = coordinatedWrite(data, to: drive.appendingPathComponent(name)) && ok
                 }
             }
+            if includesAccounts {
+                // Coda 同步账号： logins ride as the coda-login v1
+                // export (AlohaAccounts.swift:249-267).
+                if let text = try? AlohaAccountStore.shared.exportLoginData() {
+                    ok = coordinatedWrite(Data(text.utf8),
+                                          to: drive.appendingPathComponent("accounts.json")) && ok
+                } else {
+                    try? FileManager.default.removeItem(at: drive.appendingPathComponent("accounts.json"))
+                }
+            }
+            if includesPlugins {
+                ok = pushPlugins(to: drive) && ok
+            }
             let stamp = Data(String(Date().timeIntervalSince1970).utf8)
             ok = coordinatedWrite(stamp, to: drive.appendingPathComponent("stamp.txt")) && ok
         }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "aloha.sync.stamp")
+        if ok {
+            lastSyncedAt = Date()
+            UserDefaults.standard.set(lastSyncedAt, forKey: Self.lastSyncedKey)
+            errorMessage = nil
+        } else {
+            errorMessage = L.string("settings.iCloud.unavailableNote")
+        }
         message = L.string(ok ? "settings.iCloud.synced" : "settings.iCloud.unavailableNote")
         AlohaDiagnostics.shared.record("iCloud Drive sync push ok=\(ok)",
                                        level: ok ? "info" : "warn", tag: "Sync")
+        return ok
+    }
+
+    /// Coda 同步插件： installed packages copied under
+    /// `Plugins/<id>/`, listed in `plugins.json` so other
+    /// devices can install/uninstall to match.
+    private func pushPlugins(to drive: URL) -> Bool {
+        let manager = AlohaPluginManager.shared
+        let installed = manager.plugins.filter { !$0.isDevelopment }
+        let root = drive.appendingPathComponent("Plugins", isDirectory: true)
+        var ok = true
+        let list = installed.map { ["id": $0.id, "name": $0.manifest.name.localized,
+                                    "version": $0.manifest.version, "digest": $0.digest] }
+        if let data = try? JSONSerialization.data(withJSONObject: list, options: [.sortedKeys]) {
+            ok = coordinatedWrite(data, to: drive.appendingPathComponent("plugins.json")) && ok
+        }
+        let fileManager = FileManager.default
+        let keep = Set(installed.map(\.id))
+        if let existing = try? fileManager.contentsOfDirectory(atPath: root.path) {
+            for name in existing where !keep.contains(name) {
+                try? fileManager.removeItem(at: root.appendingPathComponent(name))
+            }
+        }
+        for plugin in installed {
+            let source = AlohaPluginDirectories.package(plugin.id)
+            let target = root.appendingPathComponent(plugin.id, isDirectory: true)
+            try? fileManager.removeItem(at: target)
+            do {
+                try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+                try fileManager.copyItem(at: source, to: target)
+            } catch { ok = false }
+        }
+        UserDefaults.standard.set(Array(keep).sorted(), forKey: Self.syncedPluginIDsKey)
+        return ok
     }
 
     /// Watch the Drive folder; pull when a newer stamp lands.
@@ -2296,19 +2453,29 @@ final class AlohaCloudSync: ObservableObject {
     }
 
     func pullIfNewer() {
-        guard enabled, Self.driveDirectory != nil, let dataDirectory else { return }
-        _ = withDrive { drive in pull(from: drive, dataDirectory: dataDirectory) }
+        Task { await pull(force: false) }
     }
 
-    private func pull(from drive: URL, dataDirectory: URL) {
+    private func pull(force: Bool) async {
+        guard enabled, Self.driveDirectory != nil, let dataDirectory else { return }
+        // Resolve the folder once; security scope held for the
+        // whole pull (picked-folder fallback).
+        let picked = Self.containerDirectory == nil ? Self.pickedDirectory : nil
+        let scoped = picked?.startAccessingSecurityScopedResource() ?? false
+        defer { if scoped { picked?.stopAccessingSecurityScopedResource() } }
+        guard let drive = Self.driveDirectory else { return }
+        await pull(from: drive, dataDirectory: dataDirectory, force: force)
+    }
+
+    private func pull(from drive: URL, dataDirectory: URL, force: Bool) async {
         // Materialize placeholders before reading.
-        for name in Self.syncedFiles + ["settings.json", "stamp.txt"] {
+        for name in Self.syncedFiles + ["settings.json", "stamp.txt", "accounts.json", "plugins.json"] {
             try? FileManager.default.startDownloadingUbiquitousItem(
                 at: drive.appendingPathComponent(name))
         }
         guard let stampData = coordinatedRead(drive.appendingPathComponent("stamp.txt")),
               let remoteStamp = Double(String(decoding: stampData, as: UTF8.self)),
-              remoteStamp > UserDefaults.standard.double(forKey: "aloha.sync.stamp")
+              force || remoteStamp > UserDefaults.standard.double(forKey: "aloha.sync.stamp")
         else { return }
         if let data = coordinatedRead(drive.appendingPathComponent("settings.json")),
            var remote = try? JSONDecoder().decode(PluginSettings.self, from: data) {
@@ -2321,10 +2488,57 @@ final class AlohaCloudSync: ObservableObject {
                 try? data.write(to: dataDirectory.appendingPathComponent(name), options: .atomic)
             }
         }
+        if includesAccounts,
+           let data = coordinatedRead(drive.appendingPathComponent("accounts.json")),
+           let text = String(data: data, encoding: .utf8) {
+            _ = try? AlohaAccountStore.shared.importLoginData(text)
+        }
+        if includesPlugins {
+            await pullPlugins(from: drive)
+        }
         UserDefaults.standard.set(remoteStamp, forKey: "aloha.sync.stamp")
+        lastSyncedAt = Date()
+        UserDefaults.standard.set(lastSyncedAt, forKey: Self.lastSyncedKey)
         message = L.string("settings.iCloud.pulled")
         AlohaDiagnostics.shared.record("iCloud Drive sync pulled remote state",
                                        level: "info", tag: "Sync")
+    }
+
+    /// Install/uninstall to match `plugins.json`; new or
+    /// changed packages install unapproved and wait on the
+    /// page (Coda SyncSettingsSection.swift:62-78).
+    private func pullPlugins(from drive: URL) async {
+        guard let data = coordinatedRead(drive.appendingPathComponent("plugins.json")),
+              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: String]]
+        else { return }
+        let manager = AlohaPluginManager.shared
+        let remoteIDs = Set(list.compactMap { $0["id"] })
+        let previouslySynced = Set(UserDefaults.standard.stringArray(forKey: Self.syncedPluginIDsKey) ?? [])
+        for id in previouslySynced.subtracting(remoteIDs) where manager.plugins.contains(where: { $0.id == id }) {
+            manager.uninstall(id)
+        }
+        var waiting = Set(UserDefaults.standard.stringArray(forKey: Self.waitingPluginsKey) ?? [])
+        for entry in list {
+            guard let id = entry["id"], let digest = entry["digest"] else { continue }
+            if let local = manager.plugins.first(where: { $0.id == id }), local.digest == digest { continue }
+            let remote = drive.appendingPathComponent("Plugins/\(id)", isDirectory: true)
+            let staging = AlohaPluginDirectories.staging.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: AlohaPluginDirectories.staging,
+                                                        withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: remote, to: staging)
+                let staged = try await manager.stage(directory: staging, origin: .file("iCloud"))
+                let installed = try manager.install(staged)
+                if !installed.isApproved { waiting.insert(id) }
+            } catch {
+                try? FileManager.default.removeItem(at: staging)
+                AlohaDiagnostics.shared.record("iCloud plugin sync failed \(id): \(error)",
+                                               level: "warn", tag: "Sync")
+            }
+        }
+        UserDefaults.standard.set(Array(waiting).sorted(), forKey: Self.waitingPluginsKey)
+        UserDefaults.standard.set(Array(remoteIDs).sorted(), forKey: Self.syncedPluginIDsKey)
+        refreshWaitingPlugins()
     }
 }
 
@@ -2333,6 +2547,8 @@ struct AlohaICloudSyncView: View {
     let dataDirectory: URL?
     @StateObject private var sync: AlohaCloudSync
     @State private var pickingFolder = false
+    @State private var connectionError: String?
+    @State private var confirmsPlugins = false
 
     init(settingsStore: PluginSettingsStore, dataDirectory: URL?) {
         self.settingsStore = settingsStore
@@ -2341,61 +2557,65 @@ struct AlohaICloudSyncView: View {
                                                          dataDirectory: dataDirectory))
     }
 
+    private var errorMessage: String? { connectionError ?? sync.errorMessage }
+    private var accent: Color { settingsStore.settings.themeAccent }
+
+    // Coda SyncSettingsSection.swift:13-59, in Aloha's glass
+    // frame/colour theme. Coda's page is a settings section
+    // (SettingsView.swift:293-297); here it is the pushed
+    // iCloud page, same rows in the same order.
     var body: some View {
-        // Yingxia ICloudSyncSettingsView (D:351-369): single
-        // toggle group, scope footer. Status + Sync Now kept
-        // below the toggle so Drive availability is honest.
         Form {
             Group {
                 Section {
-                    Toggle(isOn: $sync.enabled) {
-                        SettingsFormLabel(symbol: "icloud.fill", tint: .blue,
-                                          title: L.string("settings.iCloud.driveTitle"),
-                                          titleColor: settingsStore.settings.themeAccent)
-                    }
-                    .onChange(of: sync.enabled) { _, on in
-                        if on { sync.startWatching(); sync.pullIfNewer(); sync.push() }
-                    }
-                    Button {
-                        sync.pullIfNewer()
-                        sync.push()
-                    } label: {
-                        SettingsActionLabel(symbol: "arrow.triangle.2.circlepath", tint: .blue,
-                                            title: L.string("settings.iCloud.syncNow"),
-                                            titleColor: settingsStore.settings.themeAccent)
-                    }
-                    .settingsFormRowButton()
-                    .disabled(!sync.enabled)
-                    // Folder-picker fallback: without a ubiquity
-                    // container, sync through an iCloud Drive
-                    // folder picked in the Files app.
-                    if let name = sync.pickedFolderName {
-                        HStack(spacing: 8) {
-                            SettingsFormLabel(symbol: "folder.fill", tint: .blue,
-                                              title: L.string("settings.iCloud.folder"),
-                                              titleColor: settingsStore.settings.themeAccent)
-                            Spacer(minLength: 0)
-                            Text(name).foregroundStyle(.secondary).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(isOn: Binding(
+                            get: { sync.enabled },
+                            set: { enabled in
+                                connectionError = nil
+                                if enabled {
+                                    if !sync.enable() { pickingFolder = true }
+                                } else { sync.disable() }
+                            }
+                        )) {
+                            SettingsFormLabel(symbol: "icloud.fill", tint: .blue,
+                                              title: L.string("coda.sync.title"),
+                                              titleColor: accent)
                         }
-                        Button(role: .destructive) {
-                            sync.removePickedFolder()
-                        } label: {
-                            SettingsActionLabel(symbol: "trash", tint: .red,
-                                                title: L.string("settings.iCloud.removeFolder"),
-                                                titleColor: .red)
+                        Text(L.string("coda.sync.caption"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    // Shown before sync is on too, so the choice
+                    // comes before the first round (Coda :28).
+                    choice("coda.sync.accounts", detail: "coda.sync.accountsDetail",
+                           isOn: sync.includesAccounts) { sync.setIncludesAccounts($0) }
+                    choice("coda.sync.plugins", detail: "coda.sync.pluginsDetail",
+                           isOn: sync.includesPlugins) { sync.setIncludesPlugins($0) }
+                    if sync.connected {
+                        waitingPlugins
+                        manualButton("coda.sync.uploadNow", symbol: "icloud.and.arrow.up",
+                                     activity: .upload, done: "coda.sync.uploaded") {
+                            await sync.uploadNow()
+                        }
+                        manualButton("settings.iCloud.syncNow",
+                                     symbol: "arrow.triangle.2.circlepath.icloud",
+                                     activity: .sync, done: "coda.sync.done") {
+                            await sync.syncNow()
+                        }
+                        folderRow
+                    } else if sync.enabled || errorMessage != nil {
+                        Button { pickingFolder = true } label: {
+                            SettingsActionLabel(symbol: "icloud.slash", tint: .blue,
+                                                title: L.string("coda.sync.reconnect"),
+                                                titleColor: accent)
                         }
                         .settingsFormRowButton()
                     }
-                    Button {
-                        pickingFolder = true
-                    } label: {
-                        SettingsActionLabel(symbol: "folder", tint: .blue,
-                                            title: L.string("settings.iCloud.chooseFolder"),
-                                            titleColor: settingsStore.settings.themeAccent)
+                    if let error = errorMessage {
+                        Text(error).font(.caption).foregroundStyle(.red)
                     }
-                    .settingsFormRowButton()
                 } footer: {
-                    Text(sync.message ?? L.string("settings.iCloud.driveNote"))
+                    if let message = sync.message { Text(message) }
                 }
             }
             .settingsGlassRows(store: settingsStore, glow: true)
@@ -2403,14 +2623,115 @@ struct AlohaICloudSyncView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.iCloud.title"))
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result {
-                sync.setPickedFolder(url)
-                sync.pullIfNewer()
-                sync.push()
+        // Coda pickDirectory (:122-148): multiple selection on
+        // iOS (re-signed installs can leave a single-selection
+        // picker unresponsive), never asCopy — sync needs the
+        // folder itself. Exactly one folder.
+        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder],
+                      allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let directories):
+                guard let directory = directories.first else { return }
+                guard directories.count == 1 else {
+                    connectionError = L.string("coda.sync.oneFolder")
+                    return
+                }
+                connectionError = nil
+                sync.setPickedFolder(directory)
+                if !sync.enabled { _ = sync.enable() }
+                else { Task { await sync.syncNow() } }
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    connectionError = error.localizedDescription
+                }
             }
         }
         .task { sync.startWatching() }
+    }
+
+    // Coda choice (:61-68).
+    private func choice(_ title: String, detail: String, isOn: Bool,
+                        set: @escaping (Bool) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: Binding(get: { isOn }, set: set)) {
+                Text(L.string(title)).foregroundStyle(accent)
+            }
+            Text(L.string(detail))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    // Coda waitingPlugins (:70-85).
+    @ViewBuilder private var waitingPlugins: some View {
+        let waiting = sync.waitingPlugins
+        if !waiting.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    confirmsPlugins = true
+                } label: {
+                    Text(String(format: L.string("coda.sync.enableSyncedPlugins"), waiting.count))
+                        .foregroundStyle(accent)
+                }
+                .settingsFormRowButton()
+                Text(waiting.map(\.manifest.name.localized).joined(separator: "、"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .confirmationDialog(L.string("coda.sync.enableSyncedTitle"),
+                                isPresented: $confirmsPlugins, titleVisibility: .visible) {
+                Button(L.string("coda.sync.enable")) { sync.approveWaitingPlugins() }
+            } message: {
+                Text(L.string("coda.sync.enableSyncedDetail"))
+            }
+        }
+    }
+
+    // Coda manualButton (:87-106); Aloha has no ToastCenter,
+    // the result lands in the section footer message instead.
+    private func manualButton(_ title: String, symbol: String,
+                              activity: AlohaCloudSync.ManualActivity, done: String,
+                              action: @escaping () async -> Bool) -> some View {
+        Button {
+            Task { _ = await action() }
+        } label: {
+            HStack {
+                SettingsFormLabel(symbol: symbol, tint: .blue,
+                                  title: L.string(title), titleColor: accent)
+                Spacer()
+                if sync.manualActivity == activity { ProgressView().controlSize(.small) }
+            }
+            .contentShape(Rectangle())
+        }
+        .settingsFormRowButton()
+        .disabled(sync.manualActivity != nil || !sync.enabled)
+    }
+
+    // Coda folderRow (:108-120), plus Aloha's remove-folder
+    // for the picked-folder fallback.
+    private var folderRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                if let name = sync.directoryName {
+                    Text(String(format: L.string("coda.sync.folderName"), name))
+                        .foregroundStyle(accent)
+                }
+                if let date = sync.lastSyncedAt {
+                    Text(String(format: L.string("coda.sync.lastSynced"),
+                                date.formatted(date: .abbreviated, time: .shortened)))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Button(L.string("coda.sync.change")) { pickingFolder = true }
+                .buttonStyle(.borderless)
+                .foregroundStyle(accent)
+            if sync.pickedFolderName != nil {
+                Button(role: .destructive) { sync.removePickedFolder() } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(L.string("settings.iCloud.removeFolder"))
+            }
+        }
     }
 }
 
@@ -4624,6 +4945,7 @@ struct AlohaSourcesAccountsView: View {
     @State private var filter: AlohaSourceFilter = .all
     @State private var adding = false
     @State private var editingServer: MusicServerDraft?
+    @State private var confirmingOfficialRemove = false
 
     private var languageCode: String { AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans" }
     private var accent: Color { settingsStore.settings.themeAccent }
@@ -4699,6 +5021,16 @@ struct AlohaSourcesAccountsView: View {
                                 lxSources: lxSources, extSources: extSources, ownModel: ownModel)
         }
         .sheet(item: $editingServer) { MusicServerEditor(draft: $0, settingsStore: settingsStore) }
+        // 官方源 row long-press remove, same confirm as the
+        // LX source page (`AlohaLXSourcePage`).
+        .confirmationDialog(
+            String(format: L.string("lx.removeConfirm"),
+                   L.string("sources.official")),
+            isPresented: $confirmingOfficialRemove, titleVisibility: .visible) {
+            Button(L.string("lx.delete"), role: .destructive) {
+                subscription.removeOfficialSource()
+            }
+        }
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -4880,13 +5212,15 @@ struct AlohaSourcesAccountsView: View {
                                 ?? subscription.officialSourceURL?.absoluteString)
                     }
                     .buttonStyle(.plain)
+                    // Long-press remove like the LX rows below,
+                    // whether the source came from the added
+                    // address or the 官方源 plugin (Jack
+                    // 2026-12-12); confirm like the LX page.
                     .contextMenu {
-                        if subscription.officialSourceURL != nil {
-                            Button(role: .destructive) {
-                                subscription.removeOfficialSource()
-                            } label: {
-                                Label(L.string("sources.official.remove"), systemImage: "trash")
-                            }
+                        Button(role: .destructive) {
+                            confirmingOfficialRemove = true
+                        } label: {
+                            Label(L.string("sources.official.remove"), systemImage: "trash")
                         }
                     }
                     .accessibilityIdentifier("sources.official")
@@ -5232,6 +5566,7 @@ struct AlohaAddSourceSheet: View {
 struct AlohaOfficialSourcePage<Content: View>: View {
     let settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
+    @ObservedObject private var pluginManager = AlohaPluginManager.shared
     @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingRemove = false
@@ -5253,7 +5588,13 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                     }
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
-
+            }
+            // Remove like the LX detail page, also when the
+            // source came from the 官方源 plugin and there
+            // is no added address (Jack 2026-12-12:
+            // 播放渠道只有开关和 HYW、没有移除).
+            if subscription.officialSourceURL != nil
+                || pluginManager.officialSourcePluginInstalled {
                 Section {
                     Button(role: .destructive) {
                         confirmingRemove = true

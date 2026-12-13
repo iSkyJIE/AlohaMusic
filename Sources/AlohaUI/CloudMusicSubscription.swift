@@ -121,14 +121,23 @@ final class CloudMusicSubscription: ObservableObject {
         lastRefresh = Date()
     }
 
-    /// Remove the official source: channels and catalogs go
-    /// away; user data, playlists and cache stay.
+    /// Remove the official source, however it arrived
+    /// (Jack 2026-12-12: 官方源也要像洛雪音源一样有移除):
+    /// the added address and its cache are cleared, and
+    /// the 官方源 plugin is uninstalled when present, so
+    /// the 音乐类 row, account card, channels and catalogs
+    /// all go away; user data, playlists and cache stay.
     func removeOfficialSource() {
         officialSourceURL = nil
         listing = .empty
+        pluginListing = .empty
         lastRefresh = nil
         try? FileManager.default.removeItem(at: sourceURLFile)
         try? FileManager.default.removeItem(at: cacheURL)
+        try? FileManager.default.removeItem(at: pluginCacheURL)
+        if AlohaPluginManager.shared.officialSourcePluginInstalled {
+            AlohaPluginManager.shared.uninstall("aloha-channels")
+        }
     }
 
     /// Load the 官方源 plugin's channel list for the
