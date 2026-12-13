@@ -1914,7 +1914,7 @@ private struct AlohaArtworkSwipeGestureSurface: UIViewRepresentable {
             }
         }
 
-        func gestureRecognizerShouldBegin(
+        override func gestureRecognizerShouldBegin(
             _ gesture: UIGestureRecognizer) -> Bool {
             guard let pan = gesture as? UIPanGestureRecognizer else { return true }
             guard parent.isEnabled else { return false }
