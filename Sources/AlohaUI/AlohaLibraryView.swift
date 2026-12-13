@@ -364,7 +364,7 @@ struct AlohaLibraryView: View {
         }
         .navigationDestination(item: $coverFlowEntry) { entry in
             AlohaPluginPlaylistView(playlist: entry.playlist, platform: entry.platform,
-                                   viewModel: viewModel)
+                                   viewModel: viewModel, current: .library)
         }
         .alohaPhoneCoverFlow(
             title: L.string("coda.library"),
@@ -376,6 +376,8 @@ struct AlohaLibraryView: View {
             },
             isLoading: false,
             accent: accent,
+            player: viewModel.player, current: .library,
+            showsBack: false,
             onPlay: { if entries.indices.contains($0) { play(entries[$0]) } },
             onOpen: { if entries.indices.contains($0) { coverFlowEntry = entries[$0] } })
         .alert(L.string("coda.library.actionFailed"), isPresented: Binding(
@@ -996,7 +998,7 @@ struct AlohaLibraryView: View {
     private func playlistCard(_ entry: AlohaLibraryEntry, width: CGFloat?) -> some View {
         NavigationLink {
             AlohaPluginPlaylistView(playlist: entry.playlist, platform: entry.platform,
-                                    viewModel: viewModel)
+                                    viewModel: viewModel, current: .library)
         } label: {
             // PlaylistCoverCard (Cards:61-76): platform mark
             // and song count share the cover's top-leading
@@ -1023,7 +1025,7 @@ struct AlohaLibraryView: View {
         }
         NavigationLink {
             AlohaPluginPlaylistView(playlist: entry.playlist, platform: entry.platform,
-                                    viewModel: viewModel)
+                                    viewModel: viewModel, current: .library)
         } label: {
             Label(L.string("coda.library.open"), systemImage: "music.note.list")
         }
@@ -1145,7 +1147,7 @@ struct AlohaLibraryView: View {
                 ForEach(Array(model.albums.prefix(24).enumerated()), id: \.offset) { _, item in
                     NavigationLink {
                         AlohaPluginAlbumView(album: item.album, platform: item.platform,
-                                             viewModel: viewModel)
+                                             viewModel: viewModel, current: .collections)
                     } label: {
                         albumCard(item.album, platform: item.platform, width: 178, cornerRadius: 22)
                     }
@@ -1174,7 +1176,7 @@ struct AlohaLibraryView: View {
                         ForEach(Array(model.albums.enumerated()), id: \.offset) { _, item in
                             NavigationLink {
                                 AlohaPluginAlbumView(album: item.album, platform: item.platform,
-                                                     viewModel: viewModel)
+                                                     viewModel: viewModel, current: .collections)
                             } label: {
                                 albumCard(item.album, platform: item.platform,
                                           width: isPhone ? nil : 178,

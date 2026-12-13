@@ -2765,6 +2765,7 @@ struct HistoryAllView: View {
             },
             isLoading: false,
             accent: viewModel.settingsStore.settings.themeAccent,
+            player: viewModel.player, current: .recents,
             onPlay: { index in
                 let trackEntries = entries.filter { $0.track != nil }
                 if trackEntries.indices.contains(index) {

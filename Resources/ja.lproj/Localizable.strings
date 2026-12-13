@@ -1295,3 +1295,12 @@
 "coda.save" = "保存";
 "coda.cancel" = "キャンセル";
 "coda.done" = "完了";
+"coda.back" = "戻る";
+"coda.notPlaying" = "再生していません";
+"coda.searchInAlbum" = "アルバム内を検索";
+"coda.searchInPlaylist" = "プレイリスト内を検索";
+"coda.searchInArtist" = "アーティスト内を検索";
+"coda.clearSearch" = "検索を消去";
+"coda.longDurationHours" = "%d 時間 %d 分";
+"coda.longDurationMinutes" = "%d 分";
+"coda.noMatchingSongsHint" = "別の曲名、アーティスト、アルバムをお試しください";

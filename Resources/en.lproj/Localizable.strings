@@ -1322,3 +1322,12 @@
 "coda.save" = "Save";
 "coda.cancel" = "Cancel";
 "coda.done" = "Done";
+"coda.back" = "Back";
+"coda.notPlaying" = "Not Playing";
+"coda.searchInAlbum" = "Search in album";
+"coda.searchInPlaylist" = "Search in playlist";
+"coda.searchInArtist" = "Search in artist";
+"coda.clearSearch" = "Clear search";
+"coda.longDurationHours" = "%d hr %d min";
+"coda.longDurationMinutes" = "%d min";
+"coda.noMatchingSongsHint" = "Try another song, artist, or album";

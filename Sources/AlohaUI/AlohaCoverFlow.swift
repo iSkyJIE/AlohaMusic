@@ -4,18 +4,90 @@ import SwiftUI
 import UIKit
 #endif
 
-// Cover Flow ported from Coda 0.1.6 (iSkyJIE/Coda):
-// geometry CoverFlowView.swift:8-83, row/drag/spring :94-261,
-// stage :340-383, cover/reflection :387-476, caption
-// CoverFlowFlip.swift:540-564, play button
-// CoverFlowPlayback.swift:77-118, overlay/title/empty
-// PhoneCoverFlow.swift:82-85,174-183,272-360,512-543.
-// Only colour is Aloha's: floor/caption ride the colour theme
-// (ThemeBackdrop + themeAccent) instead of Coda's black/white
-// floor. Gaps: no Core Animation flip picture between rows
-// (CoverFlowFlip) — entry is a slide; no playlist/album
-// target playback loading state; iPhone landscape only
-// (no iPad/Mac wide switch, Aloha is iPhone/Duo).
+// Cover Flow ported from Coda 0.1.6 (iSkyJIE/Coda), full
+// landscape chrome (Jack 2026-12-13: in 推荐/探索 everything
+// is Coda's, mini bar included — the purple translucent
+// overlay over Aloha's sidebar/search/list was wrong):
+// geometry CoverFlowView.swift:8-83, row/drag/spring
+// :94-261, stage :340-383, cover/reflection :387-476,
+// caption CoverFlowFlip.swift:540-564, reflection stops/
+// floor/placeholder CoverFlowFlip.swift:529-538, play
+// button CoverFlowPlayback.swift:77-118, overlay/title/
+// empty PhoneCoverFlow.swift:272-360,512-543, landscape
+// chrome bar + shortcuts GlassTabBar.swift:376-408,
+// 412-548, mini player GlassTabBar.swift:226-340, back
+// button IOSMainWindow.swift:1174-1193, chrome above the
+// row IOSMainWindow.swift:1028-1042.
+// Coda mounts the row + chrome at the window root, above
+// the tab interface; Aloha's pages live inside a system
+// TabView (sidebar on Duo) / the Gnoix host, so the row is
+// presented full-screen instead — same result: black
+// floor, no sidebar, no search field, no song list under
+// it. Only colour is Aloha's: the selected shortcut icon
+// takes the colour-theme accent (Coda Theme.accent is its
+// red); floor/caption/play button are Coda's black/white.
+// Gaps: no Core Animation flip picture between rows
+// (CoverFlowFlip) — entry is a cut; no playlist/album
+// target playback loading state; shortcut taps navigate
+// only in the standalone app (the plugin has no tab bar
+// to switch — taps are inert there, the row stays up);
+// 云盘 lands on 音乐库 (its cloud list is a library-local
+// push), 收藏 lands on Aloha's favorites page; ordinary
+// landscape 推荐/探索 root pages keep Aloha's sidebar
+// (chrome bar is Cover Flow's, as in Coda the bar is the
+// window's — Aloha's system TabView cannot swap it).
+
+/// Coda `LandscapeShortcut` (GlassTabBar.swift:376-408):
+/// leading 推荐/探索/音乐库, trailing 云盘/最近/下载/收藏.
+enum AlohaCoverFlowShortcut: Hashable {
+    case recommend, explore, library, cloud, recents, downloaded, collections
+
+    static let leading: [AlohaCoverFlowShortcut] = [.recommend, .explore, .library]
+    static let trailing: [AlohaCoverFlowShortcut] = [.cloud, .recents, .downloaded, .collections]
+
+    var icon: String {
+        switch self {
+        case .recommend: "house"
+        case .explore: "safari"
+        case .library: "music.note.square.stack"
+        case .cloud: "icloud"
+        case .recents: "clock"
+        case .downloaded: "arrow.down"
+        case .collections: "star"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .recommend: L.string("coda.recommend")
+        case .explore: L.string("coda.explore")
+        case .library: L.string("coda.library")
+        case .cloud: L.string("coda.library.cloud")
+        case .recents: L.string("coda.library.recents")
+        case .downloaded: L.string("coda.library.downloads")
+        case .collections: L.string("coda.library.collections")
+        }
+    }
+}
+
+/// Shortcut taps travel to the app's main navigation, which
+/// owns the tabs/paths (Coda `CoverFlowControls`,
+/// PhoneCoverFlow.swift:8-25 — the window's bar acts
+/// through the row). The plugin registers no handler.
+@MainActor
+final class AlohaCoverFlowChrome: ObservableObject {
+    static let shared = AlohaCoverFlowChrome()
+    @Published private(set) var pending: AlohaCoverFlowShortcut?
+    @Published private(set) var pendingToken = 0
+    private(set) var hasHandler = false
+
+    func registerHandler() { hasHandler = true }
+
+    func request(_ shortcut: AlohaCoverFlowShortcut) {
+        pending = shortcut
+        pendingToken += 1
+    }
+}
 
 struct AlohaCoverFlowGeometry: Equatable {
     static let reflectionRatio: CGFloat = 0.42
@@ -81,15 +153,26 @@ struct AlohaCoverFlowItem: Identifiable, Equatable {
 }
 
 extension View {
-    /// iPhone landscape auto Cover Flow over a song-list page
-    /// (PhoneCoverFlow.swift:82-85,174-183: width > height).
+    /// Landscape auto Cover Flow over a song-list page
+    /// (PhoneCoverFlow.swift:82-85,174-183: width > height),
+    /// presented full-screen with Coda's landscape chrome:
+    /// back glass circle, centred title, shortcut capsules
+    /// + mini player bar. `onOpen` (a page push, e.g. a
+    /// library playlist) dismisses the row first, then
+    /// opens; without it the centred tap plays, as Coda's
+    /// track tap does (PhoneCoverFlow.swift:634-641).
     func alohaPhoneCoverFlow(title: String, items: [AlohaCoverFlowItem],
                              isLoading: Bool, accent: Color,
+                             player: PlayerViewModel,
+                             current: AlohaCoverFlowShortcut?,
+                             showsBack: Bool = true,
                              onPlay: @escaping (Int) -> Void,
                              onOpen: ((Int) -> Void)? = nil) -> some View {
         modifier(AlohaCoverFlowModifier(title: title, items: items,
                                         isLoading: isLoading, accent: accent,
-                                        onPlay: onPlay, onOpen: onOpen ?? onPlay))
+                                        player: player, current: current,
+                                        showsBack: showsBack,
+                                        onPlay: onPlay, onOpen: onOpen))
     }
 }
 
@@ -98,65 +181,365 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     let items: [AlohaCoverFlowItem]
     let isLoading: Bool
     let accent: Color
+    let player: PlayerViewModel
+    let current: AlohaCoverFlowShortcut?
+    let showsBack: Bool
     let onPlay: (Int) -> Void
-    let onOpen: (Int) -> Void
-    @Environment(\.colorScheme) private var colorScheme
+    let onOpen: ((Int) -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var presented = false
+    /// Back / shortcut / open left the row while still
+    /// landscape: stay down until the phone turns back.
+    @State private var suppressed = false
 
     func body(content: Content) -> some View {
-        GeometryReader { proxy in
-            ZStack {
-                content
-                if proxy.size.width > proxy.size.height, proxy.size.width > 0 {
-                    overlay(size: proxy.size)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+        content
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                let landscape = size.width > size.height && size.width > 0
+                if landscape {
+                    if !suppressed { presented = true }
+                } else {
+                    presented = false
+                    suppressed = false
                 }
             }
-            .animation(.easeInOut(duration: 0.3), value: proxy.size.width > proxy.size.height)
+            .fullScreenCover(isPresented: $presented) {
+                AlohaCoverFlowScreen(title: title, items: items,
+                                     isLoading: isLoading, accent: accent,
+                                     player: player, current: current,
+                                     showsBack: showsBack,
+                                     onPlay: onPlay,
+                                     onOpen: open,
+                                     onBack: back,
+                                     onShortcut: shortcut)
+                    .environment(\.colorScheme, .dark)
+            }
+            .transaction { $0.animation = nil }
+    }
+
+    private func leave(_ action: @escaping () -> Void) {
+        suppressed = true
+        presented = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: action)
+    }
+
+    private func back() {
+        leave { dismiss() }
+    }
+
+    private func open(_ index: Int) {
+        guard let onOpen else { return onPlay(index) }
+        leave { onOpen(index) }
+    }
+
+    private func shortcut(_ shortcut: AlohaCoverFlowShortcut) {
+        // No tab bar to switch in the plugin: the row stays.
+        guard AlohaCoverFlowChrome.shared.hasHandler else { return }
+        leave { AlohaCoverFlowChrome.shared.request(shortcut) }
+    }
+}
+
+/// The full-screen row + chrome (PhoneCoverFlow.swift:
+/// 272-360 flowContent/titleBar; IOSMainWindow.swift:
+/// 1028-1042 chrome above it).
+private struct AlohaCoverFlowScreen: View {
+    let title: String
+    let items: [AlohaCoverFlowItem]
+    let isLoading: Bool
+    let accent: Color
+    let player: PlayerViewModel
+    let current: AlohaCoverFlowShortcut?
+    let showsBack: Bool
+    let onPlay: (Int) -> Void
+    let onOpen: (Int) -> Void
+    let onBack: () -> Void
+    let onShortcut: (AlohaCoverFlowShortcut) -> Void
+
+    /// LandscapeChromeBar.height + bottomInset
+    /// (GlassTabBar.swift:413-414, PhoneCoverFlow.swift:232).
+    private var bottomInset: CGFloat { 52 + 12 }
+
+    var body: some View {
+        GeometryReader { proxy in
+            // LandscapeChromeBar.sideInset (GlassTabBar.swift:
+            // 417-427): 52 with a home indicator, else 16.
+            let sideInset: CGFloat =
+                (proxy.safeAreaInsets.bottom > 0 || proxy.safeAreaInsets.leading > 0) ? 52 : 16
+            ZStack {
+                // The floor: black (CoverFlowReflection.floor,
+                // dark scheme; the screen forces dark).
+                Color.black
+                if items.isEmpty {
+                    emptyState
+                } else {
+                    AlohaCoverFlowView(items: items, bottomInset: bottomInset,
+                                       onPlay: onPlay, onOpen: onOpen)
+                }
+                titleBar(sideInset: sideInset)
+                if showsBack {
+                    backButton(sideInset: sideInset)
+                }
+                AlohaLandscapeChromeBar(player: player, accent: accent,
+                                        current: current, onSelect: onShortcut)
+                    .padding(.horizontal, sideInset)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .ignoresSafeArea()
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .onAppear {
+            // A search field underneath must not keep the
+            // keyboard up (PhoneCoverFlow.swift:296-299).
+            #if os(iOS)
+            UIApplication.shared.sendAction(
+                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            #endif
         }
     }
 
+    /// PhoneCoverFlow.swift:346-360: 17 semibold, centred,
+    /// level with the 44pt top controls, topInset 6,
+    /// titleHorizontalInset = sideInset + 56.
+    private func titleBar(sideInset: CGFloat) -> some View {
+        Text(title)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(height: 44)
+            .padding(.horizontal, sideInset + 56)
+            .padding(.top, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(false)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// IOSMainWindow.swift:1174-1193: 44 glass circle,
+    /// chevron 18 semibold, leading sideInset, top 6.
+    private func backButton(sideInset: CGFloat) -> some View {
+        Button(action: onBack) {
+            Image(systemName: "chevron.backward")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .glassSurface(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string("coda.back"))
+        .padding(.leading, sideInset)
+        .padding(.top, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// PhoneCoverFlow.swift:512-543 emptyState.
     @ViewBuilder
-    private func overlay(size: CGSize) -> some View {
-        ZStack {
-            // Theme floor instead of Coda black/white.
-            Rectangle().fill(accent.opacity(colorScheme == .dark ? 0.16 : 0.10))
-                .background(.ultraThinMaterial)
-            if items.isEmpty {
-                if isLoading {
-                    ProgressView().controlSize(.large)
+    private var emptyState: some View {
+        if isLoading {
+            ProgressView().controlSize(.large).tint(.white)
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 40, weight: .regular))
+                    .foregroundStyle(.secondary)
+                Text(L.string("coda.noSongs"))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.bottom, bottomInset)
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// Coda `LandscapeChromeBar` (GlassTabBar.swift:412-548):
+/// height 52, spacing 10, shortcut capsules either side of
+/// the mini player; cell width from the bar width
+/// (:436-443, shortcutShare 0.58, innerInset 4, 46...68).
+private struct AlohaLandscapeChromeBar: View {
+    let player: PlayerViewModel
+    let accent: Color
+    let current: AlohaCoverFlowShortcut?
+    let onSelect: (AlohaCoverFlowShortcut) -> Void
+
+    @State private var chosen: AlohaCoverFlowShortcut?
+
+    private var shown: AlohaCoverFlowShortcut? { chosen ?? current }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let cell = Self.cellWidth(forBarWidth: proxy.size.width)
+            GlassGroup(spacing: 10) {
+                HStack(spacing: 10) {
+                    capsule(AlohaCoverFlowShortcut.leading, cell: cell)
+                    AlohaCoverFlowMiniPlayer(player: player)
+                        .frame(maxWidth: .infinity)
+                    capsule(AlohaCoverFlowShortcut.trailing, cell: cell)
+                }
+            }
+            .frame(width: proxy.size.width, height: 52)
+        }
+        .frame(height: 52)
+        .onChange(of: current) { _ in chosen = nil }
+    }
+
+    private static func cellWidth(forBarWidth width: CGFloat) -> CGFloat {
+        let available = width - 10 * 2
+        let insets: CGFloat = 4 * 4
+        let cell = (available * 0.58 - insets) / 7
+        return min(max(cell.rounded(), 46), 68)
+    }
+
+    /// LandscapeShortcutCapsule + overlay icons
+    /// (GlassTabBar.swift:551-684): innerInset 4, icon
+    /// clamp(cell*0.37, 19, 23) semibold filled, selected
+    /// pill white 0.10 (TabSelectionPill dark,
+    /// GlassTabBar.swift:192-200) + accent icon
+    /// (TabBarItemLabel :186-188), resting white 0.8.
+    private func capsule(_ items: [AlohaCoverFlowShortcut], cell: CGFloat) -> some View {
+        let icon = min(max((cell * 0.37).rounded(), 19), 23)
+        return HStack(spacing: 0) {
+            ForEach(items, id: \.self) { item in
+                Button { choose(item) } label: {
+                    Image(systemName: item.icon)
+                        .font(.system(size: icon, weight: .semibold))
+                        .symbolVariant(.fill)
+                        .foregroundStyle(item == shown ? accent : Color.white.opacity(0.8))
+                        .frame(width: cell, height: 52 - 8)
+                        .background {
+                            if item == shown {
+                                Capsule(style: .continuous).fill(Color.white.opacity(0.10))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(item == shown ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .glassSurface(.regular, in: Capsule())
+    }
+
+    /// GlassTabBar.swift:539-547: mark at once, act a turn
+    /// later, hand back after 0.8s if nothing opened.
+    private func choose(_ item: AlohaCoverFlowShortcut) {
+        chosen = item
+        DispatchQueue.main.async { onSelect(item) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            if chosen == item { chosen = nil }
+        }
+    }
+}
+
+/// Coda `IOSMiniPlayerBar` legacyOverlay
+/// (GlassTabBar.swift:226-340): cover 40 r6 shadow black
+/// 0.15/r4/y1, title subheadline semibold, artist caption
+/// secondary, prev/play/next 36pt targets with 20pt
+/// symbols, spacing 10, padding h12 v6, glass capsule;
+/// tap the summary opens Now Playing, swipe up expands
+/// (:342-374, threshold -24 / predicted -60).
+private struct AlohaCoverFlowMiniPlayer: View {
+    let player: PlayerViewModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { player.openNowPlaying() } label: { trackSummary }
+                .buttonStyle(.plain)
+                .disabled(player.currentTrack == nil)
+                .accessibilityLabel(player.currentTrack.map {
+                    "\($0.title)，\($0.displayArtist ?? "")"
+                } ?? L.string("player.openNowPlaying"))
+            transport("backward.fill", label: L.string("player.previous"),
+                      disabled: player.queue?.hasPrevious != true) {
+                player.previousTrack()
+            }
+            Group {
+                if player.isResolving, !player.isPlaying {
+                    ProgressView().tint(.white)
+                        .frame(width: 36, height: 36)
                 } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "music.note.list")
-                            .font(.system(size: 40, weight: .regular))
-                            .foregroundStyle(.secondary)
-                        Text(L.string("coda.noSongs"))
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                    transport(player.isPlaying ? "pause.fill" : "play.fill",
+                              label: L.string(player.isPlaying ? "player.pause" : "player.play"),
+                              disabled: player.currentTrack == nil) {
+                        player.togglePlayPause()
                     }
                 }
-            } else {
-                AlohaCoverFlowView(items: items, accent: accent,
-                                   onPlay: onPlay, onOpen: onOpen)
             }
-            Text(title)
-                .font(.system(size: 17, weight: .semibold))
-                .lineLimit(1).truncationMode(.tail)
-                .padding(.horizontal, 112).padding(.top, 6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .allowsHitTesting(false)
-                .accessibilityAddTraits(.isHeader)
+            transport("forward.fill", label: L.string("player.next"),
+                      disabled: player.queue?.hasNext != true) {
+                player.nextTrack()
+            }
         }
-        .frame(width: size.width, height: size.height)
-        .clipped()
-        .statusBarHidden()
-        .persistentSystemOverlays(.hidden)
-        .ignoresSafeArea()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .glassSurface(.regular.interactive(), in: Capsule())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8).onEnded { value in
+                guard value.translation.height < -24
+                        || value.predictedEndTranslation.height < -60,
+                      player.currentTrack != nil else { return }
+                player.openNowPlaying()
+            })
+    }
+
+    private var trackSummary: some View {
+        HStack(spacing: 10) {
+            Group {
+                if let cover = player.currentTrack?.coverURLString.flatMap(URL.init(string:)) {
+                    CachedCoverImage(url: cover) { $0.resizable().scaledToFill() }
+                        placeholder: { Color.white.opacity(0.14) }
+                } else {
+                    ZStack {
+                        Color.white.opacity(0.14)
+                        Image(systemName: "music.note")
+                            .foregroundStyle(Color.white.opacity(0.25))
+                    }
+                }
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(player.currentTrack?.title ?? L.string("coda.notPlaying"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(player.currentTrack?.displayArtist ?? "Aloha")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func transport(_ icon: String, label: String, disabled: Bool,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(.white.opacity(disabled ? 0.35 : 1))
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(label)
     }
 }
 
 struct AlohaCoverFlowView: View {
     let items: [AlohaCoverFlowItem]
-    let accent: Color
+    var bottomInset: CGFloat = 0
     let onPlay: (Int) -> Void
     let onOpen: (Int) -> Void
 
@@ -174,7 +557,11 @@ struct AlohaCoverFlowView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let geometry = AlohaCoverFlowGeometry(size: proxy.size)
+            // CoverFlowView.swift:128-130: geometry over the
+            // height left above the floating chrome.
+            let geometry = AlohaCoverFlowGeometry(
+                size: CGSize(width: proxy.size.width,
+                             height: max(1, proxy.size.height - bottomInset)))
             ZStack(alignment: .top) {
                 stage(geometry)
                     .frame(width: proxy.size.width, height: proxy.size.height,
@@ -188,6 +575,7 @@ struct AlohaCoverFlowView: View {
             .contentShape(Rectangle())
             .gesture(drag(geometry))
         }
+        .background(Color.black)
         .clipped()
         .onChange(of: isTouching) { touching in
             guard !touching, dragOrigin != nil else { return }
@@ -216,8 +604,10 @@ struct AlohaCoverFlowView: View {
         return ZStack(alignment: .topLeading) {
             ForEach(Array(range), id: \.self) { index in
                 let distance = CGFloat(index) - position
-                AlohaCoverFlowCover(item: items[index], side: geometry.side, accent: accent)
-                    .overlay(Color.black.opacity(geometry.dimming(distance) * 0.6)
+                AlohaCoverFlowCover(item: items[index], side: geometry.side)
+                    // Dimming toward the floor colour
+                    // (CoverFlowView.swift:360).
+                    .overlay(Color.black.opacity(geometry.dimming(distance))
                         .allowsHitTesting(false))
                     .contentShape(Rectangle())
                     .onTapGesture { tap(index) }
@@ -227,7 +617,7 @@ struct AlohaCoverFlowView: View {
                     .accessibilityAction { tap(index) }
                     .overlay(alignment: .topTrailing) {
                         if abs(distance) < 0.5 {
-                            AlohaCoverFlowPlayButton(side: geometry.side, accent: accent) {
+                            AlohaCoverFlowPlayButton(side: geometry.side) {
                                 onPlay(index)
                             }
                             .opacity(Double(1 - abs(distance) * 2))
@@ -311,6 +701,9 @@ struct AlohaCoverFlowView: View {
     }
 }
 
+/// CoverFlowCaption (CoverFlowFlip.swift:540-564), dark
+/// floor ink: title white, subtitle white 0.65, shadow
+/// floor 0.8 r4.
 private struct AlohaCoverFlowCaption: View, Animatable {
     var position: CGFloat
     let items: [AlohaCoverFlowItem]
@@ -325,40 +718,42 @@ private struct AlohaCoverFlowCaption: View, Animatable {
             let item = items[min(items.count - 1, max(0, Int(position.rounded())))]
             VStack(spacing: 3) {
                 Text(item.title).font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
                 Text(item.subtitle).font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(0.65))
             }
             .lineLimit(1)
-            .shadow(color: .black.opacity(0.2), radius: 4)
+            .shadow(color: Color.black.opacity(0.8), radius: 4)
         }
     }
 }
 
+/// CoverFlowCover (CoverFlowView.swift:387-476): face +
+/// reflection over the black floor, gradient stops
+/// 0.55/0.9/1 (CoverFlowFlip.swift:530), placeholder
+/// white 0.14 with a white 0.25 note.
 private struct AlohaCoverFlowCover: View {
     let item: AlohaCoverFlowItem
     let side: CGFloat
-    let accent: Color
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: 1) {
             face
-            Rectangle()
-                .fill(accent.opacity(colorScheme == .dark ? 0.16 : 0.10))
+            Color.black
                 .frame(width: side, height: side * AlohaCoverFlowGeometry.reflectionRatio)
                 .overlay(alignment: .top) { face.scaleEffect(x: 1, y: -1) }
                 .overlay {
                     LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: accent.opacity(0.55), location: 0.55),
-                        .init(color: accent.opacity(0.95), location: 1),
+                        .init(color: Color.black.opacity(0.55), location: 0),
+                        .init(color: Color.black.opacity(0.9), location: 0.55),
+                        .init(color: Color.black.opacity(1), location: 1),
                     ], startPoint: .top, endPoint: .bottom)
-                    .opacity(0.35)
                 }
                 .clipped()
                 .allowsHitTesting(false)
         }
         .frame(width: side)
+        .background(Color.black)
     }
 
     @ViewBuilder
@@ -377,17 +772,19 @@ private struct AlohaCoverFlowCover: View {
 
     private var placeholder: some View {
         ZStack {
-            accent.opacity(0.18)
+            Color.white.opacity(0.14)
             Image(systemName: "music.note")
                 .font(.system(size: side * 0.2, weight: .medium))
-                .foregroundStyle(accent.opacity(0.6))
+                .foregroundStyle(Color.white.opacity(0.25))
         }
     }
 }
 
+/// CoverFlowPlayButton (CoverFlowPlayback.swift:77-118):
+/// black 0.45 disc, white 0.25 hairline, white glyph —
+/// never the theme accent.
 private struct AlohaCoverFlowPlayButton: View {
     let side: CGFloat
-    let accent: Color
     let onPlay: () -> Void
 
     private var size: CGFloat { max(36, min(48, side * 0.17)) }
@@ -395,8 +792,8 @@ private struct AlohaCoverFlowPlayButton: View {
     var body: some View {
         Button(action: onPlay) {
             ZStack {
-                Circle().fill(accent.opacity(0.9))
-                Circle().strokeBorder(.white.opacity(0.25), lineWidth: 0.5)
+                Circle().fill(Color.black.opacity(0.45))
+                Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5)
                 Image(systemName: "play.fill")
                     .font(.system(size: size * 0.42, weight: .semibold))
                     .foregroundStyle(.white)
@@ -407,7 +804,7 @@ private struct AlohaCoverFlowPlayButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(L.string("coda.playAll"))
+        .accessibilityLabel(L.string("player.play"))
         .accessibilityIdentifier("coverFlowPlay")
     }
 }

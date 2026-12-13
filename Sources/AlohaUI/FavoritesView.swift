@@ -237,6 +237,7 @@ struct LikedSongsView: View {
             },
             isLoading: false,
             accent: viewModel.settingsStore.settings.themeAccent,
+            player: viewModel.player, current: .collections,
             onPlay: { playFiltered(from: $0) })
         .navigationTitle(L.string("home.likedSongs"))
         .navigationBarTitleDisplayMode(.inline)

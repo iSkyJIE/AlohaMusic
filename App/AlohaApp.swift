@@ -65,6 +65,10 @@ private struct AlohaMainNavigation: View {
     @AppStorage("aloha.tabBarCollapses") private var collapsesTabBar = true
     @AppStorage("aloha.appearance") private var appearance = "system"
     @State private var paths: [MainTab: NavigationPath] = [:]
+    /// Cover Flow shortcut taps (Coda LandscapeChromeBar,
+    /// GlassTabBar.swift:376-408) land here: the row is
+    /// presented full-screen, this navigation owns the tabs.
+    @ObservedObject private var coverFlowChrome = AlohaCoverFlowChrome.shared
 
     /// Yingxia `PhoneTabs.arranged` (App/MoreView.swift:84-88)
     /// + More appended (RootView.swift:105): first `slots`
@@ -108,6 +112,10 @@ private struct AlohaMainNavigation: View {
         }
         .modifier(TabBarCollapseModifier(enabled: collapsesTabBar))
         .onChange(of: slots, initial: true) { _, _ in openLaunchPage() }
+        .onAppear { coverFlowChrome.registerHandler() }
+        .onChange(of: coverFlowChrome.pendingToken) { _, _ in
+            if let shortcut = coverFlowChrome.pending { applyCoverFlowShortcut(shortcut) }
+        }
         .tint(viewModel.settingsStore.settings.themeAccent)
         // Yingxia ColorThemes.swift:425-428: custom scheme wins.
         .preferredColorScheme(viewModel.settingsStore.settings.customScheme
@@ -121,6 +129,36 @@ private struct AlohaMainNavigation: View {
     /// or any choice the tab editor moved there) is pushed on
     /// More's stack, so the app opens on that page itself, not
     /// on the More list. A launch page in the bar just selects.
+    /// Coda `applyShortcut` (IOSMainWindow.swift:1302-1315):
+    /// a leading tab pops to root when it is 音乐库 or already
+    /// selected; trailing shortcuts open their library page.
+    /// Aloha sections folded into More are pushed there, as
+    /// the launch page is. 云盘 lands on 音乐库 (its cloud
+    /// list is a library-local push); 收藏 is Aloha's
+    /// favorites section.
+    private func applyCoverFlowShortcut(_ shortcut: AlohaCoverFlowShortcut) {
+        switch shortcut {
+        case .recommend: openSection(.recommend)
+        case .explore: openSection(.explore)
+        case .library, .cloud:
+            paths[.library] = NavigationPath()
+            openSection(.library)
+        case .recents: openSection(.history)
+        case .downloaded: openSection(.cache)
+        case .collections: openSection(.favorites)
+        }
+    }
+
+    private func openSection(_ tab: MainTab) {
+        if barTabs.contains(tab) {
+            if selection == tab { paths[tab] = NavigationPath() }
+            selection = tab
+        } else {
+            selection = .more
+            paths[.more] = NavigationPath([tab])
+        }
+    }
+
     private func openLaunchPage() {
         guard !openedLaunchPage else { return }
         openedLaunchPage = true

@@ -894,10 +894,15 @@ struct AlohaPluginSongRow: View {
     /// Dense home row (TrackList.swift:195-218): spacing
     /// micro=2, subtitle subheadline, "artist - album".
     var dense = false
+    /// Detail panel row (TrackList.swift:184-274): no
+    /// leading index, cover 48 r6, row height 64, padding
+    /// h control=12 / v small=8, subtitle subheadline
+    /// "artist - album", duration footnote tertiary.
+    var detail = false
 
     var body: some View {
         HStack(spacing: 12) {
-            if chartRank == nil, let rank {
+            if chartRank == nil, let rank, !detail {
                 Text("\(rank)").font(.subheadline.weight(.semibold)).monospacedDigit()
                     .foregroundStyle(.secondary).frame(width: 24)
             }
@@ -912,14 +917,14 @@ struct AlohaPluginSongRow: View {
                     }
                 }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: detail ? 48 : 44, height: detail ? 48 : 44)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: detail ? 4 : 2) {
                 Text(song.title).font(.body.weight(.medium)).lineLimit(1)
                 Text([song.artists, song.album].filter { !$0.isEmpty }
-                        .joined(separator: dense ? " - " : " · "))
-                    .font(dense ? .subheadline : .caption)
+                        .joined(separator: (dense || detail) ? " - " : " · "))
+                    .font((dense || detail) ? .subheadline : .caption)
                     .foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -933,14 +938,16 @@ struct AlohaPluginSongRow: View {
                 }
                 .frame(width: 52, alignment: .center)
             } else if song.duration > 0 {
-                Text(Self.duration(song.duration)).font(.caption).monospacedDigit()
-                    .foregroundStyle(.secondary)
+                Text(Self.duration(song.duration))
+                    .font(detail ? .footnote.monospacedDigit() : .caption.monospacedDigit())
+                    .foregroundStyle(detail ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
             }
         }
         // Dense row height 56, horizontal inset control=12
         // (Theme.swift:108-112, TrackList.swift:195-218).
-        .padding(.horizontal, dense ? 12 : 0)
-        .padding(.vertical, dense ? 6 : 4)
+        .padding(.horizontal, (dense || detail) ? 12 : 0)
+        .padding(.vertical, detail ? 8 : dense ? 6 : 4)
+        .frame(height: detail ? 64 : nil)
         .frame(minHeight: dense ? 56 : nil)
         .contentShape(.rect)
     }
@@ -2214,7 +2221,7 @@ private struct AlohaExploreToplists: View {
             // Chart header laid out exactly like a dense song
             // row (HomeView.swift:492-545).
             NavigationLink {
-                AlohaPluginPlaylistView(playlist: chart, platform: platform, viewModel: viewModel)
+                AlohaPluginPlaylistView(playlist: chart, platform: platform, viewModel: viewModel, current: .explore)
             } label: {
                 HStack(spacing: 12) {
                     Group {
@@ -2376,7 +2383,7 @@ private struct AlohaExploreCategoryShelf: View {
                                     NavigationLink {
                                         AlohaPluginPlaylistView(playlist: item.playlist,
                                                                 platform: item.platform,
-                                                                viewModel: viewModel)
+                                                                viewModel: viewModel, current: .explore)
                                     } label: {
                                         AlohaPluginPlaylistCard(playlist: item.playlist,
                                                                 width: 178,
@@ -2438,7 +2445,7 @@ struct AlohaExploreCategoryView: View {
                     ForEach(model.items) { item in
                         NavigationLink {
                             AlohaPluginPlaylistView(playlist: item.playlist, platform: item.platform,
-                                                    viewModel: viewModel)
+                                                    viewModel: viewModel, current: .explore)
                         } label: {
                             AlohaPluginPlaylistCard(playlist: item.playlist,
                                                     width: nil, badgePlatform: item.platform)
@@ -2542,7 +2549,7 @@ struct AlohaToplistsView: View {
                                                 NavigationLink {
                                                     AlohaPluginPlaylistView(playlist: charts[index],
                                                                             platform: platform,
-                                                                            viewModel: viewModel)
+                                                                            viewModel: viewModel, current: .explore)
                                                 } label: {
                                                     // ToplistCoverCard (ExploreView
                                                     // .swift:58-68): subtitle is
@@ -2636,7 +2643,7 @@ private struct AlohaProviderToplistsView: View {
                         ForEach(charts) { chart in
                             NavigationLink {
                                 AlohaPluginPlaylistView(playlist: chart, platform: platform,
-                                                        viewModel: viewModel)
+                                                        viewModel: viewModel, current: .explore)
                             } label: {
                                 AlohaPluginPlaylistCard(playlist: chart, width: nil, codaCover: true)
                             }
@@ -2706,7 +2713,8 @@ struct AlohaPluginSongsView: View {
         AlohaPluginSongListPage(
             title: request.title, subtitle: request.platform.descriptor.name,
             coverURL: request.songs.first?.coverURL, songs: request.songs,
-            isLoading: false, error: nil, viewModel: viewModel)
+            isLoading: false, error: nil, viewModel: viewModel,
+            searchPlaceholderKey: "coda.searchInList", current: .recommend)
     }
 }
 
@@ -2714,6 +2722,7 @@ struct AlohaPluginPlaylistView: View {
     let playlist: AlohaPluginPlaylist
     let platform: AlohaScriptPlatform
     @ObservedObject var viewModel: AlohaViewModel
+    var current: AlohaCoverFlowShortcut = .recommend
     @State private var songs: [AlohaPluginSong] = []
     @State private var loading = true
     @State private var error: String?
@@ -2722,7 +2731,8 @@ struct AlohaPluginPlaylistView: View {
         AlohaPluginSongListPage(
             title: playlist.title, subtitle: platform.descriptor.name,
             coverURL: playlist.coverURL, songs: songs,
-            isLoading: loading, error: error, viewModel: viewModel)
+            isLoading: loading, error: error, viewModel: viewModel,
+            searchPlaceholderKey: "coda.searchInPlaylist", current: current)
         .task { await load() }
     }
 
@@ -2743,6 +2753,7 @@ struct AlohaPluginAlbumView: View {
     let album: AlohaPluginAlbum
     let platform: AlohaScriptPlatform
     @ObservedObject var viewModel: AlohaViewModel
+    var current: AlohaCoverFlowShortcut = .recommend
     @State private var songs: [AlohaPluginSong] = []
     @State private var loading = true
     @State private var error: String?
@@ -2751,7 +2762,8 @@ struct AlohaPluginAlbumView: View {
         AlohaPluginSongListPage(
             title: album.title, subtitle: album.artistName,
             coverURL: album.coverURL, songs: songs,
-            isLoading: loading, error: error, viewModel: viewModel)
+            isLoading: loading, error: error, viewModel: viewModel,
+            searchPlaceholderKey: "coda.searchInAlbum", current: current)
         .task {
             guard songs.isEmpty else { return }
             loading = true
@@ -2778,7 +2790,9 @@ struct AlohaPluginArtistView: View {
         AlohaPluginSongListPage(
             title: artist.name, subtitle: platform.descriptor.name,
             coverURL: artist.coverURL, songs: songs,
-            isLoading: loading, error: error, viewModel: viewModel)
+            isLoading: loading, error: error, viewModel: viewModel,
+            searchPlaceholderKey: "coda.searchInArtist", current: .recommend,
+            circularArtwork: true)
         .task {
             guard songs.isEmpty else { return }
             loading = true
@@ -2793,7 +2807,23 @@ struct AlohaPluginArtistView: View {
     }
 }
 
-/// Header + play-all + song rows, Aloha collection-page shape.
+/// Album / playlist / artist / chart detail, Coda phone
+/// shape exact (Jack 2026-12-13: 专辑页也不是按 Coda 的):
+/// PlaylistHeader search capsule + PlaylistDetailHero
+/// (PlaylistDetailHero.swift:29-68,253-388), primary
+/// actions (:445-527), SongCollectionSplitPage phone
+/// scroll (SongCollectionSplitPage.swift:55-65), track
+/// panel rows 64 / cover 48 (Theme.swift:108-115,
+/// TrackListScrollView.swift:161-217). Only colour is
+/// Aloha's canvas/theme; the play capsule is Coda's
+/// black/white. Gaps: no save/star or more menu (plugin
+/// lists carry no subscribe capability in Aloha — the
+/// star would be a dead button, so the action row is the
+/// play capsule alone, centred at Coda's 328 max width);
+/// no other-albums shelf, description sheet, or artwork
+/// backdrop (album data carries none of it); subtitle
+/// avatar is the person placeholder (no artist avatar in
+/// plugin album data); metadata has no publish date.
 private struct AlohaPluginSongListPage: View {
     let title: String
     let subtitle: String
@@ -2802,15 +2832,21 @@ private struct AlohaPluginSongListPage: View {
     let isLoading: Bool
     let error: String?
     @ObservedObject var viewModel: AlohaViewModel
+    let searchPlaceholderKey: String
+    let current: AlohaCoverFlowShortcut
+    var circularArtwork = false
     /// Observed directly so a colour-theme change recolours
     /// this page at once (Jack 2026-12-13), like 音乐库.
     @ObservedObject private var settingsStore: PluginSettingsStore
     private var accent: Color { settingsStore.settings.themeAccent }
     @State private var filter = ""
+    @FocusState private var searchFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     init(title: String, subtitle: String, coverURL: URL?,
          songs: [AlohaPluginSong], isLoading: Bool, error: String?,
-         viewModel: AlohaViewModel) {
+         viewModel: AlohaViewModel, searchPlaceholderKey: String,
+         current: AlohaCoverFlowShortcut, circularArtwork: Bool = false) {
         self.title = title
         self.subtitle = subtitle
         self.coverURL = coverURL
@@ -2818,6 +2854,9 @@ private struct AlohaPluginSongListPage: View {
         self.isLoading = isLoading
         self.error = error
         self.viewModel = viewModel
+        self.searchPlaceholderKey = searchPlaceholderKey
+        self.current = current
+        self.circularArtwork = circularArtwork
         _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
     }
 
@@ -2826,77 +2865,41 @@ private struct AlohaPluginSongListPage: View {
         return songs.filter {
             $0.title.localizedCaseInsensitiveContains(filter)
                 || $0.artists.localizedCaseInsensitiveContains(filter)
+                || $0.album.localizedCaseInsensitiveContains(filter)
         }
     }
 
+    /// AlbumDetailView.swift:139 metadata: "N 首歌曲 · 时长"
+    /// (Formatters.longDuration, Models.swift:607-613).
+    private var metadataText: String {
+        let count = String(format: L.string("coda.songCount"), songs.count)
+        let total = Int(songs.reduce(0) { $0 + $1.duration })
+        guard total > 0 else { return count }
+        let duration = total >= 3600
+            ? String(format: L.string("coda.longDurationHours"),
+                     total / 3600, (total % 3600) / 60)
+            : String(format: L.string("coda.longDurationMinutes"), total / 60)
+        return "\(count) · \(duration)"
+    }
+
     var body: some View {
+        // SongCollectionSplitPage phone: one scroll, VStack
+        // spacing section=20, player clearance at the end.
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top, spacing: 16) {
-                    Group {
-                        if let coverURL {
-                            CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
-                                placeholder: { Color.secondary.opacity(0.2) }
-                        } else {
-                            ZStack {
-                                Color.secondary.opacity(0.2)
-                                Image(systemName: "music.note.list").font(.title).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .frame(width: 120, height: 120)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(title).font(.title2.bold()).lineLimit(2)
-                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                        Text(String(format: L.string("coda.songCount"), songs.count))
-                            .font(.caption).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        Button {
-                            alohaPlayPluginSongs(displayed, at: 0, title: title, viewModel: viewModel)
-                        } label: {
-                            Label(L.string("coda.playAll"), systemImage: "play.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
-                        .disabled(displayed.isEmpty)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if isLoading {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 180)
-                } else if songs.isEmpty, let error {
-                    Text(error).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 180)
-                } else if songs.isEmpty {
-                    Text(L.string("coda.noSongs")).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 180)
-                } else if displayed.isEmpty {
-                    Text(L.string("coda.noMatchingSongs")).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 120)
-                } else {
-                    VStack(spacing: 1) {
-                        ForEach(Array(displayed.enumerated()), id: \.offset) { index, song in
-                            Button {
-                                alohaPlayPluginSongs(displayed, at: index, title: title, viewModel: viewModel)
-                            } label: { AlohaPluginSongRow(song: song, rank: index + 1, accent: viewModel.settingsStore.settings.themeAccent) }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                    .padding(.bottom, -8)
+                content
             }
-            .padding(16)
-            .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $filter, prompt: L.string("coda.searchInList"))
         .alohaPlayerInset(player: viewModel.player)
         .alohaPhoneCoverFlow(
             title: title,
@@ -2907,7 +2910,189 @@ private struct AlohaPluginSongListPage: View {
             },
             isLoading: isLoading,
             accent: accent,
+            player: viewModel.player, current: current,
             onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })
+    }
+
+    /// PlaylistHeader phone (PlaylistDetailHero.swift:
+    /// 44-62): search capsule inset 20 / top small=8, hero
+    /// below; the header pulls rows up by small=8.
+    private var header: some View {
+        VStack(spacing: 0) {
+            searchBar
+                .disabled(isLoading)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+            hero
+        }
+    }
+
+    /// PlaylistSearchBar (:208-239): magnifier title3
+    /// secondary, spacing small=8, horizontal component=16,
+    /// height controlHeight=44, glass capsule.
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+            TextField(L.string(searchPlaceholderKey), text: $filter)
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+            if !filter.isEmpty {
+                Button { filter = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("coda.clearSearch"))
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .glassSurface(.regular.interactive(), in: Capsule())
+    }
+
+    /// PlaylistDetailHero phoneHero (:287-388): artwork
+    /// min(width*0.68, 300) r12 shadow black 0.18/r18/y10,
+    /// title detailTitle (title2 bold) centred 2 lines at
+    /// top page=24, avatar 24 + subtitle subheadline at
+    /// top small=8, metadata subheadline medium secondary
+    /// at top small=8, actions at top component=16; hero
+    /// top section=20, bottom 0 in the header.
+    private var hero: some View {
+        let size = min(pageWidth * 0.68, 300)
+        return VStack(spacing: 0) {
+                Group {
+                    if let coverURL {
+                        CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
+                            placeholder: { artworkPlaceholder }
+                    } else {
+                        artworkPlaceholder
+                    }
+                }
+                .frame(width: size, height: size)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: circularArtwork ? size / 2 : 12,
+                                            style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
+                .accessibilityHidden(true)
+
+                Text(title)
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, 24)
+                    .padding(.horizontal, 20)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .resizable()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .clipShape(Circle())
+                        .accessibilityHidden(true)
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 20)
+
+                Text(metadataText)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.top, 8)
+                    .padding(.horizontal, 20)
+
+            playButton
+                .padding(.top, 16)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 20)
+    }
+
+    /// Page width for the hero artwork (PlaylistDetailHero
+    /// measures its own width, :359-367).
+    @State private var pageWidth: CGFloat = 393
+
+    private var artworkPlaceholder: some View {
+        ZStack {
+            Color.secondary.opacity(0.2)
+            Image(systemName: "music.note.list").font(.title).foregroundStyle(.secondary)
+        }
+    }
+
+    /// PlaylistPrimaryActions play capsule
+    /// (PlaylistDetailHero.swift:488-505): headline label,
+    /// minWidth 116, height detailActionHeight=56, black
+    /// capsule / white text (white/black in dark), row
+    /// maxWidth 328, horizontal inset 20.
+    private var playButton: some View {
+        Button {
+            alohaPlayPluginSongs(displayed, at: 0, title: title, viewModel: viewModel)
+        } label: {
+            Label(L.string("player.play"), systemImage: "play.fill")
+                .font(.headline)
+                .frame(minWidth: 116, maxWidth: .infinity)
+                .frame(height: 56)
+                .foregroundStyle(colorScheme == .dark ? .black : .white)
+                .background(colorScheme == .dark ? Color.white : Color.black, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(displayed.isEmpty)
+        .opacity(displayed.isEmpty ? 0.4 : 1)
+        .frame(maxWidth: 328)
+        .padding(.horizontal, 20)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoading {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 180)
+        } else if songs.isEmpty, let error {
+            Text(error).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 180)
+                .padding(.horizontal, 20)
+        } else if songs.isEmpty {
+            Text(L.string("coda.noSongs")).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 180)
+        } else if displayed.isEmpty {
+            // AlbumDetailView.swift:98-102 empty filter state.
+            VStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 40, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                Text(L.string("coda.noMatchingSongs"))
+                    .font(.headline)
+                Text(L.string("coda.noMatchingSongsHint"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 180)
+        } else {
+            // MusicTrackPanel vertical: rows inset
+            // trackListInset=8 (contentInset 20 - row inset
+            // control=12), row height 64, cover 48.
+            VStack(spacing: 0) {
+                ForEach(Array(displayed.enumerated()), id: \.offset) { index, song in
+                    Button {
+                        alohaPlayPluginSongs(displayed, at: index, title: title, viewModel: viewModel)
+                    } label: {
+                        AlohaPluginSongRow(song: song, rank: index + 1,
+                                           accent: accent, detail: true)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+        }
     }
 }
 

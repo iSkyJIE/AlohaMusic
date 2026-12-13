@@ -1322,3 +1322,12 @@
 "coda.save" = "保存";
 "coda.cancel" = "取消";
 "coda.done" = "完成";
+"coda.back" = "返回";
+"coda.notPlaying" = "未在播放";
+"coda.searchInAlbum" = "在专辑中搜索";
+"coda.searchInPlaylist" = "在歌单中搜索";
+"coda.searchInArtist" = "在歌手中搜索";
+"coda.clearSearch" = "清空搜索";
+"coda.longDurationHours" = "%d 小时 %d 分钟";
+"coda.longDurationMinutes" = "%d 分钟";
+"coda.noMatchingSongsHint" = "试试其他歌名、歌手或专辑";

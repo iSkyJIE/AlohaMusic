@@ -1295,3 +1295,12 @@
 "coda.save" = "저장";
 "coda.cancel" = "취소";
 "coda.done" = "완료";
+"coda.back" = "뒤로";
+"coda.notPlaying" = "재생 중 아님";
+"coda.searchInAlbum" = "앨범에서 검색";
+"coda.searchInPlaylist" = "플레이리스트에서 검색";
+"coda.searchInArtist" = "아티스트에서 검색";
+"coda.clearSearch" = "검색 지우기";
+"coda.longDurationHours" = "%d시간 %d분";
+"coda.longDurationMinutes" = "%d분";
+"coda.noMatchingSongsHint" = "다른 곡, 아티스트 또는 앨범을 시도해 보세요";

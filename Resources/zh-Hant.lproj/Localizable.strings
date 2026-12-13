@@ -1295,3 +1295,12 @@
 "coda.save" = "儲存";
 "coda.cancel" = "取消";
 "coda.done" = "完成";
+"coda.back" = "返回";
+"coda.notPlaying" = "未在播放";
+"coda.searchInAlbum" = "在專輯中搜尋";
+"coda.searchInPlaylist" = "在歌單中搜尋";
+"coda.searchInArtist" = "在歌手中搜尋";
+"coda.clearSearch" = "清除搜尋";
+"coda.longDurationHours" = "%d 小時 %d 分鐘";
+"coda.longDurationMinutes" = "%d 分鐘";
+"coda.noMatchingSongsHint" = "試試其他歌名、歌手或專輯";
