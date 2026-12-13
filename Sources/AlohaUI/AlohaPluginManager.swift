@@ -293,6 +293,36 @@ final class AlohaPluginManager: ObservableObject {
         }
     }
 
+    /// Sources with an account card: enabled platforms plus
+    /// source-only/foreign stream sources (原始 v2
+    /// aloha-original has no platform, playback only, but
+    /// still gets its one card — Jack 2026-12-12).
+    var cardSources: [(plugin: AlohaInstalledPlugin, source: AlohaPluginManifest.Source)] {
+        plugins.flatMap { plugin in
+            plugin.manifest.sources
+                .filter { state(of: $0.id) == .enabled
+                    && (platforms[$0.id] != nil || foreignSourceIDs.contains($0.id)) }
+                .map { (plugin, $0) }
+        }
+    }
+
+    /// Enabled foreign/source-only stream sources with their
+    /// runtime, for the playback chain (Coda ScriptAudioSource
+    /// foreign mode). Aggregate card toggle gates use.
+    var foreignStreamSources: [(plugin: AlohaInstalledPlugin, source: AlohaPluginManifest.Source, runtime: AlohaPluginRuntime)] {
+        plugins.flatMap { plugin in
+            plugin.manifest.sources.compactMap { source in
+                guard state(of: source.id) == .enabled,
+                      foreignSourceIDs.contains(source.id),
+                      let runtime = runtimes[plugin.id],
+                      runtime.sourceRegistrations[source.id]?
+                        .has("playback.audio@1", "getAudioSource") == true
+                else { return nil }
+                return (plugin, source, runtime)
+            }
+        }
+    }
+
     /// The running platform for a source id, when enabled.
     func platform(forSource sourceID: String) -> AlohaScriptPlatform? {
         guard state(of: sourceID) == .enabled else { return nil }

@@ -350,6 +350,51 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
     }
 }
 
+/// Source-only plugin (原始 v2 aloha-original) as a stream
+/// provider for foreign songs: the track's own platform/id
+/// go to `playback.audio@1.getAudioSource` as
+/// `{id, data:{platform, songId}}` (Coda ScriptAudioSource
+/// foreign mode). HYW key: the resolver's `key` (settings
+/// HYW field) is written to plugin storage `hywKey` before
+/// the call, which is where the plugin reads it.
+struct AlohaForeignStreamProvider: MusicStreamProvider {
+    let sourceID: String
+    let runtime: AlohaPluginRuntime
+    var id: String { "plugin:\(sourceID)" }
+    var platforms: Set<MusicPlatform> { [.qq, .netease, .kuwo, .migu] }
+
+    func resolve(_ songID: String, platform: MusicPlatform,
+                 quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+        try? runtime.storage.set("hywKey", .string(key))
+        let level = switch quality {
+        case .lossless: "lossless"
+        case .high: "exhigh"
+        case .standard: "standard"
+        }
+        let item = AlohaJSONValue.object([
+            "id": .string(songID),
+            "data": .object(["platform": .string(platform.rawValue),
+                              "songId": .string(songID)]),
+        ])
+        let value = try await runtime.invoke(
+            source: sourceID, capability: "playback.audio@1",
+            member: "getAudioSource", [item, .string(level)],
+            timeout: runtime.streamTimeout(source: sourceID))
+        guard let address = value["url"]?.string,
+              let url = URL(string: address) ?? AlohaPluginURL.url(address) else {
+            throw SourceError.noResource
+        }
+        var headers: [String: String] = [:]
+        if let raw = value["headers"]?.object {
+            for (name, header) in raw { if let text = header.string { headers[name] = text } }
+        }
+        return ResolvedSourceStream(
+            url: url, headers: headers,
+            claimedQuality: value["quality"]?.string,
+            upstream: value["upstream"]?.string)
+    }
+}
+
 // MARK: - YouTube via plugin (Jack 2026-12-12)
 //
 // YouTube is not built in: it works only when the youtube
@@ -568,6 +613,18 @@ extension AlohaPluginManager {
             let provider = AlohaPluginStreamProvider(platform: platform)
             providers.append(provider)
             routes.append(MusicRoutes.Route(.ext, provider.id))
+        }
+        // Source-only/foreign plugins （原始 v2): routes on
+        // the foreign platforms, gated by the account-card
+        // toggle (no-auth default on).
+        for entry in foreignStreamSources
+        where AlohaAggregateMode.shared.isUsingGuest(entry.source.id, noAuth: true) {
+            let provider = AlohaForeignStreamProvider(
+                sourceID: entry.source.id, runtime: entry.runtime)
+            providers.append(provider)
+            for platform in [MusicPlatform.qq, .netease, .kuwo, .migu] {
+                routes.append(MusicRoutes.Route(platform, provider.id))
+            }
         }
         return (providers, routes)
     }

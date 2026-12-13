@@ -505,7 +505,7 @@ struct AlohaAccountCardsSection: View {
     private var cardEntries: [CardEntry] {
         let needle = query.trimmingCharacters(in: .whitespaces)
         var entries: [CardEntry] = []
-        for entry in manager.enabledSources {
+        for entry in manager.cardSources {
             if entry.plugin.id == "aloha-channels",
                let index = entries.firstIndex(where: { $0.plugin.id == "aloha-channels" }) {
                 entries[index] = CardEntry(plugin: entries[index].plugin,

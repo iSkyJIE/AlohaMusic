@@ -733,7 +733,8 @@ struct SettingsView: View {
                 playerStyleSection
                 colorThemeSection
                 autoSyncSection
-                if !subscription.listing.channels.isEmpty {
+                if !subscription.listing.channels.isEmpty
+                    || AlohaPluginManager.shared.plugin("aloha-channels") != nil {
                     channelsSection
                 }
                 music140LyricsAppearanceSection
@@ -1126,6 +1127,21 @@ struct SettingsView: View {
             }
             // Yingxia `MusicSettingsView` (`MusicPlayerViews.swift:620-626`): the key fields are
             // separate rows after all the toggles, not one field under each toggle.
+            // 原始 plugin HYW key: same field, shown when the
+            // plugin is installed even without the official
+            // source's hyw channel (feeds plugin storage
+            // `hywKey` at resolve time).
+            if !subscription.listing.channels.contains(where: { $0.id == "hyw" }),
+               AlohaPluginManager.shared.plugin("aloha-channels") != nil {
+                TextField("HYW 密钥", text: Binding(
+                    get: { settingsStore.settings.hywKey },
+                    set: {
+                        settingsStore.settings.hywKey = $0
+                        settingsStore.settings.channelKeys["hyw"] = $0
+                    }))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
             ForEach(subscription.listing.channels.filter { $0.keyLabel(languageCode: languageCode) != nil }, id: \.self) { channel in
                 TextField(
                     channel.keyLabel(languageCode: languageCode) ?? channel.displayName(languageCode: languageCode),
@@ -4569,7 +4585,10 @@ struct AlohaSourcesAccountsView: View {
     /// 账户 count: installed platform plugin accounts
     /// (账号管理 cards, Jack 2026-12-12).
     private var accountCount: Int {
-        AlohaPluginManager.shared.enabledSources.count
+        // One card per source, 原始 (aloha-channels) group = 1.
+        let sources = AlohaPluginManager.shared.cardSources
+        let grouped = sources.filter { $0.plugin.id == "aloha-channels" }.count
+        return sources.count - grouped + (grouped > 0 ? 1 : 0)
     }
 
     var body: some View {

@@ -3351,6 +3351,7 @@ public final class PlayerViewModel {
             ext.0.map(\.id).joined(separator: ","),
             ext.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             plugin.0.map(\.id).joined(separator: ","),
+            AlohaAggregateMode.shared.guestOffProviders.sorted().joined(separator: ","),
             settings.disabledChannels.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key",
             settings.audioQuality.rawValue
