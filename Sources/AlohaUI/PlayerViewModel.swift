@@ -3341,19 +3341,25 @@ public final class PlayerViewModel {
         guard let subscription else { return nil }
         let lx = lxSources?.providersAndRoutes() ?? ([], [])
         let ext = extSources?.providersAndRoutes() ?? ([], [])
+        // Platform plugins play their own songs through
+        // `playback.audio@1.getAudioSource` (Coda
+        // ScriptAudioSource), on the `.ext` route after LX/ext.
+        let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes()
         let fingerprint = [
             subscription.listing.channels.map(\.id).joined(separator: ","),
             lx.0.map(\.id).joined(separator: ","),
             lx.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             ext.0.map(\.id).joined(separator: ","),
             ext.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
+            plugin.0.map(\.id).joined(separator: ","),
             settings.disabledChannels.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key",
             settings.audioQuality.rawValue
         ].joined(separator: "|")
         if cachedResolver == nil || cachedResolverFingerprint != fingerprint {
             cachedResolver = subscription.makeResolver(
-                settings: settings, extraProviders: lx.0 + ext.0, extraOrder: lx.1 + ext.1,
+                settings: settings, extraProviders: lx.0 + ext.0 + plugin.0,
+                extraOrder: lx.1 + ext.1 + plugin.1,
                 catalogs: [QQMusicCatalog(), NeteaseMusicCatalog(), KuwoMusicCatalog(), MiguMusicCatalog()],
                 health: healthStore)
             cachedResolverFingerprint = fingerprint
@@ -3376,6 +3382,7 @@ public final class PlayerViewModel {
         if !subscription.listing.channels.isEmpty { return true }
         if let lx = lxSources, !lx.providersAndRoutes().0.isEmpty { return true }
         if let ext = extSources, !ext.providersAndRoutes().0.isEmpty { return true }
+        if !AlohaPluginManager.shared.streamProvidersAndRoutes().0.isEmpty { return true }
         return false
     }
 

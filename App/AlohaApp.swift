@@ -391,6 +391,39 @@ private struct AppMorePage: View {
         .contentShape(.rect(cornerRadius: 14))
     }
 
+    /// Coda 推荐 / 探索 entries (Jack 2026-12-12): the two
+    /// platform-plugin pages, house / safari as in Coda's
+    /// sidebar (SidebarView.swift:32-34), in the same tile/row
+    /// forms as the overflow sections.
+    private var codaEntries: [(title: String, icon: String, tint: Color)] {
+        [(L.string("coda.recommend"), "house.fill", settings.themeAccent),
+         (L.string("coda.explore"), "safari.fill", Color(red: 0.43, green: 0.48, blue: 1.0))]
+    }
+
+    @ViewBuilder
+    private func codaDestination(_ index: Int) -> some View {
+        if index == 0 {
+            AlohaRecommendView(viewModel: viewModel)
+        } else {
+            AlohaExploreView(viewModel: viewModel)
+        }
+    }
+
+    private func codaRow(_ index: Int) -> some View {
+        let entry = codaEntries[index]
+        return HStack(spacing: 12) {
+            GlyphTile(symbol: entry.icon, tint: entry.tint, size: 30)
+            Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.forward")
+                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 14).frame(height: 52)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.primary.opacity(0.06)) }
+        .contentShape(.rect(cornerRadius: 14))
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
@@ -398,12 +431,28 @@ private struct AppMorePage: View {
                     // One list of rows: name, count, chevron
                     // (MoreView.swift:199-207).
                     LazyVStack(spacing: 2) {
+                        ForEach(codaEntries.indices, id: \.self) { index in
+                            NavigationLink { codaDestination(index) } label: { codaRow(index) }
+                                .buttonStyle(LiftButtonStyle())
+                        }
                         ForEach(entries, id: \.self) { entry in
                             entryLink(entry) { row(entry) }
                         }
                     }
                     .padding(.horizontal, 2)
                 } else {
+                    HStack(spacing: 12) {
+                        ForEach(codaEntries.indices, id: \.self) { index in
+                            NavigationLink { codaDestination(index) } label: {
+                                MoreTile(title: codaEntries[index].title,
+                                         icon: codaEntries[index].icon,
+                                         kubai: codaEntries[index].icon,
+                                         tint: codaEntries[index].tint, count: nil)
+                            }
+                            .buttonStyle(LiftButtonStyle())
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                     // Pairs; an odd last tile spans the row
                     // instead of leaving a hole
                     // (MoreView.swift:208-218).

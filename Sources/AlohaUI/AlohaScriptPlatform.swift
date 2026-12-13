@@ -47,6 +47,13 @@ struct AlohaPlatformDescriptor: Equatable, Sendable {
     var playlistSectionTitle: String?
     var renamesPlaylists = false
     var namesOwnQualityTiers = false
+    /// Home feed blocks/modules the plugin declares in its
+    /// `coda.home@1` values (ScriptPlatform.swift:157-186).
+    var homeBlocks: [AlohaHomeBlock] = []
+    var homeModules: [AlohaHomeModule] = []
+    var homeDailyTitle: String?
+    /// `guessYouLike` / `personalFM` / `scenes`.
+    var continuousMix: String?
 
     func supports(_ feature: String) -> Bool { features.contains(feature) }
 }
@@ -82,6 +89,10 @@ final class AlohaScriptPlatform: ObservableObject {
     let manifest: AlohaPluginManifest
     @Published private(set) var registration: AlohaPluginSourceRegistration
     @Published private(set) var descriptor: AlohaPlatformDescriptor
+    /// Explore shelves the plugin listed on request
+    /// (`explore@1.getShelves`, ScriptPlatform+Capabilities
+    /// .swift:653-670); nil until refreshed.
+    var dynamicExploreShelves: [AlohaExploreShelf]?
 
     var provider: String { source.id }
 
@@ -178,6 +189,37 @@ final class AlohaScriptPlatform: ObservableObject {
         let library = registration.capabilities["library@1"]?.values ?? [:]
         if let title = library["playlistSectionTitle"]?.string {
             descriptor.playlistSectionTitle = title
+        }
+        // Home blocks/modules (ScriptPlatform.swift:157-186).
+        let home = registration.capabilities["coda.home@1"]
+        let blocks: [AlohaHomeBlock] = (home?.values["blocks"]?.array ?? []).compactMap { block in
+            guard let slot = block["slot"]?.string, let title = block["title"]?.string else { return nil }
+            return AlohaHomeBlock(slot: slot, title: title,
+                                  layout: block["layout"]?.string == "songs" ? .songs : .playlists,
+                                  requiresLogin: block["requiresLogin"]?.bool ?? false,
+                                  isOptional: block["optional"]?.bool ?? true)
+        }
+        descriptor.homeBlocks = blocks
+        if let names = home?.values["modules"]?.array {
+            descriptor.homeModules = names.compactMap(\.string).map { name in
+                switch name {
+                case "similar": .similar
+                case "scenes": .scenes
+                case "albums": .albums
+                case "artists": .artists
+                default: .discovery(name)
+                }
+            }
+        } else {
+            descriptor.homeModules = (features.contains("personalizedSuggestions") ? [.similar] : [])
+                + blocks.map { .discovery($0.slot) }
+                + (features.contains("newAlbums") ? [.albums] : [])
+                + (features.contains("topArtists") ? [.artists] : [])
+        }
+        if let title = home?.values["dailyTitle"]?.string { descriptor.homeDailyTitle = title }
+        if let mix = home?.values["continuousMix"]?.string,
+           ["guessYouLike", "personalFM", "scenes"].contains(mix) {
+            descriptor.continuousMix = mix
         }
         descriptor.renamesPlaylists = registration.has("mutations@1", "renamePlaylist")
         descriptor.namesOwnQualityTiers = registration.capabilities["playback.audio@1"]?.values["namesOwnTiers"]?.bool ?? false
