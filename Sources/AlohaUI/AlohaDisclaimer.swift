@@ -178,20 +178,24 @@ struct AlohaDisclaimerGate: ViewModifier {
     /// The Aloha colour theme's accent (Coda `Theme.accent`).
     let accent: Color
     @AppStorage(AlohaDisclaimer.acceptedVersionKey) private var acceptedDisclaimer = 0
-    @State private var isPresented = false
 
     func body(content: Content) -> some View {
+        // Presentation derives from the accepted version
+        // itself, not @State set from .task: the task-set
+        // flag could land before the window could present
+        // (or be swiped away unaccepted), so the sheet
+        // surfaced later on an unrelated tap (Jack
+        // 2026-12-13: tapping 音乐库 popped it once).
+        // Derived, it shows at first open until agreed,
+        // cannot be swiped away, and never returns after.
         content
-            .task {
-                if acceptedDisclaimer < AlohaDisclaimer.version {
-                    isPresented = true
-                }
-            }
-            .sheet(isPresented: $isPresented) {
+            .sheet(isPresented: Binding(
+                get: { acceptedDisclaimer < AlohaDisclaimer.version },
+                set: { _ in })) {
                 AlohaDisclaimerView(accent: accent, onAgree: {
                     acceptedDisclaimer = AlohaDisclaimer.version
-                    isPresented = false
                 })
+                .interactiveDismissDisabled()
             }
     }
 }

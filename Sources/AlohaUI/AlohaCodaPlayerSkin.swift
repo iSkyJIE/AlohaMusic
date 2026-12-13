@@ -1914,7 +1914,7 @@ private struct AlohaArtworkSwipeGestureSurface: UIViewRepresentable {
             }
         }
 
-        override func gestureRecognizerShouldBegin(
+        func gestureRecognizerShouldBegin(
             _ gesture: UIGestureRecognizer) -> Bool {
             guard let pan = gesture as? UIPanGestureRecognizer else { return true }
             guard parent.isEnabled else { return false }
@@ -2780,7 +2780,7 @@ private struct AlohaCodaDismissPanObserver: UIViewRepresentable {
             return !touchIsInPresentedSheet()
         }
 
-        func gestureRecognizerShouldBegin(
+        override func gestureRecognizerShouldBegin(
             _ gesture: UIGestureRecognizer) -> Bool {
             guard let pan = gesture as? UIPanGestureRecognizer else { return false }
             let velocity = pan.velocity(in: nil)
