@@ -428,7 +428,7 @@ final class AlohaAccountStore: ObservableObject {
         let client = AlohaNeteaseClient(cookies: keychain.passwords()
             .filter { ["MUSIC_U", "__csrf"].contains($0.key) })
         if let profile = try? await AlohaNeteaseLogin.userAccount(using: client),
-           let nickname = profile?.nickname, !nickname.isEmpty {
+           let nickname = profile.nickname, !nickname.isEmpty {
             try? keychain.setPassword(nickname, for: "nickname")
             reload()
         }
