@@ -513,7 +513,8 @@ struct SettingsView: View {
                 case .playback: playbackPage
                 case .lyrics: lyricsPage
                 case .sources: sourcesPage
-                case .backup: AlohaBackupView(settingsStore: settingsStore, dataDirectory: dataDirectory,
+                case .backup: AlohaBackupView(settingsStore: settingsStore, subscription: subscription,
+                                              dataDirectory: dataDirectory,
                                               lxSources: lxSources, extSources: extSources)
                 case .diagnostics: AlohaDiagnosticsView(settingsStore: settingsStore)
                 case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory, viewModel: viewModel)
@@ -2386,6 +2387,7 @@ private struct AlohaBackupDocument: FileDocument {
 
 struct AlohaBackupView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
     let dataDirectory: URL?
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?

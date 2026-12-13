@@ -76,30 +76,12 @@ final class CloudChannelTests: XCTestCase {
         XCTAssertThrowsError(try CloudMusicListing.parse(empty))
     }
 
-    func testBundledSnapshotSanity() {
-        // The snapshot bundled with the plugin (fetched 2026-12-07)
-        // must be usable offline: six channels, the subscription
-        // order, and the four primaries.
-        let listing = CloudMusicListing.bundled
-        XCTAssertEqual(listing.channels.count, 6)
-        XCTAssertEqual(
-            listing.channels.map(\.id).sorted(),
-            ["gdstudio", "hyw", "migu", "nianxin", "vkeys", "xinghai"]
-        )
-        XCTAssertEqual(listing.routes.order.first?.provider, "migu")
-        XCTAssertEqual(listing.routes.primaries, 4)
-        XCTAssertFalse(listing.notes(languageCode: "en").isEmpty)
-        XCTAssertEqual(CloudMusicListing.subscriptionURL.absoluteString, "https://bright-harbor.pages.dev/v1/tvbox.json")
-        // Every route's provider exists in the channel list.
-        let ids = Set(listing.channels.map(\.id))
-        for route in listing.routes.order {
-            XCTAssertTrue(ids.contains(route.provider), "route provider \(route.provider) has no channel")
-        }
-        // GD and Xinghai carry their budgets; the others don't.
-        let budgets = Dictionary(uniqueKeysWithValues: listing.channels.compactMap { channel in
-            channel.budget.map { (channel.id, $0) }
-        })
-        XCTAssertEqual(budgets["gdstudio"], 50)
-        XCTAssertEqual(budgets["xinghai"], 30)
+    func testEmptyListingHasNoChannels() {
+        // Nothing built in (Jack 2026-12-12): without a
+        // subscription the listener added, no channels.
+        let listing = CloudMusicListing.empty
+        XCTAssertTrue(listing.channels.isEmpty)
+        XCTAssertTrue(listing.routes.order.isEmpty)
+        XCTAssertEqual(listing.routes.primaries, 0)
     }
 }

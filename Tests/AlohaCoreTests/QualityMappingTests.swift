@@ -28,18 +28,18 @@ final class QualityMappingTests: XCTestCase {
     private static let base = URL(string: "https://example.com/hls/master.m3u8")!
 
     func testPreferHighPicksLC() {
-        let url = InnerTubeClient.parseHLSMaster(Self.master, baseURL: Self.base, preferHighQuality: true)
+        let url = AlohaHLSMaster.parseHLSMaster(Self.master, baseURL: Self.base, preferHighQuality: true)
         XCTAssertEqual(url?.absoluteString, "https://example.com/hls/itag/234/playlist.m3u8")
     }
 
     func testStandardPicksHE() {
-        let url = InnerTubeClient.parseHLSMaster(Self.master, baseURL: Self.base, preferHighQuality: false)
+        let url = AlohaHLSMaster.parseHLSMaster(Self.master, baseURL: Self.base, preferHighQuality: false)
         XCTAssertEqual(url?.absoluteString, "https://example.com/hls/itag/233/playlist.m3u8")
     }
 
     func testDefaultIsPreferHigh() {
         // Existing callers pass no flag: behaviour is unchanged.
-        let url = InnerTubeClient.parseHLSMaster(Self.master, baseURL: Self.base)
+        let url = AlohaHLSMaster.parseHLSMaster(Self.master, baseURL: Self.base)
         XCTAssertEqual(url?.absoluteString, "https://example.com/hls/itag/234/playlist.m3u8")
     }
 
@@ -49,7 +49,7 @@ final class QualityMappingTests: XCTestCase {
         #EXT-X-STREAM-INF:BANDWIDTH=100000
         https://example.com/hls/video.m3u8
         """
-        XCTAssertNil(InnerTubeClient.parseHLSMaster(noAudio, baseURL: Self.base))
+        XCTAssertNil(AlohaHLSMaster.parseHLSMaster(noAudio, baseURL: Self.base))
     }
 
     // MARK: - Four-tier mapping

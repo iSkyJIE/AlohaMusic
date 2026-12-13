@@ -26,7 +26,7 @@ final class HLSAudioTests: XCTestCase {
     func testParseHLSMasterPrefersLCAACRendition() {
         // Both audio renditions are DEFAULT=YES; the higher itag
         // (234, LC-AAC ~itag 140) wins over 233 (HE-AAC ~itag 139).
-        let url = InnerTubeClient.parseHLSMaster(master, baseURL: base)
+        let url = AlohaHLSMaster.parseHLSMaster(master, baseURL: base)
         XCTAssertEqual(url?.absoluteString, "https://example.invalid/hls/itag/234/playlist.m3u8")
     }
 
@@ -35,7 +35,7 @@ final class HLSAudioTests: XCTestCase {
         #EXTM3U
         #EXT-X-MEDIA:URI="audio/234.m3u8",TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES,AUTOSELECT=YES
         """
-        let url = InnerTubeClient.parseHLSMaster(text, baseURL: base)
+        let url = AlohaHLSMaster.parseHLSMaster(text, baseURL: base)
         XCTAssertEqual(url?.absoluteString, "https://example.invalid/hls/audio/234.m3u8")
     }
 
@@ -45,7 +45,7 @@ final class HLSAudioTests: XCTestCase {
         #EXT-X-MEDIA:URI="https://example.invalid/hls/itag/233/playlist.m3u8",TYPE=AUDIO,GROUP-ID="233",NAME="Default",AUTOSELECT=YES
         #EXT-X-MEDIA:URI="https://example.invalid/hls/itag/234/playlist.m3u8",TYPE=AUDIO,GROUP-ID="234",NAME="Default",AUTOSELECT=YES
         """
-        let url = InnerTubeClient.parseHLSMaster(text, baseURL: base)
+        let url = AlohaHLSMaster.parseHLSMaster(text, baseURL: base)
         XCTAssertEqual(url?.absoluteString, "https://example.invalid/hls/itag/233/playlist.m3u8")
     }
 
@@ -55,12 +55,12 @@ final class HLSAudioTests: XCTestCase {
         #EXT-X-STREAM-INF:BANDWIDTH=119333,CODECS="avc1.4D400C,mp4a.40.5"
         https://example.invalid/hls/itag/229/playlist.m3u8
         """
-        XCTAssertNil(InnerTubeClient.parseHLSMaster(text, baseURL: base))
-        XCTAssertNil(InnerTubeClient.parseHLSMaster("", baseURL: base))
+        XCTAssertNil(AlohaHLSMaster.parseHLSMaster(text, baseURL: base))
+        XCTAssertNil(AlohaHLSMaster.parseHLSMaster("", baseURL: base))
     }
 
     func testParseHLSAttributesKeepsCommasInsideQuotes() {
-        let attrs = InnerTubeClient.parseHLSAttributes(
+        let attrs = AlohaHLSMaster.parseHLSAttributes(
             "URI=\"https://example.invalid/a,b/c.m3u8\",TYPE=AUDIO,DEFAULT=YES")
         XCTAssertEqual(attrs["URI"], "https://example.invalid/a,b/c.m3u8")
         XCTAssertEqual(attrs["TYPE"], "AUDIO")
@@ -68,8 +68,8 @@ final class HLSAudioTests: XCTestCase {
     }
 
     func testItagNumber() {
-        XCTAssertEqual(InnerTubeClient.itagNumber(in: "https://example.invalid/hls/itag/234/playlist.m3u8"), 234)
-        XCTAssertNil(InnerTubeClient.itagNumber(in: "https://example.invalid/hls/audio.m3u8"))
+        XCTAssertEqual(AlohaHLSMaster.itagNumber(in: "https://example.invalid/hls/itag/234/playlist.m3u8"), 234)
+        XCTAssertNil(AlohaHLSMaster.itagNumber(in: "https://example.invalid/hls/audio.m3u8"))
     }
 
     // MARK: - Format selection
@@ -86,7 +86,7 @@ final class HLSAudioTests: XCTestCase {
             format(itag: 140, url: "https://example.invalid/140"),
             format(itag: 251, url: "https://example.invalid/251"),
         ]
-        let picked = InnerTubeClient.selectProgressiveAudioURL(from: formats)
+        let picked = AlohaHLSMaster.selectProgressiveAudioURL(from: formats)
         XCTAssertEqual(picked?.itag, 140)
         XCTAssertEqual(picked?.url.absoluteString, "https://example.invalid/140")
     }
@@ -98,19 +98,19 @@ final class HLSAudioTests: XCTestCase {
             format(itag: 251, url: "https://example.invalid/251"),
             format(itag: 139, url: "https://example.invalid/139"),
         ]
-        let picked = InnerTubeClient.selectProgressiveAudioURL(from: formats)
+        let picked = AlohaHLSMaster.selectProgressiveAudioURL(from: formats)
         XCTAssertEqual(picked?.itag, 139)
     }
 
     func testSelectProgressiveAudioNoneReturnsNil() {
-        XCTAssertNil(InnerTubeClient.selectProgressiveAudioURL(from: [format(itag: 251, url: "https://example.invalid/251")]))
-        XCTAssertNil(InnerTubeClient.selectProgressiveAudioURL(from: []))
+        XCTAssertNil(AlohaHLSMaster.selectProgressiveAudioURL(from: [format(itag: 251, url: "https://example.invalid/251")]))
+        XCTAssertNil(AlohaHLSMaster.selectProgressiveAudioURL(from: []))
     }
 
     func testLengthSecondsStringAndNumber() {
-        XCTAssertEqual(InnerTubeClient.lengthSeconds(in: ["videoDetails": ["lengthSeconds": "259"]]), 259)
-        XCTAssertEqual(InnerTubeClient.lengthSeconds(in: ["videoDetails": ["lengthSeconds": 259]]), 259)
-        XCTAssertNil(InnerTubeClient.lengthSeconds(in: ["videoDetails": [:]]))
-        XCTAssertNil(InnerTubeClient.lengthSeconds(in: [:]))
+        XCTAssertEqual(AlohaHLSMaster.lengthSeconds(in: ["videoDetails": ["lengthSeconds": "259"]]), 259)
+        XCTAssertEqual(AlohaHLSMaster.lengthSeconds(in: ["videoDetails": ["lengthSeconds": 259]]), 259)
+        XCTAssertNil(AlohaHLSMaster.lengthSeconds(in: ["videoDetails": [:]]))
+        XCTAssertNil(AlohaHLSMaster.lengthSeconds(in: [:]))
     }
 }
