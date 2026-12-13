@@ -311,19 +311,43 @@ struct AlohaListeningReport {
         var id: Date { start }
     }
     struct ProviderShare: Identifiable {
-        let provider: PlaylistSource
+        // Real platform id (qq/netease/kugou/...), not
+        // PlaylistSource: plugin tracks all carry source
+        // .ext, so bucketing by effectiveSource collapsed
+        // every platform into one "扩展" share and the
+        // section never showed (Jack 2026-12-13). Coda
+        // buckets by track.provider (ListeningReport.swift).
+        let provider: String
         var seconds: TimeInterval
-        var id: String { provider.rawValue }
+        var id: String { provider }
         var name: String {
             switch provider {
-            case .youtube: return "YouTube"
-            case .spotify: return "Spotify"
-            case .qq: return "QQ 音乐"
-            case .netease: return "网易云音乐"
-            case .kuwo: return "酷我音乐"
-            case .migu: return "咪咕音乐"
-            case .ext: return "扩展"
+            case "youtube": return "YouTube"
+            case "spotify": return "Spotify"
+            case "qq", "aloha-qq": return "QQ 音乐"
+            case "netease", "aloha-netease": return "网易云音乐"
+            case "kuwo": return "酷我音乐"
+            case "migu": return "咪咕音乐"
+            case "kugou": return "酷狗音乐"
+            case "bodian": return "波点音乐"
+            case "qishui": return "汽水音乐"
+            case "ext": return "扩展"
+            default: return provider
             }
+        }
+        /// Platform id for a track: plugin provider from
+        /// catalogIDs[.ext] ("provider\u{1}id") or the
+        /// "plugin:provider:id" videoId, else its source.
+        static func providerID(for track: PlaylistTrack) -> String {
+            if let ext = track.catalogIDs?[.ext],
+               let provider = ext.split(separator: "\u{1}").first, !provider.isEmpty {
+                return String(provider)
+            }
+            if track.videoId.hasPrefix("plugin:") {
+                let parts = track.videoId.split(separator: ":", maxSplits: 2)
+                if parts.count == 3, !parts[1].isEmpty { return String(parts[1]) }
+            }
+            return track.effectiveSource.rawValue
         }
     }
     enum BucketUnit { case day, month, year }
@@ -363,7 +387,7 @@ struct AlohaListeningReport {
 
         var songs: [String: SongRank] = [:]
         var artists: [String: ArtistRank] = [:]
-        var providers: [PlaylistSource: TimeInterval] = [:]
+        var providers: [String: TimeInterval] = [:]
         var hours = [TimeInterval](repeating: 0, count: 24)
         var days: [Date: TimeInterval] = [:]
         for event in events {
@@ -375,7 +399,7 @@ struct AlohaListeningReport {
                 artists[name, default: ArtistRank(name: name, plays: 0, seconds: 0)].plays += play
                 artists[name]?.seconds += event.seconds
             }
-            providers[track.effectiveSource, default: 0] += event.seconds
+            providers[ProviderShare.providerID(for: track), default: 0] += event.seconds
             hours[calendar.component(.hour, from: event.startedAt)] += event.seconds
             days[calendar.startOfDay(for: event.startedAt), default: 0] += event.seconds
         }
@@ -568,7 +592,7 @@ struct AlohaListeningReportView: View {
                     hoursCard(report)
                     topSongs(report)
                     topArtists(report)
-                    if report.providers.count > 1 { providersCard(report) }
+                    if !report.providers.isEmpty { providersCard(report) }
                     Text("仅统计在本机播放的歌曲。播放满 30 秒（短歌曲为一半）计为一次播放。")
                         .font(.caption).foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -924,7 +948,7 @@ struct AlohaListeningReportView: View {
         // is the raw provider id).
         func source(_ share: AlohaListeningReport.ProviderShare) -> AlohaPluginManifest.Source? {
             pluginManager.plugins.lazy.flatMap(\.manifest.sources)
-                .first { $0.id == share.provider.rawValue }
+                .first { $0.id == share.provider || $0.id == "aloha-" + share.provider }
         }
         func color(_ share: AlohaListeningReport.ProviderShare) -> Color {
             let palette = source(share)?.mark?.palette
