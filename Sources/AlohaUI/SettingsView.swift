@@ -3684,7 +3684,7 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     // the bar; history/favorites/cache/settings overflow into
     // More. On the wide bar seven fit, so only settings
     // overflows.
-    case home, playlists, search, history, favorites, cache, settings, recommend, explore, more
+    case home, playlists, search, history, favorites, cache, settings, recommend, explore, report, library, more
     var id: String { rawValue }
     /// Yingxia `AppSection.launchChoices` (App/RootView.swift:
     /// 14-15): "Pages the app can open on: places one browses
@@ -3698,7 +3698,7 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     /// Listed in the user's own tab order (`storedOrder`), so
     /// the picker follows 编辑标签栏.
     static var launchChoices: [AlohaMainTab] {
-        let choices: [AlohaMainTab] = [.home, .playlists, .favorites, .cache, .recommend, .explore]
+        let choices: [AlohaMainTab] = [.home, .playlists, .favorites, .cache, .recommend, .explore, .report, .library]
         return storedOrder.filter { choices.contains($0) }
     }
     var title: String {
@@ -3711,6 +3711,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .cache: L.string("more.cache")
         case .recommend: L.string("coda.recommend")
         case .explore: L.string("coda.explore")
+        case .report: L.string("coda.listeningReport")
+        case .library: L.string("coda.library")
         case .settings: L.string("nav.settings")
         case .more: L.string("nav.more")
         }
@@ -3726,6 +3728,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .cache: "arrow.down.circle.fill"
         case .recommend: "house.fill"
         case .explore: "safari.fill"
+        case .report: "chart.pie"
+        case .library: "music.note.square.stack"
         case .settings: "slider.horizontal.3"
         case .more: "ellipsis"
         }
@@ -3743,6 +3747,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .cache: "k-download-teal"
         case .recommend: "house.fill"
         case .explore: "safari.fill"
+        case .report: "chart.pie"
+        case .library: "music.note.square.stack"
         case .settings, .more: "k-settings-gray"
         }
     }
@@ -3762,6 +3768,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .cache: Color(red: 0.20, green: 0.84, blue: 0.80)
         case .recommend: Color(red: 1.0, green: 0.45, blue: 0.20)
         case .explore: Color(red: 0.43, green: 0.48, blue: 1.0)
+        case .report: Color(red: 0.62, green: 0.36, blue: 0.95)
+        case .library: Color(red: 0.95, green: 0.30, blue: 0.35)
         case .settings, .more: Color(white: 0.56)
         }
     }

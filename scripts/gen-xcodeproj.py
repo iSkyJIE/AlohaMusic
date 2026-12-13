@@ -163,6 +163,8 @@ PLUGIN_FILES = [
     "AlohaPluginInterface.swift",
     "AlohaPlatformMark.swift",
     "AlohaPluginBrowse.swift",
+    "AlohaListeningReport.swift",
+    "AlohaLibraryView.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).

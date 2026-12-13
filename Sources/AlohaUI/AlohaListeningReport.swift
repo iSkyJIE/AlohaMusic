@@ -1,0 +1,1105 @@
+import Charts
+import SwiftUI
+import UIKit
+
+// MARK: - 听歌报告 (Coda 0.1.6 port, Jack 2026-12-12)
+//
+// Ported from iSkyJIE/Coda 0.1.6 (575e364):
+// - model/period/buckets/listenerType/durationText:
+//   Core/Models/ListeningReport.swift:1-259
+// - page (header/period picker/stepper/hero/trend/hours/
+//   top songs/top artists/providers/footer):
+//   Features/Pages/ListeningReportView.swift:1-675
+// - share sheet/card: Features/Pages/
+//   ListeningReportShareCard.swift:1-276 (brand text Aloha)
+// - event/log/recorder/accumulator:
+//   Core/Storage/ListeningLog.swift:9-33,109-276,
+//   Core/Player/LocalPlaybackHistory.swift:122-195,
+//   Core/Player/PlaybackListeningAccumulator.swift:1-22
+// Adaptations (Aloha has no Coda Track/provider/device sync):
+// track = PlaylistTrack keyed by PlaybackHistoryStore.trackKey,
+// provider = effectiveSource, single device only (no multi-
+// device picker/sync — stated gap), accent = color-theme
+// accent (never Coda red), hero gradient from theme accent +
+// cover (no artwork-palette extraction — stated gap).
+// Existing local play history seeds the log once (each deduped
+// entry = one listen at playedAt, seconds = saved position);
+// new plays record real heard seconds from then on.
+
+struct AlohaListeningEvent: Codable, Hashable, Identifiable {
+    let id: UUID
+    let trackKey: String
+    let startedAt: Date
+    var seconds: TimeInterval
+    let duration: TimeInterval
+    private enum CodingKeys: String, CodingKey {
+        case id, trackKey = "t", startedAt = "at", seconds = "s", duration = "d"
+    }
+    var countsAsPlay: Bool {
+        let threshold = duration > 0 ? min(30, max(duration / 2, AlohaListeningLog.minimumSeconds)) : 30
+        return seconds >= threshold
+    }
+}
+
+@MainActor
+final class AlohaListeningLog: ObservableObject {
+    static let shared = AlohaListeningLog()
+    nonisolated static let minimumSeconds: TimeInterval = 5
+    @Published private(set) var events: [AlohaListeningEvent] = []
+    @Published private(set) var tracks: [String: PlaylistTrack] = [:]
+    @Published private(set) var isLoaded = false
+    private var directory: URL?
+    private var seeded = false
+    private var writing: Task<Void, Never>?
+
+    private struct Snapshot: Codable {
+        var seeded = false
+        var tracks: [PlaylistTrack] = []
+        var events: [AlohaListeningEvent] = []
+    }
+    private var file: URL? { directory?.appendingPathComponent("listening-log.json") }
+
+    func configure(directory: URL) {
+        if self.directory == nil { self.directory = directory }
+    }
+
+    func load(historyStore: PlaybackHistoryStore?) async {
+        if isLoaded { return }
+        if let file, let data = try? Data(contentsOf: file),
+           let snap = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            seeded = snap.seeded
+            tracks = Dictionary(snap.tracks.map { (PlaybackHistoryStore.trackKey($0), $0) },
+                                uniquingKeysWith: { _, new in new })
+            events = snap.events.sorted { $0.startedAt < $1.startedAt }
+        }
+        if !seeded, let historyStore {
+            // One-time seed from local play history (deduped,
+            // newest 50): playedAt + saved position.
+            for entry in await historyStore.recent(limit: PlaybackHistoryStore.maxEntries) {
+                guard let track = entry.track, entry.lastPositionSeconds >= Self.minimumSeconds else { continue }
+                let key = PlaybackHistoryStore.trackKey(track)
+                tracks[key] = track
+                events.append(AlohaListeningEvent(
+                    id: UUID(), trackKey: key, startedAt: entry.playedAt,
+                    seconds: entry.lastPositionSeconds,
+                    duration: track.durationSeconds ?? 0))
+            }
+            events.sort { $0.startedAt < $1.startedAt }
+            seeded = true
+            save()
+        }
+        isLoaded = true
+    }
+
+    func record(_ event: AlohaListeningEvent, track: PlaylistTrack) {
+        guard event.seconds >= Self.minimumSeconds else { return }
+        tracks[event.trackKey] = track
+        if let i = events.lastIndex(where: { $0.id == event.id }) {
+            events[i].seconds = max(events[i].seconds, event.seconds)
+        } else {
+            events.append(event)
+        }
+        save()
+    }
+
+    func clear() {
+        events = []; tracks = []; seeded = true
+        save()
+    }
+
+    private func save() {
+        guard let file else { return }
+        let snap = Snapshot(seeded: seeded, tracks: Array(tracks.values), events: events)
+        let previous = writing
+        writing = Task.detached(priority: .utility) {
+            await previous?.value
+            guard let data = try? JSONEncoder().encode(snap) else { return }
+            try? FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+}
+
+/// Coda PlaybackListeningAccumulator (verbatim logic).
+struct AlohaListeningAccumulator {
+    private var position: TimeInterval?
+    private var uptime: TimeInterval?
+    private var advancing = false
+    private(set) var seconds: TimeInterval = 0
+    mutating func sample(position next: TimeInterval, advancing nextAdvancing: Bool, uptime now: TimeInterval) {
+        defer {
+            position = next.isFinite && next >= 0 ? next : nil
+            uptime = now.isFinite ? now : nil
+            advancing = nextAdvancing
+        }
+        guard advancing, let position, let uptime, next.isFinite, now.isFinite else { return }
+        let mediaDelta = next - position, elapsed = now - uptime
+        guard elapsed > 0, mediaDelta >= 0, mediaDelta <= elapsed * 1.25 + 0.5 else { return }
+        seconds += min(mediaDelta, elapsed)
+    }
+    mutating func discontinuity() { position = nil; uptime = nil; advancing = false }
+}
+
+/// Coda LocalHistoryRecorder, listening-log half only
+/// (Aloha history recording already exists in the player).
+@MainActor
+final class AlohaListeningRecorder {
+    static let logInterval: TimeInterval = 30
+    private var track: PlaylistTrack?
+    private var listening = AlohaListeningAccumulator()
+    private var event: AlohaListeningEvent?
+    private var loggedSeconds: TimeInterval = 0
+
+    func sample(track current: PlaylistTrack?, position: TimeInterval, advancing: Bool) {
+        guard let current else { finish(); return }
+        if track.map(PlaybackHistoryStore.trackKey) != PlaybackHistoryStore.trackKey(current) {
+            finish()
+            track = current
+            listening = AlohaListeningAccumulator()
+            event = nil
+            loggedSeconds = 0
+        }
+        listening.sample(position: position, advancing: advancing,
+                         uptime: ProcessInfo.processInfo.systemUptime)
+        guard listening.seconds >= 0.25 else { return }
+        if event == nil {
+            event = AlohaListeningEvent(
+                id: UUID(), trackKey: PlaybackHistoryStore.trackKey(current),
+                startedAt: .now, seconds: 0, duration: current.durationSeconds ?? 0)
+        }
+        if listening.seconds - loggedSeconds >= Self.logInterval { logListening() }
+    }
+    func discontinuity() { listening.discontinuity() }
+    func checkpoint() { logListening() }
+    func finish() {
+        logListening()
+        track = nil
+        event = nil
+    }
+    private func logListening() {
+        guard let track, var event, listening.seconds > loggedSeconds else { return }
+        event.seconds = listening.seconds
+        self.event = event
+        loggedSeconds = listening.seconds
+        AlohaListeningLog.shared.record(event, track: track)
+    }
+}
+
+// MARK: - Report model (Coda ListeningReport.swift)
+
+enum AlohaReportPeriod: String, CaseIterable, Identifiable, Hashable {
+    case week, month, year, all
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .week: return "周"
+        case .month: return "月"
+        case .year: return "年"
+        case .all: return "全部"
+        }
+    }
+    func interval(offset: Int, now: Date = .now, calendar: Calendar = .current) -> DateInterval? {
+        let component: Calendar.Component
+        switch self {
+        case .week: component = .weekOfYear
+        case .month: component = .month
+        case .year: component = .year
+        case .all: return nil
+        }
+        guard let shifted = calendar.date(byAdding: component, value: -offset, to: now) else { return nil }
+        return calendar.dateInterval(of: component, for: shifted)
+    }
+    func label(offset: Int, now: Date = .now, calendar: Calendar = .current) -> String {
+        guard let interval = interval(offset: offset, now: now, calendar: calendar) else {
+            return "全部时间"
+        }
+        switch (self, offset) {
+        case (.week, 0): return "本周"
+        case (.week, 1): return "上周"
+        case (.month, 0): return "本月"
+        case (.year, 0): return "今年"
+        default: break
+        }
+        let start = interval.start
+        let year = calendar.component(.year, from: start)
+        switch self {
+        case .week:
+            let end = calendar.date(byAdding: .day, value: -1, to: interval.end) ?? interval.end
+            let format = Date.FormatStyle(calendar: calendar).month(.defaultDigits).day()
+            return "\(start.formatted(format)) – \(end.formatted(format))"
+        case .month: return "\(year)年\(calendar.component(.month, from: start))月"
+        case .year: return "\(year)年"
+        case .all: return "全部时间"
+        }
+    }
+}
+
+struct AlohaListeningReport {
+    struct SongRank: Identifiable {
+        let track: PlaylistTrack
+        var plays: Int
+        var seconds: TimeInterval
+        var id: String { PlaybackHistoryStore.trackKey(track) }
+    }
+    struct ArtistRank: Identifiable {
+        let name: String
+        var plays: Int
+        var seconds: TimeInterval
+        var coverURL: String?
+        var id: String { name }
+    }
+    struct Bucket: Identifiable {
+        let start: Date
+        let label: String
+        var seconds: TimeInterval
+        var id: Date { start }
+    }
+    struct ProviderShare: Identifiable {
+        let provider: PlaylistSource
+        var seconds: TimeInterval
+        var id: String { provider.rawValue }
+        var name: String {
+            switch provider {
+            case .youtube: return "YouTube"
+            case .spotify: return "Spotify"
+            case .qq: return "QQ 音乐"
+            case .netease: return "网易云音乐"
+            case .kuwo: return "酷我音乐"
+            case .migu: return "咪咕音乐"
+            case .ext: return "扩展"
+            }
+        }
+    }
+    enum BucketUnit { case day, month, year }
+
+    let period: AlohaReportPeriod
+    let totalSeconds: TimeInterval
+    let plays: Int
+    let songCount: Int
+    let artistCount: Int
+    let activeDays: Int
+    let longestStreak: Int
+    let songs: [SongRank]
+    let artists: [ArtistRank]
+    let buckets: [Bucket]
+    let bucketUnit: BucketUnit
+    let hours: [TimeInterval]
+    let providers: [ProviderShare]
+    let peakDay: (date: Date, seconds: TimeInterval)?
+
+    var isEmpty: Bool { totalSeconds <= 0 }
+    var minutes: Int { Int((totalSeconds / 60).rounded()) }
+    var busiestHour: Int? {
+        guard let max = hours.max(), max > 0 else { return nil }
+        return hours.firstIndex(of: max)
+    }
+
+    init(events allEvents: [AlohaListeningEvent], tracks: [String: PlaylistTrack],
+         period: AlohaReportPeriod, offset: Int, now: Date = .now,
+         calendar: Calendar = .current) {
+        self.period = period
+        let interval = period.interval(offset: offset, now: now, calendar: calendar)
+        let events = allEvents.filter { event in
+            tracks[event.trackKey] != nil && (interval.map { $0.contains(event.startedAt) } ?? true)
+        }
+        totalSeconds = events.reduce(0) { $0 + $1.seconds }
+        plays = events.filter(\.countsAsPlay).count
+
+        var songs: [String: SongRank] = [:]
+        var artists: [String: ArtistRank] = [:]
+        var providers: [PlaylistSource: TimeInterval] = [:]
+        var hours = [TimeInterval](repeating: 0, count: 24)
+        var days: [Date: TimeInterval] = [:]
+        for event in events {
+            guard let track = tracks[event.trackKey] else { continue }
+            let play = event.countsAsPlay ? 1 : 0
+            songs[event.trackKey, default: SongRank(track: track, plays: 0, seconds: 0)].plays += play
+            songs[event.trackKey]?.seconds += event.seconds
+            if let name = track.artist, !name.isEmpty {
+                artists[name, default: ArtistRank(name: name, plays: 0, seconds: 0)].plays += play
+                artists[name]?.seconds += event.seconds
+            }
+            providers[track.effectiveSource, default: 0] += event.seconds
+            hours[calendar.component(.hour, from: event.startedAt)] += event.seconds
+            days[calendar.startOfDay(for: event.startedAt), default: 0] += event.seconds
+        }
+        let rankedSongs = songs.values.sorted { ($0.plays, $0.seconds) > ($1.plays, $1.seconds) }
+        self.songs = rankedSongs
+        songCount = songs.count
+        var artistCovers: [String: String] = [:]
+        for song in rankedSongs {
+            guard let cover = song.track.coverURLString, let name = song.track.artist,
+                  !name.isEmpty, artistCovers[name] == nil else { continue }
+            artistCovers[name] = cover
+        }
+        self.artists = artists.values.map { artist in
+            var artist = artist
+            artist.coverURL = artistCovers[artist.name]
+            return artist
+        }.sorted { ($0.plays, $0.seconds) > ($1.plays, $1.seconds) }
+        artistCount = artists.count
+        self.providers = providers.map { ProviderShare(provider: $0.key, seconds: $0.value) }
+            .sorted { $0.seconds > $1.seconds }
+        self.hours = hours
+
+        let activeDates = days.filter { $0.value >= 60 }.keys.sorted()
+        activeDays = activeDates.count
+        var longest = 0, run = 0
+        var previous: Date?
+        for day in activeDates {
+            if let previous, calendar.date(byAdding: .day, value: 1, to: previous) == day { run += 1 } else { run = 1 }
+            longest = max(longest, run)
+            previous = day
+        }
+        longestStreak = longest
+        peakDay = days.max { $0.value < $1.value }.map { ($0.key, $0.value) }
+
+        let span: DateInterval? = interval ?? events.map(\.startedAt).min().map { first in
+            DateInterval(start: first, end: max(now, first))
+        }
+        let unit: BucketUnit
+        switch period {
+        case .week, .month: unit = .day
+        case .year: unit = .month
+        case .all:
+            let years = span.map { calendar.dateComponents([.year], from: $0.start, to: $0.end).year ?? 0 } ?? 0
+            unit = years >= 2 ? .year : .month
+        }
+        bucketUnit = unit
+        buckets = Self.buckets(events: events, span: span, unit: unit, calendar: calendar)
+    }
+
+    private static func buckets(events: [AlohaListeningEvent], span: DateInterval?,
+                                unit: BucketUnit, calendar: Calendar) -> [Bucket] {
+        guard let span else { return [] }
+        let component: Calendar.Component
+        switch unit {
+        case .day: component = .day
+        case .month: component = .month
+        case .year: component = .year
+        }
+        var result: [Bucket] = []
+        var index: [Date: Int] = [:]
+        guard var cursor = calendar.dateInterval(of: component, for: span.start)?.start else { return [] }
+        while cursor < span.end, result.count < 400 {
+            index[cursor] = result.count
+            let label: String
+            switch unit {
+            case .day: label = "\(calendar.component(.day, from: cursor))"
+            case .month: label = "\(calendar.component(.month, from: cursor))月"
+            case .year: label = "\(calendar.component(.year, from: cursor))"
+            }
+            result.append(Bucket(start: cursor, label: label, seconds: 0))
+            guard let next = calendar.date(byAdding: component, value: 1, to: cursor) else { break }
+            cursor = next
+        }
+        for event in events {
+            guard let start = calendar.dateInterval(of: component, for: event.startedAt)?.start,
+                  let i = index[start] else { continue }
+            result[i].seconds += event.seconds
+        }
+        return result
+    }
+
+    var listenerType: (title: String, detail: String)? {
+        guard let hour = busiestHour else { return nil }
+        let title: String
+        switch hour {
+        case 0..<5: title = "深夜漫游者"
+        case 5..<9: title = "清晨唤醒者"
+        case 9..<12: title = "上午专注者"
+        case 12..<14: title = "午间放松派"
+        case 14..<18: title = "午后陪伴派"
+        case 18..<22: title = "夜晚沉浸者"
+        default: title = "夜猫子"
+        }
+        return (title, "最常在 \(hour) 点听歌")
+    }
+
+    static func durationText(_ seconds: TimeInterval) -> String {
+        let minutes = Int((seconds / 60).rounded())
+        if minutes >= 60 {
+            let hours = minutes / 60, rest = minutes % 60
+            return rest == 0 ? "\(hours) 小时" : "\(hours) 小时 \(rest) 分"
+        }
+        return "\(minutes) 分钟"
+    }
+}
+
+// MARK: - Page (Coda ListeningReportView.swift)
+
+struct AlohaListeningReportView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var log = AlohaListeningLog.shared
+    @State private var period: AlohaReportPeriod = .month
+    @State private var offset = 0
+    @State private var sharing = false
+    @State private var confirmsClear = false
+
+    private var accent: Color { viewModel.settingsStore.settings.themeAccent }
+    private var report: AlohaListeningReport {
+        AlohaListeningReport(events: log.events, tracks: log.tracks, period: period, offset: offset)
+    }
+    private var oldestOffset: Int {
+        guard period != .all, let first = log.events.first?.startedAt,
+              let current = period.interval(offset: 0)?.start else { return 0 }
+        let component: Calendar.Component = period == .week ? .weekOfYear : period == .month ? .month : .year
+        let start = Calendar.current.dateInterval(of: component, for: first)?.start ?? first
+        let value = Calendar.current.dateComponents([component], from: start, to: current).value(for: component) ?? 0
+        return max(0, value)
+    }
+    private var periodLabel: String { period.label(offset: offset) }
+
+    var body: some View {
+        let report = report
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                header(report)
+                if !log.isLoaded {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 320)
+                } else if report.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "chart.bar.xaxis").font(.largeTitle).foregroundStyle(.secondary)
+                        Text("这段时间还没有听歌记录").font(.headline)
+                        Text("播放歌曲后，这里会生成你的听歌报告")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 320)
+                } else {
+                    hero(report)
+                    trendCard(report)
+                    hoursCard(report)
+                    topSongs(report)
+                    topArtists(report)
+                    if report.providers.count > 1 { providersCard(report) }
+                    Text("仅统计在本机播放的歌曲。播放满 30 秒（短歌曲为一半）计为一次播放。")
+                        .font(.caption).foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: 820, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 120)
+        }
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await log.load(historyStore: viewModel.historyStore) }
+        .onChange(of: period) { _ in offset = 0 }
+        .sheet(isPresented: $sharing) {
+            AlohaReportShareSheet(report: report, label: periodLabel, accent: accent)
+        }
+        .confirmationDialog("清除全部听歌记录？", isPresented: $confirmsClear, titleVisibility: .visible) {
+            Button("清除", role: .destructive) { log.clear() }
+        } message: {
+            Text("听歌报告的统计会从头开始，此操作无法撤销。最近播放列表不受影响。")
+        }
+    }
+
+    private func header(_ report: AlohaListeningReport) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L.string("coda.listeningReport")).font(.largeTitle.bold())
+                    Text("本机播放统计").font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button { sharing = true } label: { iconLabel("square.and.arrow.up") }
+                    .disabled(report.isEmpty).opacity(report.isEmpty ? 0.4 : 1)
+                    .accessibilityLabel("分享听歌报告")
+                Menu {
+                    Button(role: .destructive) { confirmsClear = true } label: {
+                        Label("清除听歌记录", systemImage: "trash")
+                    }
+                    .disabled(log.events.isEmpty)
+                } label: { iconLabel("ellipsis") }
+                    .accessibilityLabel("更多操作")
+            }
+            Picker("时间范围", selection: $period) {
+                ForEach(AlohaReportPeriod.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
+            if period != .all {
+                HStack(spacing: 8) {
+                    stepButton("chevron.backward", label: "上一个", enabled: offset < oldestOffset) { offset += 1 }
+                    Text(periodLabel).font(.headline).monospacedDigit().frame(minWidth: 120)
+                    stepButton("chevron.forward", label: "下一个", enabled: offset > 0) { offset -= 1 }
+                    Spacer(minLength: 0)
+                    if offset > 0 {
+                        Button("回到现在") { offset = 0 }
+                            .font(.subheadline.weight(.medium)).foregroundStyle(accent)
+                    }
+                }
+            }
+        }
+    }
+
+    private func iconLabel(_ icon: String) -> some View {
+        Image(systemName: icon).font(.body.weight(.semibold))
+            .frame(width: 40, height: 40)
+            .background(Circle().fill(.quaternary.opacity(0.6)))
+            .contentShape(Circle())
+    }
+    private func stepButton(_ icon: String, label: String, enabled: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button { withAnimation { action() } } label: {
+            Image(systemName: icon).font(.subheadline.weight(.semibold))
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(.quaternary.opacity(0.6)))
+                .contentShape(Circle())
+        }
+        .disabled(!enabled).opacity(enabled ? 1 : 0.35).accessibilityLabel(label)
+    }
+
+    private func card<Content: View>(padding: CGFloat = 16,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        content().padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(.quaternary.opacity(0.45)))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func hero(_ report: AlohaListeningReport) -> some View {
+        let daily = report.activeDays > 0
+            ? Int((report.totalSeconds / 60 / Double(report.activeDays)).rounded()) : nil
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(periodLabel).font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                    Text("共听歌").font(.headline).foregroundStyle(.white.opacity(0.9))
+                }
+                Spacer()
+                if let type = report.listenerType {
+                    Label(type.title, systemImage: "sparkles")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Capsule().fill(.white.opacity(0.18)))
+                        .foregroundStyle(.white)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(report.minutes)")
+                    .font(.system(size: 64, weight: .heavy, design: .rounded))
+                    .monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+                Text("分钟").font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+            }.foregroundStyle(.white)
+            if let daily {
+                Text("约 \(AlohaListeningReport.durationText(report.totalSeconds)) · 听歌的日子平均每天 \(daily) 分钟")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+            }
+            HStack(spacing: 0) {
+                stat("\(report.plays)", "次播放")
+                stat("\(report.songCount)", "首歌曲")
+                stat("\(report.artistCount)", "位歌手")
+                stat("\(report.activeDays)", "天")
+            }
+            .padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.12)))
+            if report.longestStreak > 1 {
+                Label("最长连续听歌 \(report.longestStreak) 天", systemImage: "flame.fill")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.9))
+            }
+            Button { sharing = true } label: {
+                Label("生成分享卡片", systemImage: "square.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity).frame(height: 44)
+                    .background(Capsule().fill(.white)).foregroundStyle(accent)
+                    .contentShape(Capsule())
+            }
+        }
+        .padding(22)
+        .background { gradient(cover: report.songs.first?.track.coverURLString) }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .shadow(color: accent.opacity(0.35), radius: 24, y: 12)
+    }
+
+    private func stat(_ value: String, _ title: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.title3.weight(.bold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Text(title).font(.caption).foregroundStyle(.white.opacity(0.75))
+        }.foregroundStyle(.white).frame(maxWidth: .infinity)
+    }
+
+    func gradient(cover: String?, coverImage: UIImage? = nil) -> some View {
+        ZStack {
+            LinearGradient(colors: [accent, accent.opacity(0.55)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            GeometryReader { proxy in
+                let side = max(proxy.size.width, proxy.size.height) * 0.75
+                Group {
+                    if let coverImage {
+                        Image(uiImage: coverImage).resizable().aspectRatio(contentMode: .fill)
+                    } else if let cover, let url = URL(string: cover) {
+                        CachedCoverImage(url: url) { $0.resizable().scaledToFill() }
+                            placeholder: { Color.clear }
+                    }
+                }
+                .frame(width: side, height: side).clipped().opacity(0.35)
+                .mask(RadialGradient(colors: [.black, .clear], center: .center,
+                                     startRadius: side * 0.1, endRadius: side * 0.5))
+                .position(x: proxy.size.width - side * 0.2, y: side * 0.2)
+            }
+            LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.35)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+    }
+
+    private func cover(_ string: String?, size: CGFloat, radius: CGFloat) -> some View {
+        CachedCoverImage(url: string.flatMap(URL.init(string:))) {
+            $0.resizable().scaledToFill()
+        } placeholder: {
+            ZStack {
+                Rectangle().fill(.quaternary)
+                Image(systemName: "music.note").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    private func topSongs(_ report: AlohaListeningReport) -> some View {
+        let songs = Array(report.songs.prefix(10))
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("最常听的歌曲").font(.title2.weight(.semibold))
+                Spacer()
+                Button {
+                    viewModel.player.playLocalTracks(songs.map(\.track), at: 0)
+                } label: {
+                    Label("播放", systemImage: "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).frame(height: 32)
+                        .background(Capsule().fill(accent.opacity(0.14)))
+                        .contentShape(Capsule())
+                }.foregroundStyle(accent)
+            }
+            card(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                        Button {
+                            viewModel.player.playLocalTracks(songs.map(\.track), at: index)
+                        } label: { songRow(rank: index + 1, song: song, featured: index == 0) }
+                            .buttonStyle(.plain)
+                        if index < songs.count - 1 {
+                            Divider().padding(.leading, index == 0 ? 116 : 96)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func songRow(rank: Int, song: AlohaListeningReport.SongRank, featured: Bool) -> some View {
+        HStack(spacing: 12) {
+            Text("\(rank)")
+                .font(.system(size: featured ? 22 : 16, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(rank <= 3 ? AnyShapeStyle(accent) : AnyShapeStyle(.secondary))
+                .frame(width: 28)
+            cover(song.track.coverURLString, size: featured ? 64 : 44, radius: featured ? 12 : 8)
+            VStack(alignment: .leading, spacing: 3) {
+                if featured {
+                    Text("最爱单曲").font(.caption2.weight(.bold)).foregroundStyle(accent)
+                }
+                Text(song.track.title).font(featured ? .headline : .body).lineLimit(1)
+                Text(song.track.artist ?? "").font(.caption)
+                    .foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(song.plays) 次").font(.subheadline.weight(.semibold)).monospacedDigit()
+                Text(AlohaListeningReport.durationText(song.seconds))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, featured ? 14 : 10)
+        .contentShape(Rectangle())
+    }
+
+    private func topArtists(_ report: AlohaListeningReport) -> some View {
+        let artists = Array(report.artists.prefix(6))
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("最常听的歌手").font(.title2.weight(.semibold))
+            card {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 16, alignment: .top)],
+                          spacing: 16) {
+                    ForEach(Array(artists.enumerated()), id: \.element.id) { index, artist in
+                        VStack(spacing: 8) {
+                            cover(artist.coverURL, size: 72, radius: 16)
+                                .overlay(alignment: .bottomTrailing) {
+                                    Text("\(index + 1)")
+                                        .font(.caption2.weight(.bold)).monospacedDigit()
+                                        .foregroundStyle(.white)
+                                        .frame(width: 22, height: 22)
+                                        .background(Circle().fill(index < 3 ? accent : Color.gray))
+                                        .overlay(Circle().stroke(.background, lineWidth: 2))
+                                }
+                            Text(artist.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text("\(artist.plays) 次 · \(AlohaListeningReport.durationText(artist.seconds))")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }.frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+    }
+
+    private func trendCard(_ report: AlohaListeningReport) -> some View {
+        let unit: Calendar.Component = report.bucketUnit == .day ? .day
+            : report.bucketUnit == .month ? .month : .year
+        let peak = report.buckets.max { $0.seconds < $1.seconds }
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("听歌趋势").font(.title2.weight(.semibold))
+            card {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let peakDay = report.peakDay {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("听得最多的一天").font(.subheadline).foregroundStyle(.secondary)
+                            Text(peakDay.date.formatted(.dateTime.month().day()))
+                                .font(.subheadline.weight(.semibold))
+                            Text(AlohaListeningReport.durationText(peakDay.seconds))
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
+                        }
+                    }
+                    Chart(report.buckets) { bucket in
+                        BarMark(x: .value("时间", bucket.start, unit: unit),
+                                y: .value("分钟", bucket.seconds / 60))
+                            .foregroundStyle(bucket.id == peak?.id
+                                             ? AnyShapeStyle(accent)
+                                             : AnyShapeStyle(accent.opacity(0.4)))
+                            .cornerRadius(4)
+                    }
+                    .chartYAxis {
+                        AxisMarks(position: .leading) { value in
+                            AxisGridLine().foregroundStyle(.quaternary)
+                            AxisValueLabel {
+                                if let minutes = value.as(Double.self) { Text("\(Int(minutes))") }
+                            }
+                        }
+                    }
+                    .chartXAxis {
+                        AxisMarks(values: axisValues(report)) { _ in
+                            AxisValueLabel(format: axisFormat(report))
+                        }
+                    }
+                    .frame(height: 180)
+                    Text("单位：分钟").font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+    private func axisValues(_ report: AlohaListeningReport) -> AxisMarkValues {
+        switch (report.period, report.bucketUnit) {
+        case (.week, _): return .stride(by: .day)
+        case (_, .day): return .stride(by: .day, count: 7)
+        case (_, .month): return .stride(by: .month, count: report.buckets.count > 12 ? 3 : 2)
+        case (_, .year): return .stride(by: .year)
+        }
+    }
+    private func axisFormat(_ report: AlohaListeningReport) -> Date.FormatStyle {
+        switch report.bucketUnit {
+        case .day: return report.period == .week ? .dateTime.weekday(.abbreviated) : .dateTime.day()
+        case .month: return .dateTime.month(.abbreviated)
+        case .year: return .dateTime.year()
+        }
+    }
+
+    private func hoursCard(_ report: AlohaListeningReport) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("听歌时段").font(.title2.weight(.semibold))
+            card {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let type = report.listenerType {
+                        HStack(spacing: 12) {
+                            Image(systemName: hourIcon(report.busiestHour))
+                                .font(.title2).foregroundStyle(accent)
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(accent.opacity(0.12)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(type.title).font(.headline)
+                                Text(type.detail).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    hourBars(report).frame(height: 110)
+                }
+            }
+        }
+    }
+    private func hourIcon(_ hour: Int?) -> String {
+        switch hour ?? 12 {
+        case 5..<9: return "sunrise.fill"
+        case 9..<18: return "sun.max.fill"
+        case 18..<22: return "sunset.fill"
+        default: return "moon.stars.fill"
+        }
+    }
+    private func hourBars(_ report: AlohaListeningReport) -> some View {
+        let peak = max(report.hours.max() ?? 0, 1)
+        return VStack(spacing: 6) {
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(report.hours.indices, id: \.self) { hour in
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(hour == report.busiestHour
+                              ? AnyShapeStyle(accent)
+                              : AnyShapeStyle(accent.opacity(report.hours[hour] > 0 ? 0.4 : 0.12)))
+                        .frame(height: max(4, CGFloat(report.hours[hour] / peak) * 84))
+                        .frame(maxWidth: .infinity)
+                }
+            }.frame(maxHeight: .infinity, alignment: .bottom)
+            HStack(spacing: 0) {
+                ForEach([0, 6, 12, 18], id: \.self) { hour in
+                    Text("\(hour)时").frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text("24时")
+            }.font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    private func providersCard(_ report: AlohaListeningReport) -> some View {
+        let total = max(report.providers.reduce(0) { $0 + $1.seconds }, 1)
+        let palette: [Color] = [accent, .orange, .teal, .indigo, .pink, .green, .gray]
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("平台分布").font(.title2.weight(.semibold))
+            card {
+                VStack(alignment: .leading, spacing: 16) {
+                    GeometryReader { proxy in
+                        HStack(spacing: 3) {
+                            ForEach(Array(report.providers.enumerated()), id: \.element.id) { i, share in
+                                Rectangle().fill(palette[i % palette.count])
+                                    .frame(width: max(4, (proxy.size.width
+                                        - CGFloat(report.providers.count - 1) * 3)
+                                        * share.seconds / total))
+                            }
+                        }
+                    }.frame(height: 14).clipShape(Capsule())
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)],
+                              alignment: .leading, spacing: 8) {
+                        ForEach(Array(report.providers.enumerated()), id: \.element.id) { i, share in
+                            HStack(spacing: 8) {
+                                Circle().fill(palette[i % palette.count]).frame(width: 10, height: 10)
+                                Text(share.name).font(.subheadline.weight(.medium))
+                                Text("\(Int((share.seconds / total * 100).rounded()))%")
+                                    .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Share card (Coda ListeningReportShareCard.swift)
+
+struct AlohaReportShareSheet: View {
+    let report: AlohaListeningReport
+    let label: String
+    let accent: Color
+    @Environment(\.dismiss) private var dismiss
+    @State private var rendered: UIImage?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Group {
+                    if let rendered {
+                        Image(uiImage: rendered).resizable().aspectRatio(contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                            .shadow(color: .black.opacity(0.25), radius: 20, y: 10)
+                    } else {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(.quaternary.opacity(0.5))
+                            .aspectRatio(360.0 / 640.0, contentMode: .fit)
+                            .overlay(ProgressView())
+                    }
+                }.frame(maxWidth: 340, maxHeight: .infinity)
+                if let rendered {
+                    let picture = Image(uiImage: rendered)
+                    ShareLink(item: picture,
+                              preview: SharePreview("我的听歌报告 · \(label)", image: picture)) {
+                        Label("分享图片", systemImage: "square.and.arrow.up")
+                            .font(.headline).frame(maxWidth: .infinity).frame(height: 50)
+                            .background(Capsule().fill(accent)).foregroundStyle(.white)
+                            .contentShape(Capsule())
+                    }.frame(maxWidth: 340)
+                }
+            }
+            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("分享听歌报告").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .task { rendered = await render() }
+    }
+
+    private func render() async -> UIImage? {
+        var urls = report.songs.prefix(5).compactMap { $0.track.coverURLString }
+        urls += report.artists.prefix(3).compactMap { $0.coverURL }
+        var images: [String: UIImage] = [:]
+        await withTaskGroup(of: (String, UIImage?).self) { group in
+            for url in Set(urls) {
+                group.addTask {
+                    guard let u = URL(string: url),
+                          let (data, _) = try? await URLSession.shared.data(from: u)
+                    else { return (url, nil) }
+                    return (url, UIImage(data: data))
+                }
+            }
+            for await (url, image) in group { images[url] = image }
+        }
+        let card = AlohaReportShareCard(report: report, label: label,
+                                        accent: accent, images: images)
+            .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 3
+        return renderer.uiImage
+    }
+}
+
+struct AlohaReportShareCard: View {
+    static let size = CGSize(width: 360, height: 640)
+    let report: AlohaListeningReport
+    let label: String
+    let accent: Color
+    let images: [String: UIImage]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text("ALOHA").font(.system(size: 13, weight: .black, design: .rounded)).tracking(3)
+                Spacer()
+                Text(label).font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("我的听歌报告").font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(report.minutes)")
+                        .font(.system(size: 60, weight: .heavy, design: .rounded))
+                        .minimumScaleFactor(0.5).lineLimit(1)
+                    Text("分钟").font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                HStack(spacing: 14) {
+                    stat(report.plays, "次播放")
+                    stat(report.songCount, "首歌")
+                    stat(report.artistCount, "位歌手")
+                    stat(report.activeDays, "天")
+                }
+            }
+            if let top = report.songs.first {
+                HStack(spacing: 14) {
+                    cover(top.track.coverURLString, size: 84, radius: 14)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("最爱单曲").font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.7))
+                        Text(top.track.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
+                        Text(top.track.artist ?? "").font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                        Text("听了 \(top.plays) 次").font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("TOP 歌曲").font(.system(size: 11, weight: .bold)).tracking(1)
+                    .foregroundStyle(.white.opacity(0.6))
+                ForEach(Array(report.songs.dropFirst().prefix(4).enumerated()),
+                        id: \.element.id) { index, song in
+                    HStack(spacing: 10) {
+                        Text("\(index + 2)").font(.system(size: 14, weight: .bold, design: .rounded))
+                            .frame(width: 18).foregroundStyle(.white.opacity(0.7))
+                        cover(song.track.coverURLString, size: 34, radius: 7)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(song.track.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(song.track.artist ?? "").font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Text("\(song.plays) 次").font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+            }
+            if !report.artists.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("最爱歌手").font(.system(size: 11, weight: .bold)).tracking(1)
+                        .foregroundStyle(.white.opacity(0.6))
+                    HStack(spacing: 12) {
+                        ForEach(report.artists.prefix(3)) { artist in
+                            HStack(spacing: 6) {
+                                cover(artist.coverURL, size: 26, radius: 13)
+                                Text(artist.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            HStack(alignment: .bottom) {
+                if let type = report.listenerType {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(type.title).font(.system(size: 15, weight: .bold))
+                        Text(type.detail).font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+                Spacer()
+                Text("由 Aloha 生成").font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+        }
+        .foregroundStyle(.white).padding(26)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+        .background {
+            ZStack {
+                LinearGradient(colors: [accent, accent.opacity(0.55)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                if let cover = report.songs.first?.track.coverURLString,
+                   let image = images[cover] {
+                    GeometryReader { proxy in
+                        let side = max(proxy.size.width, proxy.size.height) * 0.75
+                        Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+                            .frame(width: side, height: side).clipped().opacity(0.35)
+                            .mask(RadialGradient(colors: [.black, .clear], center: .center,
+                                                 startRadius: side * 0.1, endRadius: side * 0.5))
+                            .position(x: proxy.size.width - side * 0.2, y: side * 0.2)
+                    }
+                }
+                LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.35)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .clipped()
+    }
+    private func stat(_ value: Int, _ title: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text("\(value)").font(.system(size: 15, weight: .bold, design: .rounded))
+            Text(title).font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
+        }
+    }
+    private func cover(_ string: String?, size: CGFloat, radius: CGFloat) -> some View {
+        ZStack {
+            Rectangle().fill(.white.opacity(0.15))
+            if let string, let image = images[string] {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Image(systemName: "music.note").font(.system(size: size * 0.4))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        }.frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}

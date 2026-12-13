@@ -158,6 +158,8 @@ public final class PlayerViewModel {
     /// the home view model owns, so the home page can show recent
     /// plays. Nil when the module was created without it.
     private let historyStore: PlaybackHistoryStore?
+    /// Coda listening-report recorder (LocalHistoryRecorder).
+    private let listeningRecorder = AlohaListeningRecorder()
     /// Source health (Phase 4): the resolver records each
     /// channel's outcome here (see SourceResolver). Nil when the
     /// module was created without it.
@@ -577,6 +579,7 @@ public final class PlayerViewModel {
         self.favoritesStore = favoritesStore
         self.extSources = extSources
         self.historyStore = historyStore
+        if let historyStore { AlohaListeningLog.shared.configure(directory: historyStore.directory) }
         self.healthStore = healthStore
         self.lyricsStore = lyricsStore
         self.downloadsStore = downloadsStore
@@ -864,6 +867,7 @@ public final class PlayerViewModel {
         )
         self.currentTime = reconciled.displayTime
         self.duration = reconciled.displayDuration
+        self.listeningRecorder.sample(track: self.currentTrack, position: reconciled.displayTime, advancing: self.player.timeControlStatus == .playing)
         // (1.0.86) Real playback cancels the start watchdog:
         // the player reporting `.playing` is the sound
         // Yingxia's `statusChanged` waits for
@@ -1323,6 +1327,7 @@ public final class PlayerViewModel {
 
     public func seek(to seconds: Double) {
         guard player.currentItem != nil else { return }
+        listeningRecorder.discontinuity()
         // (1.0.106) Yingxia `seek` ends the tail
         // (`MusicPlaybackSession.swift:703-706`); the incoming
         // crossfade song was timed for the old position, so it
@@ -1335,6 +1340,7 @@ public final class PlayerViewModel {
     }
 
     public func stop() {
+        listeningRecorder.finish()
         recordHistoryPosition()
         saveResumePoint(force: true)
         // (1.0.58) Invalidate any in-flight load: a track still

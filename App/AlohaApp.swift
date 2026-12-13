@@ -147,6 +147,8 @@ private struct AlohaMainNavigation: View {
                                player: viewModel.player, viewModel: viewModel)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)
+        case .report: AlohaListeningReportView(viewModel: viewModel)
+        case .library: AlohaLibraryView(viewModel: viewModel)
         case .settings: settingsPage
         case .more: EmptyView()
         }
@@ -174,6 +176,10 @@ private struct AlohaMainNavigation: View {
             tabStack(path: pathBinding(.recommend)) { AlohaRecommendView(viewModel: viewModel) }
         case .explore:
             tabStack(path: pathBinding(.explore)) { AlohaExploreView(viewModel: viewModel) }
+        case .report:
+            tabStack(path: pathBinding(.report)) { AlohaListeningReportView(viewModel: viewModel) }
+        case .library:
+            tabStack(path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
         case .settings:
             tabStack(path: pathBinding(.settings)) { settingsPage }
         case .more:
@@ -335,6 +341,8 @@ private struct AppMorePage: View {
         case .playlists: MyPlaylistsView(viewModel: viewModel)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)
+        case .report: AlohaListeningReportView(viewModel: viewModel)
+        case .library: AlohaLibraryView(viewModel: viewModel)
         case .more: EmptyView()
         case .settings: SettingsView(
             settingsStore: model.settingsStore,
