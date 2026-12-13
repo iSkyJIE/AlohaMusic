@@ -3341,7 +3341,8 @@ public final class PlayerViewModel {
         // Platform plugins play their own songs through
         // `playback.audio@1.getAudioSource` (Coda
         // ScriptAudioSource), on the `.ext` route after LX/ext.
-        let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes()
+        let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes(
+            disabledChannels: settings.disabledChannels)
         let fingerprint = [
             subscription.listing.channels.map(\.id).joined(separator: ","),
             subscription.listing.api,

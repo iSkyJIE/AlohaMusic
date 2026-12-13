@@ -763,6 +763,7 @@ struct SettingsView: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
+        .task { await subscription.loadPluginChannels() }
         .navigationTitle(L.string("settings.title"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -1162,8 +1163,19 @@ struct SettingsView: View {
 
     private var channelsSection: some View {
         Section {
-            ForEach(subscription.listing.channels, id: \.self) { channel in
+            // Added-address channels, else the 官方源
+            // plugin's (loaded from the same tvbox
+            // document the plugin reads; Jack 2026-12-12:
+            // plugin-only detail was empty). Toggles are
+            // the same disabledChannels set either way;
+            // the plugin skips switched-off channels via
+            // its `disabledChannels` storage.
+            ForEach(subscription.displayListing.channels, id: \.self) { channel in
                 channelRow(channel)
+            }
+            if subscription.displayListing.channels.isEmpty,
+               subscription.pluginChannelsLoading {
+                ProgressView()
             }
             // Yingxia `MusicSettingsView` (`MusicPlayerViews.swift:620-626`): the key fields are
             // separate rows after all the toggles, not one field under each toggle.
@@ -1171,7 +1183,7 @@ struct SettingsView: View {
             // plugin is installed even without the official
             // source's hyw channel (feeds plugin storage
             // `hywKey` at resolve time).
-            if !subscription.listing.channels.contains(where: { $0.id == "hyw" }),
+            if !subscription.displayListing.channels.contains(where: { $0.id == "hyw" }),
                AlohaPluginManager.shared.plugin("aloha-channels") != nil {
                 TextField("HYW 密钥", text: Binding(
                     get: { settingsStore.settings.hywKey },
@@ -1182,7 +1194,7 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            ForEach(subscription.listing.channels.filter { $0.keyLabel(languageCode: languageCode) != nil }, id: \.self) { channel in
+            ForEach(subscription.displayListing.channels.filter { $0.keyLabel(languageCode: languageCode) != nil }, id: \.self) { channel in
                 TextField(
                     channel.keyLabel(languageCode: languageCode) ?? channel.displayName(languageCode: languageCode),
                     text: Binding(
@@ -1200,7 +1212,7 @@ struct SettingsView: View {
             Text(L.string("settings.sources"))
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(subscription.listing.notes(languageCode: languageCode), id: \.self) { note in
+                ForEach(subscription.displayListing.notes(languageCode: languageCode), id: \.self) { note in
                     Text(note)
                 }
             }
@@ -5248,6 +5260,7 @@ struct AlohaOfficialSourcePage<Content: View>: View {
             }
         }
         .settingsGlassPage(store: settingsStore)
+        .task { await subscription.loadPluginChannels() }
         .navigationTitle(L.string("settings.sources"))
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(

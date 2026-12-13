@@ -32,13 +32,31 @@ final class CloudMusicSubscription: ObservableObject {
         officialSourceURL != nil
             || AlohaPluginManager.shared.officialSourcePluginActive
     }
-    /// 音乐类 listing only: show the 官方源 row whenever
-    /// the plugin is installed (card toggle off included)
-    /// or the address was added; content still requires
-    /// `hasOfficialSource` (Jack 2026-12-12).
-    var showsOfficialSourceRow: Bool {
-        officialSourceURL != nil
-            || AlohaPluginManager.shared.officialSourcePluginInstalled
+    /// 音乐类 listing: the 官方源 row follows the same
+    /// gate as its content — added address, or plugin
+    /// installed+enabled with its account card switched
+    /// on (Jack 2026-12-12: 打开账户卡片才显示, stopped
+    /// the always-show change).
+    var showsOfficialSourceRow: Bool { hasOfficialSource }
+
+    /// Channel listing for the 官方源 detail page
+    /// (播放渠道) when the source came from the 官方源
+    /// plugin instead of an added address: the same
+    /// Yingxia tvbox document the plugin itself reads at
+    /// runtime (`TVBOX` in its index.js), fetched only
+    /// because the listener installed that plugin — no
+    /// address added and no plugin installed, nothing is
+    /// fetched and this stays empty. Display/toggles only:
+    /// playback still goes through the plugin, so this
+    /// never feeds `makeResolver` (no duplicate host
+    /// channels beside the plugin's).
+    @Published private(set) var pluginListing: CloudMusicListing = .empty
+    @Published private(set) var pluginChannelsLoading = false
+
+    /// What 播放渠道 shows: the added source's channels,
+    /// else the plugin's.
+    var displayListing: CloudMusicListing {
+        listing.channels.isEmpty ? pluginListing : listing
     }
 
     private let dataDirectory: URL
@@ -111,6 +129,45 @@ final class CloudMusicSubscription: ObservableObject {
         lastRefresh = nil
         try? FileManager.default.removeItem(at: sourceURLFile)
         try? FileManager.default.removeItem(at: cacheURL)
+    }
+
+    /// Load the 官方源 plugin's channel list for the
+    /// detail page toggles (Jack 2026-12-12: plugin-only
+    /// 播放渠道 was empty except the HYW field). Same
+    /// document the plugin reads; last good copy cached
+    /// beside the added-source cache so the page is not
+    /// empty offline. No-op when an address was added
+    /// (its listing already has the channels) or the
+    /// plugin is not installed.
+    func loadPluginChannels() async {
+        guard officialSourceURL == nil,
+              AlohaPluginManager.shared.officialSourcePluginInstalled,
+              !pluginChannelsLoading else { return }
+        if pluginListing.channels.isEmpty,
+           let data = try? Data(contentsOf: pluginCacheURL),
+           let cached = try? CloudMusicListing.parse(data) {
+            pluginListing = cached
+        }
+        pluginChannelsLoading = true
+        defer { pluginChannelsLoading = false }
+        // The 官方源 plugin's own source document
+        // (index.js `TVBOX`); only reached with that
+        // plugin installed.
+        guard let url = URL(string: "https://bright-harbor.pages.dev/v1/tvbox.json") else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let fetched = try? CloudMusicListing.parse(data),
+              !fetched.channels.isEmpty else { return }
+        pluginListing = fetched
+        try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        try? data.write(to: pluginCacheURL, options: .atomic)
+    }
+
+    private var pluginCacheURL: URL {
+        dataDirectory.appendingPathComponent("tvbox-plugin-channels.json")
     }
 
     // MARK: Refresh
