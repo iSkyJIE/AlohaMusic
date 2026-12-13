@@ -63,6 +63,28 @@ struct AlohaPlatformPlugin: Identifiable, Equatable {
     var mainFile: URL { directory.appendingPathComponent("index.js") }
 }
 
+/// Parsed-but-not-installed package for the install-confirm
+/// sheet （安装插件 / 安装并启用 / 仅安装，暂不启用）.
+struct AlohaPluginPreview: Identifiable {
+    struct Source: Identifiable {
+        let id: String
+        let name: String
+        let requires: [String]
+    }
+    let id = UUID()
+    let pluginID: String
+    let name: String
+    let version: String
+    let author: String
+    let description: String
+    let permissions: [String]
+    let hosts: [String]
+    let secrets: [String]
+    let sources: [Source]
+    let filename: String
+    let data: Data
+}
+
 enum AlohaPlatformPluginError: LocalizedError {
     case invalidPackage(String)
     case network(String)
@@ -205,10 +227,55 @@ final class AlohaPlatformPluginStore: ObservableObject {
             capabilities: requires, enabled: enabled, directory: directory)
     }
 
+    /// Parse a .codaplugin package for the install-confirm
+    /// sheet without installing anything.
+    func preview(data: Data, filename: String) throws -> AlohaPluginPreview {
+        let entries = try AlohaZipReader.entries(data)
+        func entry(_ suffix: String) -> Data? {
+            entries.first { $0.key == suffix || $0.key.hasSuffix("/" + suffix) }?.value
+        }
+        guard let manifestData = entry("plugin.json") else {
+            throw AlohaPlatformPluginError.invalidPackage(L.string("plugin.error.noManifest"))
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
+              (json["coda"] as? NSNumber)?.intValue == 1,
+              let id = json["id"] as? String,
+              id.range(of: "^[a-zA-Z0-9._-]+$", options: .regularExpression) != nil else {
+            throw AlohaPlatformPluginError.invalidPackage(L.string("plugin.error.badManifest"))
+        }
+        let main = json["main"] as? String ?? "index.js"
+        guard entry(main) != nil else {
+            throw AlohaPlatformPluginError.invalidPackage(L.string("plugin.error.noMain"))
+        }
+        let lang = Locale.current.language.languageCode?.identifier == "zh" ? "zh-Hans" : "en"
+        func localized(_ value: Any?) -> String {
+            if let dict = value as? [String: String] {
+                return dict[lang] ?? dict["zh-Hans"] ?? dict["en"] ?? ""
+            }
+            return value as? String ?? ""
+        }
+        let sources = (json["sources"] as? [[String: Any]] ?? []).map { source in
+            AlohaPluginPreview.Source(
+                id: source["id"] as? String ?? id,
+                name: localized(source["name"]),
+                requires: source["requires"] as? [String] ?? [])
+        }
+        return AlohaPluginPreview(
+            pluginID: id,
+            name: localized(json["name"]).isEmpty ? id : localized(json["name"]),
+            version: json["version"] as? String ?? "",
+            author: json["author"] as? String ?? "",
+            description: localized(json["description"]),
+            permissions: json["permissions"] as? [String] ?? [],
+            hosts: json["hosts"] as? [String] ?? [],
+            secrets: json["secrets"] as? [String] ?? [],
+            sources: sources, filename: filename, data: data)
+    }
+
     /// Install a .codaplugin package (zip of plugin.json +
     /// index.js). Validates the manifest and that activate()
-    /// registers a source, then enables it.
-    func install(data: Data) async throws -> AlohaPlatformPlugin {
+    /// registers a source. `enable` false = 仅安装，暂不启用.
+    func install(data: Data, enable: Bool = true) async throws -> AlohaPlatformPlugin {
         let entries = try AlohaZipReader.entries(data)
         func entry(_ suffix: String) -> Data? {
             entries.first { $0.key == suffix || $0.key.hasSuffix("/" + suffix) }?.value
@@ -243,6 +310,10 @@ final class AlohaPlatformPluginStore: ObservableObject {
         } catch {
             remove(installed)
             throw error
+        }
+        if !enable {
+            setEnabled(id, false)
+            return plugin(id: id) ?? installed
         }
         return installed
     }
