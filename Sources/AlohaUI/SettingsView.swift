@@ -905,10 +905,10 @@ struct SettingsView: View {
             settingsStore: settingsStore, subscription: subscription,
             lxSources: lxSources, extSources: extSources, ownModel: ownModel,
             channelsPage: AnyView(
-                Form { channelsSection }
-                    .settingsGlassPage(store: settingsStore)
-                    .navigationTitle(L.string("settings.sources"))
-                    .navigationBarTitleDisplayMode(.inline)))
+                AlohaOfficialSourcePage(settingsStore: settingsStore,
+                                        subscription: subscription) {
+                    channelsSection
+                }))
     }
 
     // MARK: - 1. Audio quality
@@ -4559,15 +4559,17 @@ struct AlohaSourcesAccountsView: View {
     private var servers: [MusicServer] { (ownModel?.servers ?? []).filter { matches($0.displayName) } }
     private var folders: [MusicLocalFolder] { (ownModel?.folders ?? []).filter { matches($0.name) } }
     private var musicCount: Int {
+        // Official-source channels are music sources, not
+        // accounts (Jack 2026-12-12).
         (subscription.hasOfficialSource ? 1 : 0)
+            + subscription.listing.channels.count
             + (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
     }
-    /// 账户 count: enabled channels + installed platform
-    /// plugin accounts (账号管理 cards, Jack 2026-12-12).
+    /// 账户 count: installed platform plugin accounts
+    /// (账号管理 cards, Jack 2026-12-12).
     private var accountCount: Int {
-        subscription.listing.channels.filter { settingsStore.isChannelEnabled($0.id) }.count
-            + AlohaPluginManager.shared.enabledSources.count
+        AlohaPluginManager.shared.enabledSources.count
     }
 
     var body: some View {
@@ -4624,7 +4626,7 @@ struct AlohaSourcesAccountsView: View {
     // LibraryHero plainBody (SourcesLibraryView.swift:1098-1132)
     private var hero: some View {
         HStack(spacing: 0) {
-            stat(musicCount + subscription.listing.channels.count,
+            stat(musicCount + accountCount,
                  L.string("sources.stat.sources"), symbol: "square.grid.2x2", tint: accent)
             Divider().frame(height: 40)
             stat(accountCount, L.string("sources.filter.accounts"),
@@ -4776,19 +4778,6 @@ struct AlohaSourcesAccountsView: View {
                 // 账户卡片页, 来源与账号不显示 (Jack).
                 AlohaAccountCardsSection(settingsStore: settingsStore, query: query,
                                          showsActions: false)
-                LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
-                ForEach(channels, id: \.id) { channel in
-                    NavigationLink { channelsPage } label: {
-                        row(artwork: "k-user-round-blue",
-                            tint: settingsStore.settings.themeAmber,
-                            title: channel.displayName(languageCode: languageCode),
-                            value: channel.detail(languageCode: languageCode),
-                            dimmed: !settingsStore.isChannelEnabled(channel.id))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("sources.account." + channel.id)
-                }
-                }
             }
         }
     }
@@ -4813,6 +4802,17 @@ struct AlohaSourcesAccountsView: View {
                         }
                     }
                     .accessibilityIdentifier("sources.official")
+                }
+                ForEach(channels, id: \.id) { channel in
+                    NavigationLink { channelsPage } label: {
+                        row(artwork: "k-music-pink",
+                            tint: settingsStore.settings.themeAmber,
+                            title: channel.displayName(languageCode: languageCode),
+                            value: channel.detail(languageCode: languageCode),
+                            dimmed: !settingsStore.isChannelEnabled(channel.id))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sources.music." + channel.id)
                 }
                 if let lxSources {
                     ForEach(lx) { source in
@@ -5143,6 +5143,64 @@ struct AlohaAddSourceSheet: View {
             }
         case .failure(let error):
             failure = error.localizedDescription
+        }
+    }
+}
+
+/// 官方源 detail (播放渠道): channel toggles + address +
+/// remove, like the LX source page (`AlohaLXSourcePage`).
+/// Removing clears only the official-source subscription
+/// and its channels (`removeOfficialSource`); playlists,
+/// favorites, history and cache stay.
+struct AlohaOfficialSourcePage<Content: View>: View {
+    let settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    @ViewBuilder let content: () -> Content
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmingRemove = false
+
+    var body: some View {
+        Form {
+            content()
+            if let official = subscription.officialSourceURL {
+                Section {
+                    LabeledContent {
+                        Text(official.absoluteString)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
+                    } label: {
+                        SettingsFormLabel(symbol: "link", tint: .blue,
+                                          title: L.string("lx.address"),
+                                          titleColor: settingsStore.settings.themeAccent)
+                    }
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
+                Section {
+                    Button(role: .destructive) {
+                        confirmingRemove = true
+                    } label: {
+                        SettingsFormLabel(symbol: "trash", tint: .red,
+                                          title: L.string("sources.official.remove"),
+                                          titleColor: .red)
+                    }
+                    .accessibilityIdentifier("sources.official.remove")
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(L.string("settings.sources"))
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            String(format: L.string("lx.removeConfirm"),
+                   L.string("sources.official")),
+            isPresented: $confirmingRemove, titleVisibility: .visible) {
+            Button(L.string("lx.delete"), role: .destructive) {
+                subscription.removeOfficialSource()
+                dismiss()
+            }
         }
     }
 }
