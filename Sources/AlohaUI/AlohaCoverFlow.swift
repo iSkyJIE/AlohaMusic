@@ -21,11 +21,15 @@ import UIKit
 // Coda mounts the row + chrome at the window root, above
 // the tab interface; Aloha's pages live inside a system
 // TabView (sidebar on Duo) / the Gnoix host, so the row is
-// presented full-screen instead — same result: black
-// floor, no sidebar, no search field, no song list under
-// it. Only colour is Aloha's: the selected shortcut icon
-// takes the colour-theme accent (Coda Theme.accent is its
-// red); floor/caption/play button are Coda's black/white.
+// presented full-screen instead — same result: no
+// sidebar, no search field, no song list under it.
+// Colour is Aloha's (Jack 2026-12-13: Cover Flow 背景不是
+// 黑色，依然应用配色主题): the floor/background is the
+// colour theme's canvas (ThemeBackdrop, dark variant —
+// the screen forces dark so Coda's white chrome ink
+// reads), the selected shortcut icon takes the theme
+// accent (Coda Theme.accent is its red); caption/play
+// button keep Coda's white/black-disc ink.
 // Gaps: no Core Animation flip picture between rows
 // (CoverFlowFlip) — entry is a cut; no playlist/album
 // target playback loading state; shortcut taps navigate
@@ -162,14 +166,14 @@ extension View {
     /// opens; without it the centred tap plays, as Coda's
     /// track tap does (PhoneCoverFlow.swift:634-641).
     func alohaPhoneCoverFlow(title: String, items: [AlohaCoverFlowItem],
-                             isLoading: Bool, accent: Color,
+                             isLoading: Bool, settings: PluginSettings,
                              player: PlayerViewModel,
                              current: AlohaCoverFlowShortcut?,
                              showsBack: Bool = true,
                              onPlay: @escaping (Int) -> Void,
                              onOpen: ((Int) -> Void)? = nil) -> some View {
         modifier(AlohaCoverFlowModifier(title: title, items: items,
-                                        isLoading: isLoading, accent: accent,
+                                        isLoading: isLoading, settings: settings,
                                         player: player, current: current,
                                         showsBack: showsBack,
                                         onPlay: onPlay, onOpen: onOpen))
@@ -180,7 +184,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     let title: String
     let items: [AlohaCoverFlowItem]
     let isLoading: Bool
-    let accent: Color
+    let settings: PluginSettings
     let player: PlayerViewModel
     let current: AlohaCoverFlowShortcut?
     let showsBack: Bool
@@ -206,7 +210,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             }
             .fullScreenCover(isPresented: $presented) {
                 AlohaCoverFlowScreen(title: title, items: items,
-                                     isLoading: isLoading, accent: accent,
+                                     isLoading: isLoading, settings: settings,
                                      player: player, current: current,
                                      showsBack: showsBack,
                                      onPlay: onPlay,
@@ -247,7 +251,7 @@ private struct AlohaCoverFlowScreen: View {
     let title: String
     let items: [AlohaCoverFlowItem]
     let isLoading: Bool
-    let accent: Color
+    let settings: PluginSettings
     let player: PlayerViewModel
     let current: AlohaCoverFlowShortcut?
     let showsBack: Bool
@@ -260,6 +264,14 @@ private struct AlohaCoverFlowScreen: View {
     /// (GlassTabBar.swift:413-414, PhoneCoverFlow.swift:232).
     private var bottomInset: CGFloat { 52 + 12 }
 
+    /// The floor colour the reflection/dimming fade into:
+    /// the theme canvas's dark end (Jack 2026-12-13), not
+    /// Coda's black floor.
+    private var floor: Color {
+        settings.themePalette.regions?.canvasDark.last
+            ?? settings.themePalette.backdropDark
+    }
+
     var body: some View {
         GeometryReader { proxy in
             // LandscapeChromeBar.sideInset (GlassTabBar.swift:
@@ -267,20 +279,21 @@ private struct AlohaCoverFlowScreen: View {
             let sideInset: CGFloat =
                 (proxy.safeAreaInsets.bottom > 0 || proxy.safeAreaInsets.leading > 0) ? 52 : 16
             ZStack {
-                // The floor: black (CoverFlowReflection.floor,
-                // dark scheme; the screen forces dark).
-                Color.black
+                // The floor/background: Aloha's colour-theme
+                // canvas (ThemeBackdrop; the screen forces
+                // dark, so its dark variant), not black.
+                ThemeBackdrop(settings: settings)
                 if items.isEmpty {
                     emptyState
                 } else {
-                    AlohaCoverFlowView(items: items, bottomInset: bottomInset,
+                    AlohaCoverFlowView(items: items, bottomInset: bottomInset, floor: floor,
                                        onPlay: onPlay, onOpen: onOpen)
                 }
                 titleBar(sideInset: sideInset)
                 if showsBack {
                     backButton(sideInset: sideInset)
                 }
-                AlohaLandscapeChromeBar(player: player, accent: accent,
+                AlohaLandscapeChromeBar(player: player, accent: settings.themeAccent,
                                         current: current, onSelect: onShortcut)
                     .padding(.horizontal, sideInset)
                     .padding(.bottom, 12)
@@ -540,6 +553,8 @@ private struct AlohaCoverFlowMiniPlayer: View {
 struct AlohaCoverFlowView: View {
     let items: [AlohaCoverFlowItem]
     var bottomInset: CGFloat = 0
+    /// Theme-canvas floor colour (see AlohaCoverFlowScreen).
+    let floor: Color
     let onPlay: (Int) -> Void
     let onOpen: (Int) -> Void
 
@@ -575,7 +590,7 @@ struct AlohaCoverFlowView: View {
             .contentShape(Rectangle())
             .gesture(drag(geometry))
         }
-        .background(Color.black)
+        .background(floor)
         .clipped()
         .onChange(of: isTouching) { touching in
             guard !touching, dragOrigin != nil else { return }
@@ -595,7 +610,7 @@ struct AlohaCoverFlowView: View {
     }
 
     private var caption: some View {
-        AlohaCoverFlowCaption(position: position, items: items)
+        AlohaCoverFlowCaption(position: position, items: items, floor: floor)
             .accessibilityElement(children: .combine)
     }
 
@@ -604,10 +619,10 @@ struct AlohaCoverFlowView: View {
         return ZStack(alignment: .topLeading) {
             ForEach(Array(range), id: \.self) { index in
                 let distance = CGFloat(index) - position
-                AlohaCoverFlowCover(item: items[index], side: geometry.side)
+                AlohaCoverFlowCover(item: items[index], side: geometry.side, floor: floor)
                     // Dimming toward the floor colour
                     // (CoverFlowView.swift:360).
-                    .overlay(Color.black.opacity(geometry.dimming(distance))
+                    .overlay(floor.opacity(geometry.dimming(distance))
                         .allowsHitTesting(false))
                     .contentShape(Rectangle())
                     .onTapGesture { tap(index) }
@@ -703,10 +718,11 @@ struct AlohaCoverFlowView: View {
 
 /// CoverFlowCaption (CoverFlowFlip.swift:540-564), dark
 /// floor ink: title white, subtitle white 0.65, shadow
-/// floor 0.8 r4.
+/// floor (theme canvas) 0.8 r4.
 private struct AlohaCoverFlowCaption: View, Animatable {
     var position: CGFloat
     let items: [AlohaCoverFlowItem]
+    let floor: Color
 
     var animatableData: CGFloat {
         get { position }
@@ -723,37 +739,38 @@ private struct AlohaCoverFlowCaption: View, Animatable {
                     .foregroundStyle(Color.white.opacity(0.65))
             }
             .lineLimit(1)
-            .shadow(color: Color.black.opacity(0.8), radius: 4)
+            .shadow(color: floor.opacity(0.8), radius: 4)
         }
     }
 }
 
 /// CoverFlowCover (CoverFlowView.swift:387-476): face +
-/// reflection over the black floor, gradient stops
+/// reflection over the theme-canvas floor, gradient stops
 /// 0.55/0.9/1 (CoverFlowFlip.swift:530), placeholder
 /// white 0.14 with a white 0.25 note.
 private struct AlohaCoverFlowCover: View {
     let item: AlohaCoverFlowItem
     let side: CGFloat
+    let floor: Color
 
     var body: some View {
         VStack(spacing: 1) {
             face
-            Color.black
+            floor
                 .frame(width: side, height: side * AlohaCoverFlowGeometry.reflectionRatio)
                 .overlay(alignment: .top) { face.scaleEffect(x: 1, y: -1) }
                 .overlay {
                     LinearGradient(stops: [
-                        .init(color: Color.black.opacity(0.55), location: 0),
-                        .init(color: Color.black.opacity(0.9), location: 0.55),
-                        .init(color: Color.black.opacity(1), location: 1),
+                        .init(color: floor.opacity(0.55), location: 0),
+                        .init(color: floor.opacity(0.9), location: 0.55),
+                        .init(color: floor.opacity(1), location: 1),
                     ], startPoint: .top, endPoint: .bottom)
                 }
                 .clipped()
                 .allowsHitTesting(false)
         }
         .frame(width: side)
-        .background(Color.black)
+        .background(floor)
     }
 
     @ViewBuilder

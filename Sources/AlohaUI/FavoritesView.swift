@@ -236,7 +236,7 @@ struct LikedSongsView: View {
                                    title: track.title, subtitle: track.displayArtist ?? "")
             },
             isLoading: false,
-            accent: viewModel.settingsStore.settings.themeAccent,
+            settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: .collections,
             onPlay: { playFiltered(from: $0) })
         .navigationTitle(L.string("home.likedSongs"))

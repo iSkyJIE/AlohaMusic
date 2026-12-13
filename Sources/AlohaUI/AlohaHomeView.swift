@@ -2764,7 +2764,7 @@ struct HistoryAllView: View {
                                    title: track.title, subtitle: track.displayArtist ?? "")
             },
             isLoading: false,
-            accent: viewModel.settingsStore.settings.themeAccent,
+            settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: .recents,
             onPlay: { index in
                 let trackEntries = entries.filter { $0.track != nil }

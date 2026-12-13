@@ -375,7 +375,7 @@ struct AlohaLibraryView: View {
                     subtitle: "\(entry.platform.descriptor.name) · \(entry.playlist.trackCount)")
             },
             isLoading: false,
-            accent: accent,
+            settings: settingsStore.settings,
             player: viewModel.player, current: .library,
             showsBack: false,
             onPlay: { if entries.indices.contains($0) { play(entries[$0]) } },

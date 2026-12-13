@@ -618,6 +618,12 @@ struct LyricsPanelView: View {
         // A word-timed line that is not being sung shrinks a
         // touch (Yingxia `MusicNowPlayingPanels.swift:39-40`).
         .scaleEffect(!reduceMotion && synced && !line.words.isEmpty && !isCurrent ? 0.97 : 1, anchor: .leading)
+        // Coda lyric emphasis (AppleMusicLyricsColumn): the
+        // current line settles in instead of snapping.
+        .animation(reduceMotion ? nil
+                   : .interpolatingSpring(mass: 1, stiffness: 350, damping: 40,
+                                          initialVelocity: 0),
+                   value: isCurrent)
     }
 }
 

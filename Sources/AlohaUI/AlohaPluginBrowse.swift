@@ -2909,7 +2909,7 @@ private struct AlohaPluginSongListPage: View {
                                    title: song.title, subtitle: song.artists)
             },
             isLoading: isLoading,
-            accent: accent,
+            settings: settingsStore.settings,
             player: viewModel.player, current: current,
             onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })
     }
