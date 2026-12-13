@@ -3632,7 +3632,7 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     // the bar; history/favorites/cache/settings overflow into
     // More. On the wide bar seven fit, so only settings
     // overflows.
-    case home, discover, playlists, search, history, favorites, cache, settings, more
+    case home, discover, playlists, search, history, favorites, cache, settings, recommend, explore, more
     var id: String { rawValue }
     /// Yingxia `AppSection.launchChoices` (App/RootView.swift:
     /// 14-15): "Pages the app can open on: places one browses
@@ -3646,7 +3646,7 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     /// Listed in the user's own tab order (`storedOrder`), so
     /// the picker follows 编辑标签栏.
     static var launchChoices: [AlohaMainTab] {
-        let choices: [AlohaMainTab] = [.home, .discover, .playlists, .favorites, .cache]
+        let choices: [AlohaMainTab] = [.home, .discover, .playlists, .favorites, .cache, .recommend, .explore]
         return storedOrder.filter { choices.contains($0) }
     }
     var title: String {
@@ -3658,6 +3658,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .history: L.string("more.history")
         case .favorites: L.string("more.favorites")
         case .cache: L.string("more.cache")
+        case .recommend: L.string("coda.recommend")
+        case .explore: L.string("coda.explore")
         case .settings: L.string("nav.settings")
         case .more: L.string("nav.more")
         }
@@ -3672,6 +3674,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .history: "clock.arrow.circlepath"
         case .favorites: "heart.fill"
         case .cache: "arrow.down.circle.fill"
+        case .recommend: "house.fill"
+        case .explore: "safari.fill"
         case .settings: "slider.horizontal.3"
         case .more: "ellipsis"
         }
@@ -3688,6 +3692,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .history: "k-history-amber"
         case .favorites: "k-heart-rose"
         case .cache: "k-download-teal"
+        case .recommend: "house.fill"
+        case .explore: "safari.fill"
         case .settings, .more: "k-settings-gray"
         }
     }
@@ -3706,6 +3712,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .history: Color(red: 1.0, green: 0.76, blue: 0.30)
         case .favorites: Color(red: 0.95, green: 0.38, blue: 0.42)
         case .cache: Color(red: 0.20, green: 0.84, blue: 0.80)
+        case .recommend: Color(red: 1.0, green: 0.45, blue: 0.20)
+        case .explore: Color(red: 0.43, green: 0.48, blue: 1.0)
         case .settings, .more: Color(white: 0.56)
         }
     }
@@ -4567,18 +4575,14 @@ struct AlohaSourcesAccountsView: View {
         let needle = query.trimmingCharacters(in: .whitespaces)
         return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
     }
-    private var channels: [CloudChannel] {
-        subscription.listing.channels.filter { matches($0.displayName(languageCode: languageCode)) }
-    }
     private var lx: [LXSource] { (lxSources?.sources ?? []).filter { matches($0.info.name) } }
     private var ext: [MusicExtension] { (extSources?.extensions ?? []).filter { matches($0.name) } }
     private var servers: [MusicServer] { (ownModel?.servers ?? []).filter { matches($0.displayName) } }
     private var folders: [MusicLocalFolder] { (ownModel?.folders ?? []).filter { matches($0.name) } }
     private var musicCount: Int {
-        // Official-source channels are music sources, not
-        // accounts (Jack 2026-12-12).
+        // Only the 官方源 row itself; its 6 channels are
+        // not listed here (Jack 2026-12-12).
         (subscription.hasOfficialSource ? 1 : 0)
-            + subscription.listing.channels.count
             + (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
     }
@@ -4821,17 +4825,6 @@ struct AlohaSourcesAccountsView: View {
                         }
                     }
                     .accessibilityIdentifier("sources.official")
-                }
-                ForEach(channels, id: \.id) { channel in
-                    NavigationLink { channelsPage } label: {
-                        row(artwork: "k-music-pink",
-                            tint: settingsStore.settings.themeAmber,
-                            title: channel.displayName(languageCode: languageCode),
-                            value: channel.detail(languageCode: languageCode),
-                            dimmed: !settingsStore.isChannelEnabled(channel.id))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("sources.music." + channel.id)
                 }
                 if let lxSources {
                     ForEach(lx) { source in
