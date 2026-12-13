@@ -1045,6 +1045,34 @@ struct AlohaHomeView: View {
         pluginManager.browsingPlatforms.contains { !$0.homeBlocks.isEmpty }
     }
 
+    /// Any source actually in use: official source (added
+    /// address or 官方源 card on), a platform plugin switched
+    /// on in 账号管理 (browsingPlatforms), or the listener's
+    /// own server/local library. Card off / nothing added =
+    /// no active source: the page shows Coda's centred
+    /// 「无内容」 (AggregateHomeView.swift:66-70 emptyPage)
+    /// and hides residual local sections （继续播放/最近播放/
+    /// 已缓存/收藏/歌单） without deleting their data
+    /// (Jack 2026-12-12 23:05 HST).
+    private var hasActiveSource: Bool {
+        let own = MusicOwnModel.shared
+        return viewModel.subscription.hasOfficialSource
+            || !pluginManager.browsingPlatforms.isEmpty
+            || !own.servers.isEmpty
+            || own.showsLocal
+    }
+
+    /// Coda `emptyPage` (AggregateHomeView.swift:66-70):
+    /// secondary 「无内容」 centred, minHeight 360.
+    private var noContentPage: some View {
+        Text(L.string("coda.noContent"))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 360)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+            .alohaPlayerInset(player: viewModel.player)
+    }
+
     private var homeSections: [HomeSection] {
         // Typed intermediates: one big call with seven member
         // accesses made the compiler give up type-checking this
@@ -1093,7 +1121,10 @@ struct AlohaHomeView: View {
             // the field and the keyboard staying where they are.
             // Clearing the field swaps the shelves back in.
             Group {
-                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !hasActiveSource {
+                    noContentPage
+                } else if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ScrollView {
                 // Yingxia `MusicHome` (App/MusicView.swift:409):
                 // the stack itself is tight

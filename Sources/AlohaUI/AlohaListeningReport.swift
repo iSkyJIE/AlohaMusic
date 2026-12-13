@@ -103,7 +103,7 @@ final class AlohaListeningLog: ObservableObject {
     }
 
     func clear() {
-        events = []; tracks = []; seeded = true
+        events = []; tracks = [:]; seeded = true
         save()
     }
 
