@@ -242,27 +242,51 @@ enum AlohaPageSlide {
         private let controller: UITabBarController
         private let container: UIView
         private let picture: UIView?
+        /// The visible tab and its navigation top page
+        /// when the picture was taken. Aloha's shortcut
+        /// sections mostly fold into More (the default
+        /// bar holds home/playlists/search/history), so
+        /// a shortcut switch usually keeps the visible
+        /// tab and swaps the page on More's navigation
+        /// stack instead of switching tabs as Coda's
+        /// does (IOSMainWindow.swift:1302-1315).
+        private let initialIndex: Int
+        private let initialTop: ObjectIdentifier?
 
         init(controller: UITabBarController, container: UIView, picture: UIView?) {
             self.controller = controller
             self.container = container
             self.picture = picture
+            initialIndex = controller.selectedIndex
+            initialTop = AlohaPageSlide.navigationTop(in: controller.selectedViewController)
+                .map(ObjectIdentifier.init)
         }
 
         func cancel() { picture?.removeFromSuperview() }
 
         /// Wait until the tab view has actually put the
         /// target page in (some frames after the
-        /// selection change; at once when the visible
-        /// tab stays — a More-folded destination swap),
-        /// then push. Coda `Prepared.run`
-        /// (IOSMainWindow.swift:1426-1438).
+        /// selection change), then push. Coda
+        /// `Prepared.run` (IOSMainWindow.swift:
+        /// 1421-1432). When the visible tab stays (a
+        /// More-folded destination swap) Coda's check
+        /// passes at once, before SwiftUI has applied
+        /// the path change: the push then starts over
+        /// the old page and the navigation stack's own
+        /// push fights it, so the switch never read as
+        /// Coda's left/right (Jack, dev172). Wait for
+        /// the stack's top page to change as well —
+        /// the same "target page is in" fact Coda's
+        /// check reads off the tab swap.
         func run(forward: Bool, tab index: Int) {
             var waited = 0
             func check() {
-                let shown = controller.selectedIndex == index
+                let tabShown = controller.selectedIndex == index
                     && controller.selectedViewController?.viewIfLoaded?.isDescendant(of: container) == true
-                if shown || waited > 60 { return start(forward: forward) }
+                let pageSwapped = index != initialIndex
+                    || AlohaPageSlide.navigationTop(in: controller.selectedViewController)
+                        .map(ObjectIdentifier.init) != initialTop
+                if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward) }
                 waited += 1
                 DispatchQueue.main.async(execute: check)
             }
@@ -304,6 +328,34 @@ enum AlohaPageSlide {
         }
     }
 
+    /// Coda `NativeTabPush.push` (IOSMainWindow.swift:
+    /// 1390-1398): no picture could be prepared, so a
+    /// system push transition on the page container
+    /// slides the next page in over the same time and
+    /// curve (Coda `slide`'s fallback, :1285).
+    static func push(forward: Bool) {
+        guard let container = pages()?.container else { return }
+        let transition = CATransition()
+        transition.type = .push
+        transition.subtype = forward ? .fromRight : .fromLeft
+        transition.duration = duration
+        transition.timingFunction = timing
+        container.layer.add(transition, forKey: "aloha.tabPush")
+    }
+
+    /// The top page of the navigation stack inside a
+    /// tab, if it has one.
+    fileprivate static func navigationTop(in controller: UIViewController?) -> UIViewController? {
+        guard let controller else { return nil }
+        if let navigation = controller as? UINavigationController {
+            return navigation.topViewController
+        }
+        for child in controller.children {
+            if let top = navigationTop(in: child) { return top }
+        }
+        return nil
+    }
+
     static func prepare() -> Prepared? {
         guard let (controller, container) = pages(),
               let host = container.superview else { return nil }
@@ -332,18 +384,37 @@ enum AlohaPageSlide {
         for subview in view.subviews { dropFades(in: subview, depth: depth - 1) }
     }
 
-    /// The tab bar controller's child holding the pages,
-    /// beside the tab bar's own (IOSMainWindow.swift:
-    /// 1502-1538). Nil in the sidebar form / plugin —
-    /// the switch then just happens, unanimated.
+    /// The tab bar controller's child holding the pages
+    /// (`UITransitionView`), beside the tab bar's own,
+    /// found by layout (IOSMainWindow.swift:
+    /// 1501-1521, windows searched across every scene
+    /// as Coda does). Coda is phone-only, so its page
+    /// container always fills the controller; Aloha's
+    /// Duo inner display (regular both ways) puts the
+    /// tab view in sidebar form, where the pages sit
+    /// beside the sidebar and no subview is full-size
+    /// — the full-size rule alone found nothing there
+    /// and the landscape switch happened unanimated
+    /// (Jack, dev172). In that form the page container
+    /// is the largest visible subview that does not
+    /// hold the tab bar; on a phone the full-size rule
+    /// still picks exactly Coda's container.
     private static func pages() -> (controller: UITabBarController, container: UIView)? {
-        guard let scene = UIApplication.shared.appWindowScene else { return nil }
-        for window in scene.windows where window.isKeyWindow {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .filter(\.isKeyWindow)
+        for window in windows {
             guard let controller = tabBarController(in: window.rootViewController) else { continue }
             let container = controller.view.subviews.first { view in
                 !view.isHidden && view.bounds.size == controller.view.bounds.size
                     && !controller.tabBar.isDescendant(of: view)
-            }
+            } ?? controller.view.subviews
+                .filter { view in
+                    !view.isHidden && view.bounds.width > 0 && view.bounds.height > 0
+                        && !controller.tabBar.isDescendant(of: view)
+                }
+                .max { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }
             return container.map { (controller, $0) }
         }
         return nil

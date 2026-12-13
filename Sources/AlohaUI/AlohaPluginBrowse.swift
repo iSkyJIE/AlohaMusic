@@ -2137,6 +2137,67 @@ private enum AlohaExploreLayout {
     static var trackInset: CGFloat { contentInset - 12 }
 }
 
+/// One explore shelf exactly as Coda builds it
+/// (HorizontalPagingScrollView.swift:83-99): a plain
+/// horizontal scroll view, the content inset inside the
+/// stack, no edge fade. Aloha's Yingxia `ScrollStrip`
+/// (GlassKit.swift:106-132) masks 20/28pt fades over both
+/// ends, which dissolved the first/last covers on explore
+/// (Jack 2026-12-13 screenshot: covers cut at the edges) —
+/// Coda has no such mask. A horizontal scroll view also
+/// expands into the leading/trailing safe area on its
+/// scroll axis, so on Duo the shelf ran under the system
+/// sidebar and its 20pt inset was measured from the screen
+/// edge, not the sidebar's edge; the measured safe-area
+/// overlap is given back as extra content padding, so the
+/// first card starts one content inset clear of the
+/// sidebar (and the last clears the trailing edge). Where
+/// no sidebar overlaps, both clearances are 0 and this is
+/// Coda's shelf unchanged.
+private struct AlohaExploreStrip<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var leadingClearance: CGFloat = 0
+    @State private var trailingClearance: CGFloat = 0
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            content
+                .padding(.leading, leadingClearance)
+                .padding(.trailing, trailingClearance)
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onGeometryChange(for: EdgeInsets.self) { _ in
+                        proxy.safeAreaInsets
+                    } action: { insets in
+                        leadingClearance = insets.leading
+                        trailingClearance = insets.trailing
+                    }
+            }
+        }
+    }
+}
+
+/// Explore page canvas: 沉浸 (Coda mini bar) follows Coda —
+/// the system background (white in light mode; Coda paints
+/// no canvas of its own, SearchView.swift:432-482 over the
+/// window background) — while 经典 keeps Aloha's colour
+/// theme canvas. Same split as the detail pages' artwork
+/// rule (Jack 2026-12-13: purple theme canvas on explore
+/// was wrong against Coda). The accent stays the colour
+/// theme's in both modes (chips, chevrons).
+private struct AlohaExploreBackdrop: View {
+    let immersive: Bool
+    let settings: PluginSettings
+
+    var body: some View {
+        // Jack 2026-12-13: purple screenshot is our colour theme;
+        // keep theme background in both modes, never white.
+        ThemeBackdrop(settings: settings)
+    }
+}
+
 /// SectionHeader (Components.swift:113-145): title2 semibold,
 /// chevron 13 semibold accent (theme), spacing tight=4,
 /// minHeight headerHeight=44 (HomeView.swift:7), zIndex above
@@ -2416,11 +2477,17 @@ private struct AlohaExploreSongSkeletonRows: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let available = max(1, geometry.size.width - 2 * horizontalPadding)
+            // Visible width only: the part under Duo's sidebar
+            // (safe-area overlap) holds no column, or the
+            // column is sized for a wider page than shows.
+            let visible = geometry.size.width
+                - geometry.safeAreaInsets.leading
+                - geometry.safeAreaInsets.trailing
+            let available = max(1, visible - 2 * horizontalPadding)
             let peek: CGFloat = AlohaExploreLayout.isPhone ? 20 : 0
             let columnWidth = max(1, min(357, available - peek))
             let visibleColumns = max(1, Int(ceil(available / (columnWidth + 24))))
-            ScrollStrip {
+            AlohaExploreStrip {
                 LazyHStack(alignment: .top, spacing: 24) {
                     ForEach(0..<(visibleColumns + 1), id: \.self) { _ in
                         column.frame(width: columnWidth)
@@ -2632,13 +2699,16 @@ private struct AlohaSearchPlaylistHit: Identifiable {
 
 /// Explore page shell (SearchView.swift:325-501): search
 /// field, keyword chips, scope picker and mixed results over
-/// the 精选 shelves; ThemeBackdrop + colour theme stay
-/// (Jack: whole-app theme), no plugin → 「无内容」.
+/// the 精选 shelves; 沉浸 paints Coda's system background,
+/// 经典 the colour-theme canvas (AlohaExploreBackdrop),
+/// no plugin → 「无内容」.
 struct AlohaExploreView: View {
     @ObservedObject var viewModel: AlohaViewModel
     /// Observed directly so a colour-theme change recolours
     /// this page at once (Jack 2026-12-13), like 音乐库.
     @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
     private var accent: Color { settingsStore.settings.themeAccent }
     /// Theme.Layout.contentInset (Theme.swift:97-104):
     /// idiom-based, phone 20 even on Duo's wide inner screen.
@@ -2725,7 +2795,7 @@ struct AlohaExploreView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
         // Dynamic title (SearchView.swift:357-359).
         .navigationTitle(trimmedQuery.isEmpty
@@ -2829,17 +2899,23 @@ struct AlohaExploreView: View {
 
     /// Keyword chips (SearchView.swift:486-510): the row
     /// always keeps one chip's height, bordered chips
-    /// minWidth 52, spacing 12, content inset.
+    /// minWidth 52, spacing 12, content inset. Coda's chips
+    /// are all tinted by the app accent (CodaApp.swift:23
+    /// `.tint(Theme.accent)` over `.bordered`); here the
+    /// tint is the colour theme's accent, put on every chip
+    /// itself so no chip falls back to untinted grey.
     private var keywordChips: some View {
         ZStack(alignment: .leading) {
-            Button(L.string("coda.search.hot")) {}.buttonStyle(.bordered).hidden()
-            ScrollView(.horizontal, showsIndicators: false) {
+            Button(L.string("coda.search.hot")) {}
+                .buttonStyle(.bordered).tint(accent).hidden()
+            AlohaExploreStrip {
                 HStack(spacing: 12) {
                     ForEach(searchKeywords, id: \.self) { keyword in
                         Button { applyKeyword(keyword) } label: {
                             Text(keyword).frame(minWidth: 52)
                         }
                         .buttonStyle(.bordered)
+                        .tint(accent)
                     }
                 }
                 .padding(.horizontal, inset)
@@ -2866,17 +2942,24 @@ struct AlohaExploreView: View {
         let sources = platforms.filter { $0.has("search@1", "suggestions") }
         guard !sources.isEmpty else { return }
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        // Coda reads one current provider's hot words
+        // (SearchView.swift:361-373); Aloha aggregates, so
+        // merge every browsing platform's words (deduped,
+        // first-seen order) up to the same 8 — returning the
+        // first platform's list alone left the row with a
+        // single chip when that platform suggested one word.
+        var merged: [String] = []
         for platform in sources {
             guard !Task.isCancelled, keyword == trimmedQuery else { return }
             if let items = try? await platform.searchSuggestions(keyword: keyword, limit: 8) {
-                let words = Array(items.filter { $0 != keyword }.prefix(8))
-                if !words.isEmpty {
-                    guard !Task.isCancelled, keyword == trimmedQuery else { return }
-                    searchKeywords = words
-                    return
+                for word in items where word != keyword && !merged.contains(word) {
+                    merged.append(word)
                 }
+                if merged.count >= 8 { break }
             }
         }
+        guard !Task.isCancelled, keyword == trimmedQuery else { return }
+        searchKeywords = Array(merged.prefix(8))
     }
 
     /// Scope segmented picker (SearchView.swift:524-534):
@@ -2940,7 +3023,7 @@ struct AlohaExploreView: View {
                     if !artistHits.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             searchHeader(L.string("coda.search.artists"))
-                            ScrollStrip {
+                            AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(artistHits) { hit in
                                         NavigationLink {
@@ -2961,7 +3044,7 @@ struct AlohaExploreView: View {
                     if !albumHits.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             searchHeader(L.string("coda.search.albums"))
-                            ScrollStrip {
+                            AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(albumHits) { hit in
                                         NavigationLink {
@@ -2990,7 +3073,7 @@ struct AlohaExploreView: View {
                     if !playlistHits.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             searchHeader(L.string("coda.search.playlists"))
-                            ScrollStrip {
+                            AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(playlistHits) { hit in
                                         NavigationLink {
@@ -3025,10 +3108,15 @@ struct AlohaExploreView: View {
     private var songShelf: some View {
         GeometryReader { geometry in
             let rows = min(5, songHits.count)
-            let available = max(1, geometry.size.width - 2 * trackInset)
+            // Visible width only (sidebar overlap holds no
+            // column), as in the skeleton/chart shelves.
+            let visible = geometry.size.width
+                - geometry.safeAreaInsets.leading
+                - geometry.safeAreaInsets.trailing
+            let available = max(1, visible - 2 * trackInset)
             let peek: CGFloat = AlohaExploreLayout.isPhone && songHits.count > rows ? 20 : 0
             let columnWidth = max(1, min(357, available - peek))
-            ScrollStrip {
+            AlohaExploreStrip {
                 LazyHStack(alignment: .top, spacing: 24) {
                     ForEach(0..<((songHits.count + rows - 1) / rows), id: \.self) { column in
                         VStack(spacing: 1) {
@@ -3258,10 +3346,19 @@ private struct AlohaExploreToplists: View {
             } else {
                 GeometryReader { geometry in
                     let trackInset = inset - 12
-                    let available = geometry.size.width - 2 * trackInset
+                    // Visible width only: sizing the 357 column
+                    // against the full width (sidebar included)
+                    // pushed the first column under the sidebar
+                    // and ate the next column's 20pt peek
+                    // (HomeView.swift:433-435 geometry, applied
+                    // to the width that actually shows).
+                    let visible = geometry.size.width
+                        - geometry.safeAreaInsets.leading
+                        - geometry.safeAreaInsets.trailing
+                    let available = visible - 2 * trackInset
                     let peek: CGFloat = AlohaExploreLayout.isPhone && model.charts.count > 1 ? 20 : 0
                     let width = max(1, min(357, available - peek))
-                    ScrollStrip {
+                    AlohaExploreStrip {
                         LazyHStack(alignment: .top, spacing: 24) {
                             ForEach(model.charts) { entry in
                                 chartColumn(entry.platform, entry.chart)
@@ -3414,11 +3511,17 @@ private struct AlohaExploreCategoryShelf: View {
                 Text(L.string("coda.noPlaylists")).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
-                ScrollStrip {
+                AlohaExploreStrip {
                     LazyHStack(alignment: .top, spacing: 16) {
                         if model.items.isEmpty, model.isLoading {
+                            // First column sits at the content
+                            // inset like the first card; Coda's
+                            // placeholder leading spacing
+                            // (HorizontalPagingScrollView.swift:
+                            // 101-107) is only for a column
+                            // appended after content, which the
+                            // stack spacing already gives.
                             AlohaExploreSkeletonColumn(rows: 2, width: 178)
-                                .padding(.leading, 16)
                         }
                         ForEach(0..<((model.items.count + 1) / 2), id: \.self) { column in
                             VStack(alignment: .leading, spacing: 24) {
@@ -3473,6 +3576,8 @@ struct AlohaExploreCategoryView: View {
     let category: AlohaExploreCategory
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
     private var accent: Color { settingsStore.settings.themeAccent }
     private var inset: CGFloat { AlohaExploreLayout.contentInset }
     @ObservedObject private var model: AlohaExploreCategoryModel
@@ -3524,7 +3629,7 @@ struct AlohaExploreCategoryView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(category.title)
         .alohaPlayerInset(player: viewModel.player)
@@ -3543,6 +3648,8 @@ struct AlohaToplistsView: View {
     let platforms: [AlohaScriptPlatform]
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
     private var accent: Color { settingsStore.settings.themeAccent }
     private var inset: CGFloat { AlohaExploreLayout.contentInset }
     @ObservedObject private var model = AlohaToplistsModel.shared
@@ -3587,7 +3694,7 @@ struct AlohaToplistsView: View {
                         .accessibilityAddTraits(.isHeader)
                         .padding(.horizontal, inset)
                         if let charts = model.chartsByProvider[platform.provider], !charts.isEmpty {
-                            ScrollStrip {
+                            AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(0..<((charts.count + 1) / 2), id: \.self) { column in
                                         VStack(alignment: .leading, spacing: 24) {
@@ -3633,7 +3740,7 @@ struct AlohaToplistsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(L.string("coda.toplists"))
         .alohaPlayerInset(player: viewModel.player)
@@ -3653,6 +3760,8 @@ private struct AlohaProviderToplistsView: View {
     let platforms: [AlohaScriptPlatform]
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
     private var accent: Color { settingsStore.settings.themeAccent }
     private var inset: CGFloat { AlohaExploreLayout.contentInset }
     @ObservedObject private var model = AlohaToplistsModel.shared
@@ -3706,7 +3815,7 @@ private struct AlohaProviderToplistsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(platform.descriptor.name)
         .alohaPlayerInset(player: viewModel.player)

@@ -232,22 +232,35 @@ private struct AlohaMainNavigation: View {
         case .downloaded: .cache
         case .collections: .favorites
         }
-        // Already on that section: pop to root only, no
-        // page push (Coda `slide` guard,
-        // IOSMainWindow.swift:1271-1276).
-        guard target != selection else {
+        // Already on that shortcut: pop to root only,
+        // no page push (Coda `slide` guard,
+        // IOSMainWindow.swift:1272-1276, and
+        // `applyShortcut`'s pop, :1305). The current
+        // shortcut, not the section, is the test: a
+        // section folded into More leaves
+        // `selection == .more`, so comparing sections
+        // re-pushed the page already showing, and
+        // 云盘/音乐库 share the library section.
+        guard shortcut != landscapeShortcut,
+              !(target == selection && (shortcut == .library || shortcut == .cloud)) else {
             chromeShortcut = shortcut
             if shortcut == .library || shortcut == .cloud {
                 paths[.library] = NavigationPath()
             }
-            openSection(target)
             return
         }
         // Left/right by capsule order (Coda
-        // `openShortcut`, IOSMainWindow.swift:1214-1219:
+        // `openShortcut`, IOSMainWindow.swift:1215-1219:
         // forward when the target shortcut sits at or
         // after the current one in leading+trailing;
         // no current shortcut counts as the first).
+        // Coda's native push reads the tab order
+        // instead (:1278), which agrees with the
+        // capsule order whenever its tab actually
+        // changes; Aloha's shortcut sections fold into
+        // More, where the tab order would send every
+        // switch the same way, so the capsule order —
+        // the order Jack sees — drives the push.
         let forward = shortcut.orderIndex >= (landscapeShortcut?.orderIndex ?? 0)
         chromeShortcut = shortcut
         // Snapshot before the switch covers the tab
@@ -259,9 +272,14 @@ private struct AlohaMainNavigation: View {
         let prepared = reduceMotion ? nil : AlohaPageSlide.prepare()
         // The push supplies the motion, so the switch
         // itself (selection, More path, pop-to-root)
-        // must not also animate under it.
+        // must not also animate under it: a still
+        // transaction, as Coda opens the page behind
+        // Cover Flow's picture (PhoneCoverFlow.swift:
+        // 413-415). `animation = nil` alone left the
+        // navigation stack's own push running inside
+        // the container, against the page push.
         var transaction = Transaction()
-        transaction.animation = nil
+        transaction.disablesAnimations = true
         withTransaction(transaction) {
             if shortcut == .library || shortcut == .cloud {
                 paths[.library] = NavigationPath()
@@ -272,6 +290,10 @@ private struct AlohaMainNavigation: View {
             prepared.run(forward: forward, tab: index)
         } else {
             prepared?.cancel()
+            // No picture could be prepared: Coda's
+            // fallback push transition on the container
+            // (IOSMainWindow.swift:1285,1390-1398).
+            if !reduceMotion { AlohaPageSlide.push(forward: forward) }
         }
     }
 
