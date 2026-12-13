@@ -142,8 +142,12 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
             guard window != nil,
                   let root = window?.rootViewController,
                   let tabs = Self.tabBarController(in: root) else { return }
-            if tabs.isTabBarHidden != hidesBar {
-                tabs.setTabBarHidden(hidesBar, animated: false)
+            if #available(iOS 18.0, *) {
+                if tabs.isTabBarHidden != hidesBar {
+                    tabs.setTabBarHidden(hidesBar, animated: false)
+                }
+            } else {
+                tabs.tabBar.isHidden = hidesBar
             }
         }
 
