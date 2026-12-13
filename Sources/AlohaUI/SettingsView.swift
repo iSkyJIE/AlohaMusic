@@ -457,6 +457,8 @@ struct SettingsView: View {
     /// Platform accounts (1.0.141, Coda MusicAccountsSection):
     /// the account card subtitle follows the NetEase login.
     @ObservedObject private var accountStore = AlohaAccountStore.shared
+    @ObservedObject private var platformPlugins = AlohaPlatformPluginStore.shared
+    @State private var showNoPluginLogin = false
     @State private var route: SettingsRoute?
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
@@ -524,6 +526,9 @@ struct SettingsView: View {
             .sheet(isPresented: $isShowingLyricsServerEditor) {
                 LyricsServerEditorView(settingsStore: settingsStore)
             }
+            .sheet(isPresented: $showNoPluginLogin) {
+                AlohaNoPluginLoginSheet()
+            }
     }
 
     /// The settings form. (1.0.120) Switches, picker values
@@ -574,7 +579,16 @@ struct SettingsView: View {
             // (1.0.141) Tappable into the platform accounts page
             // (Coda MusicAccountsSection); the subtitle is the
             // logged-in platform/nickname, or 未登录.
-            Button { route = .accounts } label: {
+            Button {
+                platformPlugins.reload()
+                // No platform plugin: Coda sheet, no platform
+                // list (Jack 2026-12-12).
+                if platformPlugins.enabledPlugins.isEmpty {
+                    showNoPluginLogin = true
+                } else {
+                    route = .accounts
+                }
+            } label: {
                 HStack(spacing: 14) {
                     AlohaAccountAvatar(accent: settingsStore.settings.themeAccent)
                     VStack(alignment: .leading, spacing: 3) {

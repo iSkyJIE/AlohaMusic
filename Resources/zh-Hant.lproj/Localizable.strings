@@ -1006,3 +1006,6 @@
 "accounts.qr.titleGeneric" = "使用%@ App 掃碼登入";
 "accounts.qr.waitingGeneric" = "打開對應 App，掃一掃登入";
 "accounts.qr.failed" = "登入失敗，請重試";
+"accounts.noPlugin.title" = "登入音樂平台";
+"accounts.noPlugin.headline" = "尚未安裝平台插件";
+"accounts.noPlugin.body" = "請先在「設定 → 來源與帳號 → 插件」中安裝音樂平台插件後再登入帳號";

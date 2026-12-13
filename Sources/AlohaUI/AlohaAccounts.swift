@@ -42,7 +42,8 @@ import SwiftUI
 // Jack correction (2026-12-12): platforms are PLATFORM
 // PLUGINS (.codaplugin), not built in and not LX音源. The
 // accounts page lists ONLY installed+enabled platform
-// plugins; with none installed it pops an alert prompting
+// plugins; with none installed the account card opens
+// the Coda no-plugin login sheet instead
 // plugin installation. Login runs the plugin's own auth@1
 // QR flow (createQr/checkLogin) in the Aloha host runtime
 // (AlohaPlatformPlugins.swift); credentials the plugin
@@ -458,6 +459,44 @@ final class AlohaAccountStore: ObservableObject {
     }
 }
 
+/// No platform plugin installed: tapping the account card
+/// opens this sheet, exactly Coda's empty login page
+/// (Jack 2026-12-12 screenshot): title 登录音乐平台,
+/// centred puzzlepiece outline, 尚未安装平台插件, guidance
+/// text, 取消 at the bottom. No platform appears and no
+/// install button — the guidance names the real path
+/// (设置 → 来源与账号 → 插件 aux button).
+struct AlohaNoPluginLoginSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(L.string("accounts.noPlugin.title"))
+                .font(.title2.weight(.bold))
+                .padding(.top, 28)
+            Spacer()
+            Image(systemName: "puzzlepiece")
+                .font(.system(size: 64, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(L.string("accounts.noPlugin.headline"))
+                .font(.title3.weight(.bold))
+                .padding(.top, 28)
+            Text(L.string("accounts.noPlugin.body"))
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 10)
+                .padding(.horizontal, 32)
+            Spacer()
+            Button(L.string("plugin.cancel")) { dismiss() }
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 28)
+                .accessibilityIdentifier("accounts.noPlugin.cancel")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 // MARK: Accounts page (Coda MusicAccountsSection shape, Aloha form)
 
 /// Settings account card destination: one row per platform
@@ -468,8 +507,6 @@ struct AlohaAccountsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject private var accounts = AlohaAccountStore.shared
     @ObservedObject private var plugins = AlohaPlatformPluginStore.shared
-    @State private var showInstallPrompt = false
-    @State private var goInstall = false
 
     var body: some View {
         Form {
@@ -505,22 +542,9 @@ struct AlohaAccountsView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("accounts.title"))
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(isPresented: $goInstall) {
-            AlohaPluginInstallView(settingsStore: settingsStore)
-        }
-        // No platform plugin installed: the platform does not
-        // appear at all — pop the install prompt instead
-        // (Jack 2026-12-12, Coda behaviour).
-        .alert(L.string("accounts.installPrompt.title"), isPresented: $showInstallPrompt) {
-            Button(L.string("accounts.installPrompt.button")) { goInstall = true }
-            Button(L.string("plugin.cancel"), role: .cancel) {}
-        } message: {
-            Text(L.string("accounts.installPrompt.body"))
-        }
         .onAppear {
             plugins.reload()
             accounts.reload()
-            if plugins.enabledPlugins.isEmpty { showInstallPrompt = true }
         }
     }
 

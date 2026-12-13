@@ -1033,3 +1033,6 @@
 "accounts.qr.titleGeneric" = "Scan with the %@ app to sign in";
 "accounts.qr.waitingGeneric" = "Open the app and scan to sign in";
 "accounts.qr.failed" = "Sign-in failed, please retry";
+"accounts.noPlugin.title" = "Sign In to a Music Platform";
+"accounts.noPlugin.headline" = "No Platform Plugin Installed Yet";
+"accounts.noPlugin.body" = "Install a music platform plugin in Settings → Sources & Accounts → Plugins first, then sign in to your account.";
