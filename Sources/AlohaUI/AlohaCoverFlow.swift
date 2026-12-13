@@ -634,7 +634,12 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     /// the next turn raises it again.
     private func syncOrientation() {
         if isLandscape {
-            if !suppressed { presented = true }
+            // Only song-list pages with songs raise the
+            // row; an empty list must not cover the page
+            // with the dark empty state (Jack 2026-12-13,
+            // library root).
+            if !suppressed, !items.isEmpty { presented = true }
+            if items.isEmpty { presented = false }
         } else {
             presented = false
             suppressed = false
@@ -652,6 +657,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
                 syncOrientation()
             }
             .onChange(of: orientation.isLandscape) { _, _ in syncOrientation() }
+            .onChange(of: items.count) { _, _ in syncOrientation() }
             .onAppear {
                 orientation.refresh()
                 syncOrientation()
@@ -670,9 +676,9 @@ private struct AlohaCoverFlowModifier: ViewModifier {
                 // portrait clears `isLandscape` first, so
                 // neither re-presents).
                 presented = false
-                guard isLandscape, !suppressed else { return }
+                guard isLandscape, !suppressed, !items.isEmpty else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    if isLandscape, !suppressed { presented = true }
+                    if isLandscape, !suppressed, !items.isEmpty { presented = true }
                 }
             }) {
                 AlohaCoverFlowScreen(title: title, items: items,

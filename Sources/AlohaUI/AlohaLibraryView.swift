@@ -523,7 +523,6 @@ struct AlohaLibraryView: View {
     @State private var creatingFor: AlohaScriptPlatform?
     @State private var newName = ""
     @State private var cloudPage: AlohaSongsPageRequest?
-    @State private var coverFlowEntry: AlohaLibraryEntry?
     @State private var actionError: String?
     /// Coda LibraryView showLogin (:90) + IOSMainWindow
     /// loginSheet (:906): 登录 Aloha pops the login sheet,
@@ -623,24 +622,8 @@ struct AlohaLibraryView: View {
         .navigationDestination(item: $cloudPage) { request in
             AlohaPluginSongsView(request: request, viewModel: viewModel)
         }
-        .navigationDestination(item: $coverFlowEntry) { entry in
-            AlohaPluginPlaylistView(playlist: entry.playlist, platform: entry.platform,
-                                   viewModel: viewModel, current: .library)
-        }
-        .alohaPhoneCoverFlow(
-            title: L.string("coda.library"),
-            items: entries.map { entry in
-                AlohaCoverFlowItem(
-                    id: entry.id, coverURL: entry.playlist.coverURL,
-                    title: entry.playlist.title,
-                    subtitle: "\(entry.platform.descriptor.name) · \(entry.playlist.trackCount)")
-            },
-            isLoading: false,
-            settings: settingsStore.settings,
-            player: viewModel.player, current: .library,
-            showsBack: false,
-            onPlay: { if entries.indices.contains($0) { play(entries[$0]) } },
-            onOpen: { if entries.indices.contains($0) { coverFlowEntry = entries[$0] } })
+        // Jack 2026-12-13: no Cover Flow on library root;
+        // landscape shows normal page + chrome bar.
         .alert(L.string("coda.library.actionFailed"), isPresented: Binding(
             get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button(L.string("coda.ok"), role: .cancel) {}
