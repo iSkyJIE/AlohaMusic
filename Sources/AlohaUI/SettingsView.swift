@@ -4766,10 +4766,10 @@ struct AlohaSourcesAccountsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 // 账号管理 cards (Coda MusicAccountsSection /
                 // SwitcherCard): one per installed+enabled
-                // platform plugin; no plugin -> 登录账号 row
-                // opening the no-plugin sheet. See
-                // AlohaAccounts.swift.
-                AlohaAccountCardsSection(settingsStore: settingsStore, query: query)
+                // platform plugin. 登录/导出/导入三行组只在
+                // 账户卡片页, 来源与账号不显示 (Jack).
+                AlohaAccountCardsSection(settingsStore: settingsStore, query: query,
+                                         showsActions: false)
                 LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
                 ForEach(channels, id: \.id) { channel in
                     NavigationLink { channelsPage } label: {

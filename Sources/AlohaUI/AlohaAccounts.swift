@@ -452,6 +452,9 @@ struct AlohaAccountCardsSection: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     /// Search filter from 来源与账号; empty shows every card.
     var query: String = ""
+    /// 登录账号/导出/导入三行组 only on the account-card
+    /// page; 来源与账号 shows cards only (Jack 2026-12-12).
+    var showsActions: Bool = true
     @ObservedObject private var accounts = AlohaAccountStore.shared
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
@@ -483,6 +486,8 @@ struct AlohaAccountCardsSection: View {
             // 登录账号 / 导出登录数据到剪贴板 /
             // 从剪贴板导入登录数据 in one grouped block
             // (:49-51), accent instead of Coda red (Jack).
+            // Account-card page only, not 来源与账号.
+            if showsActions {
             VStack(spacing: 0) {
                 actionRow(L.string("accounts.login"), systemImage: "person.badge.plus",
                           identifier: "accounts.login") {
@@ -522,6 +527,7 @@ struct AlohaAccountCardsSection: View {
                 }
             }
             .background { Color.clear.contentPanel(cornerRadius: 22) }
+            }
         }
         .sheet(item: Binding(get: { loginSource.map(LoginRequest.init) },
                              set: { if $0 == nil { loginSource = nil } }),
