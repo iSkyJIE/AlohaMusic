@@ -1,0 +1,21 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    paths: [emptyfix-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          unzip -o emptyfix-bootstrap.zip
+          rm -f emptyfix-bootstrap.zip .github/workflows/bootstrap.yml
+          find Sources -name "InnerTubeClient.swift" -delete
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m "Empty home fix"
+          git push
