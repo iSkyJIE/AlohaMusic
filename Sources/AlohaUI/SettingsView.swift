@@ -728,6 +728,14 @@ struct SettingsView: View {
         // settingsForm (commit bb05e77).
         Form {
             Group {
+                #if !ALOHA_APP
+                // Plugin only (Jack 2026-12-12): Gnoix has no
+                // main navigation, so the account item lives
+                // here in music settings; the IPA reaches it
+                // from its project-settings hero instead and
+                // must not duplicate it here.
+                pluginAccountSection
+                #endif
                 audioQualitySection
                 music140SoundSection
                 playerStyleSection
@@ -758,6 +766,38 @@ struct SettingsView: View {
         .navigationTitle(L.string("settings.title"))
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    #if !ALOHA_APP
+    /// 账号管理 entry for the Gnoix plugin's music settings
+    /// (Jack 2026-12-12): same account row as the project
+    /// settings hero (`accountSection`), pushing the same
+    /// 账号管理 page (platform cards + 登录/导出/导入).
+    /// Compiled out of the IPA entirely.
+    private var pluginAccountSection: some View {
+        Section {
+            NavigationLink {
+                AlohaAccountsView(settingsStore: settingsStore)
+            } label: {
+                HStack(spacing: 14) {
+                    AlohaAccountAvatar(accent: settingsStore.settings.themeAccent,
+                                       record: accountStore.accountCardIdentity?.record)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L.string("accounts.title"))
+                            .font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                        Text(accountStore.accountCardSubtitle)
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("music.settings.accounts")
+            .onAppear { accountStore.reload() }
+        }
+    }
+    #endif
 
     private var music140SoundSection: some View {
             Section {
