@@ -1,0 +1,20 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    paths: [acctrows-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          unzip -o acctrows-bootstrap.zip
+          rm -f acctrows-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m "Account rows count avatar"
+          git push
