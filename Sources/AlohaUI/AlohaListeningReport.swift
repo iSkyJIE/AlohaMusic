@@ -16,12 +16,30 @@ import UIKit
 //   Core/Storage/ListeningLog.swift:9-33,109-276,
 //   Core/Player/LocalPlaybackHistory.swift:122-195,
 //   Core/Player/PlaybackListeningAccumulator.swift:1-22
+// Exact layout/copy/data (Jack 2026-12-13): spacing/radius/
+// type tokens Theme.swift:38-82 (section 20, component 16,
+// control 12, small 8, tight 4; panel 20, artist 12,
+// standard 8; pageTitle largeTitle.bold, sectionTitle
+// title2.semibold, trackTitle body.medium, secondary
+// subheadline, caption footnote), empty state
+// Cards.swift:195-214, pressable ButtonStyles.swift:62-72,
+// 80-88,106-179,242-249,315-317, artwork palette
+// ArtworkPalette.swift:6-141, cover placeholder
+// ImageCache.swift:473-491, provider palette/shortName
+// MusicProviderStyle.swift:5-10 + PlatformRegistry.swift:
+// 81,98-99 (descriptor, gray fallback).
 // Adaptations (Aloha has no Coda Track/provider/device sync):
 // track = PlaylistTrack keyed by PlaybackHistoryStore.trackKey,
-// provider = effectiveSource, single device only (no multi-
-// device picker/sync — stated gap), accent = color-theme
-// accent (never Coda red), hero gradient from theme accent +
-// cover (no artwork-palette extraction — stated gap).
+// provider = effectiveSource (descriptor palette/shortName
+// when that platform plugin is installed, else Coda gray
+// fallback + Aloha source name — stated gap), single device
+// only (no multi-device picker/sync — stated gap), artist =
+// PlaylistTrack.artist whole string (no artists array —
+// stated gap). Only colour changes for Aloha's theme:
+// Coda accent/accentDeep/accentGradient -> theme accent /
+// backdropDark gradient, quaternary card/step fills ->
+// theme panel at Coda's opacities, page canvas ThemeBackdrop,
+// share brand Aloha. Sizes/frames/copy/data stay Coda's.
 // Existing local play history seeds the log once (each deduped
 // entry = one listen at playedAt, seconds = saved position);
 // new plays record real heard seconds from then on.
@@ -444,10 +462,28 @@ struct AlohaListeningReportView: View {
     @State private var offset = 0
     @State private var sharing = false
     @State private var confirmsClear = false
+    @State private var palette: AlohaReportArtworkColors?
+    @ObservedObject private var pluginManager = AlohaPluginManager.shared
 
     private var accent: Color { settingsStore.settings.themeAccent }
-    private var onAccent: Color { settingsStore.settings.themePalette.onAccent }
     private var panel: Color { settingsStore.settings.themePanel }
+    /// Coda ReportGradient.fallback (ListeningReportView.swift:
+    /// 410-412): accentDeep + deep secondary; theme colours.
+    private var fallbackPalette: AlohaReportArtworkColors {
+        AlohaReportArtworkColors(primary: accent,
+                                 secondary: settingsStore.settings.themePalette.backdropDark)
+    }
+    private var heroPalette: AlohaReportArtworkColors { palette ?? fallbackPalette }
+    /// Coda Theme.accentGradient (Theme.swift:38-41), theme colours.
+    private var accentGradient: LinearGradient {
+        LinearGradient(colors: [accent, settingsStore.settings.themePalette.backdropDark],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    /// Coda PhonePageLayout.contentInset (GlassTabBar.swift:29-38):
+    /// phone 20, pad 24.
+    private var contentInset: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .phone ? 20 : 24
+    }
     private var report: AlohaListeningReport {
         AlohaListeningReport(events: log.events, tracks: log.tracks, period: period, offset: offset)
     }
@@ -464,18 +500,24 @@ struct AlohaListeningReportView: View {
     var body: some View {
         let report = report
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 20) {
                 header(report)
                 if !log.isLoaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 320)
                 } else if report.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "chart.bar.xaxis").font(.largeTitle).foregroundStyle(accent)
-                        Text("这段时间还没有听歌记录").font(.headline)
-                        Text("播放歌曲后，这里会生成你的听歌报告")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                    // Coda EmptyStateView (Cards.swift:195-214),
+                    // icon colour themed.
+                    VStack(spacing: 16) {
+                        Image(systemName: "chart.bar.xaxis")
+                            .font(.system(size: 40)).foregroundStyle(accent)
+                        VStack(spacing: 8) {
+                            Text("这段时间还没有听歌记录").font(.headline)
+                            Text("播放歌曲后，这里会生成你的听歌报告")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 320)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minHeight: 320)
                 } else {
                     hero(report)
                     trendCard(report)
@@ -487,22 +529,29 @@ struct AlohaListeningReportView: View {
                         .font(.caption).foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
+                        .padding(.top, 8)
                 }
             }
             .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, contentInset)
             .padding(.top, 16)
-            .padding(.bottom, 120)
+            // Coda PlayerClearanceSpacer (Navigation.swift:682-705)
+            // breathing margin; Aloha player strip via alohaPlayerInset.
+            .padding(.bottom, 8)
         }
         .background { ThemeBackdrop(settings: settingsStore.settings) }
         .tint(accent)
+        .alohaPlayerInset(player: viewModel.player)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task { await log.load(historyStore: viewModel.historyStore) }
+        .task(id: report.songs.first?.track.coverURLString) {
+            await loadPalette(report.songs.first?.track.coverURLString)
+        }
         .onChange(of: period) { _ in offset = 0 }
         .sheet(isPresented: $sharing) {
-            AlohaReportShareSheet(report: report, label: periodLabel, accent: accent, settings: settingsStore.settings)
+            AlohaReportShareSheet(report: report, label: periodLabel, accent: accent, palette: heroPalette, settings: settingsStore.settings)
         }
         .confirmationDialog("清除全部听歌记录？", isPresented: $confirmsClear, titleVisibility: .visible) {
             Button("清除", role: .destructive) { log.clear() }
@@ -520,6 +569,7 @@ struct AlohaListeningReportView: View {
                 }
                 Spacer(minLength: 0)
                 Button { sharing = true } label: { iconLabel("square.and.arrow.up") }
+                    .buttonStyle(AlohaReportPressableStyle())
                     .disabled(report.isEmpty).opacity(report.isEmpty ? 0.4 : 1)
                     .accessibilityLabel("分享听歌报告")
                 Menu {
@@ -528,8 +578,10 @@ struct AlohaListeningReportView: View {
                     }
                     .disabled(log.events.isEmpty)
                 } label: { iconLabel("ellipsis") }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("更多操作")
             }
+            .foregroundStyle(.primary)
             Picker("时间范围", selection: $period) {
                 ForEach(AlohaReportPeriod.allCases) { Text($0.title).tag($0) }
             }
@@ -538,20 +590,22 @@ struct AlohaListeningReportView: View {
                 HStack(spacing: 8) {
                     stepButton("chevron.backward", label: "上一个", enabled: offset < oldestOffset) { offset += 1 }
                     Text(periodLabel).font(.headline).monospacedDigit().frame(minWidth: 120)
+                        .contentTransition(.numericText())
                     stepButton("chevron.forward", label: "下一个", enabled: offset > 0) { offset -= 1 }
                     Spacer(minLength: 0)
                     if offset > 0 {
                         Button("回到现在") { offset = 0 }
                             .font(.subheadline.weight(.medium)).foregroundStyle(accent)
+                            .buttonStyle(.plain)
                     }
                 }
             }
         }
+        .zIndex(1) // Coda aboveHorizontalScroller (ScenePreservingScrollView.swift:163-165)
     }
 
-    // Liquid Glass buttons, theme colour on the accent
-    // foreground (same as the library page; no tint wash,
-    // it flattened the glass).
+    // Coda ReportIconLabel (ListeningReportView.swift:318-333):
+    // 40 glass circle; icon colour themed.
     private func iconLabel(_ icon: String) -> some View {
         Image(systemName: icon).font(.body.weight(.semibold))
             .foregroundStyle(accent)
@@ -559,16 +613,31 @@ struct AlohaListeningReportView: View {
             .glassSurface(.regular.interactive(), in: Circle())
             .contentShape(Circle())
     }
+    // Coda stepButton (:185-203): 32 quaternary-0.6 circle
+    // (theme panel), standard animation, pressable.
     private func stepButton(_ icon: String, label: String, enabled: Bool,
                             action: @escaping () -> Void) -> some View {
-        Button { withAnimation { action() } } label: {
+        Button { withAnimation(.easeInOut(duration: 0.25)) { action() } } label: {
             Image(systemName: icon).font(.subheadline.weight(.semibold))
                 .foregroundStyle(accent)
                 .frame(width: 32, height: 32)
-                .glassSurface(.regular.interactive(), in: Circle())
+                .background(Circle().fill(panel.opacity(0.6)))
                 .contentShape(Circle())
         }
+        .buttonStyle(AlohaReportPressableStyle())
         .disabled(!enabled).opacity(enabled ? 1 : 0.35).accessibilityLabel(label)
+    }
+
+    // Coda loadPalette (:285-293) + ArtworkPalette.extract.
+    private func loadPalette(_ cover: String?) async {
+        guard let cover, let url = URL(string: cover),
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let image = UIImage(data: data) else {
+            palette = nil
+            return
+        }
+        let colors = AlohaReportArtworkPalette.extract(from: image, cacheKey: url.absoluteString)
+        withAnimation(.easeInOut(duration: 0.25)) { palette = colors }
     }
 
     private func card<Content: View>(padding: CGFloat = 16,
@@ -576,7 +645,7 @@ struct AlohaListeningReportView: View {
         content().padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(panel.opacity(0.55)))
+                .fill(panel.opacity(0.45)))
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
@@ -602,7 +671,8 @@ struct AlohaListeningReportView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("\(report.minutes)")
                     .font(.system(size: 64, weight: .heavy, design: .rounded))
-                    .monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+                    .monospacedDigit().contentTransition(.numericText())
+                    .minimumScaleFactor(0.6).lineLimit(1)
                 Text("分钟").font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
             }.foregroundStyle(.white)
             if let daily {
@@ -625,14 +695,15 @@ struct AlohaListeningReportView: View {
                 Label("生成分享卡片", systemImage: "square.and.arrow.up")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity).frame(height: 44)
-                    .background(Capsule().fill(.white)).foregroundStyle(accent)
+                    .background(Capsule().fill(.white)).foregroundStyle(heroPalette.secondary)
                     .contentShape(Capsule())
             }
+            .buttonStyle(AlohaReportPressableStyle())
         }
         .padding(22)
         .background { gradient(cover: report.songs.first?.track.coverURLString) }
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .shadow(color: accent.opacity(0.35), radius: 24, y: 12)
+        .shadow(color: heroPalette.primary.opacity(0.35), radius: 24, y: 12)
     }
 
     private func stat(_ value: String, _ title: String) -> some View {
@@ -643,9 +714,10 @@ struct AlohaListeningReportView: View {
         }.foregroundStyle(.white).frame(maxWidth: .infinity)
     }
 
+    // Coda ReportGradient (:408-440) with the artwork palette.
     func gradient(cover: String?, coverImage: UIImage? = nil) -> some View {
         ZStack {
-            LinearGradient(colors: [accent, accent.opacity(0.55)],
+            LinearGradient(colors: [heroPalette.primary, heroPalette.secondary],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             GeometryReader { proxy in
                 let side = max(proxy.size.width, proxy.size.height) * 0.75
@@ -672,8 +744,10 @@ struct AlohaListeningReportView: View {
             $0.resizable().scaledToFill()
         } placeholder: {
             ZStack {
-                Rectangle().fill(accent.opacity(0.18))
-                Image(systemName: "music.note").foregroundStyle(accent)
+                Rectangle().fill(panel.opacity(0.5))
+                Image(systemName: "music.note")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(accent)
             }
         }
         .frame(width: size, height: size)
@@ -692,10 +766,13 @@ struct AlohaListeningReportView: View {
                     Label("播放", systemImage: "play.fill")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 14).frame(height: 32)
-                        .glassSurface(.regular.interactive(), in: Capsule())
+                        .background(Capsule().fill(accent.opacity(0.14)))
                         .contentShape(Capsule())
-                }.foregroundStyle(accent)
+                }
+                .buttonStyle(AlohaReportPressableStyle())
+                .foregroundStyle(accent)
             }
+            .zIndex(1)
             card(padding: 0) {
                 VStack(spacing: 0) {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
@@ -724,8 +801,8 @@ struct AlohaListeningReportView: View {
                 if featured {
                     Text("最爱单曲").font(.caption2.weight(.bold)).foregroundStyle(accent)
                 }
-                Text(song.track.title).font(featured ? .headline : .body).lineLimit(1)
-                Text(song.track.artist ?? "").font(.caption)
+                Text(song.track.title).font(featured ? .headline : .body.weight(.medium)).lineLimit(1)
+                Text(song.track.artist ?? "").font(.footnote)
                     .foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -740,7 +817,7 @@ struct AlohaListeningReportView: View {
     }
 
     private func topArtists(_ report: AlohaListeningReport) -> some View {
-        let artists = Array(report.artists.prefix(6))
+        let artists = Array(report.artists.prefix(UIDevice.current.userInterfaceIdiom == .phone ? 6 : 8))
         return VStack(alignment: .leading, spacing: 12) {
             Text("最常听的歌手").font(.title2.weight(.semibold))
             card {
@@ -748,13 +825,13 @@ struct AlohaListeningReportView: View {
                           spacing: 16) {
                     ForEach(Array(artists.enumerated()), id: \.element.id) { index, artist in
                         VStack(spacing: 8) {
-                            cover(artist.coverURL, size: 72, radius: 16)
+                            cover(artist.coverURL, size: 72, radius: 12)
                                 .overlay(alignment: .bottomTrailing) {
                                     Text("\(index + 1)")
                                         .font(.caption2.weight(.bold)).monospacedDigit()
-                                        .foregroundStyle(index < 3 ? onAccent : accent)
+                                        .foregroundStyle(.white)
                                         .frame(width: 22, height: 22)
-                                        .background(Circle().fill(index < 3 ? accent : panel))
+                                        .background(Circle().fill(index < 3 ? accent : Color.gray))
                                         .overlay(Circle().stroke(panel, lineWidth: 2))
                                 }
                             Text(artist.name).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -788,7 +865,7 @@ struct AlohaListeningReportView: View {
                         BarMark(x: .value("时间", bucket.start, unit: unit),
                                 y: .value("分钟", bucket.seconds / 60))
                             .foregroundStyle(bucket.id == peak?.id
-                                             ? AnyShapeStyle(accent)
+                                             ? AnyShapeStyle(accentGradient)
                                              : AnyShapeStyle(accent.opacity(0.4)))
                             .cornerRadius(4)
                     }
@@ -864,7 +941,7 @@ struct AlohaListeningReportView: View {
                 ForEach(report.hours.indices, id: \.self) { hour in
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(hour == report.busiestHour
-                              ? AnyShapeStyle(accent)
+                              ? AnyShapeStyle(accentGradient)
                               : AnyShapeStyle(accent.opacity(report.hours[hour] > 0 ? 0.4 : 0.12)))
                         .frame(height: max(4, CGFloat(report.hours[hour] / peak) * 84))
                         .frame(maxWidth: .infinity)
@@ -877,19 +954,31 @@ struct AlohaListeningReportView: View {
                 Text("24时")
             }.font(.caption2).foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(report.busiestHour.map { "最常在 \($0) 点听歌" } ?? "")
     }
 
     private func providersCard(_ report: AlohaListeningReport) -> some View {
         let total = max(report.providers.reduce(0) { $0 + $1.seconds }, 1)
-        let palette: [Color] = [accent, .orange, .teal, .indigo, .pink, .green, .gray]
+        // Coda provider.palette[0] / shortName from the platform
+        // descriptor; gray fallback (PlatformRegistry.swift:98-99).
+        func descriptor(_ share: AlohaListeningReport.ProviderShare) -> AlohaPlatformDescriptor? {
+            pluginManager.browsingPlatforms.first { $0.provider == share.provider.rawValue }?.descriptor
+        }
+        func color(_ share: AlohaListeningReport.ProviderShare) -> Color {
+            let value = descriptor(share)?.palette.first ?? 0x8E8E93
+            return Color(red: Double(value >> 16 & 0xFF) / 255,
+                         green: Double(value >> 8 & 0xFF) / 255,
+                         blue: Double(value & 0xFF) / 255)
+        }
         return VStack(alignment: .leading, spacing: 12) {
             Text("平台分布").font(.title2.weight(.semibold))
             card {
                 VStack(alignment: .leading, spacing: 16) {
                     GeometryReader { proxy in
                         HStack(spacing: 3) {
-                            ForEach(Array(report.providers.enumerated()), id: \.element.id) { i, share in
-                                Rectangle().fill(palette[i % palette.count])
+                            ForEach(report.providers) { share in
+                                Rectangle().fill(color(share))
                                     .frame(width: max(4, (proxy.size.width
                                         - CGFloat(report.providers.count - 1) * 3)
                                         * share.seconds / total))
@@ -898,10 +987,11 @@ struct AlohaListeningReportView: View {
                     }.frame(height: 14).clipShape(Capsule())
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)],
                               alignment: .leading, spacing: 8) {
-                        ForEach(Array(report.providers.enumerated()), id: \.element.id) { i, share in
+                        ForEach(report.providers) { share in
                             HStack(spacing: 8) {
-                                Circle().fill(palette[i % palette.count]).frame(width: 10, height: 10)
-                                Text(share.name).font(.subheadline.weight(.medium))
+                                Circle().fill(color(share)).frame(width: 10, height: 10)
+                                Text(descriptor(share)?.shortName ?? share.name)
+                                    .font(.subheadline.weight(.medium))
                                 Text("\(Int((share.seconds / total * 100).rounded()))%")
                                     .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                             }
@@ -919,6 +1009,7 @@ struct AlohaReportShareSheet: View {
     let report: AlohaListeningReport
     let label: String
     let accent: Color
+    var palette: AlohaReportArtworkColors? = nil
     var settings: PluginSettings? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var rendered: UIImage?
@@ -933,7 +1024,7 @@ struct AlohaReportShareSheet: View {
                             .shadow(color: .black.opacity(0.25), radius: 20, y: 10)
                     } else {
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(accent.opacity(0.18))
+                            .fill((settings?.themePanel ?? Color.secondary).opacity(0.5))
                             .aspectRatio(360.0 / 640.0, contentMode: .fit)
                             .overlay(ProgressView())
                     }
@@ -946,7 +1037,9 @@ struct AlohaReportShareSheet: View {
                             .font(.headline).frame(maxWidth: .infinity).frame(height: 50)
                             .background(Capsule().fill(accent)).foregroundStyle(.white)
                             .contentShape(Capsule())
-                    }.frame(maxWidth: 340)
+                    }
+                    .buttonStyle(AlohaReportPressableStyle())
+                    .frame(maxWidth: 340)
                 }
             }
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -978,7 +1071,7 @@ struct AlohaReportShareSheet: View {
             for await (url, image) in group { images[url] = image }
         }
         let card = AlohaReportShareCard(report: report, label: label,
-                                        accent: accent, images: images)
+                                        accent: accent, palette: palette, images: images)
             .environment(\.colorScheme, .dark)
         let renderer = ImageRenderer(content: card)
         renderer.scale = 3
@@ -991,6 +1084,7 @@ struct AlohaReportShareCard: View {
     let report: AlohaListeningReport
     let label: String
     let accent: Color
+    var palette: AlohaReportArtworkColors? = nil
     let images: [String: UIImage]
 
     var body: some View {
@@ -1084,7 +1178,8 @@ struct AlohaReportShareCard: View {
         .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
         .background {
             ZStack {
-                LinearGradient(colors: [accent, accent.opacity(0.55)],
+                LinearGradient(colors: [palette?.primary ?? accent,
+                                        palette?.secondary ?? accent.opacity(0.55)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 if let cover = report.songs.first?.track.coverURLString,
                    let image = images[cover] {
@@ -1120,5 +1215,140 @@ struct AlohaReportShareCard: View {
             }
         }.frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+// MARK: - Artwork palette (Coda ArtworkPalette.swift:6-141)
+
+struct AlohaReportArtworkColors: Equatable {
+    var primary: Color
+    var secondary: Color
+    static let fallback = AlohaReportArtworkColors(
+        primary: Color(red: 0.16, green: 0.16, blue: 0.20),
+        secondary: Color(red: 0.09, green: 0.09, blue: 0.12))
+}
+
+enum AlohaReportArtworkPalette {
+    private final class Box: NSObject {
+        let colors: AlohaReportArtworkColors
+        init(_ colors: AlohaReportArtworkColors) { self.colors = colors }
+    }
+    private nonisolated(unsafe) static let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    @MainActor
+    static func extract(from image: UIImage, cacheKey: String) -> AlohaReportArtworkColors {
+        if let cached = cache.object(forKey: cacheKey as NSString) { return cached.colors }
+        let colors = compute(from: image)
+        cache.setObject(Box(colors), forKey: cacheKey as NSString)
+        return colors
+    }
+
+    private static func compute(from image: UIImage) -> AlohaReportArtworkColors {
+        guard let cgImage = image.cgImage else { return .fallback }
+        let size = 10, bytesPerPixel = 4
+        let bytesPerRow = bytesPerPixel * size
+        var rawData = [UInt8](repeating: 0, count: size * size * bytesPerPixel)
+        guard let context = CGContext(
+            data: &rawData, width: size, height: size, bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                | CGBitmapInfo.byteOrder32Big.rawValue)
+        else { return .fallback }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+        var samples: [(h: CGFloat, s: CGFloat, b: CGFloat, weight: CGFloat)] = []
+        for y in 0..<size {
+            for x in 0..<size {
+                let offset = (y * size + x) * bytesPerPixel
+                let r = CGFloat(rawData[offset]) / 255.0
+                let g = CGFloat(rawData[offset + 1]) / 255.0
+                let bVal = CGFloat(rawData[offset + 2]) / 255.0
+                let a = CGFloat(rawData[offset + 3]) / 255.0
+                guard a > 0.1 else { continue }
+                let maxC = max(r, max(g, bVal)), minC = min(r, min(g, bVal))
+                let delta = maxC - minC
+                var h: CGFloat = 0
+                let s: CGFloat = maxC == 0 ? 0 : delta / maxC
+                let b: CGFloat = maxC
+                if delta > 0.00001 {
+                    if r == maxC { h = (g - bVal) / delta }
+                    else if g == maxC { h = 2 + (bVal - r) / delta }
+                    else { h = 4 + (r - g) / delta }
+                    h /= 6.0
+                    if h < 0 { h += 1.0 }
+                }
+                let weight = s * (1 - abs(b - 0.55))
+                samples.append((h, s, b, max(weight, 0.01)))
+            }
+        }
+        guard !samples.isEmpty else { return .fallback }
+        var sinSum: CGFloat = 0, cosSum: CGFloat = 0, weightSum: CGFloat = 0
+        var satSum: CGFloat = 0, brightSum: CGFloat = 0
+        for sample in samples {
+            let angle = sample.h * 2 * .pi
+            sinSum += sin(angle) * sample.weight
+            cosSum += cos(angle) * sample.weight
+            satSum += sample.s * sample.weight
+            brightSum += sample.b * sample.weight
+            weightSum += sample.weight
+        }
+        var hue = atan2(sinSum, cosSum) / (2 * .pi)
+        if hue < 0 { hue += 1 }
+        let saturation = min(satSum / weightSum * 1.15, 0.72)
+        let brightness = brightSum / weightSum
+        let primary = Color(hue: hue, saturation: saturation,
+                            brightness: min(max(brightness, 0.32), 0.5))
+        let secondary = Color(hue: (hue + 0.06).truncatingRemainder(dividingBy: 1),
+                              saturation: min(saturation * 1.1, 0.8),
+                              brightness: min(max(brightness * 0.5, 0.12), 0.26))
+        return AlohaReportArtworkColors(primary: primary, secondary: secondary)
+    }
+}
+
+// MARK: - Pressable (Coda ButtonStyles.swift:62-72,80-88,106-179,242-249)
+
+private struct AlohaReportPressableStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        AlohaReportPulseButton(configuration: configuration)
+    }
+}
+
+private struct AlohaReportPulseButton: View {
+    let configuration: PrimitiveButtonStyleConfiguration
+    @State private var pulsing = false
+    @State private var pulseTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(role: configuration.role, action: tap) { configuration.label }
+            .buttonStyle(AlohaReportPulseReader(pulsing: pulsing, reduceMotion: reduceMotion))
+            .onDisappear { pulseTask?.cancel(); pulseTask = nil; pulsing = false }
+    }
+    private func tap() {
+        pulseTask?.cancel()
+        pulsing = true
+        configuration.trigger()
+        pulseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(110))
+            if !Task.isCancelled { pulsing = false }
+        }
+    }
+}
+
+private struct AlohaReportPulseReader: ButtonStyle {
+    let pulsing: Bool
+    let reduceMotion: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed || pulsing
+        return configuration.label
+            .scaleEffect(pressed && !reduceMotion ? 0.9 : 1)
+            .opacity(pressed ? 0.7 : 1)
+            .animation(pressed ? .easeOut(duration: 0.12)
+                               : (reduceMotion ? .easeOut(duration: 0.15)
+                                               : .spring(response: 0.35, dampingFraction: 0.7)),
+                       value: pressed)
     }
 }
