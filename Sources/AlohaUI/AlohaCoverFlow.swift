@@ -36,10 +36,15 @@ import UIKit
 // only in the standalone app (the plugin has no tab bar
 // to switch — taps are inert there, the row stays up);
 // 云盘 lands on 音乐库 (its cloud list is a library-local
-// push), 收藏 lands on Aloha's favorites page; ordinary
-// landscape 推荐/探索 root pages keep Aloha's sidebar
-// (chrome bar is Cover Flow's, as in Coda the bar is the
-// window's — Aloha's system TabView cannot swap it).
+// push), 收藏 lands on Aloha's favorites page. Ordinary
+// landscape pages carry the same chrome bar (Jack
+// 2026-12-13: 横屏切去其他页也用 Cover Flow 那种迷你条):
+// the app mounts it at the window root over every main
+// page and hides the system tab bar/sidebar, as Coda
+// does (IOSMainWindow.swift:819-822,1028-1042,1092-1098);
+// the plugin has no root to mount on, so its pages swap
+// the mini strip for the bar in `alohaPlayerInset`
+// (shortcut taps inert there — no tab bar to switch).
 
 /// Coda `LandscapeShortcut` (GlassTabBar.swift:376-408):
 /// leading 推荐/探索/音乐库, trailing 云盘/最近/下载/收藏.
@@ -92,6 +97,66 @@ final class AlohaCoverFlowChrome: ObservableObject {
         pendingToken += 1
     }
 }
+
+/// The app mounts the landscape chrome bar at its window
+/// root (every main page, settings included); pages then
+/// keep their own mini strip down in landscape so the bar
+/// is never doubled. The plugin sets nothing: its pages
+/// carry the bar themselves (`alohaPlayerInset`).
+private struct AlohaLandscapeChromeAtRootKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var alohaLandscapeChromeAtRoot: Bool {
+        get { self[AlohaLandscapeChromeAtRootKey.self] }
+        set { self[AlohaLandscapeChromeAtRootKey.self] = newValue }
+    }
+}
+
+#if os(iOS)
+/// Coda `NativeTabBarVisibility` (IOSMainWindow.swift:
+/// 1639-1678, glass-sync half dropped — Aloha has no tab
+/// accessory): hide/show the system tab bar through its
+/// `UITabBarController`, so a turned phone's sidebar/tab
+/// bar gives way to `AlohaLandscapeChromeBar`.
+struct AlohaNativeTabBarVisibility: UIViewRepresentable {
+    let hidesBar: Bool
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        probe.hidesBar = hidesBar
+        probe.apply()
+    }
+
+    final class Probe: UIView {
+        var hidesBar = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        func apply() {
+            guard window != nil,
+                  let root = window?.rootViewController,
+                  let tabs = Self.tabBarController(in: root) else { return }
+            if tabs.isTabBarHidden != hidesBar {
+                tabs.setTabBarHidden(hidesBar, animated: false)
+            }
+        }
+
+        private static func tabBarController(in controller: UIViewController) -> UITabBarController? {
+            if let tabs = controller as? UITabBarController { return tabs }
+            for child in controller.children {
+                if let tabs = tabBarController(in: child) { return tabs }
+            }
+            return nil
+        }
+    }
+}
+#endif
 
 struct AlohaCoverFlowGeometry: Equatable {
     static let reflectionRatio: CGFloat = 0.42
@@ -373,13 +438,14 @@ private struct AlohaCoverFlowScreen: View {
 /// height 52, spacing 10, shortcut capsules either side of
 /// the mini player; cell width from the bar width
 /// (:436-443, shortcutShare 0.58, innerInset 4, 46...68).
-private struct AlohaLandscapeChromeBar: View {
+struct AlohaLandscapeChromeBar: View {
     let player: PlayerViewModel
     let accent: Color
     let current: AlohaCoverFlowShortcut?
     let onSelect: (AlohaCoverFlowShortcut) -> Void
 
     @State private var chosen: AlohaCoverFlowShortcut?
+    @Environment(\.colorScheme) private var colorScheme
 
     private var shown: AlohaCoverFlowShortcut? { chosen ?? current }
 
@@ -410,9 +476,12 @@ private struct AlohaLandscapeChromeBar: View {
     /// LandscapeShortcutCapsule + overlay icons
     /// (GlassTabBar.swift:551-684): innerInset 4, icon
     /// clamp(cell*0.37, 19, 23) semibold filled, selected
-    /// pill white 0.10 (TabSelectionPill dark,
-    /// GlassTabBar.swift:192-200) + accent icon
-    /// (TabBarItemLabel :186-188), resting white 0.8.
+    /// pill TabSelectionPill (GlassTabBar.swift:200-208:
+    /// white 0.10 dark, black 0.075 light) + accent icon
+    /// (TabBarItemLabel :186-188; Coda's accent is its
+    /// red, Aloha's is the colour theme's), resting
+    /// primary 0.8 — scheme ink, so the bar reads on
+    /// ordinary pages too (Cover Flow forces dark).
     private func capsule(_ items: [AlohaCoverFlowShortcut], cell: CGFloat) -> some View {
         let icon = min(max((cell * 0.37).rounded(), 19), 23)
         return HStack(spacing: 0) {
@@ -421,11 +490,11 @@ private struct AlohaLandscapeChromeBar: View {
                     Image(systemName: item.icon)
                         .font(.system(size: icon, weight: .semibold))
                         .symbolVariant(.fill)
-                        .foregroundStyle(item == shown ? accent : Color.white.opacity(0.8))
+                        .foregroundStyle(item == shown ? accent : Color.primary.opacity(0.8))
                         .frame(width: cell, height: 52 - 8)
                         .background {
                             if item == shown {
-                                Capsule(style: .continuous).fill(Color.white.opacity(0.10))
+                                Capsule(style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.075))
                             }
                         }
                         .contentShape(Rectangle())
@@ -474,7 +543,7 @@ private struct AlohaCoverFlowMiniPlayer: View {
             }
             Group {
                 if player.isResolving, !player.isPlaying {
-                    ProgressView().tint(.white)
+                    ProgressView().tint(.primary)
                         .frame(width: 36, height: 36)
                 } else {
                     transport(player.isPlaying ? "pause.fill" : "play.fill",
@@ -507,12 +576,12 @@ private struct AlohaCoverFlowMiniPlayer: View {
             Group {
                 if let cover = player.currentTrack?.coverURLString.flatMap(URL.init(string:)) {
                     CachedCoverImage(url: cover) { $0.resizable().scaledToFill() }
-                        placeholder: { Color.white.opacity(0.14) }
+                        placeholder: { Color.primary.opacity(0.14) }
                 } else {
                     ZStack {
-                        Color.white.opacity(0.14)
+                        Color.primary.opacity(0.14)
                         Image(systemName: "music.note")
-                            .foregroundStyle(Color.white.opacity(0.25))
+                            .foregroundStyle(Color.primary.opacity(0.25))
                     }
                 }
             }
@@ -522,7 +591,7 @@ private struct AlohaCoverFlowMiniPlayer: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(player.currentTrack?.title ?? L.string("coda.notPlaying"))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(player.currentTrack?.displayArtist ?? "Aloha")
                     .font(.caption)
@@ -540,7 +609,7 @@ private struct AlohaCoverFlowMiniPlayer: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white.opacity(disabled ? 0.35 : 1))
+                .foregroundStyle(Color.primary.opacity(disabled ? 0.35 : 1))
                 .frame(width: 36, height: 36)
                 .contentShape(Rectangle())
         }

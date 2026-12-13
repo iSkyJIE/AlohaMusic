@@ -69,6 +69,28 @@ private struct AlohaMainNavigation: View {
     /// GlassTabBar.swift:376-408) land here: the row is
     /// presented full-screen, this navigation owns the tabs.
     @ObservedObject private var coverFlowChrome = AlohaCoverFlowChrome.shared
+    /// Landscape (width > height): Coda's chrome bar
+    /// replaces the sidebar/tab bar + mini capsule on
+    /// every main page (Jack 2026-12-13; Coda
+    /// IOSMainWindow.swift:819-822,1028-1042).
+    @State private var landscape = false
+
+    /// The chrome shortcut the shown section maps to
+    /// (Coda `coverFlowShortcut`, IOSMainWindow.swift:
+    /// 1197-1202: the tab stays marked on pages below
+    /// it). Sections Coda's bar has no shortcut for
+    /// （音乐/搜索/歌单/报告/设置/更多） mark none.
+    private var landscapeShortcut: AlohaCoverFlowShortcut? {
+        switch selection {
+        case .recommend: .recommend
+        case .explore: .explore
+        case .library: .library
+        case .history: .recents
+        case .cache: .downloaded
+        case .favorites: .collections
+        default: nil
+        }
+    }
 
     /// Yingxia `PhoneTabs.arranged` (App/MoreView.swift:84-88)
     /// + More appended (RootView.swift:105): first `slots`
@@ -111,6 +133,41 @@ private struct AlohaMainNavigation: View {
             }
         }
         .modifier(TabBarCollapseModifier(enabled: collapsesTabBar))
+        // Turned, the tab bar/sidebar gives way to the
+        // chrome bar over every main page (Coda
+        // IOSMainWindow.swift:1028-1042 overlay above the
+        // tab interface, :1092-1098 NativeTabBarVisibility
+        // hides the system bar). Pages keep the bar's
+        // clearance in `alohaPlayerInset`; the bar itself
+        // floats 12pt off the bottom edge
+        // (LandscapeChromeBar.bottomInset).
+        .background(AlohaNativeTabBarVisibility(hidesBar: landscape))
+        .environment(\.alohaLandscapeChromeAtRoot, true)
+        .overlay(alignment: .bottom) {
+            if landscape {
+                GeometryReader { proxy in
+                    // LandscapeChromeBar.sideInset
+                    // (GlassTabBar.swift:417-427): 52 with
+                    // a home indicator, else 16.
+                    let sideInset: CGFloat =
+                        (proxy.safeAreaInsets.bottom > 0
+                         || proxy.safeAreaInsets.leading > 0) ? 52 : 16
+                    AlohaLandscapeChromeBar(
+                        player: viewModel.player,
+                        accent: viewModel.settingsStore.settings.themeAccent,
+                        current: landscapeShortcut,
+                        onSelect: applyCoverFlowShortcut)
+                        .padding(.horizontal, sideInset)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity,
+                               alignment: .bottom)
+                }
+                .ignoresSafeArea()
+            }
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            landscape = size.width > size.height && size.width > 0
+        }
         .onChange(of: slots, initial: true) { _, _ in openLaunchPage() }
         .onAppear { coverFlowChrome.registerHandler() }
         .onChange(of: coverFlowChrome.pendingToken) { _, _ in
@@ -238,6 +295,12 @@ private struct AlohaMainNavigation: View {
             ownModel: MusicOwnModel.shared,
             dataDirectory: model.environment.dataDirectory,
             viewModel: viewModel)
+        // Settings carries no `alohaPlayerInset` (Yingxia
+        // settings has no mini bar); in landscape it still
+        // keeps the chrome bar's clearance.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if landscape { Color.clear.frame(height: 52 + 12) }
+        }
     }
 
     /// One main-navigation stack: album/artist destinations,

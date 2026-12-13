@@ -3534,14 +3534,57 @@ extension View {
     /// padding); ScrollView pages pass 0 (their `.padding(16)` already
     /// provides it).
     func alohaPlayerInset(player: PlayerViewModel, contentGap: CGFloat = 0) -> some View {
-        safeAreaInset(edge: .bottom, spacing: 0) {
-            if player.currentTrack != nil {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: contentGap)
-                    PlayerStrip(player: player)
+        modifier(AlohaPlayerInsetModifier(player: player, contentGap: contentGap))
+    }
+}
+
+/// `alohaPlayerInset`'s body. Portrait: the mini strip as
+/// before, only while a track plays. Landscape
+/// (width > height, PhoneCoverFlow.swift:174-183): Coda's
+/// chrome bar instead of the mini capsule/panel (Jack
+/// 2026-12-13), always up like Coda's window bar
+/// (IOSMainWindow.swift:1028-1042) — in the app the root
+/// mounts it over every main page and this inset only
+/// keeps the clearance (`alohaLandscapeChromeAtRoot`);
+/// in the plugin there is no root, so the page carries
+/// the bar itself (shortcut taps inert — no tab bar to
+/// switch; the mini player in it works).
+private struct AlohaPlayerInsetModifier: ViewModifier {
+    let player: PlayerViewModel
+    let contentGap: CGFloat
+    @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
+    @State private var landscape = false
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                landscape = size.width > size.height && size.width > 0
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if landscape {
+                    if chromeAtRoot {
+                        // The root bar floats here; keep the
+                        // same clearance (52 + 12) under it.
+                        Color.clear.frame(height: 52 + 12)
+                    } else {
+                        AlohaLandscapeChromeBar(
+                            player: player, accent: player.themeAccent,
+                            current: nil,
+                            onSelect: { shortcut in
+                                if AlohaCoverFlowChrome.shared.hasHandler {
+                                    AlohaCoverFlowChrome.shared.request(shortcut)
+                                }
+                            })
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
+                    }
+                } else if player.currentTrack != nil {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: contentGap)
+                        PlayerStrip(player: player)
+                    }
                 }
             }
-        }
     }
 }
 
