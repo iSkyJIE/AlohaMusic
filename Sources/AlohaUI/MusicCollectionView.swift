@@ -59,6 +59,14 @@ struct MusicCollectionView: View {
     @State private var preparedExport: PreparedExport?
     @State private var isPreparingExport = false
     @State private var showExportFailed = false
+    /// 沉浸 (Coda mini bar): Coda artwork backdrop +
+    /// neutral elements; 经典: theme canvas + accent
+    /// (Jack 2026-12-13). Layout stays Yingxia's here.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var elementAccent: Color {
+        immersive ? .primary : viewModel.settingsStore.settings.themeAccent
+    }
 
     init(collection: MusicCollection, viewModel: AlohaViewModel) {
         self.collection = collection
@@ -188,7 +196,7 @@ struct MusicCollectionView: View {
                             Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
                                 .font(.caption)
                                 .fontWeight(.semibold)
-                                .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                                .foregroundStyle(elementAccent)
                             Text(collection.title)
                                 .font(.title2.bold())
                                 // Yingxia's 2 (`MusicView.swift:1106`),
@@ -216,7 +224,7 @@ struct MusicCollectionView: View {
                         // Yingxia `.controlButton(prominent:)`:
                         // the prominent Play button is tinted with
                         // the theme accent (`Brand.accent`).
-                        .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
+                        .buttonStyle(GlassButtonStyle(prominent: true, tint: elementAccent))
                         Button {
                             playShuffled()
                         } label: {
@@ -414,7 +422,11 @@ struct MusicCollectionView: View {
         // `.scrollContentBackground` modifiers are gone with the
         // List; the stack's own spacing is the 2pt now.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background {
+            if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        }
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: apple?.artworkURL ?? collection.artworkURL, enabled: immersive))
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
