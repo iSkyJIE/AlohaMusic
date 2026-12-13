@@ -523,6 +523,7 @@ struct AlohaLibraryView: View {
     @State private var creatingFor: AlohaScriptPlatform?
     @State private var newName = ""
     @State private var cloudPage: AlohaSongsPageRequest?
+    @State private var coverFlowEntry: AlohaLibraryEntry?
     @State private var actionError: String?
     /// Coda LibraryView showLogin (:90) + IOSMainWindow
     /// loginSheet (:906): 登录 Aloha pops the login sheet,
@@ -622,8 +623,30 @@ struct AlohaLibraryView: View {
         .navigationDestination(item: $cloudPage) { request in
             AlohaPluginSongsView(request: request, viewModel: viewModel)
         }
-        // Jack 2026-12-13: no Cover Flow on library root;
-        // landscape shows normal page + chrome bar.
+        // Landscape Cover Flow over the library playlists
+        // (Jack 2026-12-13: the dark page is the correct
+        // landscape page, empty state included).
+        .alohaPhoneCoverFlow(
+            title: L.string("coda.library"),
+            items: entries.map { entry in
+                AlohaCoverFlowItem(id: entry.id, coverURL: entry.playlist.coverURL,
+                                   title: entry.playlist.title,
+                                   subtitle: entry.platform.descriptor.name)
+            },
+            isLoading: false,
+            settings: settingsStore.settings,
+            player: viewModel.player, current: .library,
+            allowsEmpty: true,
+            onPlay: { index in
+                if entries.indices.contains(index) { coverFlowEntry = entries[index] }
+            },
+            onOpen: { index in
+                if entries.indices.contains(index) { coverFlowEntry = entries[index] }
+            })
+        .navigationDestination(item: $coverFlowEntry) { entry in
+            AlohaPluginPlaylistView(playlist: entry.playlist, platform: entry.platform,
+                                    viewModel: viewModel, current: .library)
+        }
         .alert(L.string("coda.library.actionFailed"), isPresented: Binding(
             get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button(L.string("coda.ok"), role: .cancel) {}

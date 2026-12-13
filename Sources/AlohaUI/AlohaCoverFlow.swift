@@ -596,12 +596,13 @@ extension View {
                              player: PlayerViewModel,
                              current: AlohaCoverFlowShortcut?,
                              showsBack: Bool = true,
+                             allowsEmpty: Bool = false,
                              onPlay: @escaping (Int) -> Void,
                              onOpen: ((Int) -> Void)? = nil) -> some View {
         modifier(AlohaCoverFlowModifier(title: title, items: items,
                                         isLoading: isLoading, settings: settings,
                                         player: player, current: current,
-                                        showsBack: showsBack,
+                                        showsBack: showsBack, allowsEmpty: allowsEmpty,
                                         onPlay: onPlay, onOpen: onOpen))
     }
 }
@@ -614,6 +615,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     let player: PlayerViewModel
     let current: AlohaCoverFlowShortcut?
     let showsBack: Bool
+    let allowsEmpty: Bool
     let onPlay: (Int) -> Void
     let onOpen: ((Int) -> Void)?
 
@@ -628,6 +630,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     /// Back / shortcut / open left the row while still
     /// landscape: stay down until the phone turns back.
     @State private var suppressed = false
+    @State private var coverVisible = false
 
     /// Landscape raises the row (unless left by hand);
     /// portrait always takes it down and re-arms it, so
@@ -638,8 +641,8 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             // row; an empty list must not cover the page
             // with the dark empty state (Jack 2026-12-13,
             // library root).
-            if !suppressed, !items.isEmpty { presented = true }
-            if items.isEmpty { presented = false }
+            if !suppressed, allowsEmpty || !items.isEmpty { presented = true }
+            if items.isEmpty, !allowsEmpty { presented = false }
         } else {
             presented = false
             suppressed = false
@@ -661,6 +664,21 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             .onAppear {
                 orientation.refresh()
                 syncOrientation()
+                // Switching pages in landscape: this page can
+                // appear while the previous row is still
+                // dismissing, and SwiftUI drops the new
+                // presentation leaving `presented` stuck true
+                // over the portrait page (Jack 2026-12-13,
+                // library/recents). If the cover never became
+                // visible, cycle the binding once.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    guard isLandscape, !suppressed, presented, !coverVisible,
+                          allowsEmpty || !items.isEmpty else { return }
+                    presented = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        if isLandscape, !suppressed { presented = true }
+                    }
+                }
             }
             .fullScreenCover(isPresented: $presented, onDismiss: {
                 // Rotation dismissal race (Jack 2026-12-13:
@@ -676,9 +694,9 @@ private struct AlohaCoverFlowModifier: ViewModifier {
                 // portrait clears `isLandscape` first, so
                 // neither re-presents).
                 presented = false
-                guard isLandscape, !suppressed, !items.isEmpty else { return }
+                guard isLandscape, !suppressed, allowsEmpty || !items.isEmpty else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    if isLandscape, !suppressed, !items.isEmpty { presented = true }
+                    if isLandscape, !suppressed, allowsEmpty || !items.isEmpty { presented = true }
                 }
             }) {
                 AlohaCoverFlowScreen(title: title, items: items,
@@ -702,6 +720,8 @@ private struct AlohaCoverFlowModifier: ViewModifier {
                                          presented = false
                                      })
                     .environment(\.colorScheme, .dark)
+                    .onAppear { coverVisible = true }
+                    .onDisappear { coverVisible = false }
             }
             .transaction { $0.animation = nil }
     }
@@ -709,7 +729,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     private func leave(_ action: @escaping () -> Void) {
         suppressed = true
         presented = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: action)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: action)
     }
 
     private func back() {
@@ -739,6 +759,7 @@ private struct AlohaCoverFlowScreen: View {
     let player: PlayerViewModel
     let current: AlohaCoverFlowShortcut?
     let showsBack: Bool
+    let allowsEmpty: Bool
     let onPlay: (Int) -> Void
     let onOpen: (Int) -> Void
     let onBack: () -> Void

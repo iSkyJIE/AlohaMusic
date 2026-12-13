@@ -372,6 +372,11 @@ struct CodaPlayerSkinView: View {
         // a leftover keyboard inset must not lift the page
         // (NowPlayingPresentation.swift:112-114).
         .ignoresSafeArea(.keyboard, edges: .bottom)
+        // Full bleed (Jack 2026-12-13 black right/bottom
+        // borders): the page fills the whole window, safe
+        // areas included, as Coda's presentation does.
+        .ignoresSafeArea()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: player.nowPlayingPresented) { presented in
             if !presented { dismissDragOffset = 0 }
         }
@@ -2895,19 +2900,20 @@ private struct AlohaPlaybackDeviceButton: View {
         isIPhoneDuo ? "iPhone Duo" : UIDevice.current.model
     }
 
-    /// Hardware identifier iPhone19,4 is the iPhone Duo; the
-    /// simulator reports the simulated model instead.
+    /// iPhone Duo detection (Jack 2026-12-13: the guessed
+    /// hardware id never matched his Duo, so it showed the
+    /// slab icon + "iPhone"). No slab iPhone is regular
+    /// width or has a >=500pt short screen side; the Duo
+    /// inner display is both. Only then the folded glyph +
+    /// "iPhone Duo"; other iPhones keep slab + "iPhone".
     private static var isIPhoneDuo: Bool {
-        if let simulated = ProcessInfo.processInfo.environment[
-            "SIMULATOR_MODEL_IDENTIFIER"] {
-            return simulated == "iPhone19,4"
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
+        if let scene = UIApplication.shared.appWindowScene,
+           scene.traitCollection.horizontalSizeClass == .regular {
+            return true
         }
-        var system = utsname()
-        uname(&system)
-        let machine = withUnsafeBytes(of: &system.machine) { raw in
-            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-        }
-        return machine == "iPhone19,4"
+        let bounds = UIScreen.main.bounds
+        return min(bounds.width, bounds.height) >= 500
     }
 
     private static func symbol(for output: AVAudioSessionPortDescription) -> String {
