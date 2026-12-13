@@ -849,6 +849,7 @@
 "sources.add.hint" = "貼上官方來源、洛雪音源或音樂擴充連結，Aloha 會自動辨別。";
 "sources.official" = "官方來源";
 "sources.official.remove" = "移除官方來源";
+"sources.official.footer" = "映匣音源的全部渠道，適用於 QQ 音樂、網易雲音樂、酷我和咪咕的歌曲。Aloha 不自帶任何音源，請只加入你信任的音源。";
 "sources.add.found" = "不為安%lld安個連結";
 "sources.add.importing" = "正在匯入…";
 "sources.add.confirm" = "新增";

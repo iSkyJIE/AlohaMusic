@@ -873,6 +873,7 @@
 "sources.add.hint" = "Paste an official source, LX Music, or extension link; Aloha works out what it is.";
 "sources.official" = "Official Source";
 "sources.official.remove" = "Remove Official Source";
+"sources.official.footer" = "All channels of the Yingxia source, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. Aloha includes no sources: add only sources you trust.";
 "sources.add.found" = "Found %lld link(s)";
 "sources.add.importing" = "Importing…";
 "sources.add.confirm" = "Add";

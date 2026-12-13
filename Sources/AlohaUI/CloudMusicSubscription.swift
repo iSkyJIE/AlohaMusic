@@ -29,15 +29,26 @@ final class CloudMusicSubscription: ObservableObject {
     /// built-in channels/catalogs at all.
     @Published private(set) var officialSourceURL: URL?
     var hasOfficialSource: Bool {
-        officialSourceURL != nil
-            || AlohaPluginManager.shared.officialSourcePluginActive
+        // 使用此音源 toggle / account card (aloha-original
+        // aggregate state) gates both arrivals: switched
+        // off, no content and no host channels either.
+        AlohaAggregateMode.shared.isUsingGuest("aloha-original", noAuth: true)
+            && (officialSourceURL != nil
+                || AlohaPluginManager.shared.officialSourcePluginActive)
     }
     /// 音乐类 listing: the 官方源 row follows the same
     /// gate as its content — added address, or plugin
     /// installed+enabled with its account card switched
     /// on (Jack 2026-12-12: 打开账户卡片才显示, stopped
     /// the always-show change).
-    var showsOfficialSourceRow: Bool { hasOfficialSource }
+    var showsOfficialSourceRow: Bool {
+        // An added address keeps its row while switched
+        // off, so 使用此音源 can be turned back on from
+        // the detail page; the plugin row follows its
+        // account card (Jack 2026-12-12).
+        officialSourceURL != nil
+            || AlohaPluginManager.shared.officialSourcePluginActive
+    }
 
     /// Channel listing for the 官方源 detail page
     /// (播放渠道) when the source came from the 官方源
@@ -223,9 +234,13 @@ final class CloudMusicSubscription: ObservableObject {
         verifyStreams: Bool = true,
         health: SourceHealthStore? = nil
     ) -> SourceResolver {
-        let providers = ChannelProviders.build(listing: listing, session: session) + extraProviders
+        // 使用此音源 off: host channels leave the chain
+        // too (the plugin side is gated by its card).
+        let active = AlohaAggregateMode.shared
+            .isUsingGuest("aloha-original", noAuth: true) ? listing : .empty
+        let providers = ChannelProviders.build(listing: active, session: session) + extraProviders
         var budgets: [String: Int] = [:]
-        for channel in listing.channels {
+        for channel in active.channels {
             if let budget = channel.budget { budgets[channel.id] = budget }
         }
         // LX sources share ONE `lx` budget: 60 lookups per 5
@@ -267,12 +282,12 @@ final class CloudMusicSubscription: ObservableObject {
         let prober: MusicStreamProbe? = verifyStreams ? probeClosure : nil
         return SourceResolver(
             providers: providers,
-            order: listing.routes.order + extraOrder,
+            order: active.routes.order + extraOrder,
             budgets: budgets,
             catalogs: catalogs,
             verifier: verifier,
             health: health,
-            routes: listing.routes,
+            routes: active.routes,
             prober: prober
         )
     }

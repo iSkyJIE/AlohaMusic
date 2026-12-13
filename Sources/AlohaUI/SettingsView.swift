@@ -5558,37 +5558,96 @@ struct AlohaAddSourceSheet: View {
     }
 }
 
-/// 官方源 detail (播放渠道): channel toggles + address +
-/// remove, like the LX source page (`AlohaLXSourcePage`).
-/// Removing clears only the official-source subscription
-/// and its channels (`removeOfficialSource`); playlists,
-/// favorites, history and cache stay.
+/// 官方源 detail, restyled exactly like the LX source
+/// page (`AlohaLXSourcePage`, Jack 2026-12-12 screenshot
+/// of 独家音源): 使用此音源 toggle pill + platform
+/// subtitle footer, 地址 card + 更新音源 row, 移除此源
+/// pill + footer, then the 6 channel toggles + HYW
+/// (`content`) below. Title is the source name, like LX.
+/// The toggle is the account-card use switch
+/// (`aloha-original` aggregate guest state), so this page
+/// and the card stay in sync. Removing clears only the
+/// official-source subscription and its channels
+/// (`removeOfficialSource`); playlists, favorites,
+/// history and cache stay.
 struct AlohaOfficialSourcePage<Content: View>: View {
     let settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
+    @ObservedObject private var aggregate = AlohaAggregateMode.shared
     @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
+    @State private var updating = false
+    @State private var updateMessage: String?
     @State private var confirmingRemove = false
+
+    /// Card use state: no-auth source, on by default,
+    /// explicit off persisted (see `AlohaAggregateMode`).
+    private var isOn: Bool {
+        aggregate.isUsingGuest("aloha-original", noAuth: true)
+    }
+
+    /// Added address, else the 官方源 plugin's own source
+    /// document (index.js `TVBOX`).
+    private var address: String {
+        subscription.officialSourceURL?.absoluteString
+            ?? "https://bright-harbor.pages.dev/v1/tvbox.json"
+    }
+
+    /// LX detail line (`AlohaLXSourcePage.detail`):
+    /// platforms the channels play, empty parts dropped.
+    private var detail: String {
+        let played = Set(subscription.displayListing.channels.flatMap(\.platforms))
+        return MusicPlatform.allCases
+            .filter { played.contains($0) }
+            .map { L.platformName($0) }
+            .joined(separator: ", ")
+    }
 
     var body: some View {
         Form {
-            content()
-            if let official = subscription.officialSourceURL {
-                Section {
-                    LabeledContent {
-                        Text(official.absoluteString)
-                            .lineLimit(3)
-                            .multilineTextAlignment(.trailing)
-                            .textSelection(.enabled)
-                    } label: {
-                        SettingsFormLabel(symbol: "link", tint: .blue,
-                                          title: L.string("lx.address"),
-                                          titleColor: settingsStore.settings.themeAccent)
-                    }
+            Section {
+                Toggle(isOn: Binding(
+                    get: { isOn },
+                    set: { aggregate.setUsingGuest(["aloha-original"], on: $0) }
+                )) {
+                    SettingsFormLabel(symbol: "music.note",
+                                      tint: isOn ? .pink : .gray,
+                                      title: L.string("lx.useThisSource"),
+                                      titleColor: settingsStore.settings.themeAccent)
                 }
-                .settingsGlassRows(store: settingsStore, glow: true)
+                .accessibilityIdentifier("sources.official.use")
+            } footer: {
+                if !detail.isEmpty { Text(detail) }
             }
+            .settingsGlassRows(store: settingsStore, glow: true)
+
+            Section {
+                LabeledContent {
+                    Text(address)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
+                } label: {
+                    SettingsFormLabel(symbol: "link", tint: .blue,
+                                      title: L.string("lx.address"),
+                                      titleColor: settingsStore.settings.themeAccent)
+                }
+                Button {
+                    Task { await update() }
+                } label: {
+                    SettingsActionLabel(symbol: "arrow.clockwise", tint: .blue,
+                                        title: L.string("lx.updateSource"),
+                                        busy: updating,
+                                        titleColor: settingsStore.settings.themeAccent)
+                }
+                .disabled(updating)
+                .accessibilityIdentifier("sources.official.update")
+            } footer: {
+                if let updateMessage { Text(updateMessage) }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+
             // Remove like the LX detail page, also when the
             // source came from the 官方源 plugin and there
             // is no added address (Jack 2026-12-12:
@@ -5600,17 +5659,22 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                         confirmingRemove = true
                     } label: {
                         SettingsFormLabel(symbol: "trash", tint: .red,
-                                          title: L.string("sources.official.remove"),
+                                          title: L.string("lx.removeThisSource"),
                                           titleColor: .red)
                     }
                     .accessibilityIdentifier("sources.official.remove")
+                } footer: {
+                    Text(L.string("sources.official.footer"))
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
             }
+
+            content()
+                .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore)
         .task { await subscription.loadPluginChannels() }
-        .navigationTitle(L.string("settings.sources"))
+        .navigationTitle(L.string("sources.official"))
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
             String(format: L.string("lx.removeConfirm"),
@@ -5621,5 +5685,31 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                 dismiss()
             }
         }
+    }
+
+    /// 更新音源, like LX: re-fetch the source document
+    /// (added address, else the plugin's channels) and
+    /// report updated / already latest / failed.
+    private func update() async {
+        updating = true
+        defer { updating = false }
+        let before = subscription.displayListing.channels
+        if let official = subscription.officialSourceURL {
+            do {
+                try await subscription.addOfficialSource(official)
+            } catch {
+                updateMessage = L.string("lx.update.failed")
+                return
+            }
+        } else {
+            await subscription.loadPluginChannels()
+            guard !subscription.displayListing.channels.isEmpty else {
+                updateMessage = L.string("lx.update.failed")
+                return
+            }
+        }
+        let changed = subscription.displayListing.channels != before
+        updateMessage = String(format: L.string(changed ? "lx.update.done" : "lx.update.unchanged"),
+                               L.string("sources.official"))
     }
 }
