@@ -402,8 +402,8 @@ final class AlohaPluginManager: ObservableObject {
     }
 
     /// Searches a platform via its installed plugin (enabled or matchOnly).
-    /// (Coda `searchSongs`, `PluginManager.swift:268-275`; Aloha's
-    /// search UI does not call this yet — stated gap.)
+    /// (Coda `searchSongs`, `PluginManager.swift:268-275`; used
+    /// by global search/import/lyrics matching since 2026-12-13.)
     func searchSongs(provider: String, keyword: String, limit: Int = 10) async throws -> [AlohaPluginSong] {
         guard let runtime = runtime(forSource: provider),
               runtime.sourceRegistrations[provider]?.has("search@1", "searchSongs") == true else { return [] }

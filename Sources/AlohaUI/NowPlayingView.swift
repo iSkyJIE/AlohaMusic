@@ -238,7 +238,7 @@ struct NowPlayingView: View {
             TurntableSkinView(player: player, menu: moreMenu(labelStyle: .turntable))
         case .coda:
             // Coda's own label: title3 semibold ellipsis in 40pt (NowPlayingView.swift:1625-1635).
-            CodaPlayerSkinView(player: player, menu: moreMenu(labelStyle: .coda))
+            CodaPlayerSkinView(player: player, viewModel: viewModel, menu: moreMenu(labelStyle: .coda))
         }
     }
 
@@ -1941,6 +1941,10 @@ struct NowPlayingMoreMenu: View {
         } label: {
             label
         }
+        // Coda's menu is pressable with a fixed order
+        // (NowPlayingView.swift:1618-1627); other skins keep
+        // the system menu behaviour.
+        .modifier(AlohaCodaMenuStyle(enabled: labelStyle == .coda))
         .accessibilityLabel(L.string("player.more"))
     }
 
@@ -1989,6 +1993,13 @@ struct NowPlayingMoreMenu: View {
     /// (Aloha's own feature — Yingxia has no hand-edit editor). Sound (1.0.106) follows Quality.
     @ViewBuilder
     private var content: some View {
+        // 简约 prepends Coda's portrait items (lyrics timing,
+        // go-to-album, share); every Aloha item stays below,
+        // style picker included. Other skins are unchanged.
+        if labelStyle == .coda, let track = player.currentTrack {
+            codaPortraitItems(track)
+            Divider()
+        }
         if let track = player.currentTrack {
             Button {
                 player.toggleLikeCurrentTrack()
@@ -2145,6 +2156,106 @@ struct NowPlayingMoreMenu: View {
         }
     }
 
+    /// Coda portrait menu items (NowPlayingView.swift:
+    /// 1638-1660, 1726-1800), adapted: timing nudges Aloha's
+    /// LyricsStore offset, which is in seconds
+    /// (LyricsView.swift:440-449), so ±0.2 directly; the
+    /// timing glyphs are the SF symbols Coda's macOS branch
+    /// uses (its iOS assets are not in Aloha). Album/share
+    /// omit themselves when Aloha has nothing to open/share.
+    @ViewBuilder
+    private func codaPortraitItems(_ track: PlaylistTrack) -> some View {
+        if #available(iOS 16.4, *) {
+            codaLyricsTiming.menuActionDismissBehavior(.disabled)
+        } else {
+            codaLyricsTiming
+        }
+        if let album = track.album, !album.isEmpty,
+           let viewAlbum = player.onViewAlbum, showsAlbumItem(track) {
+            Button {
+                viewAlbum(track)
+            } label: {
+                Label(String(format: L.string("coda.menu.goToAlbum"), album),
+                      systemImage: "music.note.list")
+            }
+        }
+        if let url = Self.shareURL(for: track) {
+            ShareLink(item: url) {
+                Label(L.string("coda.menu.share"),
+                      systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+
+    private var codaLyricsTiming: some View {
+        ControlGroup {
+            Button {
+                player.lyricsStore?.adjustTimeOffset(by: -0.2)
+            } label: {
+                codaTimingLabel("-0.2s", symbol: "arrow.left")
+            }
+            .accessibilityLabel(L.string("coda.menu.lyricsEarlier"))
+            Button {
+                player.lyricsStore?.resetTimeOffset()
+            } label: {
+                codaTimingLabel(L.string("coda.menu.timingReset"),
+                                symbol: "arrow.counterclockwise")
+            }
+            .accessibilityLabel(L.string("coda.menu.timingResetLabel"))
+            Button {
+                player.lyricsStore?.adjustTimeOffset(by: 0.2)
+            } label: {
+                codaTimingLabel("+0.2s", symbol: "arrow.right")
+            }
+            .accessibilityLabel(L.string("coda.menu.lyricsLater"))
+        }
+        .disabled(player.lyricsStore?.lyrics?.lines.isEmpty != false)
+    }
+
+    private func codaTimingLabel(_ title: String, symbol: String) -> some View {
+        Label {
+            Text(title).font(.system(size: 12))
+        } icon: {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.white)
+        }
+    }
+
+    /// A shareable page for the track, from the ids it
+    /// carries (Coda `musicShareURL`, Track.swift:199-207,
+    /// plus YouTube/Spotify, which are Aloha's own sources).
+    /// Nil — no ShareLink — for ext/server/local tracks and
+    /// platforms with no known public song page.
+    static func shareURL(for track: PlaylistTrack) -> URL? {
+        func encoded(_ id: String) -> String? {
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            return trimmed.addingPercentEncoding(
+                withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_")))
+        }
+        switch track.effectiveSource {
+        case .youtube:
+            guard let id = encoded(track.videoId) else { return nil }
+            return URL(string: "https://www.youtube.com/watch?v=\(id)")
+        case .spotify:
+            guard let id = encoded(track.videoId) else { return nil }
+            return URL(string: "https://open.spotify.com/track/\(id)")
+        default:
+            break
+        }
+        if let id = track.songID(for: .netease).flatMap(encoded) {
+            return URL(string: "https://music.163.com/#/song?id=\(id)")
+        }
+        if let id = track.songID(for: .qq).flatMap(encoded) {
+            return URL(string: "https://y.qq.com/n/ryqq/songDetail/\(id)")
+        }
+        if let id = track.songID(for: .kuwo).flatMap(encoded) {
+            return URL(string: "https://www.kuwo.cn/play_detail/\(id)")
+        }
+        return nil
+    }
+
     /// Download, or Remove once the song is saved or on its way (Yingxia `MusicDownloadMenuItems`,
     /// `App/MusicDownloadsView.swift:493-510`): the check is the saved record plus the queue, not
     /// `localFileURL` — the same state logic as the cached page's `MusicDownloadTrackMenu`. A local file
@@ -2255,6 +2366,23 @@ struct NowPlayingMoreMenu: View {
     private var showsVideoAction: Bool {
         guard let track = player.currentTrack else { return false }
         return track.effectiveSource == .youtube || track.effectiveSource == .spotify
+    }
+}
+
+/// Coda menu chrome for the 简约 skin only: pressable label
+/// feedback and a fixed item order (NowPlayingView.swift:
+/// 1618-1627). Disabled = untouched system menu.
+private struct AlohaCodaMenuStyle: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .menuOrder(.fixed)
+                .buttonStyle(AlohaCodaPressableStyle())
+        } else {
+            content
+        }
     }
 }
 

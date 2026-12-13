@@ -1248,6 +1248,30 @@ public final class PlayerViewModel {
         dropIncoming()
     }
 
+    /// Move upcoming tracks (Coda queue drag reorder,
+    /// IOSPlaybackQueueView.swift:34-40): offsets/destination
+    /// relative to `upNextTracks`. False when the queue refused
+    /// (stale rows), so the panel can reconcile instead.
+    @discardableResult
+    public func moveUpNext(fromOffsets offsets: IndexSet, toOffset destination: Int) -> Bool {
+        guard var queue, queue.moveUpcoming(fromOffsets: offsets,
+                                            toOffset: destination) else { return false }
+        self.queue = queue
+        dropPrepared()
+        dropIncoming()
+        return true
+    }
+
+    /// Remove one upcoming track by playlist index (Coda queue
+    /// context menu, IOSPlaybackQueueView.swift:110-116),
+    /// preserving the remaining play order.
+    public func removeUpNext(trackIndex: Int) {
+        guard var queue, queue.removeUpcoming(trackIndex: trackIndex) else { return }
+        self.queue = queue
+        dropPrepared()
+        dropIncoming()
+    }
+
     /// Insert a track right after the current one (1.0.9,
     /// search long-press "Play Next"). The insert is in the
     /// canonical track list, so with shuffle off it is exactly
@@ -3369,8 +3393,9 @@ public final class PlayerViewModel {
                 extraOrder: lx.1 + ext.1 + plugin.1,
                 // Catalog companion lookup only with the
                 // official source added (nothing built in).
-                catalogs: subscription.hasOfficialSource
-                    ? [QQMusicCatalog(), NeteaseMusicCatalog(), KuwoMusicCatalog(), MiguMusicCatalog()] : [],
+                catalogs: (subscription.hasOfficialSource
+                    ? [QQMusicCatalog(), NeteaseMusicCatalog(), KuwoMusicCatalog(), MiguMusicCatalog()] : [])
+                    + AlohaGlobalPlugin.catalogs,
                 health: healthStore)
             cachedResolverFingerprint = fingerprint
         }

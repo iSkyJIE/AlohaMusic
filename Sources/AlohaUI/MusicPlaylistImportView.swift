@@ -167,6 +167,7 @@ struct MusicPlaylistImportView: View {
             }
         let catalogs: [any MusicCatalogSource] =
             channelCatalogs + viewModel.extSources.catalogs()
+            + AlohaGlobalPlugin.catalogs
         session = MusicPlaylistImportSession(
             matcher: MusicPlaylistMatcher(catalogs: catalogs))
         session.start(input)

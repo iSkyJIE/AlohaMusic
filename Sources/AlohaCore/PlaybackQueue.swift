@@ -200,6 +200,65 @@ public struct PlaybackQueue: Sendable {
         }
     }
 
+    /// Move upcoming tracks (Coda `moveUpcoming`,
+    /// IOSPlaybackQueueView.swift:34-40): offsets and destination
+    /// are relative to the upcoming list (the tracks after the
+    /// current one in play order), as `List.onMove` reports them.
+    /// Shuffling: only the play order changes, so turning shuffle
+    /// off still restores playlist order. Sequential: the track
+    /// list itself is reordered, so the new order is the playlist
+    /// order from then on. The current track never moves.
+    /// Returns false (changing nothing) for out-of-range input.
+    @discardableResult
+    public mutating func moveUpcoming(fromOffsets offsets: IndexSet,
+                                      toOffset destination: Int) -> Bool {
+        let upcomingCount = order.count - orderPosition - 1
+        guard upcomingCount > 0,
+              offsets.allSatisfy({ $0 >= 0 && $0 < upcomingCount }),
+              destination >= 0, destination <= upcomingCount else { return false }
+        if isShuffling || order != Array(tracks.indices) {
+            let upcoming = Self.moved(Array(order.dropFirst(orderPosition + 1)),
+                                      fromOffsets: offsets, toOffset: destination)
+            order = Array(order.prefix(orderPosition + 1)) + upcoming
+        } else {
+            let upcoming = Self.moved(Array(tracks.dropFirst(currentIndex + 1)),
+                                      fromOffsets: offsets, toOffset: destination)
+            tracks = Array(tracks.prefix(currentIndex + 1)) + upcoming
+            order = Array(tracks.indices)
+        }
+        return true
+    }
+
+    /// `Array.move(fromOffsets:toOffset:)` semantics, spelled
+    /// out: that method is SwiftUI's, and the core builds
+    /// without it (Linux tests).
+    private static func moved<T>(_ array: [T], fromOffsets offsets: IndexSet,
+                                 toOffset destination: Int) -> [T] {
+        let moving = offsets.map { array[$0] }
+        var rest = array.enumerated()
+            .filter { !offsets.contains($0.offset) }
+            .map(\.element)
+        let insertAt = destination - offsets.filter { $0 < destination }.count
+        rest.insert(contentsOf: moving, at: min(max(insertAt, 0), rest.count))
+        return rest
+    }
+
+    /// Remove one upcoming track by playlist index (Coda
+    /// `removeUpcoming`, IOSPlaybackQueueView.swift:110-116),
+    /// preserving the play order of everything else — unlike
+    /// `replaceTracks`, a shuffled order is not re-shuffled.
+    /// The current track cannot be removed this way.
+    @discardableResult
+    public mutating func removeUpcoming(trackIndex: Int) -> Bool {
+        guard tracks.indices.contains(trackIndex),
+              trackIndex != currentIndex else { return false }
+        tracks.remove(at: trackIndex)
+        if trackIndex < currentIndex { currentIndex -= 1 }
+        order = order.filter { $0 != trackIndex }
+            .map { $0 > trackIndex ? $0 - 1 : $0 }
+        return true
+    }
+
     /// Toggle shuffle. The current track keeps playing; only the order
     /// of what follows changes.
     public mutating func toggleShuffle() {

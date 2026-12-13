@@ -4,8 +4,11 @@
 // Sources/Coda/Features/Player/NowPlayingView.swift) as a fifth
 // player style, selectable in the player's "…" menu beside
 // standard / glass / studio / turntable. Sizes and layout follow
-// the source; only the colour follows Aloha's colour theme
-// (active states / accent), the rest stays Coda's white-on-dark.
+// the source, in Coda's white-on-dark: transport / panel /
+// seek / volume / favorite are white (active transport glyph
+// white over white 0.14, panel selected white, seek fill
+// white, volume row white 0.6); only the fluid backdrop's
+// fallback accent follows Aloha's colour theme.
 //
 // Source map:
 // - Portrait when width < 600 or taller than wide
@@ -23,10 +26,33 @@
 //   y15/8 (:538-600, NowPlayingPortraitArtwork.swift:40-43).
 // - Controls metrics: scale clamp(width/356, .95, 1.15);
 //   progress 52, gap 24, transport 82, gap 36, volume 32,
-//   utility gap 4, utility 50, track 7, total 280 (:246-261).
-//   Layers offset 180/165/148/128 with delays when auto-hidden
-//   (:263-285); controls auto-hide after 3s over lyrics while
-//   playing, tap blank space toggles (:395-405, :692-721).
+//   utility gap 4, utility 50, track 7*scale, total 280
+//   (:246-275). Layers offset 180/165/148/128, show delays
+//   0.025/0.05/0.075/0.10 top-to-bottom, hide reversed
+//   0.075/0.05/0.025/0, collapsed opacity 0 (:256-270,
+//   :664-673); controls auto-hide after 3s over lyrics while
+//   playing, tap blank space toggles even paused (:347-384,
+//   :643-721), interaction in the controls holds them.
+// - Scrubber: NowPlayingScrubber (:1840-2007) + PlayerSlider /
+//   rail (DesignSystem/Components.swift:252-402): VStack
+//   spacing 5, slider row 24, capsule white fill / white 0.25
+//   track at 7*scale, drag thumb 13 white with shadow,
+//   absolute-position drag with cancel handling, footnote
+//   monospacedDigit white 0.55 labels, remaining with U+2212,
+//   quality badge spatial-tap fallback in the named row space
+//   (:1881-1913, NowPlayingQualityControl.swift:57-64,84-117).
+// - Volume row (:1144-1162): speaker.fill 13, slider track
+//   7*scale white, dynamic speaker.slash/wave.1/2/3.fill 15
+//   in width 22 (PlayerBar.swift:848-868), row white 0.6,
+//   height 32*scale, spacing 12, over Aloha's hidden
+//   MPVolumeView plumbing (NowPlayingView.swift:1323-1425).
+// - Transport press style scale 0.9 + white 0.1 circle
+//   min(w,h,size+16) scale 0.94, easeOut 0.1/0.24, Reduce
+//   Motion gated; symbol replace speed 1.6 easeInOut 0.22;
+//   active background easeInOut 0.2 (ButtonStyles.swift:
+//   324-341,378-396; PlayerBar.swift:1043-1105). Panel
+//   buttons pressable scale 0.9 dim 0.7 (ButtonStyles.swift:
+//   62-179,241-249).
 // - Transport: five equal columns; shuffle/repeat 17, prev/next
 //   28, play/pause 40, glyph scale min(1, width/280); active
 //   rounded-8 white 0.14 behind size+16 x size+12
@@ -36,10 +62,37 @@
 //   unselected white 0.65, selected bg white 0.16 radius 10
 //   inset 3 (:723-775, :1069-1097). Spacing tokens small 8 /
 //   control 12 / component 16 (DesignSystem/Theme.swift:47-63).
-// - Landscape split: left artwork + metadata (spacing 14),
-//   right lyrics/queue with controls floating at the bottom,
-//   control scale by height clamp(content*0.62/280, .72, 1)
-//   (:866-1025).
+// - Landscape idiom split (:292-300): phone ->
+//   phoneRegularLayout (:866-926), pad -> iPadRegularLayout +
+//   playbackControlColumn (:825-860, :1100-1142). Phone:
+//   handle 60, halfWidth (w-60)/2, top 29, content h-37,
+//   preferred inset 20 (dynamic), cover min(playerWidth,
+//   content-rowHeight), metadata row centred on the utility
+//   bar (rowBottomInset max(-8, (utility-metadata)/2)),
+//   controls min(right, 420) floating at the right column's
+//   bottom, scale clamp(content*0.62/280, .72, 1), annotation
+//   overlay bottom-trailing, auto-hide as portrait. Pad:
+//   NowPlayingSplitGeometry/Plan (handle 44, top 45, content
+//   h-53, inset preferred min(72, max(24, 5%w)) shrinkable,
+//   cover/scale solved base 420 scale clamp .9-1.2); left
+//   cover -> gap 32*gapScale -> metadata 17/15*metadataScale
+//   -> scrubber 52*scale -> transport 64*scale (glyph max
+//   plan scale) -> volume 32*scale -> spacer min 16 ->
+//   footer 44 (device left, panel buttons right, width =
+//   cover), controls always visible; right panel flush +
+//   footer 44 right-aligned annotation buttons, column
+//   spacing 8. Landscape artwork: corner
+//   min(18, max(6, size*18/340)), shadow black .45 r36 y18,
+//   paused scale .95 bouncy, swipe prev/next, tap opens the
+//   album via player.onViewAlbum when set (else no-op
+//   landscape; portrait large artwork keeps the lyrics
+//   toggle then, and also swipes). Landscape metadata:
+//   phone headline/subheadline spacing 4, pad scaled as
+//   above; portrait title3 stays. The landscape lyrics
+//   button only switches panel, never the persisted
+//   showsLyrics. Translation annotation button only when
+//   the lyrics carry a translation (romaji: no Aloha data,
+//   omitted); it toggles Coda's settings.showLyricsTranslation.
 // - No-lyrics empty state: quote.bubble 32 light + 暂无歌词
 //   subheadline, white 0.5, spacing 12 (:813-823) — Aloha's
 //   localized string instead of the literal.
@@ -59,17 +112,67 @@
 //   -300 / header offset 40 / panel scale 0.90 (:415-463),
 //   panel crossfade easeInOut 0.24 (:789-806); non-lyrics
 //   panels keep only the utility bar (:462-469, :956-963).
+//   One shared artwork overlay travels between the large page
+//   frame and the 72pt header at top-leading (Jack 2026-12-13:
+//   cover shrinks to top-left, lyrics expand from bottom-
+//   right), smooth 0.30, paused inset 0.74 when expanded and
+//   not playing, bounce on play (portraitSharedArtwork
+//   :590-607 + NowPlayingPortraitArtwork.swift); lyrics
+//   entrance is delayed 0.07 prepared / 0.35 otherwise, task
+//   keyed by artwork + track + prepared, and reverses an
+//   unfinished (<0.18s) exit immediately (:400-401,
+//   :505-543). Panel scale anchors bottom-trailing so the
+//   lyrics grow out of the bottom-right corner; panel
+//   crossfade only when neither artwork nor just-was-artwork
+//   (:412-415); metadata height is ScaledMetric 56 (:54);
+//   measured controls height (initial 320) pads the panel
+//   (:66, :351-353, :427, :443, :471-477). No close chevron:
+//   Coda's own handle only, system drag indicator hidden,
+//   preferredColorScheme nil on iPad / dark on phone, keyboard
+//   safe area ignored at the bottom (:118-128,
+//   NowPlayingPresentation.swift:112-114).
+// - Utility device button: PlaybackDeviceButton.swift
+//   CurrentPlaybackDeviceButton (icon + name following the
+//   audio route, route picker over the whole label). Built-in
+//   output names the device: iPhone Duo (hardware iPhone19,4,
+//   foldable glyph drawn locally - no SF name is known for it)
+//   / UIDevice model (iPhone / iPad) with iphone / ipad glyphs;
+//   external outputs keep Coda's symbol mapping (:88-114).
+//   The private MPMediaControls picker is not ported (Coda
+//   notes it is not App Store safe); the public
+//   AVRoutePickerView covers the label instead.
+//
+// - Favorite star + add-to-playlist panel (PlayerBar.swift:
+//   733-823, NowPlayingAddToPlaylistColumn.swift) over Aloha's
+//   local playlists / favorites (no platform playlists: Aloha
+//   has no account playlist write path, so Coda's per-platform
+//   sections, cross-platform matching and platform creation
+//   are the stated gap); artist links
+//   (NowPlayingTrackDestinationLinks.swift) through
+//   player.onViewArtist; queue panel
+//   (IOSPlaybackQueueView.swift, no PlaybackHandoffList —
+//   Aloha has no handoff); portraitPageBehindArtwork
+//   (NowPlayingView.swift:72,398,506-533).
 //
 // Gaps (stated, not invented): no audio-reactive spectrum
 // bands/onsets in the fluid backdrop (flow + cover crossfade
-// only); no add-to-playlist panel (favorite toggles like, as
-// Aloha's other skins); lyrics render through
-// Aloha's LyricsPanelView (no karaoke glyph renderer / romaji /
-// translation annotation buttons); no artwork swipe-to-change
-// track; scrubber/volume reuse Aloha's SeekBar/VolumeBar (no
-// quality badge in the scrubber row); artwork/metadata do not
-// morph between header and large page (crossfade instead).
+// only); no platform playlists in the collect panel (above);
+// no handoff / FM / AutoMix (Aloha has none); lyrics render through
+// Aloha's LyricsPanelView (no karaoke glyph renderer / romaji
+// annotation button, SF "translate" for Coda's LyricsLanguages
+// asset, and no initial-focus
+// callback, so "prepared" is marked when the track's lyrics
+// are present in the panel); scrubber position follows
+// Aloha's player tick, not
+// Coda's live clock; volume rail is drawn over Aloha's hidden
+// MPVolumeView, not Coda's native compact MPVolumeView
+// slider; play button spinner follows isResolving only
+// (Aloha exposes no buffering flag), error retry is Aloha's
+// necessity. Portrait swipe moves the clear tap slot, not
+// the shared artwork overlay, so the cover itself does not
+// follow the finger there (Coda portrait does not swipe).
 
+import AVKit
 import Combine
 import CoreImage
 import MetalKit
@@ -80,20 +183,69 @@ import os
 
 struct CodaPlayerSkinView: View {
     let player: PlayerViewModel
+    /// Aloha's local playlists / favorites for the collect
+    /// panel, and the settings store for the comments login
+    /// sheet. Observed so playlist edits redraw the panel.
+    @ObservedObject var viewModel: AlohaViewModel
     /// The shared "…" menu, passed in like the other skins; its
     /// label is Coda's (title3 semibold ellipsis in 40pt).
     let menu: NowPlayingMoreMenu
 
-    private enum Panel { case lyrics, queue, comments }
+    private enum Panel { case lyrics, queue, comments, playlist }
 
     /// Coda remembers the lyrics/artwork choice across launches
     /// (`player.singleColumnLyricsVisible`, default true).
     @AppStorage("player.singleColumnLyricsVisible") private var showsLyrics = true
+    /// Coda's translation switch (SettingsManager
+    /// `settings.showLyricsTranslation`, default true).
+    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
     @State private var panel: Panel = .lyrics
+    /// Panel to return to when the collect panel closes
+    /// (Coda keeps `iPadPanel` under `playlistTrack`).
+    @State private var panelBeforePlaylist: Panel = .lyrics
+    /// Page mounted behind the portrait artwork
+    /// (`portraitPageBehindArtwork`, NowPlayingView.swift:72):
+    /// the last panel shown, reset to lyrics 0.6s after the
+    /// artwork settles (:527-533).
+    @State private var portraitPageBehindArtwork: Panel = .lyrics
     @State private var commentsStore: AlohaSongCommentsStore?
+    /// Comments login sheet (AlohaAccounts' AlohaLoginSheet).
+    @StateObject private var loginSession = AlohaPlatformLoginSession()
+    @State private var loginRequest: AlohaCodaLoginRequest?
+    /// Toasts over the player cover: the plugin toast host
+    /// sits in Settings, under this cover, so the skin renders
+    /// the same center itself.
+    @ObservedObject private var toasts = AlohaPluginToastCenter.shared
     @State private var artworkImage: UIImage?
     @State private var controlsCollapsed = false
+    /// Lyrics entrance state machine (NowPlayingView.swift:63-65,
+    /// :507-555): the panel scales/fades in only once presented.
+    @State private var lyricsEntrancePresented = true
+    @State private var lyricsEntranceStartedAt: ContinuousClock.Instant?
+    @State private var lyricsExitStartedAt: ContinuousClock.Instant?
+    /// Measured large-artwork frame for the shared overlay
+    /// (PortraitArtworkFrameKey, :495-506).
+    @State private var artworkPageFrame: CGRect = .zero
     @State private var controlsGeneration = 0
+    /// Measured controls height (NowPlayingView.swift:66,
+    /// :351-353); 320 until the first measurement lands.
+    @State private var controlsHeight: CGFloat = 320
+    /// Touches inside the controls (scrubbing, volume drag,
+    /// long press), counted per source so overlapping reports
+    /// cannot clear each other (:68, :652-661).
+    @State private var controlsInteractionCount = 0
+    /// Artwork state before the current update (:69-75).
+    @State private var artworkWasShown = false
+    /// Track whose lyrics are prepared in the panel (:63).
+    @State private var preparedLyricsTrackID: String?
+    /// Bumped when the lyrics store publishes, so
+    /// `lyricsInterface` re-evaluates (the store is not
+    /// observed through the player).
+    @State private var lyricsRevision = 0
+    @ScaledMetric(relativeTo: .title3) private var metadataHeight: CGFloat = 56
+    /// 音源优选 sheet, opened from the quality badge under the
+    /// scrubber (NowPlayingQualityControl.open).
+    @State private var showsSourcePicker = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
@@ -102,61 +254,238 @@ struct CodaPlayerSkinView: View {
     private var lyricsInterface: Bool {
         panel == .lyrics && player.lyricsStore?.lyrics?.lines.isEmpty == false
     }
+    private var controlsInteractionActive: Bool { controlsInteractionCount > 0 }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                backdrop
-                if geo.size.width < 600 || geo.size.height > geo.size.width {
-                    portrait(size: geo.size)
-                } else {
-                    landscape(size: geo.size)
-                }
-                // Close chevron: Coda dismisses by drag/handle;
-                // Aloha's skins close with the chevron top-left.
-                VStack {
-                    HStack {
-                        Button { player.closeNowPlaying() } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 16, weight: .semibold))
-                                .frame(width: 40, height: 40)
-                                .background(.white.opacity(0.14), in: Circle())
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(L.string("player.close"))
-                        Spacer(minLength: 0)
-                        Capsule().fill(.white.opacity(0.35))
-                            .frame(width: 36, height: 5)
-                            .padding(.top, 8)
-                            .accessibilityHidden(true)
-                        Spacer(minLength: 0)
-                        Color.clear.frame(width: 40, height: 40)
+        // Re-evaluate `lyricsInterface` when the lyrics store
+        // publishes; it is not observed through the player.
+        let _ = lyricsRevision
+        return GeometryReader { geo in
+            let portraitLayout = geo.size.width < 600 || geo.size.height > geo.size.width
+            // Idiom split (NowPlayingView.swift:292-300): phone
+            // landscape and pad split are different layouts.
+            let splitLayout = !portraitLayout
+                && UIDevice.current.userInterfaceIdiom != .phone
+            controlsAutoHide(
+                ZStack {
+                    backdrop
+                    if portraitLayout {
+                        portrait(size: geo.size)
+                    } else if splitLayout {
+                        iPadRegularLayout(size: geo.size)
+                    } else {
+                        phoneRegularLayout(size: geo.size)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    Spacer(minLength: 0)
+                    if let store = player.lyricsStore {
+                        Color.clear.frame(width: 0, height: 0)
+                            .onReceive(store.objectWillChange.receive(on: RunLoop.main)) { _ in
+                                lyricsRevision &+= 1
+                            }
+                    }
                 }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
+                .frame(width: geo.size.width, height: geo.size.height)
+                // Dismiss indicator at Coda's own position
+                // (NowPlayingPresentation.swift:8-12 metrics,
+                // :95-107 placement, :124-131 capsule): phone
+                // 60x5 white 0.52, 8pt from the top, centred in
+                // a 180-wide hit area 44 high portrait / 82
+                // landscape; iPad 44x5 white 0.38, 1pt inside a
+                // full-width 44-high area offset by the split
+                // geometry. Not the Yingxia 36x5 grabber the
+                // other skins carry. No close chevron: Coda
+                // dismisses by drag/handle only.
+                .overlay(alignment: .top) { dismissIndicator(size: geo.size) }
+                .overlay(alignment: .top) {
+                    if let toast = toasts.current {
+                        Text(toast.message)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                            .frame(maxWidth: 460)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 48)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .animation(.spring(duration: 0.35), value: toasts.current),
+                showsArtwork: portraitLayout && showsArtwork,
+                autoHide: !splitLayout)
         }
         .foregroundStyle(.white)
         .tint(.white)
         .environment(\.colorScheme, .dark)
-        .preferredColorScheme(.dark)
-        .presentationDragIndicator(.visible)
-        .onChange(of: player.isPlaying) { _ in registerActivity() }
-        .onChange(of: panel) { _ in registerActivity() }
-        .onChange(of: showsLyrics) { _ in registerActivity() }
-        .task(id: controlsGeneration) {
-            guard !showsArtwork, player.isPlaying, lyricsInterface,
-                  !controlsCollapsed, !voiceOver else { return }
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, lyricsInterface, player.isPlaying else { return }
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) {
-                controlsCollapsed = true
+        // The iPad player is an overlay; a preferredColorScheme
+        // would escape to the app window (NowPlayingView.swift:
+        // 118-128).
+        .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil : .dark)
+        .presentationDragIndicator(.hidden)
+        // Panels with text fields avoid the keyboard themselves;
+        // a leftover keyboard inset must not lift the page
+        // (NowPlayingPresentation.swift:112-114).
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .onChange(of: player.currentCoverURL) { _ in
+            // No stale cover on a track change; the backdrop
+            // task reloads for the new URL.
+            artworkImage = nil
+        }
+        // 音源优选 sheet for the quality badge, shared by the
+        // floating controls and the iPad split column.
+        .sheet(isPresented: $showsSourcePicker) {
+            AlohaSourcePickerSheet(player: player)
+        }
+        .onChange(of: player.currentTrack?.videoId) { _ in
+            // PlaybackSourcePicker dismisses when the song moves on.
+            showsSourcePicker = false
+        }
+        .onChange(of: currentTrackKey) { _ in
+            // Comments follow the song while their panel is open:
+            // rebuild the store for the new track (Coda keys the
+            // column by track id, NowPlayingView.swift:792-797).
+            if panel == .comments { rebuildCommentsStore() }
+            if player.currentTrack == nil, panel == .playlist {
+                panel = .lyrics
             }
         }
+        .sheet(item: $loginRequest, onDismiss: { loginSession.end() }) { request in
+            AlohaLoginSheet(settingsStore: viewModel.settingsStore,
+                            initialSource: request.source,
+                            addsAccount: true, session: loginSession)
+        }
+        .onChange(of: loginSession.isFinished) { finished in
+            if finished {
+                loginRequest = nil
+                if let commentsStore {
+                    Task { await commentsStore.reload() }
+                }
+            }
+        }
+    }
+
+    private var currentTrackKey: String? {
+        player.currentTrack.map { AlohaSongCommentsStore.key(for: $0) }
+    }
+
+    private func rebuildCommentsStore() {
+        guard let track = player.currentTrack else {
+            commentsStore = nil
+            return
+        }
+        if commentsStore?.trackKey != AlohaSongCommentsStore.key(for: track) {
+            commentsStore = AlohaSongCommentsStore(track: track)
+        }
+    }
+
+    /// Favorite opens the collect panel straight from wherever
+    /// it was tapped — artwork included, never via the lyrics
+    /// (NowPlayingView.swift:398-399); closing returns to the
+    /// panel (or artwork) it came from.
+    private func openPlaylistPanel() {
+        if panel != .playlist { panelBeforePlaylist = panel }
+        panel = .playlist
+        registerActivity()
+    }
+
+    /// Login sheet for the comments platform when it is an
+    /// enabled source, else the first enabled source (the
+    /// sheet shows its no-plugin state when there are none).
+    private func openCommentsLogin(_ store: AlohaSongCommentsStore) {
+        let enabled = AlohaPluginManager.shared.enabledSources.map(\.source.id)
+        let source = store.provider?.provider
+        loginRequest = AlohaCodaLoginRequest(
+            source: source.flatMap { enabled.contains($0) ? $0 : nil }
+                ?? enabled.first ?? source ?? "")
+    }
+
+    private func closePlaylistPanel() {
+        panel = panelBeforePlaylist
+        registerActivity()
+    }
+
+    /// The playback controls float over the lyrics and fade out
+    /// after 3s of inactivity while playing; shared by portrait
+    /// and phone landscape (NowPlayingView.swift:347-384). The
+    /// iPad split column's controls are always visible
+    /// (:1100-1142), so `autoHide` is off there.
+    private func controlsAutoHide<Content: View>(_ content: Content,
+                                                 showsArtwork: Bool,
+                                                 autoHide: Bool) -> some View {
+        content
+            .onPreferenceChange(AlohaCodaControlsHeightKey.self) { height in
+                if height > 0 { controlsHeight = height }
+            }
+            // Rotation swaps the layout subtree; keep the
+            // remembered collapse state and only restart the
+            // idle timer. Artwork mode always shows them.
+            .onAppear {
+                if showsArtwork { registerActivity() } else { restartIdleTimer() }
+                if lyricsInterface { preparedLyricsTrackID = player.currentTrack?.videoId }
+            }
+            .onChange(of: player.nowPlayingPresented) { shown in
+                if shown { registerActivity() }
+            }
+            .onChange(of: panel) { _ in registerActivity() }
+            .onChange(of: lyricsInterface) { usesLyrics in
+                if usesLyrics { preparedLyricsTrackID = player.currentTrack?.videoId }
+                // A track change clears lyrics while the next
+                // ones load; keep collapsed controls hidden
+                // then. Reveal only for a song without lyrics.
+                if usesLyrics || player.lyricsStore?.lyrics == nil {
+                    restartIdleTimer()
+                } else {
+                    registerActivity()
+                }
+            }
+            .onChange(of: player.currentTrack?.videoId) { _ in restartIdleTimer() }
+            .onChange(of: player.isPlaying) { _ in registerActivity() }
+            .onChange(of: voiceOver) { _ in registerActivity() }
+            .task(id: controlsGeneration) {
+                guard autoHide, !showsArtwork, player.isPlaying, lyricsInterface,
+                      !controlsCollapsed, !voiceOver,
+                      !controlsInteractionActive else { return }
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                guard !Task.isCancelled, autoHide, lyricsInterface, player.isPlaying,
+                      !controlsCollapsed, !voiceOver,
+                      !controlsInteractionActive else { return }
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) {
+                    controlsCollapsed = true
+                }
+            }
+    }
+
+    private func dismissIndicator(size: CGSize) -> some View {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        return Capsule()
+            .fill(.white.opacity(isPad ? 0.38 : 0.52))
+            .frame(width: isPad ? 44 : 60, height: 5)
+            .padding(.top, isPad ? 1 : 8)
+            .accessibilityIdentifier("nowPlayingDismissIndicator")
+            .frame(width: isPad ? size.width : 180,
+                   height: isPad || size.height > size.width ? 44 : 82,
+                   alignment: .top)
+            .contentShape(Rectangle())
+            .padding(.top, isPad
+                ? (size.height > size.width
+                    ? min(32, max(24, size.height * 0.04)) : 8) - 1
+                : 0)
+            // Coda: tap-to-dismiss only before iOS 18, where
+            // the cover has no system drag (handleTapDismisses,
+            // NowPlayingPresentation.swift:117-122).
+            .simultaneousGesture(
+                TapGesture().onEnded { player.closeNowPlaying() },
+                including: handleTapDismisses ? .all : .none
+            )
+            .accessibilityLabel(L.string("player.close"))
+            .accessibilityAction { player.closeNowPlaying() }
+    }
+
+    private var handleTapDismisses: Bool {
+        if #available(iOS 18.0, *) { return false }
+        return true
     }
 
     // MARK: Backdrop (Coda fluid Metal field)
@@ -169,6 +498,9 @@ struct CodaPlayerSkinView: View {
     }
 
     private func loadArtwork() async {
+        // Clear first: no stale cover while the new one loads
+        // (NowPlayingView.swift:212-224 loadArtwork).
+        artworkImage = nil
         let remote = player.currentCoverURL
         let local = player.currentLocalCoverURL
         let image = await Task.detached(priority: .utility) { () -> UIImage? in
@@ -195,6 +527,17 @@ struct CodaPlayerSkinView: View {
         let controlsWidth = UIDevice.current.userInterfaceIdiom == .pad
             ? width : max(0, min(width - 16, 420))
         let metrics = Metrics(width: controlsWidth)
+        let lyricsVisible = !showsArtwork && lyricsEntrancePresented
+        // The page behind the artwork stays mounted during the
+        // switch, then resets to lyrics (see the task below).
+        let displayedPage = showsArtwork ? portraitPageBehindArtwork : panel
+        let trackID = player.currentTrack?.videoId
+        // Prepared once the track's lyrics are in the panel;
+        // no lyrics / still loading counts as prepared
+        // (NowPlayingView.swift:399-401).
+        let lyricsPrepared = panel != .lyrics
+            || player.lyricsStore?.lyrics?.lines.isEmpty != false
+            || preparedLyricsTrackID == trackID
         return ZStack(alignment: .bottom) {
             VStack(spacing: isNarrow ? 8 : 16) {
                 header(width: controlsWidth, artworkSize: 72)
@@ -202,17 +545,26 @@ struct CodaPlayerSkinView: View {
                     .opacity(showsArtwork ? 0 : 1)
                     .animation(CodaPageMotion.header(presented: !showsArtwork, reduced: reduceMotion),
                                value: showsArtwork)
-                panelContent
+                // Pages crossfade only while the panel is on
+                // screen; a page chosen from the artwork is in
+                // place before the panel appears (:412-415).
+                panelContent(page: displayedPage,
+                             animated: !showsArtwork && !artworkWasShown)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, lyricsInterface ? 0
-                             : panel == .lyrics ? metrics.totalHeight : metrics.utilityHeight)
-                    .scaleEffect(showsArtwork && !reduceMotion ? 0.90 : 1)
-                    .animation(CodaPageMotion.lyricsSpatial(reduced: reduceMotion), value: showsArtwork)
-                    .opacity(showsArtwork ? 0 : 1)
-                    .animation(CodaPageMotion.opacity(reduced: reduceMotion), value: showsArtwork)
+                    .padding(.bottom, lyricsInterface ? 0 : controlsHeight)
+                    .layoutPriority(-1)
+                    // Scale from the bottom-right corner (Jack
+                    // 2026-12-13) as the cover shrinks top-left.
+                    .scaleEffect(!lyricsVisible && !reduceMotion ? 0.90 : 1,
+                                 anchor: .bottomTrailing)
+                    .animation(CodaPageMotion.lyricsSpatial(reduced: reduceMotion), value: lyricsVisible)
+                    .opacity(lyricsVisible ? 1 : 0)
+                    .animation(CodaPageMotion.opacity(reduced: reduceMotion), value: lyricsVisible)
                     .allowsHitTesting(!showsArtwork)
             }
             .frame(width: controlsWidth)
+            .allowsHitTesting(!showsArtwork)
+            .accessibilityHidden(showsArtwork)
 
             artworkPage(width: width, controlsWidth: controlsWidth, metrics: metrics)
                 .offset(y: showsArtwork || reduceMotion ? 0 : -300)
@@ -223,29 +575,164 @@ struct CodaPlayerSkinView: View {
                     duration: showsArtwork ? 0.22 : 0.24).delay(showsArtwork ? 0.07 : 0),
                     value: showsArtwork)
 
-            controls(width: controlsWidth, metrics: metrics)
+            controls(width: controlsWidth, metrics: metrics, allowsArtwork: true)
+                .background {
+                    GeometryReader { controls in
+                        Color.clear.preference(key: AlohaCodaControlsHeightKey.self,
+                                               value: controls.size.height)
+                    }
+                }
                 .allowsHitTesting(panel != .lyrics || !controlsCollapsed)
+                .accessibilityHidden(panel == .lyrics && controlsCollapsed)
         }
         .frame(width: width)
+        .background {
+            // Stationary measurement copy of the artwork page
+            // (NowPlayingView.swift:486-494).
+            artworkPage(width: width, controlsWidth: controlsWidth,
+                        metrics: metrics, measuresArtwork: true)
+                .hidden()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .overlay {
+            sharedArtwork(expanded: showsArtwork,
+                          headerLeading: (width - controlsWidth) / 2)
+        }
+        .coordinateSpace(name: "AlohaCodaPortraitArtwork")
+        .onPreferenceChange(AlohaPortraitArtworkFrameKey.self) { frame in
+            guard frame.width > 0, frame.height > 0,
+                  frame.minX.isFinite, frame.minY.isFinite,
+                  frame.width.isFinite, frame.height.isFinite else { return }
+            if abs(frame.minX - artworkPageFrame.minX) > 0.5
+                || abs(frame.minY - artworkPageFrame.minY) > 0.5
+                || abs(frame.width - artworkPageFrame.width) > 0.5
+                || abs(frame.height - artworkPageFrame.height) > 0.5 {
+                artworkPageFrame = frame
+            }
+        }
         .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 64 : 34)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .contentShape(Rectangle())
         .onTapGesture { toggleControlsFromTap() }
+        .onAppear { artworkWasShown = showsArtwork }
+        .onChange(of: showsArtwork) { expanded in
+            artworkWasShown = expanded
+            if !expanded { portraitPageBehindArtwork = panel }
+            registerActivity()
+            if expanded {
+                lyricsExitStartedAt = .now
+                lyricsEntrancePresented = false
+                lyricsEntranceStartedAt = nil
+            } else {
+                // Reversing an unfinished exit continues immediately.
+                let reversesExit = lyricsExitStartedAt.map {
+                    $0.duration(to: .now) < .seconds(0.18)
+                } ?? false
+                lyricsEntrancePresented = reversesExit || reduceMotion
+                lyricsEntranceStartedAt = .now
+            }
+        }
+        .onChange(of: panel) { page in
+            if !showsArtwork { portraitPageBehindArtwork = page }
+        }
+        .task(id: showsArtwork) {
+            guard showsArtwork, portraitPageBehindArtwork != .lyrics else { return }
+            do { try await Task.sleep(for: .seconds(0.6)) } catch { return }
+            guard showsArtwork else { return }
+            portraitPageBehindArtwork = .lyrics
+        }
+        .task(id: AlohaLyricsEntranceID(expanded: showsArtwork,
+                                         trackID: trackID,
+                                         prepared: lyricsPrepared)) {
+            guard !showsArtwork, !lyricsEntrancePresented else { return }
+            await Task.yield()
+            let start = lyricsEntranceStartedAt ?? .now
+            let deadline = start.advanced(
+                by: .seconds(reduceMotion ? 0 : lyricsPrepared ? 0.07 : 0.35))
+            do {
+                let remaining = ContinuousClock.now.duration(to: deadline)
+                if remaining > .zero { try await Task.sleep(for: remaining) }
+                try Task.checkCancellation()
+            } catch { return }
+            lyricsEntrancePresented = true
+        }
+    }
+
+    /// One overlay travels between the stationary artwork-page
+    /// measurement and the 72pt song header at top-leading; page
+    /// details animate independently underneath it
+    /// (NowPlayingView.swift:565-583 portraitSharedArtwork).
+    @ViewBuilder
+    private func sharedArtwork(expanded: Bool, headerLeading: CGFloat) -> some View {
+        if artworkPageFrame.width > 0 {
+            let frame = expanded ? artworkPageFrame
+                : CGRect(x: headerLeading, y: 0, width: 72, height: 72)
+            let pausedInset = expanded && !player.isPlaying
+                ? frame.width * (1 - 0.74) / 2 : 0
+            let displayed = frame.insetBy(dx: pausedInset, dy: pausedInset)
+            AlohaCodaPortraitArtwork(image: artworkImage,
+                                     coverURL: player.currentCoverURL,
+                                     localCoverURL: player.currentLocalCoverURL,
+                                     isArtworkPage: expanded,
+                                     isPlaying: player.isPlaying)
+                .frame(width: displayed.width, height: displayed.height)
+                .position(x: displayed.midX, y: displayed.midY)
+                .animation(CodaPageMotion.artwork(reduced: reduceMotion),
+                           value: expanded)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.48),
+                           value: player.isPlaying)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     /// Large artwork above metadata and the same controls.
-    private func artworkPage(width: CGFloat, controlsWidth: CGFloat, metrics: Metrics) -> some View {
+    private func artworkPage(width: CGFloat, controlsWidth: CGFloat, metrics: Metrics,
+                             measuresArtwork: Bool = false) -> some View {
         GeometryReader { available in
             let coverSize = max(0, min(width,
-                available.size.height - metrics.totalHeight - 56 - 32))
+                available.size.height - metrics.totalHeight - metadataHeight - 32))
             VStack(spacing: 0) {
-                artwork(size: coverSize, large: true)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The cover itself is the shared overlay; this is
+                // its stationary slot / tap area
+                // (portraitArtworkLink, :610-630). Swipe changes
+                // track; tap opens the album when the host set
+                // onViewAlbum (Coda), else returns to the lyrics
+                // (the utility lyrics button also returns).
+                AlohaCodaArtworkSwipe(
+                    cardWidth: coverSize,
+                    canGoPrevious: player.queue?.hasPrevious == true,
+                    onOpen: openAlbumAction ?? {
+                        showsLyrics = true
+                        panel = .lyrics
+                    },
+                    onPrevious: { player.previousTrack() },
+                    onNext: { player.nextTrack() }) {
+                    Color.clear
+                        .frame(width: coverSize, height: coverSize)
+                        .background {
+                            if measuresArtwork {
+                                GeometryReader { geometry in
+                                    Color.clear.preference(
+                                        key: AlohaPortraitArtworkFrameKey.self,
+                                        value: geometry.frame(
+                                            in: .named("AlohaCodaPortraitArtwork")))
+                                }
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 12,
+                                                       style: .continuous))
+                }
+                .accessibilityLabel(openAlbumAction == nil
+                    ? L.string("lyrics.title") : albumArtworkLabel)
+                .accessibilityHint(L.string("coda.player.artworkSwipeHint"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 trackInfoRow(width: controlsWidth)
                     .frame(width: controlsWidth, alignment: .leading)
-                    .frame(minHeight: 56)
+                    .frame(minHeight: metadataHeight)
                     .padding(.top, 20)
                     .padding(.bottom, 12)
                 Color.clear.frame(height: metrics.totalHeight)
@@ -255,78 +742,253 @@ struct CodaPlayerSkinView: View {
         }
     }
 
-    // MARK: Landscape split
+    // MARK: Landscape / split
 
-    private func landscape(size: CGSize) -> some View {
-        let metrics = Metrics(scale: min(1, max(0.72, size.height * 0.62 / 280)))
-        let leftWidth = size.width / 2
-        let rightWidth = max(0, size.width - leftWidth - 20)
-        let coverSize = max(0, min(leftWidth - 40, size.height - 56 - 14 - 16))
+    /// Tap-to-album, when the host wired it (Coda opens the
+    /// album from the artwork, :1224-1262); nil = no-op tap
+    /// landscape, lyrics toggle on the portrait artwork page.
+    private var openAlbumAction: (() -> Void)? {
+        guard let track = player.currentTrack,
+              let handler = player.onViewAlbum else { return nil }
+        return { handler(track) }
+    }
+
+    private var albumArtworkLabel: String {
+        if openAlbumAction != nil, let album = player.currentTrack?.album,
+           !album.isEmpty {
+            return String(format: L.string("coda.player.openAlbum"), album)
+        }
+        return L.string("coda.player.albumArtwork")
+    }
+
+    private var hasLyricsTranslation: Bool {
+        player.lyricsStore?.lyrics?.lines.contains { line in
+            guard let translation = line.translation else { return false }
+            return !translation.trimmingCharacters(
+                in: .whitespacesAndNewlines).isEmpty
+        } == true
+    }
+
+    /// iPhone landscape (phoneRegularLayout, :866-926): left
+    /// artwork + song row, right panel with the controls
+    /// floating over it and auto-hiding as in portrait.
+    private func phoneRegularLayout(size: CGSize) -> some View {
+        let metadataSpacing: CGFloat = 14
+        func geometry(reserving reserved: CGFloat) -> AlohaSplitGeometry {
+            AlohaSplitGeometry(size: size, reservedLeftHeight: reserved,
+                               handleWidth: 60, handleToContentSpacing: 16,
+                               preferredHorizontalInset: 20)
+        }
+        let contentHeight = geometry(reserving: 0).contentHeight
+        let metrics = Metrics(scale: min(1, max(0.72,
+                                                contentHeight * 0.62 / 280)))
+        // The song row shares its centre line with the right
+        // column's utility bar; a taller row may reach into the
+        // bottom inset rather than shrink the cover.
+        let rowBottomInset = max(-8, (metrics.utilityHeight - metadataHeight) / 2)
+        let rowHeight = metadataHeight + metadataSpacing + rowBottomInset
+        let layout = geometry(reserving: rowHeight)
+        let coverSize = max(0, min(layout.playerWidth, contentHeight - rowHeight))
         return HStack(spacing: 0) {
             VStack(spacing: 0) {
-                artwork(size: coverSize, large: true)
-                Spacer(minLength: 14)
-                trackInfoRow(width: coverSize)
-                    .frame(width: coverSize, height: 56)
+                landscapeArtwork(size: coverSize)
+                    .accessibilityIdentifier("landscapePlayerArtwork")
+                Spacer(minLength: metadataSpacing)
+                trackInfoRow(width: coverSize, titleFont: .headline,
+                             subtitleFont: .subheadline, spacing: 4)
+                    .frame(width: coverSize, height: metadataHeight)
+                    .offset(y: -rowBottomInset)
             }
-            .frame(width: leftWidth, height: size.height - 16)
-            ZStack(alignment: .bottom) {
-                panelContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, lyricsInterface ? 0 : panel == .lyrics ? metrics.totalHeight : metrics.utilityHeight)
-                controls(width: rightWidth, metrics: metrics)
-                    .allowsHitTesting(panel != .lyrics || !controlsCollapsed)
-            }
-            .frame(width: rightWidth, height: size.height - 16)
-            .padding(.trailing, 20)
+            .frame(width: layout.halfWidth, height: contentHeight)
+            landscapePanelColumn(width: layout.panelWidth, metrics: metrics)
+                .frame(width: layout.panelWidth, height: contentHeight)
+                .padding(.trailing, layout.horizontalInset)
         }
-        .frame(width: size.width, height: size.height)
-        .contentShape(Rectangle())
-        .onTapGesture { toggleControlsFromTap() }
+        .frame(width: size.width, height: contentHeight, alignment: .top)
+        .padding(.top, layout.top)
+        .padding(.bottom, layout.verticalInset)
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .background {
+            // Blank page space toggles the controls like blank
+            // lyric space; artwork, buttons and lyric lines
+            // keep their own taps (:908-918).
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { toggleControlsFromTap() }
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+        }
+        .accessibilityIdentifier("landscapeNowPlaying")
+        .onAppear { restartIdleTimer() }
     }
 
-    // MARK: Header / metadata
-
-    private func header(width: CGFloat, artworkSize: CGFloat) -> some View {
-        HStack(spacing: 12) {
-            artwork(size: artworkSize, large: false)
-            trackInfoRow(width: max(0, width - artworkSize - 12))
-                .frame(maxWidth: .infinity)
-        }
-        .frame(width: width)
-        .frame(minHeight: max(72, 56))
-    }
-
-    private func trackInfoRow(width: CGFloat) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(player.currentTrack?.title ?? "")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
-                    .font(.title3)
-                    .foregroundStyle(.white.opacity(0.62))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if player.currentTrack != nil {
-                Button { player.toggleLikeCurrentTrack() } label: {
-                    Image(systemName: player.isCurrentTrackLiked ? "heart.fill" : "heart")
-                        .font(.system(size: 22))
-                        .foregroundStyle(player.isCurrentTrackLiked ? accent : .white)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
+    /// Right column of phone landscape (landscapeLyricsColumn,
+    /// :928-963): flush panel, annotation overlay above the
+    /// floating controls, controls min(right, 420) wide.
+    private func landscapePanelColumn(width: CGFloat,
+                                      metrics: Metrics) -> some View {
+        ZStack(alignment: .bottom) {
+            panelContent(page: panel, animated: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, lyricsInterface ? 0 : controlsHeight)
+                .overlay(alignment: .bottomTrailing) {
+                    if panel == .lyrics {
+                        annotationButtons(vertical: true)
+                            .offset(y: controlsCollapsed ? 64 : -controlsHeight)
+                            .scaleEffect(controlsCollapsed ? 0.82 : 1)
+                            .opacity(controlsCollapsed ? 0 : 1)
+                            .allowsHitTesting(!controlsCollapsed)
+                            .accessibilityHidden(controlsCollapsed)
+                            .animation(reduceMotion ? nil
+                                       : .smooth(duration: 0.24)
+                                           .delay(controlsCollapsed ? 0.10 : 0),
+                                       value: controlsCollapsed)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"))
-                menu.frame(width: 44, height: 44)
-            }
+            controls(width: min(width, 420), metrics: metrics,
+                     allowsArtwork: false)
+                .background {
+                    GeometryReader { controls in
+                        Color.clear.preference(key: AlohaCodaControlsHeightKey.self,
+                                               value: controls.size.height)
+                    }
+                }
+                .allowsHitTesting(panel != .lyrics || !controlsCollapsed)
+                .accessibilityHidden(panel == .lyrics && controlsCollapsed)
         }
     }
 
-    private func artwork(size: CGFloat, large: Bool) -> some View {
-        Rectangle().fill(.white.opacity(0.06))
+    /// iPad split (iPadRegularLayout, :825-860): cover and
+    /// controls solved together by the column plan; controls
+    /// always visible, panel flush, annotation footer right.
+    private func iPadRegularLayout(size: CGSize) -> some View {
+        let plan = AlohaSplitColumnPlan(size: size,
+                                        metadataHeight: metadataHeight)
+        let layout = plan.geometry
+        return HStack(spacing: 0) {
+            playbackControlColumn(plan: plan, columnWidth: layout.halfWidth)
+                .frame(height: layout.contentHeight, alignment: .top)
+            VStack(spacing: 8) {
+                panelContent(page: panel, animated: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .topLeading)
+                HStack {
+                    Spacer(minLength: 0)
+                    annotationButtons(vertical: false)
+                }
+                .frame(height: plan.footerHeight, alignment: .bottom)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("splitPlayerRightFooter")
+            }
+            .frame(width: layout.panelWidth, height: layout.contentHeight)
+            .padding(.trailing, layout.horizontalInset)
+        }
+        .frame(width: size.width, height: layout.contentHeight, alignment: .top)
+        .padding(.top, layout.top)
+        .padding(.bottom, layout.verticalInset)
+        .frame(width: size.width, height: size.height, alignment: .top)
+        // Split controls never auto-hide; clear any collapse
+        // carried over from portrait / phone landscape.
+        .onAppear { registerActivity() }
+    }
+
+    /// Left split column (playbackControlColumn, :1100-1142),
+    /// reusing the chunk-1 scrubber / transport / volume with
+    /// the plan's metrics.
+    private func playbackControlColumn(plan: AlohaSplitColumnPlan,
+                                       columnWidth: CGFloat) -> some View {
+        let controlsWidth = plan.controlsWidth
+        let trackHeight = 7 * min(1.1, plan.scale)
+        let metadataScale = plan.scale * metadataHeight / 56
+        return VStack(spacing: 0) {
+            Color.clear.frame(height: plan.topPadding)
+            landscapeArtwork(size: plan.coverSize)
+                .accessibilityIdentifier("splitPlayerArtwork")
+                .padding(.bottom, plan.artworkGap)
+            VStack(spacing: 0) {
+                trackInfoRow(width: controlsWidth,
+                             titleFont: .system(size: 17 * metadataScale,
+                                                weight: .semibold),
+                             subtitleFont: .system(size: 15 * metadataScale),
+                             spacing: 4)
+                    .frame(height: plan.metadataHeight)
+                    .padding(.bottom, plan.metadataGap)
+                AlohaCodaScrubber(player: player,
+                                  rowHeight: plan.progressHeight,
+                                  trackHeight: trackHeight,
+                                  onInteractionChange: setControlsInteraction,
+                                  onQualityTap: openQualityPicker) {
+                    qualityBadge
+                }
+                .padding(.bottom, plan.progressGap)
+                transport(width: controlsWidth, height: plan.transportHeight,
+                          maxGlyphScale: plan.scale)
+                AlohaCodaVolumeRow(rowHeight: plan.volumeHeight,
+                                   trackHeight: trackHeight,
+                                   onInteractionChange: setControlsInteraction)
+                    .padding(.top, plan.transportGap)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: controlsWidth)
+            Spacer(minLength: 16)
+            HStack {
+                AlohaPlaybackDeviceButton()
+                    .layoutPriority(-1)
+                Spacer(minLength: 0)
+                panelButtons(allowsArtwork: false)
+            }
+            .frame(width: controlsWidth, height: 44)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("splitPlayerLeftFooter")
+        }
+        .frame(width: columnWidth)
+    }
+
+    /// Lyrics annotation buttons (:1023-1063): translation
+    /// only when the lyrics carry one; romaji has no Aloha
+    /// data and is omitted. Vertical overlay on phone
+    /// landscape, horizontal footer row on iPad.
+    @ViewBuilder
+    private func annotationButtons(vertical: Bool) -> some View {
+        let content = Group {
+            if panel == .lyrics && hasLyricsTranslation {
+                panelButton("translate",
+                            label: L.string("coda.player.lyricsTranslation"),
+                            selected: showLyricsTranslation) {
+                    showLyricsTranslation.toggle()
+                }
+                .accessibilityValue(L.string(showLyricsTranslation
+                    ? "coda.player.shown" : "coda.player.hidden"))
+                .accessibilityIdentifier("iPadLyricsTranslationButton")
+            }
+        }
+        if vertical {
+            VStack(spacing: 8) { content }
+        } else {
+            HStack(spacing: 8) { content }
+                .frame(height: 44)
+                .accessibilityIdentifier("splitLyricsAnnotationControls")
+        }
+    }
+
+    /// Landscape / split artwork (artworkView + artworkSurface,
+    /// :1208-1285): swipe prev/next, tap opens the album.
+    private func landscapeArtwork(size: CGFloat) -> some View {
+        AlohaCodaArtworkSwipe(
+            cardWidth: size,
+            canGoPrevious: player.queue?.hasPrevious == true,
+            onOpen: openAlbumAction,
+            onPrevious: { player.previousTrack() },
+            onNext: { player.nextTrack() }) {
+            artworkSurface(size: size)
+        }
+        .accessibilityLabel(albumArtworkLabel)
+        .accessibilityHint(L.string("coda.player.artworkSwipeHint"))
+    }
+
+    private func artworkSurface(size: CGFloat) -> some View {
+        let corner = min(18, max(6, size * 18 / 340))
+        return Rectangle().fill(.white.opacity(0.06))
             .overlay {
                 if let coverURL = player.currentCoverURL {
                     SavedCoverImage(remote: coverURL, local: player.currentLocalCoverURL) { image in
@@ -339,36 +1001,128 @@ struct CodaPlayerSkinView: View {
                 }
             }
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .scaleEffect(large && !player.isPlaying && !player.isResolving ? 0.74 : 1)
-            .shadow(color: .black.opacity(large ? (player.isPlaying ? 0.34 : 0.18) : 0),
-                    radius: large ? (player.isPlaying ? 26 : 14) : 0,
-                    y: large ? (player.isPlaying ? 15 : 8) : 0)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.48), value: player.isPlaying)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .onTapGesture {
-                if large { showsLyrics = true; panel = .lyrics }
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .shadow(color: .black.opacity(0.45), radius: 36, y: 18)
+            .scaleEffect(player.isPlaying ? 1 : 0.95)
+            .animation(reduceMotion ? nil
+                       : .spring(response: 0.4, dampingFraction: 0.6),
+                       value: player.isPlaying)
+    }
+
+    // MARK: Header / metadata
+
+    private func header(width: CGFloat, artworkSize: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            // Slot for the shared artwork overlay (72pt header).
+            Color.clear.frame(width: artworkSize, height: artworkSize)
+            trackInfoRow(width: max(0, width - artworkSize - 12))
+                .frame(maxWidth: .infinity)
+        }
+        .frame(width: width)
+        .frame(minHeight: max(72, metadataHeight))
+    }
+
+    /// Metadata row (NowPlayingTrackInfoRow, :1429-1535):
+    /// portrait title3 / spacing 2; phone landscape headline /
+    /// subheadline, iPad 17/15 scaled, both spacing 4.
+    private func trackInfoRow(width: CGFloat,
+                              titleFont: Font = .title3.weight(.semibold),
+                              subtitleFont: Font = .title3,
+                              spacing: CGFloat = 2) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: spacing) {
+                Text(player.currentTrack?.title ?? "")
+                    .font(titleFont)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                // No track, no artist row (Coda metadata,
+                // NowPlayingView.swift:1505-1513).
+                if let track = player.currentTrack {
+                    artistLinks(track, font: subtitleFont)
+                }
             }
-            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let track = player.currentTrack {
+                // Coda's star opens the collect panel; it never
+                // toggles the like itself (PlayerBar.swift:
+                // 755-823). Selected while that panel is open.
+                AlohaCodaFavoriteButton(liked: player.isCurrentTrackLiked,
+                                        selected: panel == .playlist) {
+                    openPlaylistPanel()
+                }
+                .id(AlohaSongCommentsStore.key(for: track))
+                menu.frame(width: 44, height: 44)
+            }
+        }
+    }
+
+    /// Artist links (NowPlayingTrackDestinationLinks.swift):
+    /// each artist tappable through player.onViewArtist,
+    /// " / " between, vertical padding 3. Aloha tracks carry
+    /// one artist string, split by MusicMatching.artistNames;
+    /// no names (or no handler) falls back to the plain
+    /// display artist, as Coda falls back to artistNames.
+    @ViewBuilder
+    private func artistLinks(_ track: PlaylistTrack, font: Font) -> some View {
+        let names = MusicMatching.artistNames(track).reduce(into: [String]()) {
+            if !$0.contains($1) { $0.append($1) }
+        }
+        if let onViewArtist = player.onViewArtist, !names.isEmpty {
+            HStack(spacing: 0) {
+                ForEach(Array(names.enumerated()), id: \.offset) { index, name in
+                    if index > 0 { Text(" / ") }
+                    Button {
+                        onViewArtist(name)
+                    } label: {
+                        Text(name)
+                            .contentShape(Rectangle())
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(format: L.string("coda.player.openArtist"), name))
+                }
+            }
+            .font(font)
+            .foregroundStyle(.white.opacity(0.62))
+            .lineLimit(1)
+            .accessibilityElement(children: .contain)
+        } else if let artist = track.displayArtist {
+            Text(artist)
+                .font(font)
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(1)
+        }
     }
 
     // MARK: Panels
 
-    private var panelContent: some View {
+    private func panelContent(page: Panel, animated: Bool) -> some View {
         ZStack {
-            panelPage.transition(.opacity)
+            panelPage(page).transition(.opacity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: panel)
+        .animation(animated && !reduceMotion ? .easeInOut(duration: 0.24) : nil,
+                   value: page)
     }
 
     @ViewBuilder
-    private var panelPage: some View {
-        switch panel {
+    private func panelPage(_ page: Panel) -> some View {
+        switch page {
+        case .playlist:
+            if let track = player.currentTrack {
+                AlohaCodaAddToPlaylistColumn(track: track, viewModel: viewModel,
+                                             accent: accent,
+                                             onClose: closePlaylistPanel)
+                    .id(AlohaSongCommentsStore.key(for: track))
+                    .transition(.opacity)
+                    .accessibilityIdentifier("nowPlayingAddToPlaylist")
+            }
         case .comments:
             if let track = player.currentTrack, let commentsStore,
                commentsStore.trackKey == AlohaSongCommentsStore.key(for: track) {
-                AlohaSongCommentsColumn(track: track, model: commentsStore)
+                AlohaSongCommentsColumn(track: track, model: commentsStore,
+                                        onLogin: { openCommentsLogin(commentsStore) })
                     .id(commentsStore.trackKey)
             } else {
                 VStack(spacing: 12) {
@@ -381,22 +1135,61 @@ struct CodaPlayerSkinView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         case .queue:
-            UpNextPanelView(player: player)
+            AlohaCodaQueueView(player: player)
                 .transition(.opacity)
         case .lyrics:
-            if let store = player.lyricsStore, player.currentTrack != nil {
-                LyricsPanelView(store: store, player: player, fontSize: 28)
+            lyricsPage
+        }
+    }
+
+    /// Lyrics page, rebuilt per track (Coda keys its column by
+    /// track id): spinner while loading with nothing to show,
+    /// quote.bubble + 暂无歌词 when empty, with a reload retry
+    /// (the store exposes no error state, so empty-after-load
+    /// is the failure surface; invalidate + load is its reload).
+    @ViewBuilder
+    private var lyricsPage: some View {
+        if let track = player.currentTrack, let store = player.lyricsStore {
+            let key = AlohaSongCommentsStore.key(for: track)
+            if store.isLoading, store.lyrics?.lines.isEmpty != false {
+                ProgressView().tint(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel(L.string("coda.player.loading"))
+                    .id(key)
+            } else if store.lyrics?.lines.isEmpty == false {
+                LyricsPanelView(store: store, player: player, fontSize: 28,
+                                    showsTranslation: showLyricsTranslation)
                     .transition(.opacity)
+                    .id(key)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "quote.bubble")
                         .font(.system(size: 32, weight: .light))
-                    Text(L.string("lyrics.none"))
+                    Text(L.string("coda.player.noLyrics"))
                         .font(.subheadline)
+                    Button(L.string("coda.player.lyricsRetry")) {
+                        store.invalidate()
+                        Task { await store.load(for: track) }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .foregroundStyle(.white.opacity(0.5))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(key)
             }
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: "quote.bubble")
+                    .font(.system(size: 32, weight: .light))
+                Text(L.string("coda.player.noLyrics"))
+                    .font(.subheadline)
+            }
+            .foregroundStyle(.white.opacity(0.5))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -413,50 +1206,158 @@ struct CodaPlayerSkinView: View {
         var volumeHeight: CGFloat { 32 * scale }
         var utilityGap: CGFloat { 4 * scale }
         var utilityHeight: CGFloat { 50 * scale }
+        var trackHeight: CGFloat { 7 * scale }
         var totalHeight: CGFloat { 280 * scale }
     }
 
-    private func controls(width: CGFloat, metrics: Metrics) -> some View {
+    private func controls(width: CGFloat, metrics: Metrics,
+                          allowsArtwork: Bool) -> some View {
         VStack(spacing: 0) {
             if panel == .lyrics {
-                layer(offset: 180, delay: 0.025) {
-                    SeekBar(player: player, fill: accent)
-                        .frame(height: metrics.progressHeight)
+                layer(offset: 180, showDelay: 0.025, hideDelay: 0.075) {
+                    AlohaCodaScrubber(player: player,
+                                      rowHeight: metrics.progressHeight,
+                                      trackHeight: metrics.trackHeight,
+                                      onInteractionChange: setControlsInteraction,
+                                      onQualityTap: openQualityPicker) {
+                        qualityBadge
+                    }
                 }
                 Color.clear.frame(height: metrics.progressGap)
-                layer(offset: 165, delay: 0.05) {
+                layer(offset: 165, showDelay: 0.05, hideDelay: 0.05) {
                     transport(width: width, height: metrics.transportHeight)
                 }
                 Color.clear.frame(height: metrics.transportGap)
-                layer(offset: 148, delay: 0.075) {
-                    VolumeBar()
-                        .frame(height: metrics.volumeHeight)
+                layer(offset: 148, showDelay: 0.075, hideDelay: 0.025) {
+                    AlohaCodaVolumeRow(rowHeight: metrics.volumeHeight,
+                                       trackHeight: metrics.trackHeight,
+                                       onInteractionChange: setControlsInteraction)
                 }
                 Color.clear.frame(height: metrics.utilityGap)
-            }
-            layer(offset: 128, delay: 0.10) {
-                utilityBar.frame(height: metrics.utilityHeight)
+                layer(offset: 128, showDelay: 0.10, hideDelay: 0) {
+                    utilityBar(allowsArtwork: allowsArtwork)
+                        .frame(height: metrics.utilityHeight)
+                }
+            } else {
+                // Non-lyrics panels keep only the utility bar,
+                // unlayered so it never auto-hides
+                // (NowPlayingView.swift:461-470).
+                utilityBar(allowsArtwork: allowsArtwork)
+                    .frame(height: metrics.utilityHeight)
             }
         }
         .frame(width: width)
         .fixedSize(horizontal: false, vertical: true)
         .background {
-            Color.clear.contentShape(Rectangle()).onTapGesture { registerActivity() }
+            // Swallow taps in the controls' gaps so they do
+            // not toggle the controls from the page tap
+            // (:649-651).
+            Color.clear.contentShape(Rectangle()).onTapGesture {}
+        }
+        .background {
+            // Observe control touches (scrubbing, volume
+            // dragging, long press) without cancelling the
+            // buttons' own touches (:652-656,
+            // NowPlayingTouchShield.swift:21-104).
+            AlohaCodaControlsTouchObserver(isEnabled: !controlsCollapsed) { active in
+                setControlsInteraction(active)
+            }
         }
     }
 
-    private func layer<Content: View>(offset: CGFloat, delay: Double,
+    private func openQualityPicker() {
+        guard player.currentTrack != nil, !player.changingQuality else { return }
+        showsSourcePicker = true
+    }
+
+    // MARK: Quality badge / 音源优选
+
+    /// The served-quality badge under the scrubber
+    /// (NowPlayingQualityControl.swift:84-117): tapping opens
+    /// 音源优选. The title is the tier read from the playing
+    /// audio, or 音质 while it is unconfirmed (Coda keeps the
+    /// control available then); lossless carries the wave mark,
+    /// a switch in flight the mini spinner.
+    @ViewBuilder
+    private var qualityBadge: some View {
+        if player.currentTrack != nil {
+            let choice = MusicQualityChoice.of(player.currentQualityFormat)
+            Button {
+                guard !player.changingQuality else { return }
+                showsSourcePicker = true
+            } label: {
+                HStack(spacing: 4) {
+                    if player.changingQuality {
+                        ProgressView().controlSize(.mini).tint(.white)
+                    } else if choice == .lossless {
+                        AlohaQualityWaveMark()
+                            .stroke(style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round))
+                            .frame(width: 15, height: 11)
+                    }
+                    Text(qualityBadgeTitle(choice))
+                        .lineLimit(1)
+                }
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.70))
+                .padding(.horizontal, 7)
+                .frame(height: 21)
+                .overlay {
+                    Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                // Taps count only on the drawn capsule, not
+                // the wider slot; its frame in the scrubber
+                // row feeds the spatial-tap fallback
+                // (NowPlayingQualityControl.swift:84-117).
+                .contentShape(Capsule())
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear.preference(
+                            key: AlohaCodaQualityBadgeFrameKey.self,
+                            value: geometry.frame(
+                                in: .named(AlohaCodaScrubberRow.space)))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 24)
+            }
+            .buttonStyle(.plain)
+            .disabled(player.changingQuality)
+            .accessibilityLabel(L.string("coda.sourcePicker.currentQuality"))
+            .accessibilityValue(qualityBadgeTitle(choice))
+            .accessibilityHint(L.string("coda.sourcePicker.hint"))
+            .accessibilityIdentifier("nowPlayingAudioQuality")
+        }
+    }
+
+    private func qualityBadgeTitle(_ choice: MusicQualityChoice?) -> String {
+        switch choice {
+        case .lossless: return L.string("play.quality.lossless")
+        case .high: return L.string("settings.audioQuality.high")
+        case .standard: return L.string("settings.audioQuality.standard")
+        case nil: return L.string("play.quality.title")
+        }
+    }
+
+    /// One auto-hiding control layer (NowPlayingView.swift:
+    /// 664-673): show delays run top-to-bottom, hide reversed.
+    private func layer<Content: View>(offset: CGFloat, showDelay: Double,
+                                      hideDelay: Double,
                                       @ViewBuilder content: () -> Content) -> some View {
         content()
             .offset(y: controlsCollapsed && !reduceMotion ? offset : 0)
-            .opacity(controlsCollapsed && panel == .lyrics ? 0 : 1)
+            .opacity(controlsCollapsed ? 0 : 1)
             .animation(reduceMotion ? nil
-                       : .smooth(duration: 0.24).delay(controlsCollapsed ? delay : 0),
+                       : .smooth(duration: 0.24)
+                           .delay(controlsCollapsed ? hideDelay : showDelay),
                        value: controlsCollapsed)
     }
 
-    private func transport(width: CGFloat, height: CGFloat) -> some View {
-        let glyph = min(1, width / 280)
+    /// Glyph scale min(maxGlyphScale, width/280)
+    /// (PlayerBar.swift:980-985): phone max 1, iPad split
+    /// max = plan scale (up to 1.2).
+    private func transport(width: CGFloat, height: CGFloat,
+                           maxGlyphScale: CGFloat = 1) -> some View {
+        let glyph = min(maxGlyphScale, width / 280)
         return HStack(spacing: 0) {
             transportButton(icon: "shuffle", label: L.string("nowplaying.shuffle"),
                             size: 17 * glyph, width: width / 5, height: height,
@@ -471,21 +1372,15 @@ struct CodaPlayerSkinView: View {
             }
             Group {
                 if player.errorKey != nil {
+                    // Aloha necessity: a failed song retries
+                    // from the play slot.
                     transportButton(icon: "arrow.clockwise", label: L.string("player.retry"),
                                     size: 36 * glyph, width: width / 5, height: height) {
                         player.retryCurrentTrack()
                     }
-                } else if player.isResolving && !player.isPlaying {
-                    ProgressView().tint(.white)
-                        .frame(width: width / 5, height: height)
                 } else {
-                    transportButton(icon: player.isPlaying ? "pause.fill" : "play.fill",
-                                    label: L.string(player.isPlaying ? "player.pause" : "player.play"),
-                                    size: 40 * glyph, width: width / 5, height: height,
-                                    disabled: player.currentTrack == nil) {
-                        player.togglePlayPause()
-                    }
-                    .playPauseSymbolTransition()
+                    playPauseButton(size: 40 * glyph,
+                                    width: width / 5, height: height)
                 }
             }
             transportButton(icon: "forward.fill", label: L.string("player.next"),
@@ -508,8 +1403,9 @@ struct CodaPlayerSkinView: View {
                                  action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
+                .modifier(AlohaCodaSymbolTransition(symbol: icon))
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(active ? accent : .white)
+                .foregroundStyle(.white)
                 .frame(width: width, height: height)
                 .background {
                     RoundedRectangle(cornerRadius: 8)
@@ -518,46 +1414,99 @@ struct CodaPlayerSkinView: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AlohaCodaTransportButtonStyle(
+            diameter: min(width, height, size + 16)))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: active)
         .disabled(disabled)
         .opacity(disabled ? 0.35 : 1)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityValue(active ? L.string("coda.player.enabled") : "")
     }
 
-    private var utilityBar: some View {
+    /// Play/pause with the loading spinner inside the button,
+    /// still tappable while resolving — including while
+    /// playing (PlayerBar.swift:1078-1105). Aloha exposes no
+    /// buffering flag, so resolving is the loading signal.
+    private func playPauseButton(size: CGFloat, width: CGFloat,
+                                 height: CGFloat) -> some View {
+        let loading = player.isResolving
+        let icon = player.isPlaying ? "pause.fill" : "play.fill"
+        return Button {
+            player.togglePlayPause()
+        } label: {
+            ZStack {
+                if loading {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: size, weight: .semibold))
+                        .modifier(AlohaCodaSymbolTransition(symbol: icon))
+                }
+            }
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(AlohaCodaTransportButtonStyle(
+            diameter: min(width, height, size + 16)))
+        .disabled(player.currentTrack == nil)
+        .opacity(player.currentTrack == nil ? 0.35 : 1)
+        .accessibilityLabel(loading ? L.string("coda.player.loading")
+                            : L.string(player.isPlaying ? "player.pause" : "player.play"))
+    }
+
+    private func utilityBar(allowsArtwork: Bool) -> some View {
         HStack(spacing: 0) {
-            AirPlayButton()
-                .frame(width: 44, height: 44)
-                .accessibilityLabel(L.string("nowplaying.airPlay"))
+            AlohaPlaybackDeviceButton()
+                .layoutPriority(-1)
             Spacer(minLength: 12)
-            HStack(spacing: 8) {
+            panelButtons(allowsArtwork: allowsArtwork)
+        }
+    }
+
+    /// Comments / queue / lyrics panel buttons, shared by the
+    /// utility bar and the iPad split left footer. Landscape
+    /// (`allowsArtwork` false): the lyrics button only switches
+    /// panel, never the persisted showsLyrics (:741-757).
+    private func panelButtons(allowsArtwork: Bool) -> some View {
+        HStack(spacing: 8) {
                 panelButton("text.bubble", label: L.string("coda.comments.title"),
                             selected: panel == .comments) {
-                    if let track = player.currentTrack,
-                       commentsStore?.trackKey != AlohaSongCommentsStore.key(for: track) {
-                        commentsStore = AlohaSongCommentsStore(track: track)
-                    }
+                    rebuildCommentsStore()
                     panel = panel == .comments ? .lyrics : .comments
                 }
                 .disabled(player.currentTrack == nil)
-                .opacity(player.currentTrack == nil ? 0.35 : 1)
                 panelButton("list.bullet", label: L.string("nowplaying.upNext"),
                             selected: panel == .queue) {
                     panel = panel == .queue ? .lyrics : .queue
                 }
                 panelButton("quote.bubble", label: L.string("lyrics.title"),
-                            selected: panel == .lyrics && showsLyrics) {
-                    if panel == .lyrics {
-                        showsLyrics.toggle()
-                    } else {
-                        panel = .lyrics
-                        showsLyrics = true
+                            selected: panel == .lyrics
+                                && (!allowsArtwork || showsLyrics)) {
+                    // Only the resident page layers animate.
+                    // Do not propagate a layout animation into
+                    // the lyric glyphs or volume slider
+                    // (NowPlayingView.swift:741-757).
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        controlsCollapsed = false
                     }
+                    if allowsArtwork {
+                        showsLyrics = panel == .lyrics ? !showsLyrics : true
+                    }
+                    panel = .lyrics
                 }
-            }
-            .fixedSize(horizontal: true, vertical: false)
+                .accessibilityValue(panel == .lyrics
+                    && (!allowsArtwork || showsLyrics)
+                    ? L.string("coda.player.lyricsShown")
+                    : L.string("coda.player.lyricsHidden"))
+                .accessibilityHint(allowsArtwork
+                    ? L.string("coda.player.lyricsToggleHint")
+                    : L.string("coda.player.lyricsShowHint"))
+                .accessibilityIdentifier("portraitLyricsToggle")
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func panelButton(_ icon: String, label: String, selected: Bool,
@@ -565,7 +1514,7 @@ struct CodaPlayerSkinView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(selected ? accent : .white.opacity(0.65))
+                .foregroundStyle(.white.opacity(selected ? 1 : 0.65))
                 .frame(width: 44, height: 44)
                 .background {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -574,7 +1523,7 @@ struct CodaPlayerSkinView: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AlohaCodaPressableStyle())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selected)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -584,25 +1533,330 @@ struct CodaPlayerSkinView: View {
 
     private func registerActivity() {
         controlsGeneration &+= 1
-        if controlsCollapsed {
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) {
-                controlsCollapsed = false
-            }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) {
+            controlsCollapsed = false
         }
     }
 
+    /// Restarts the 3s idle interval without revealing
+    /// collapsed controls (:691-694).
+    private func restartIdleTimer() {
+        controlsGeneration &+= 1
+    }
+
+    /// Interaction inside the controls: cancel the pending
+    /// hide on touch-down; start a fresh idle interval on
+    /// release, even after a long hold (:657-661).
+    private func setControlsInteraction(_ active: Bool) {
+        controlsInteractionCount = max(0, controlsInteractionCount + (active ? 1 : -1))
+        registerActivity()
+    }
+
+    /// A tap on blank lyric space toggles the controls.
+    /// Hiding by hand also works while paused; VoiceOver
+    /// keeps them visible (:696-708).
     private func toggleControlsFromTap() {
-        guard panel == .lyrics, lyricsInterface, !voiceOver else {
+        guard !controlsCollapsed, lyricsInterface, !voiceOver,
+              !controlsInteractionActive else {
             registerActivity()
             return
         }
-        if controlsCollapsed {
-            registerActivity()
-        } else if player.isPlaying {
-            controlsGeneration &+= 1
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) {
-                controlsCollapsed = true
+        controlsGeneration &+= 1
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) {
+            controlsCollapsed = true
+        }
+    }
+}
+
+// MARK: - Split geometry (NowPlayingSplitGeometry.swift)
+
+/// Shared bounds for the split player, measured inside system
+/// safe areas (NowPlayingSplitGeometry.swift:4-40).
+private struct AlohaSplitGeometry: Equatable {
+    let size: CGSize
+    let reservedLeftHeight: CGFloat
+    /// Phone landscape sits closer to its wider handle.
+    var handleWidth: CGFloat = 44
+    var handleToContentSpacing: CGFloat = 32
+    var preferredHorizontalInset: CGFloat? = nil
+    /// Set by `AlohaSplitColumnPlan`, which solves the inset
+    /// together with the cover and control sizes.
+    var fixedHorizontalInset: CGFloat? = nil
+
+    static let handleHeight: CGFloat = 5
+    var verticalInset: CGFloat { 8 }
+    var top: CGFloat { verticalInset + Self.handleHeight + handleToContentSpacing }
+    var contentHeight: CGFloat { max(0, size.height - top - verticalInset) }
+    // The shared visual handle is centred; its leading edge is the divider.
+    var halfWidth: CGFloat { max(0, (size.width - handleWidth) * 0.5) }
+    var horizontalInset: CGFloat {
+        if let fixedHorizontalInset { return min(halfWidth * 0.5, fixedHorizontalInset) }
+        let preferred = preferredHorizontalInset ?? min(72, max(24, size.width * 0.05))
+        // Increase the equal side margins when a short viewport
+        // limits the square cover.
+        let availableCoverHeight = max(0, contentHeight - reservedLeftHeight)
+        return min(halfWidth * 0.5, max(preferred, (halfWidth - availableCoverHeight) * 0.5))
+    }
+    var playerWidth: CGFloat { max(0, halfWidth - horizontalInset * 2) }
+    var panelWidth: CGFloat { max(0, size.width - halfWidth - horizontalInset) }
+}
+
+/// Left column of the iPad split player, solved for the whole
+/// viewport (NowPlayingSplitGeometry.swift:42-171, volume
+/// always shown on iOS): cover, controls and gaps scale
+/// together; leftover height is shared between the inner gaps
+/// (capped) and equal space above/below, centring the block
+/// between handle and footer.
+private struct AlohaSplitColumnPlan: Equatable {
+    static let referenceCover: CGFloat = 420
+    static let minimumScale: CGFloat = 0.9
+    static let maximumScale: CGFloat = 1.2
+    static let baseMetadataHeight: CGFloat = 56
+    static let baseProgressHeight: CGFloat = 52
+    static let baseTransportHeight: CGFloat = 64
+    static let baseVolumeHeight: CGFloat = 32
+    static let baseArtworkGap: CGFloat = 32
+    static let baseMetadataGap: CGFloat = 12
+    static let baseProgressGap: CGFloat = 12
+    static let baseTransportGap: CGFloat = 25
+    static let footerHeight: CGFloat = 44
+    static let minimumFooterGap: CGFloat = 16
+    static let comfortableSurplus: CGFloat = 40
+    static let gapSurplusShare: CGFloat = 0.35
+    static let maximumGapGrowth: CGFloat = 0.5
+
+    let geometry: AlohaSplitGeometry
+    let coverSize: CGFloat
+    let scale: CGFloat
+    let metadataHeight: CGFloat
+    let progressHeight: CGFloat
+    let transportHeight: CGFloat
+    let volumeHeight: CGFloat
+    let artworkGap: CGFloat
+    let metadataGap: CGFloat
+    let progressGap: CGFloat
+    let transportGap: CGFloat
+    let topPadding: CGFloat
+    let footerGap: CGFloat
+
+    var footerHeight: CGFloat { Self.footerHeight }
+    var controlsWidth: CGFloat { coverSize }
+
+    init(size: CGSize, metadataHeight: CGFloat = Self.baseMetadataHeight) {
+        let base = AlohaSplitGeometry(size: size, reservedLeftHeight: 0)
+        let content = base.contentHeight
+        let half = base.halfWidth
+        let preferredInset = min(72, max(24, size.width * 0.05))
+        let minimumInset = min(preferredInset, max(32, size.width * 0.03))
+
+        func stack(_ s: CGFloat) -> CGFloat {
+            let rows = metadataHeight + Self.baseProgressHeight
+                + Self.baseTransportHeight + Self.baseVolumeHeight
+            let gaps = Self.baseArtworkGap + Self.baseMetadataGap
+                + Self.baseProgressGap + Self.baseTransportGap
+            return (rows + gaps) * s + Self.minimumFooterGap + Self.footerHeight
+        }
+        func clampScale(_ cover: CGFloat) -> CGFloat {
+            min(Self.maximumScale, max(Self.minimumScale, cover / Self.referenceCover))
+        }
+        func cover(scale s: CGFloat) -> CGFloat {
+            let heightLimit = content - stack(s)
+            let preferred = min(half - preferredInset * 2, heightLimit)
+            // Grow into the leftover height beyond a comfortable margin.
+            let growth = max(0, heightLimit - preferred - Self.comfortableSurplus)
+            let widest = half - minimumInset * 2
+            return max(0, min(widest, heightLimit, preferred + growth))
+        }
+        // Cover and scale depend on each other; the loop
+        // contracts quickly.
+        var s: CGFloat = 1
+        var c: CGFloat = 0
+        for _ in 0..<8 {
+            c = cover(scale: s)
+            s = clampScale(c)
+        }
+        let coverSize = cover(scale: s)
+        let surplus = max(0, content - coverSize - stack(s))
+        let baseGaps = (Self.baseArtworkGap + Self.baseMetadataGap
+            + Self.baseProgressGap + Self.baseTransportGap) * s
+        let gapGrowth = baseGaps > 0
+            ? min(surplus * Self.gapSurplusShare,
+                  baseGaps * Self.maximumGapGrowth) / baseGaps : 0
+        let gapScale = s * (1 + gapGrowth)
+        let remaining = surplus - baseGaps * gapGrowth
+
+        self.geometry = AlohaSplitGeometry(
+            size: size, reservedLeftHeight: 0,
+            fixedHorizontalInset: max(minimumInset, (half - coverSize) * 0.5))
+        self.coverSize = coverSize
+        self.scale = s
+        self.metadataHeight = metadataHeight * s
+        self.progressHeight = Self.baseProgressHeight * s
+        self.transportHeight = Self.baseTransportHeight * s
+        self.volumeHeight = Self.baseVolumeHeight * s
+        self.artworkGap = Self.baseArtworkGap * gapScale
+        self.metadataGap = Self.baseMetadataGap * gapScale
+        self.progressGap = Self.baseProgressGap * gapScale
+        self.transportGap = Self.baseTransportGap * gapScale
+        self.topPadding = remaining * 0.5
+        self.footerGap = Self.minimumFooterGap + remaining * 0.5
+    }
+}
+
+// MARK: - Artwork swipe (NowPlayingArtworkSwipe.swift)
+
+/// The artwork card that skips tracks with a horizontal swipe:
+/// left for the next song, right for the previous one; a tap
+/// still opens the album. UIKit recognizers rather than a
+/// SwiftUI DragGesture: the pan only begins when mostly
+/// horizontal, so a vertical drag still reaches the sheet's
+/// swipe-to-dismiss.
+private struct AlohaCodaArtworkSwipe<Content: View>: View {
+    let cardWidth: CGFloat
+    let canGoPrevious: Bool
+    let onOpen: (() -> Void)?
+    let onPrevious: () -> Void
+    let onNext: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offset: CGFloat = 0
+    @State private var isSettling = false
+
+    var body: some View {
+        content()
+            .overlay {
+                AlohaArtworkSwipeGestureSurface(
+                    isEnabled: !isSettling,
+                    onTap: onOpen,
+                    onChanged: dragChanged,
+                    onEnded: dragEnded)
+                .accessibilityHidden(true)
             }
+            .scaleEffect(1 - min(0.06, abs(offset) / max(cardWidth, 1) * 0.08))
+            .opacity(Double(max(0, 1 - abs(offset) / max(cardWidth * 1.15, 1))))
+            .offset(x: offset)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(onOpen == nil ? [] : .isButton)
+            .accessibilityAction { onOpen?() }
+            .accessibilityAction(named: Text(L.string("player.next"))) { onNext() }
+            .accessibilityAction(named: Text(L.string("player.previous"))) {
+                if canGoPrevious { onPrevious() }
+            }
+    }
+
+    private var travel: CGFloat { cardWidth + 80 }
+
+    private func dragChanged(_ dx: CGFloat) {
+        guard !isSettling else { return }
+        // No previous song: resist like a scroll view at its edge.
+        offset = dx > 0 && !canGoPrevious ? dx * 0.3 : dx
+    }
+
+    private func dragEnded(_ dx: CGFloat, _ vx: CGFloat) {
+        guard !isSettling else { return }
+        let projected = dx + vx * 0.2
+        let threshold = min(110, cardWidth * 0.3)
+        let commits = dx != 0
+            && (abs(dx) > threshold
+                || (abs(projected) > cardWidth * 0.55 && (vx < 0) == (dx < 0)))
+        let direction: CGFloat = dx < 0 ? -1 : 1
+        guard commits, direction < 0 || canGoPrevious else {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
+                offset = 0
+            }
+            return
+        }
+        let action = direction < 0 ? onNext : onPrevious
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        isSettling = true
+        if reduceMotion {
+            action()
+            withAnimation(.easeOut(duration: 0.2)) { offset = 0 }
+            isSettling = false
+            return
+        }
+        let outDuration = 0.18
+        withAnimation(.easeIn(duration: outDuration)) {
+            offset = direction * travel
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + outDuration) {
+            action()
+            var jump = Transaction()
+            jump.disablesAnimations = true
+            withTransaction(jump) { offset = -direction * travel }
+            DispatchQueue.main.async {
+                withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) {
+                    offset = 0
+                }
+                isSettling = false
+            }
+        }
+    }
+}
+
+/// Tap and horizontal pan recognizers over the artwork card.
+private struct AlohaArtworkSwipeGestureSurface: UIViewRepresentable {
+    var isEnabled: Bool
+    var onTap: (() -> Void)?
+    var onChanged: (CGFloat) -> Void
+    var onEnded: (CGFloat, CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        let pan = UIPanGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handlePan(_:)))
+        pan.delegate = context.coordinator
+        let tap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleTap(_:)))
+        tap.require(toFail: pan)
+        view.addGestureRecognizer(pan)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: AlohaArtworkSwipeGestureSurface
+
+        init(parent: AlohaArtworkSwipeGestureSurface) { self.parent = parent }
+
+        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, parent.isEnabled else { return }
+            parent.onTap?()
+        }
+
+        @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
+            // Window coordinates: the card itself moves with the finger.
+            let dx = gesture.translation(in: nil).x
+            switch gesture.state {
+            case .changed:
+                parent.onChanged(dx)
+            case .ended:
+                parent.onEnded(dx, gesture.velocity(in: nil).x)
+            case .cancelled, .failed:
+                parent.onEnded(0, 0)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(
+            _ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer else { return true }
+            guard parent.isEnabled else { return false }
+            let velocity = pan.velocity(in: nil)
+            return abs(velocity.x) > abs(velocity.y) * 1.2
         }
     }
 }
@@ -610,6 +1864,10 @@ struct CodaPlayerSkinView: View {
 // MARK: - Page motion (NowPlayingView.swift:8-33)
 
 private enum CodaPageMotion {
+    static func artwork(reduced: Bool) -> Animation? {
+        guard !reduced else { return nil }
+        return .smooth(duration: 0.30)
+    }
     static func lyricsSpatial(reduced: Bool) -> Animation? {
         guard !reduced else { return nil }
         return .interpolatingSpring(mass: 1, stiffness: 350, damping: 40, initialVelocity: 0)
@@ -621,6 +1879,790 @@ private enum CodaPageMotion {
         guard !reduced else { return nil }
         return .smooth(duration: presented ? 0.40 : 0.24).delay(presented ? 0.08 : 0)
     }
+}
+
+// MARK: - Control styles (ButtonStyles.swift:62-179,241-249,324-396)
+
+/// Shared symbol changes (ButtonStyles.swift:324-341); Aloha's
+/// iOS 17 floor needs no opacity fallback.
+private struct AlohaCodaSymbolTransition: ViewModifier {
+    let symbol: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .contentTransition(reduceMotion ? .identity
+                               : .symbolEffect(.replace, options: .speed(1.6)))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22),
+                       value: symbol)
+    }
+}
+
+/// Feedback lives inside the existing hit area, so controls do
+/// not move or resize (ButtonStyles.swift:378-396).
+private struct AlohaCodaTransportButtonStyle: ButtonStyle {
+    var diameter: CGFloat = 44
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.9 : 1)
+            .background {
+                Circle()
+                    .fill(.white.opacity(configuration.isPressed ? 0.1 : 0))
+                    .frame(width: diameter, height: diameter)
+                    .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
+            }
+            .animation(reduceMotion ? nil
+                       : .easeOut(duration: configuration.isPressed ? 0.1 : 0.24),
+                       value: configuration.isPressed)
+    }
+}
+
+/// PressableButtonStyle (ButtonStyles.swift:241-249): scale
+/// 0.9, dimming 0.7; quick taps pulse too, since a tap inside
+/// a scroll view never publishes `isPressed` (:62-179).
+struct AlohaCodaPressableStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        AlohaCodaPulseButton(configuration: configuration)
+    }
+}
+
+private struct AlohaCodaPulseButton: View {
+    let configuration: PrimitiveButtonStyleConfiguration
+    @State private var pulsing = false
+    @State private var pulseTask: Task<Void, Never>?
+
+    var body: some View {
+        Button(role: configuration.role, action: tap) { configuration.label }
+            .buttonStyle(AlohaCodaPulseReader(pulsing: pulsing))
+            .onDisappear {
+                pulseTask?.cancel()
+                pulseTask = nil
+                pulsing = false
+            }
+    }
+
+    private func tap() {
+        pulseTask?.cancel()
+        pulsing = true
+        configuration.trigger()
+        pulseTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
+            pulsing = false
+        }
+    }
+}
+
+private struct AlohaCodaPulseReader: ButtonStyle {
+    let pulsing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        // TouchPressEffect (:164-179): dip on press, springy
+        // release; Reduce Motion keeps only the dimming.
+        let pressed = configuration.isPressed || pulsing
+        return configuration.label
+            .scaleEffect(pressed && !reduceMotion ? 0.9 : 1)
+            .opacity(pressed ? 0.7 : 1)
+            .animation(pressed ? .easeOut(duration: 0.12)
+                       : (reduceMotion ? .easeOut(duration: 0.15)
+                                       : .spring(response: 0.35, dampingFraction: 0.7)),
+                       value: pressed)
+    }
+}
+
+// MARK: - Slider rail (DesignSystem/Components.swift:252-402)
+
+/// Visual values shared by the scrubber and volume rails.
+private enum AlohaCodaSliderStyle {
+    static let trackOpacity: Double = 0.25
+    static let draggingThumbDiameter: CGFloat = 13
+    static let hoveringThumbDiameter: CGFloat = 11
+    static let thumbShadowOpacity: Double = 0.3
+    static let thumbShadowRadius: CGFloat = 2
+    static let thumbShadowOffset: CGFloat = 1
+}
+
+/// Shared drawing only; each control keeps its own interaction.
+private struct AlohaCodaSliderRail: View {
+    var fraction: Double
+    var trackHeight: CGFloat
+    var thumbDiameter: CGFloat = AlohaCodaSliderStyle.draggingThumbDiameter
+    var showsThumb = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let length = max(0, geometry.size.width)
+            let value = fraction.isFinite ? min(max(fraction, 0), 1) : 0
+            let filledLength = length * value
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.white.opacity(AlohaCodaSliderStyle.trackOpacity))
+                    .frame(width: length, height: trackHeight)
+                Capsule()
+                    .fill(.white)
+                    .frame(width: filledLength, height: trackHeight)
+                    .opacity(value > 0 ? 1 : 0)
+                Circle()
+                    .fill(.white)
+                    .frame(width: thumbDiameter, height: thumbDiameter)
+                    // Animate the thumb size without springing
+                    // its final position.
+                    .animation(.spring(response: 0.24, dampingFraction: 0.72),
+                               value: thumbDiameter)
+                    .shadow(color: .black.opacity(AlohaCodaSliderStyle.thumbShadowOpacity),
+                            radius: AlohaCodaSliderStyle.thumbShadowRadius,
+                            y: AlohaCodaSliderStyle.thumbShadowOffset)
+                    .offset(x: filledLength - thumbDiameter / 2)
+                    .opacity(showsThumb ? 1 : 0)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Shared rail, hit testing, absolute-position drag mapping
+/// and pointer feedback. A drag that starts outside the row
+/// is not accepted; cancellation reports through onCancelled.
+private struct AlohaCodaPlayerSlider: View {
+    var fraction: Double
+    var trackHeight: CGFloat
+    var onChanged: (Double) -> Void
+    var onEnded: (Double) -> Void = { _ in }
+    var onCancelled: () -> Void = {}
+
+    @State private var isHovering = false
+    @State private var isDragging = false
+    @State private var acceptedGesture = false
+    @GestureState private var gestureIsActive = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            AlohaCodaSliderRail(
+                fraction: fraction, trackHeight: trackHeight,
+                thumbDiameter: isDragging
+                    ? AlohaCodaSliderStyle.draggingThumbDiameter
+                    : AlohaCodaSliderStyle.hoveringThumbDiameter,
+                showsThumb: isDragging || isHovering)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($gestureIsActive) { _, active, _ in active = true }
+                    .onChanged { value in
+                        guard acceptedGesture
+                                || CGRect(origin: .zero, size: geometry.size)
+                                    .contains(value.startLocation),
+                              let fraction = fraction(at: value.location,
+                                                      size: geometry.size)
+                        else { return }
+                        acceptedGesture = true
+                        isDragging = true
+                        onChanged(fraction)
+                    }
+                    .onEnded { value in
+                        if acceptedGesture,
+                           let fraction = fraction(at: value.location,
+                                                   size: geometry.size) {
+                            onEnded(fraction)
+                        }
+                        isDragging = false
+                        acceptedGesture = false
+                    }
+            )
+        }
+        .onHover { isHovering = $0 }
+        .onChange(of: gestureIsActive) { active in
+            guard !active else { return }
+            DispatchQueue.main.async {
+                guard !gestureIsActive else { return }
+                if acceptedGesture { onCancelled() }
+                acceptedGesture = false
+                isDragging = false
+            }
+        }
+        .onDisappear {
+            if acceptedGesture { onCancelled() }
+            acceptedGesture = false
+            isDragging = false
+        }
+    }
+
+    private func fraction(at point: CGPoint, size: CGSize) -> Double? {
+        guard size.width.isFinite, size.width > 0, point.x.isFinite else { return nil }
+        return Double(min(max(point.x / size.width, 0), 1))
+    }
+}
+
+// MARK: - Scrubber (NowPlayingView.swift:1840-2007)
+
+/// The scrubber row's coordinate space, in which the badge
+/// frame is reported (NowPlayingQualityControl.rowSpace).
+private enum AlohaCodaScrubberRow {
+    static let space = "nowPlayingScrubberRow"
+}
+
+/// The drawn quality capsule's frame in the scrubber row.
+private struct AlohaCodaQualityBadgeFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .null
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if !next.isNull { value = next }
+    }
+}
+
+/// Coda's scrubber, white-on-dark, with the quality badge
+/// outside the seek gesture's subtree and a spatial-tap
+/// fallback for finger taps the drag gesture steals.
+private struct AlohaCodaScrubber<Badge: View>: View {
+    let player: PlayerViewModel
+    var rowHeight: CGFloat
+    var trackHeight: CGFloat
+    var onInteractionChange: (Bool) -> Void
+    var onQualityTap: () -> Void
+    @ViewBuilder var badge: () -> Badge
+
+    @State private var isDragging = false
+    @State private var dragProgress: Double = 0
+    @State private var dragDuration: TimeInterval = 0
+    @State private var dragTrackID: String?
+    @State private var cancelledDuringGesture = false
+    /// The quality badge's drawn capsule in the row; `.null`
+    /// when hidden.
+    @State private var qualityBadgeFrame: CGRect = .null
+
+    var body: some View {
+        let duration = isDragging ? dragDuration : player.duration
+        let position = isDragging ? dragProgress : player.currentTime
+        let elapsed = position.isFinite ? max(position, 0) : 0
+        let fraction = duration.isFinite && duration > 0
+            ? min(elapsed / duration, 1) : 0
+        return scrubber(fraction: fraction, elapsed: elapsed, duration: duration)
+            // A finger's contact radius on the quality badge
+            // reaches the seek bar right above it, so the
+            // touch can land on the slider and the badge's
+            // Button never fires. This row is not on the
+            // badge's hit path, so when the badge takes the
+            // tap itself this does not run; only a tap whose
+            // point is on the drawn badge counts (:1881-1893).
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                SpatialTapGesture(coordinateSpace: .named(AlohaCodaScrubberRow.space))
+                    .onEnded { value in
+                        guard qualityBadgeFrame.contains(value.location)
+                        else { return }
+                        onQualityTap()
+                    })
+            .frame(height: rowHeight)
+            // Keep the quality badge outside the seek
+            // gesture's subtree, centred in a 148x24 slot at
+            // the row's bottom edge (:1904-1913).
+            .overlay(alignment: .bottom) {
+                badge().frame(width: 148, height: 24)
+            }
+            .coordinateSpace(name: AlohaCodaScrubberRow.space)
+            .onPreferenceChange(AlohaCodaQualityBadgeFrameKey.self) { frame in
+                qualityBadgeFrame = frame
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("nowPlayingProgress")
+            .onChange(of: player.currentTrack?.videoId) { _ in
+                if isDragging {
+                    cancelledDuringGesture = true
+                    cancelScrubbing()
+                }
+            }
+            .onDisappear { cancelScrubbing() }
+    }
+
+    private func scrubber(fraction: Double, elapsed: TimeInterval,
+                          duration: TimeInterval) -> some View {
+        VStack(spacing: 5) {
+            AlohaCodaPlayerSlider(fraction: fraction, trackHeight: trackHeight,
+                                  onChanged: { value in
+                guard !cancelledDuringGesture else { return }
+                if !isDragging {
+                    guard player.duration.isFinite, player.duration > 0 else { return }
+                    dragDuration = player.duration
+                    dragTrackID = player.currentTrack?.videoId
+                    isDragging = true
+                    onInteractionChange(true)
+                }
+                guard dragTrackID == player.currentTrack?.videoId else {
+                    cancelledDuringGesture = true
+                    cancelScrubbing()
+                    return
+                }
+                dragProgress = value * dragDuration
+            }, onEnded: { value in
+                if isDragging, dragTrackID == player.currentTrack?.videoId {
+                    player.seek(to: value * dragDuration)
+                }
+                cancelScrubbing()
+                cancelledDuringGesture = false
+            }, onCancelled: {
+                cancelScrubbing()
+                cancelledDuringGesture = false
+            })
+            .frame(height: 24)
+            // Aloha necessity: VoiceOver adjusts ±10s, as
+            // Aloha's SeekBar did.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L.string("player.scrubber"))
+            .accessibilityValue(formatTime(elapsed) + " / " + formatTime(duration))
+            .accessibilityAdjustableAction { direction in
+                player.seek(to: min(max(0, player.currentTime
+                                        + (direction == .increment ? 10 : -10)),
+                                    max(player.duration, 0)))
+            }
+
+            timeLabels(elapsed: elapsed, duration: duration)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func timeLabels(elapsed: TimeInterval,
+                            duration: TimeInterval) -> some View {
+        HStack {
+            Text(formatTime(elapsed))
+                .accessibilityIdentifier("nowPlayingElapsedTime")
+            Spacer()
+            Text("\u{2212}" + formatTime(max(0, duration - elapsed)))
+                .accessibilityIdentifier("nowPlayingRemainingTime")
+        }
+        .font(.footnote.monospacedDigit())
+        .foregroundStyle(.white.opacity(0.55))
+    }
+
+    private func cancelScrubbing() {
+        guard isDragging else { return }
+        isDragging = false
+        dragTrackID = nil
+        dragDuration = 0
+        onInteractionChange(false)
+    }
+}
+
+// MARK: - Volume row (NowPlayingView.swift:1144-1162,
+// IOSSystemVolumeSlider, PlayerBar.swift:848-868)
+
+/// Speaker, system-volume rail, dynamic level icon, whole
+/// row white 0.6. The rail is Aloha's: dragging sets the
+/// volume through the hidden MPVolumeView
+/// (NowPlayingView.swift:1323-1425), with Coda's geometry.
+private struct AlohaCodaVolumeRow: View {
+    var rowHeight: CGFloat
+    var trackHeight: CGFloat
+    var onInteractionChange: (Bool) -> Void
+
+    @State private var level = Double(AVAudioSession.sharedInstance().outputVolume)
+    @State private var system = MusicVolumeSlider.SystemSlider()
+    @State private var isDragging = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.fill")
+                .font(.system(size: 13))
+            AlohaCodaPlayerSlider(fraction: level, trackHeight: trackHeight,
+                                  onChanged: { value in
+                if !isDragging {
+                    isDragging = true
+                    onInteractionChange(true)
+                }
+                level = value
+                system.set(value)
+            }, onEnded: { value in
+                level = value
+                system.set(value)
+                endDragging()
+            }, onCancelled: {
+                endDragging()
+            })
+            .frame(height: rowHeight)
+            volumeIcon
+        }
+        .foregroundStyle(.white.opacity(0.6))
+        .frame(height: rowHeight)
+        .background {
+            MusicVolumeSlider.HiddenVolumeView(system: system)
+                .frame(width: 1, height: 1)
+                .opacity(0)
+        }
+        .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { volume in
+            if !isDragging {
+                withAnimation(.easeOut(duration: 0.15)) { level = Double(volume) }
+            }
+        }
+        .onDisappear { endDragging() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.string("player.volume"))
+        .accessibilityValue("\(Int(level * 100))%")
+        .accessibilityAdjustableAction { direction in
+            level = min(1, max(0, level + (direction == .increment ? 0.0625 : -0.0625)))
+            system.set(level)
+        }
+    }
+
+    /// PlayerVolumeIcon (PlayerBar.swift:848-868).
+    private var volumeIcon: some View {
+        let symbol: String = switch level {
+        case ...0.001: "speaker.slash.fill"
+        case ..<0.35: "speaker.wave.1.fill"
+        case ..<0.7: "speaker.wave.2.fill"
+        default: "speaker.wave.3.fill"
+        }
+        return Image(systemName: symbol)
+            .font(.system(size: 15))
+            .modifier(AlohaCodaSymbolTransition(symbol: symbol))
+            .frame(width: 22)
+            .accessibilityHidden(true)
+    }
+
+    private func endDragging() {
+        guard isDragging else { return }
+        isDragging = false
+        onInteractionChange(false)
+    }
+}
+
+// MARK: - Controls touch observer (NowPlayingTouchShield.swift:21-104)
+
+/// Observe control touches without letting a SwiftUI drag
+/// cancel UIKit buttons.
+private struct AlohaCodaControlsTouchObserver: UIViewRepresentable {
+    /// Collapsed controls keep their frame; ignore touches
+    /// there so taps on the lyrics underneath do not count
+    /// as control activity.
+    var isEnabled = true
+    let onInteractionChange: (Bool) -> Void
+
+    final class ObserverView: UIView, UIGestureRecognizerDelegate {
+        var onInteractionChange: ((Bool) -> Void)?
+        var isEnabled = true
+        private(set) var isTracking = false
+        private weak var observedWindow: UIWindow?
+        private lazy var observer: UILongPressGestureRecognizer = {
+            let gesture = UILongPressGestureRecognizer(
+                target: self, action: #selector(touchChanged(_:)))
+            gesture.minimumPressDuration = 0
+            gesture.allowableMovement = .greatestFiniteMagnitude
+            gesture.cancelsTouchesInView = false
+            gesture.delaysTouchesBegan = false
+            gesture.delaysTouchesEnded = false
+            gesture.delegate = self
+            return gesture
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            if let window {
+                window.addGestureRecognizer(observer)
+                observedWindow = window
+            }
+        }
+
+        func detach() {
+            observedWindow?.removeGestureRecognizer(observer)
+            observedWindow = nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            guard isEnabled, !isHidden, window != nil else { return false }
+            return bounds.contains(touch.location(in: self))
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func touchChanged(_ gesture: UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                isTracking = true
+                onInteractionChange?(true)
+            case .ended, .cancelled, .failed:
+                guard isTracking else { break }
+                isTracking = false
+                onInteractionChange?(false)
+            default: break
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.isUserInteractionEnabled = false
+        view.onInteractionChange = onInteractionChange
+        view.isEnabled = isEnabled
+        return view
+    }
+
+    func updateUIView(_ view: ObserverView, context: Context) {
+        view.onInteractionChange = onInteractionChange
+        view.isEnabled = isEnabled
+    }
+
+    static func dismantleUIView(_ view: ObserverView, coordinator: ()) {
+        // A control can remove this view mid-touch (e.g.
+        // switching to the queue panel). Report the release
+        // so the interaction never sticks.
+        if view.isTracking, let onInteractionChange = view.onInteractionChange {
+            DispatchQueue.main.async { onInteractionChange(false) }
+        }
+        view.onInteractionChange = nil
+        view.detach()
+    }
+}
+
+// MARK: - Portrait keys (NowPlayingView.swift:2057-2064,
+// NowPlayingPortraitArtwork.swift:81-85)
+
+private struct AlohaCodaControlsHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct AlohaLyricsEntranceID: Equatable {
+    let expanded: Bool
+    let trackID: String?
+    let prepared: Bool
+}
+
+// MARK: - Shared portrait artwork (NowPlayingPortraitArtwork.swift)
+
+/// Portrait artwork backed by the already-loaded cover image; the
+/// rectangle sets the square bounds and the cover fills it from an
+/// overlay so non-square artwork is center-cropped.
+private struct AlohaCodaPortraitArtwork: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let image: UIImage?
+    let coverURL: URL?
+    let localCoverURL: URL?
+    let isArtworkPage: Bool
+    let isPlaying: Bool
+    @State private var bounceScale: CGFloat = 1
+
+    var body: some View {
+        Rectangle().fill(.white.opacity(0.06))
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else if let coverURL {
+                    SavedCoverImage(remote: coverURL, local: localCoverURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: { Color.clear }
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 48, weight: .light))
+                        .foregroundStyle(.white.opacity(0.3))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .scaleEffect(bounceScale)
+            .shadow(color: .black.opacity(shadowOpacity),
+                    radius: shadowRadius, y: shadowOffset)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.3),
+                       value: isPlaying)
+            .task(id: shouldBounce) { await animateBounce() }
+            .onChange(of: reduceMotion) { reduced in
+                if reduced { resetBounce() }
+            }
+    }
+
+    private var shouldBounce: Bool { isArtworkPage && isPlaying && !reduceMotion }
+    private var shadowOpacity: Double { isArtworkPage ? (isPlaying ? 0.34 : 0.18) : 0 }
+    private var shadowRadius: CGFloat { isArtworkPage ? (isPlaying ? 26 : 14) : 0 }
+    private var shadowOffset: CGFloat { isArtworkPage ? (isPlaying ? 15 : 8) : 0 }
+
+    private func resetBounce() {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { bounceScale = 1 }
+    }
+
+    private func animateBounce() async {
+        resetBounce()
+        guard shouldBounce else { return }
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.17)) { bounceScale = 1.055 }
+        do { try await Task.sleep(for: .milliseconds(170)) }
+        catch { return }
+        guard !Task.isCancelled else { return }
+        withAnimation(.spring(duration: 0.42, bounce: 0.24)) { bounceScale = 1 }
+    }
+}
+
+private struct AlohaPortraitArtworkFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next.width > 0, next.height > 0 { value = next }
+    }
+}
+
+// MARK: - Playback device button (PlaybackDeviceButton.swift
+// CurrentPlaybackDeviceButton, iOS branch)
+
+/// The device label follows the audio session's actual output,
+/// including AirPods and AirPlay. The picker covers the full
+/// label's tap area. Built-in output is named for the device
+/// itself (Jack 2026-12-13): iPhone Duo shows its foldable glyph
+/// and name, other iPhones the slab glyph and "iPhone", iPad
+/// likewise; Coda's source reads UIDevice.current.model and the
+/// iphone/ipad symbols, which cannot tell a Duo from a slab.
+private struct AlohaPlaybackDeviceButton: View {
+    @State private var deviceName = ""
+    @State private var deviceSymbol: String? =
+        UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+    @State private var showsDuoGlyph = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if showsDuoGlyph {
+                    AlohaDuoGlyph()
+                } else {
+                    Image(systemName: deviceSymbol ?? "iphone")
+                        .font(.system(size: 19, weight: .medium))
+                }
+            }
+            .frame(width: 24)
+            Text(deviceName)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .foregroundStyle(.white.opacity(0.85))
+        .padding(.horizontal, 8)
+        .frame(minWidth: 44, minHeight: 44)
+        .accessibilityHidden(true)
+        .overlay {
+            AlohaRoutePicker()
+                .accessibilityLabel(
+                    "\(L.string("nowplaying.airPlay")): \(deviceName)")
+        }
+        .onAppear(perform: updateDeviceName)
+        .onReceive(NotificationCenter.default.publisher(
+            for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
+            updateDeviceName()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIApplication.didBecomeActiveNotification)) { _ in
+            updateDeviceName()
+        }
+    }
+
+    private func updateDeviceName() {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        var seen = Set<String>()
+        let names = outputs.map { output in
+            output.portType == .builtInSpeaker || output.portType == .builtInReceiver
+                ? Self.localDeviceName : output.portName
+        }.filter { !$0.isEmpty && seen.insert($0).inserted }
+        deviceName = names.isEmpty ? Self.localDeviceName
+            : names.joined(separator: "、")
+        let builtIn = outputs.first.map {
+            $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver
+        } ?? true
+        showsDuoGlyph = builtIn && Self.isIPhoneDuo
+        deviceSymbol = outputs.first.map(Self.symbol(for:))
+            ?? (UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
+    }
+
+    /// "iPhone Duo" on the foldable, else UIDevice's model
+    /// ("iPhone" / "iPad"), as Coda reads it.
+    private static var localDeviceName: String {
+        isIPhoneDuo ? "iPhone Duo" : UIDevice.current.model
+    }
+
+    /// Hardware identifier iPhone19,4 is the iPhone Duo; the
+    /// simulator reports the simulated model instead.
+    private static var isIPhoneDuo: Bool {
+        if let simulated = ProcessInfo.processInfo.environment[
+            "SIMULATOR_MODEL_IDENTIFIER"] {
+            return simulated == "iPhone19,4"
+        }
+        var system = utsname()
+        uname(&system)
+        let machine = withUnsafeBytes(of: &system.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return machine == "iPhone19,4"
+    }
+
+    private static func symbol(for output: AVAudioSessionPortDescription) -> String {
+        let name = output.portName.lowercased()
+            .filter { !$0.isWhitespace && $0 != "-" }
+        switch output.portType {
+        case .builtInSpeaker, .builtInReceiver:
+            return UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE:
+            if name.contains("airpodsmax") { return "airpodsmax" }
+            if name.contains("airpodspro") { return "airpodspro" }
+            if name.contains("airpods") { return "airpods" }
+            return "headphones"
+        case .headphones:
+            return "headphones"
+        case .airPlay:
+            if name.contains("homepodmini") { return "homepodmini" }
+            if name.contains("homepod") { return "homepod" }
+            if name.contains("appletv") { return "appletv" }
+            if name.contains("macbook") { return "laptopcomputer" }
+            if name.contains("mac") { return "desktopcomputer" }
+            return "hifispeaker"
+        case .HDMI, .displayPort:
+            return "display"
+        default:
+            return "hifispeaker"
+        }
+    }
+}
+
+/// Foldable-phone glyph for the iPhone Duo: two panels sharing a
+/// hinge, drawn to sit beside the 19pt SF device symbols. No SF
+/// Symbol name for the Duo is known, so this is not invented
+/// symbol guessing (an unknown name would render blank).
+private struct AlohaDuoGlyph: View {
+    var body: some View {
+        HStack(spacing: 1.5) {
+            panel
+            panel
+        }
+        .frame(width: 22, height: 17)
+    }
+
+    private var panel: some View {
+        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+            .stroke(lineWidth: 1.6)
+            .frame(width: 9.5, height: 17)
+    }
+}
+
+/// Public route picker stretched over the device label, its own
+/// glyph cleared so only the label shows (Coda's fallback path;
+/// its private MPMediaControls presentation is not ported).
+private struct AlohaRoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = .clear
+        picker.activeTintColor = .clear
+        picker.prioritizesVideoDevices = false
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
 // MARK: - Song comments (SongCommentsColumn.swift, SongCommentsStore.swift,
@@ -701,6 +2743,9 @@ final class AlohaSongCommentsStore: ObservableObject {
         provider?.has("coda.comments@1", "postComment") == true && providerSong != nil
     }
     var isProviderLoggedIn: Bool { provider?.isSignedIn == true }
+    /// The platform can post at all (song resolution aside):
+    /// gates the login affordance in the composer.
+    var canPost: Bool { provider?.has("coda.comments@1", "postComment") == true }
     var providerAccountID: Int? {
         provider.flatMap { Int($0.activeUserID) }
     }
@@ -916,6 +2961,9 @@ final class AlohaSongCommentsStore: ObservableObject {
 struct AlohaSongCommentsColumn: View {
     let track: PlaylistTrack
     @ObservedObject var model: AlohaSongCommentsStore
+    /// Opens the existing login sheet for this platform when
+    /// signed out; nil keeps the plain login hint.
+    var onLogin: (() -> Void)? = nil
     @FocusState private var isComposing: Bool
     @State private var deleting: AlohaSongComment?
 
@@ -961,7 +3009,9 @@ struct AlohaSongCommentsColumn: View {
             }
             if model.providers.count > 1 { platformBar }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if model.acceptsChanges { composer }
+            if model.acceptsChanges || (model.canPost && !model.isProviderLoggedIn) {
+                composer
+            }
         }
         .foregroundStyle(.white)
         .padding(.bottom, 8)
@@ -1136,10 +3186,17 @@ struct AlohaSongCommentsColumn: View {
     @ViewBuilder
     private var composer: some View {
         if !model.isProviderLoggedIn {
-            Text(L.string("coda.comments.loginToComment"))
-                .font(.body.weight(.medium))
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+            Button {
+                onLogin?()
+            } label: {
+                Text(L.string("coda.comments.loginToComment"))
+                    .font(.body.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                    .contentShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(onLogin == nil)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 if let reply = model.replyingTo {
@@ -1168,7 +3225,11 @@ struct AlohaSongCommentsColumn: View {
                         .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
                     Button {
                         Task {
-                            if await model.send() { isComposing = false }
+                            if await model.send() {
+                                isComposing = false
+                                AlohaPluginToastCenter.shared.show(
+                                    L.string("coda.comments.sent"))
+                            }
                         }
                     } label: {
                         Group {
@@ -1232,6 +3293,563 @@ struct AlohaPlayerPanelKeyboardInset: ViewModifier {
             keyboardFrame = window.convert(screenFrame, from: window.screen.coordinateSpace)
         }
     }
+}
+
+// MARK: - Favorite star (PlayerBar.swift:733-823)
+
+/// Coda's collect glyph: star / star.fill crossfade
+/// easeInOut 0.18, bounce on like (PlayerSymbolBounce,
+/// ButtonStyles.swift:344-356), selected background
+/// rounded-10 white 0.16 inset 3 while the collect panel is
+/// open, pressable. Tapping opens the panel, never toggles.
+private struct AlohaCodaFavoriteButton: View {
+    let liked: Bool
+    let selected: Bool
+    let action: () -> Void
+    @State private var feedbackTrigger = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Image(systemName: "star").opacity(liked ? 0 : 1)
+                Image(systemName: "star.fill").opacity(liked ? 1 : 0)
+            }
+            .font(.system(size: 22, weight: .regular))
+            .foregroundStyle(.white)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: liked)
+            .modifier(AlohaCodaSymbolBounce(trigger: feedbackTrigger))
+            .accessibilityHidden(true)
+            .frame(width: 44, height: 44)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(.white.opacity(0.16))
+                        .padding(3)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AlohaCodaPressableStyle())
+        .onChange(of: liked) { if $0 { feedbackTrigger += 1 } }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(L.string("coda.player.favorite"))
+        .accessibilityValue(liked ? L.string("coda.player.favoriteLiked") : "")
+    }
+}
+
+/// PlayerSymbolBounce (ButtonStyles.swift:344-375): symbol
+/// bounce at speed 1.3 on iOS 17+, scale fallback below.
+private struct AlohaCodaSymbolBounce: ViewModifier {
+    let trigger: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var fallbackScale: CGFloat = 1
+    @State private var fallbackTask: Task<Void, Never>?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content
+                .symbolEffect(.bounce, options: .speed(1.3), value: trigger)
+                .symbolEffectsRemoved(reduceMotion)
+        } else {
+            content
+                .scaleEffect(reduceMotion ? 1 : fallbackScale)
+                .onChange(of: trigger) { _ in
+                    fallbackTask?.cancel()
+                    guard !reduceMotion else { fallbackScale = 1; return }
+                    fallbackTask = Task { @MainActor in
+                        withAnimation(.easeOut(duration: 0.1)) { fallbackScale = 1.12 }
+                        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                        withAnimation(.easeInOut(duration: 0.16)) { fallbackScale = 1 }
+                    }
+                }
+        }
+    }
+}
+
+private struct AlohaCodaLoginRequest: Identifiable {
+    let source: String
+    var id: String { source }
+}
+
+// MARK: - Add to playlist (NowPlayingAddToPlaylistColumn.swift)
+//
+// Coda's panel over Aloha's local data: 「我喜欢」 plus the
+// saved playlists. Gap, stated: no platform playlists —
+// Aloha has no account playlist write path, so Coda's
+// per-platform sections, cross-platform song matching and
+// platform-side creation do not exist here; creation is a
+// local playlist holding the track.
+
+private struct AlohaCodaAddToPlaylistColumn: View {
+    let track: PlaylistTrack
+    @ObservedObject var viewModel: AlohaViewModel
+    let accent: Color
+    let onClose: () -> Void
+    @State private var query = ""
+    @State private var newName = ""
+    @State private var isCreating = false
+    @State private var isSaving = false
+    @FocusState private var isNameFocused: Bool
+
+    private var liked: Bool { viewModel.isLikedSync(track: track) }
+    private var likedName: String { L.string("coda.playlist.likedName") }
+    private var showsLiked: Bool {
+        query.isEmpty || likedName.localizedStandardContains(query)
+    }
+    private var playlists: [SavedPlaylist] {
+        viewModel.playlists.filter {
+            query.isEmpty || $0.displayTitle.localizedStandardContains(query)
+        }
+    }
+    private func contains(_ playlist: SavedPlaylist) -> Bool {
+        playlist.tracks.contains {
+            $0.videoId == track.videoId && $0.effectiveSource == track.effectiveSource
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text(L.string("coda.playlist.title"))
+                    .font(.title2.weight(.bold))
+                Spacer()
+                Button {
+                    newName = ""
+                    isCreating = true
+                    isNameFocused = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(.white.opacity(0.08), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AlohaCodaPressableStyle())
+                .accessibilityLabel(L.string("coda.playlist.new"))
+                .accessibilityIdentifier("createPlaylistMenu")
+                Button {
+                    isNameFocused = false
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(.white.opacity(0.08), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AlohaCodaPressableStyle())
+                .accessibilityLabel(L.string("coda.playlist.close"))
+            }
+
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass")
+                TextField(L.string("coda.playlist.search"), text: $query)
+                    .textFieldStyle(.plain)
+                    .submitLabel(.search)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .accessibilityLabel(L.string("coda.playlist.clearSearch"))
+                }
+            }
+            .foregroundStyle(.white.opacity(0.6))
+            .padding(12)
+            .background(.black.opacity(0.18), in: Capsule())
+
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if isCreating {
+                        creationEditor
+                        Divider().overlay(.white.opacity(0.08))
+                    }
+                    if showsLiked {
+                        likedRow
+                        Divider().overlay(.white.opacity(0.08))
+                    }
+                    ForEach(playlists) { playlist in
+                        playlistRow(playlist)
+                        Divider().overlay(.white.opacity(0.08))
+                    }
+                    if playlists.isEmpty {
+                        Text(L.string(query.isEmpty
+                                      ? "coda.playlist.empty"
+                                      : "coda.playlist.noResults"))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .frame(maxWidth: .infinity, minHeight: 100)
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .padding(.bottom, 8)
+        .modifier(AlohaPlayerPanelKeyboardInset())
+        .disabled(isSaving)
+        .overlay { if isSaving { ProgressView().tint(.white) } }
+        .onDisappear { isNameFocused = false }
+    }
+
+    private var creationEditor: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L.string("coda.playlist.createTitle"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.6))
+            HStack(spacing: 16) {
+                TextField(L.string("coda.playlist.name"), text: $newName)
+                    .foregroundStyle(.white)
+                    .tint(.white)
+                    .font(.body.weight(.semibold))
+                    .textFieldStyle(.plain)
+                    .focused($isNameFocused)
+                    .submitLabel(.done)
+                    .onSubmit { create() }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .accessibilityIdentifier("newPlaylistName")
+                    .onAppear { isNameFocused = true }
+                Button {
+                    isNameFocused = false
+                    isCreating = false
+                    newName = ""
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 20, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(accent)
+                .accessibilityLabel(L.string("coda.playlist.cancelCreate"))
+                Button { create() } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 20, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(accent)
+                .accessibilityLabel(L.string("coda.playlist.createConfirm"))
+                .disabled(newName.trimmingCharacters(
+                    in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.vertical, 12)
+    }
+
+    /// Tapping toggles 「我喜欢」, the same as the old heart did.
+    private var likedRow: some View {
+        Button { toggleLiked() } label: {
+            row(name: likedName,
+                detail: String(format: L.string("home.likedSongsCount"),
+                               viewModel.favorites.tracks.count),
+                contains: liked) {
+                if let cover = viewModel.favorites.tracks.first?.coverURL {
+                    CachedCoverImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: { Color.white.opacity(0.08) }
+                } else {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(accent)
+                }
+            }
+        }
+        .accessibilityIdentifier("collectLikedPlaylist")
+        .accessibilityValue(liked ? L.string("coda.playlist.contains")
+                                  : L.string("coda.playlist.notCollected"))
+    }
+
+    private func playlistRow(_ playlist: SavedPlaylist) -> some View {
+        let included = contains(playlist)
+        return Button {
+            if included { remove(from: playlist) } else { add(to: playlist) }
+        } label: {
+            row(name: playlist.displayTitle,
+                detail: String(format: L.string("home.likedSongsCount"),
+                               playlist.tracks.count),
+                contains: included) {
+                PlaylistArtwork(playlistId: playlist.playlistId,
+                                directory: viewModel.context.dataDirectory,
+                                size: 48, revision: viewModel.artworkRevision) {
+                    if let cover = playlist.tracks.first?.coverURL {
+                        CachedCoverImage(url: cover) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: { Color.white.opacity(0.08) }
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                    } else {
+                        Image(systemName: "music.note")
+                            .frame(width: 48, height: 48)
+                            .background(Color.white.opacity(0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                    }
+                }
+            }
+        }
+        .accessibilityValue(included ? L.string("coda.playlist.contains")
+                                     : L.string("coda.playlist.notCollected"))
+    }
+
+    private func row<Artwork: View>(name: String, detail: String, contains: Bool,
+                                    @ViewBuilder artwork: () -> Artwork) -> some View {
+        HStack(spacing: 16) {
+            artwork()
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(.body.weight(.semibold))
+                Text(detail + (contains
+                               ? " · " + L.string("coda.playlist.contains") : ""))
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+            }
+            .lineLimit(1)
+            Spacer(minLength: 4)
+            if contains {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 25, weight: .regular))
+                    .foregroundStyle(accent)
+                    .frame(width: 44, height: 44)
+            }
+        }
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+    }
+
+    private func perform(_ change: @escaping @MainActor () async -> Void) {
+        guard !isSaving else { return }
+        isNameFocused = false
+        isSaving = true
+        Task { @MainActor in
+            defer { isSaving = false }
+            await change()
+        }
+    }
+
+    private func toggleLiked() {
+        let wasLiked = liked
+        perform {
+            await viewModel.toggleLike(track: track)
+            guard viewModel.isLikedSync(track: track) != wasLiked else {
+                AlohaPluginToastCenter.shared.show(L.string("coda.playlist.addFailed"))
+                return
+            }
+            AlohaPluginToastCenter.shared.show(String(
+                format: L.string(wasLiked ? "coda.playlist.removed"
+                                          : "coda.playlist.added"), likedName))
+            onClose()
+        }
+    }
+
+    private func add(to playlist: SavedPlaylist) {
+        perform {
+            if await viewModel.addTrack(track, to: playlist) {
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.playlist.added"), playlist.displayTitle))
+                onClose()
+            } else {
+                AlohaPluginToastCenter.shared.show(L.string("coda.playlist.addFailed"))
+            }
+        }
+    }
+
+    private func remove(from playlist: SavedPlaylist) {
+        perform {
+            await viewModel.removeTrack(track, from: playlist)
+            // removeTrack reports nothing; verify against the
+            // published list before claiming success.
+            if let updated = viewModel.playlists.first(
+                where: { $0.playlistId == playlist.playlistId }),
+               !contains(updated) {
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.playlist.removed"), playlist.displayTitle))
+                onClose()
+            } else {
+                AlohaPluginToastCenter.shared.show(L.string("coda.playlist.removeFailed"))
+            }
+        }
+    }
+
+    private func create() {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            AlohaPluginToastCenter.shared.show(L.string("coda.playlist.enterName"))
+            return
+        }
+        perform {
+            if await viewModel.createPlaylist(
+                name: name, fallback: name, tracks: [track]) != nil {
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.playlist.added"), name))
+                onClose()
+            } else {
+                AlohaPluginToastCenter.shared.show(L.string("coda.playlist.createFailed"))
+            }
+        }
+    }
+}
+
+// MARK: - Queue (IOSPlaybackQueueView.swift)
+//
+// Coda's inline queue in the 简约 skin only; other skins keep
+// UpNextPanelView. No PlaybackHandoffList (Aloha has no
+// handoff), no FM/AutoMix rows.
+
+private struct AlohaCodaQueueView: View {
+    let player: PlayerViewModel
+    @State private var rows: [AlohaCodaQueueItem] = []
+
+    private var upcomingKey: [String] {
+        player.upNextTracks.map { "\($0.index):\($0.track.effectiveSource.rawValue):\($0.track.videoId)" }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L.string("nowplaying.upNext"))
+                        .font(.title2.weight(.bold))
+                    Text(String(format: L.string("coda.queue.count"),
+                                player.upNextTracks.count))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                Spacer(minLength: 8)
+            }
+            List {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                    queueRow(item, upcomingIndex: index)
+                        .listRowInsets(EdgeInsets(top: 7, leading: 0, bottom: 7, trailing: 0))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
+                .onMove { offsets, destination in
+                    if player.moveUpNext(fromOffsets: offsets, toOffset: destination) {
+                        rows.move(fromOffsets: offsets, toOffset: destination)
+                    } else {
+                        reconcile()
+                    }
+                }
+                if rows.isEmpty {
+                    Text(L.string(player.currentTrack == nil
+                                  ? "coda.queue.emptyQueue"
+                                  : "nowplaying.upNext.empty"))
+                        .font(.body)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .frame(maxWidth: .infinity, minHeight: 140)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.editMode, .constant(.active))
+            .mask {
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.025),
+                    .init(color: .black, location: 0.91),
+                    .init(color: .clear, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .foregroundStyle(.white)
+        .accessibilityIdentifier("inlinePlaybackQueue")
+        .onAppear { reconcile() }
+        .onChange(of: upcomingKey) { _ in reconcile() }
+    }
+
+    /// Distinct identity per occurrence, duplicates included,
+    /// so drag reordering moves the same row throughout.
+    private func reconcile() {
+        var available = Dictionary(grouping: rows, by: { $0.key })
+        rows = player.upNextTracks.map { entry in
+            let key = "\(entry.track.effectiveSource.rawValue):\(entry.track.videoId)"
+            if var matches = available[key], !matches.isEmpty {
+                var item = matches.removeFirst()
+                available[key] = matches
+                item.track = entry.track
+                item.trackIndex = entry.index
+                return item
+            }
+            return AlohaCodaQueueItem(track: entry.track, trackIndex: entry.index)
+        }
+    }
+
+    private func queueRow(_ item: AlohaCodaQueueItem, upcomingIndex: Int) -> some View {
+        Button {
+            player.playTrack(at: item.trackIndex)
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if let cover = item.track.coverURL {
+                        SavedCoverImage(remote: cover,
+                                        local: player.localCoverURL(for: item.track)) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: { Color.white.opacity(0.08) }
+                    } else {
+                        Image(systemName: "music.note")
+                            .foregroundStyle(.white.opacity(0.4))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color.white.opacity(0.08))
+                    }
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.track.title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.95))
+                    if let artist = item.track.displayArtist {
+                        Text(artist)
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                player.removeUpNext(trackIndex: item.trackIndex)
+            } label: {
+                Label(L.string("coda.queue.remove"), systemImage: "minus.circle")
+            }
+        }
+        .accessibilityAction(named: Text(L.string("coda.queue.moveUp"))) {
+            if upcomingIndex > 0 { moveRow(at: upcomingIndex, to: upcomingIndex - 1) }
+        }
+        .accessibilityAction(named: Text(L.string("coda.queue.moveDown"))) {
+            if upcomingIndex + 1 < rows.count {
+                moveRow(at: upcomingIndex, to: upcomingIndex + 2)
+            }
+        }
+    }
+
+    private func moveRow(at index: Int, to destination: Int) {
+        let offsets = IndexSet(integer: index)
+        if player.moveUpNext(fromOffsets: offsets, toOffset: destination) {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                rows.move(fromOffsets: offsets, toOffset: destination)
+            }
+        }
+    }
+}
+
+private struct AlohaCodaQueueItem: Identifiable {
+    let id = UUID()
+    var track: PlaylistTrack
+    var trackIndex: Int
+    var key: String { "\(track.effectiveSource.rawValue):\(track.videoId)" }
 }
 
 // MARK: - Fluid background (NowPlayingFluidBackground.swift, iOS only;
@@ -1935,5 +4553,197 @@ final class AlohaFluidNativeView: UIView {
         needsFrame = !producer.submit { frame.draw() }
         if needsFrame { updateLink() }
         if blend >= 1 { self.previous = nil; transitionStart = nil }
+    }
+}
+
+
+/// Three flowing strokes identify lossless audio
+/// (NowPlayingQualityControl.swift `QualityWaveMark`, verbatim
+/// geometry).
+private struct AlohaQualityWaveMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let width = rect.width * 0.72
+        for wave in 0..<3 {
+            let offset = CGFloat(wave) * rect.width * 0.14
+            for step in 0...32 {
+                let t = CGFloat(step) / 32
+                let point = CGPoint(
+                    x: rect.minX + offset + width * t,
+                    y: rect.midY - sin(t * .pi * 2) * rect.height * 0.38
+                )
+                if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+        }
+        return path
+    }
+}
+
+/// 音源优选 (Coda `PlaybackSourcePicker.swift`), opened from the
+/// quality badge under the scrubber: the song and what is
+/// playing now, the default-quality preference, this song's
+/// quality choices and every channel the resolver knows, over
+/// Aloha's existing `playQuality` / `defaultAudioQuality` /
+/// `chooseChannel`. Coda's per-platform tier lists have no
+/// Aloha counterpart (channels answer one stream each), so the
+/// channel rows carry their format instead; picking one moves
+/// playback there, as in Coda.
+private struct AlohaSourcePickerSheet: View {
+    let player: PlayerViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let track = player.currentTrack {
+                    Section {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(track.title).font(.headline).lineLimit(2)
+                            Text(currentDescription)
+                                .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+                Section {
+                    Picker(selection: Binding(
+                        get: { player.defaultAudioQuality },
+                        set: { player.defaultAudioQuality = $0 }
+                    )) {
+                        ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
+                            Text(defaultQualityLabel(quality)).tag(quality)
+                        }
+                    } label: {
+                        Text(L.string("play.quality.default"))
+                    }
+                }
+                if player.offersQuality {
+                    Section(L.string("play.quality.thisSong")) {
+                        let current = MusicQualityChoice.of(player.currentQualityFormat)
+                        ForEach(MusicQualityChoice.allCases) { choice in
+                            Button {
+                                player.playQuality(choice.preference)
+                            } label: {
+                                HStack {
+                                    Text(choice.title)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    if choice == current {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(player.themeAccent)
+                                    }
+                                }
+                            }
+                            .disabled(player.changingQuality)
+                        }
+                    }
+                }
+                Section(L.string("nowplaying.menu.channels")) {
+                    if player.channelAttempts.isEmpty {
+                        Text(L.string("nowplaying.channels.empty"))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(player.channelAttempts.enumerated()), id: \.offset) { _, attempt in
+                            let isCurrent: Bool = {
+                                if case .succeeded = attempt.outcome { return true }
+                                return false
+                            }()
+                            Button {
+                                player.chooseChannel(provider: attempt.provider)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: channelStatusSymbol(attempt, isCurrent: isCurrent))
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(channelStatusTint(attempt, isCurrent: isCurrent))
+                                        .frame(width: 26)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(player.channelDisplayName(for: attempt.provider))
+                                            .foregroundStyle(.primary)
+                                        Text(channelStatusText(attempt))
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if isCurrent {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(player.themeAccent)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isCurrent)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(L.string("coda.sourcePicker.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("settings.done")) { dismiss() }
+                }
+            }
+            .disabled(player.changingQuality)
+            .overlay {
+                if player.changingQuality {
+                    ProgressView(L.string("coda.sourcePicker.switching"))
+                        .padding(16)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+        }
+    }
+
+    private var currentDescription: String {
+        var parts: [String] = []
+        if let label = player.audioSourceLabel { parts.append(label) }
+        if let format = player.currentQualityFormat, format.codec != .unknown {
+            parts.append(format.label)
+        }
+        if parts.isEmpty { return L.string("play.quality.unconfirmed") }
+        return L.string("coda.sourcePicker.current") + parts.joined(separator: " · ")
+    }
+
+    private func defaultQualityLabel(_ quality: AudioQualityPreference) -> String {
+        switch quality {
+        case .losslessFirst: return L.string("settings.audioQuality.losslessFirst")
+        case .losslessOnly: return L.string("settings.audioQuality.losslessOnly")
+        case .high: return L.string("settings.audioQuality.high")
+        case .standard: return L.string("settings.audioQuality.standard")
+        }
+    }
+
+    private func channelStatusSymbol(_ attempt: ResolveAttempt, isCurrent: Bool) -> String {
+        if isCurrent { return "speaker.wave.2.fill" }
+        switch attempt.outcome {
+        case .failed: return "exclamationmark.triangle.fill"
+        case .notTried: return "circle.dashed"
+        case .succeeded: return "speaker.wave.2.fill"
+        }
+    }
+
+    private func channelStatusTint(_ attempt: ResolveAttempt, isCurrent: Bool) -> Color {
+        if isCurrent { return player.themeAccent }
+        switch attempt.outcome {
+        case .failed: return player.themeAmber
+        case .notTried: return .secondary
+        case .succeeded: return player.themeAccent
+        }
+    }
+
+    private func channelStatusText(_ attempt: ResolveAttempt) -> String {
+        switch attempt.outcome {
+        case .succeeded(let format):
+            if let format, !format.isEmpty {
+                return "\(L.string("nowplaying.channels.playable")) · \(format)"
+            }
+            return L.string("nowplaying.channels.playable")
+        case .failed(let error):
+            return error.localizedDescription
+        case .notTried:
+            return L.string("nowplaying.channels.notTried")
+        }
     }
 }

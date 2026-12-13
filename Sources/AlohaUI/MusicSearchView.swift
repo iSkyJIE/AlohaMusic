@@ -1191,6 +1191,7 @@ struct MusicSearchView: View {
             viewModel.subscription.hasOfficialSource || AlohaChannelPlugin.isAvailable($0)
         }.count
         return catalogs + (viewModel.extSources.catalogs().isEmpty ? 0 : 1)
+            + AlohaGlobalPlugin.platforms.count
     }
 
     // MARK: Kind chips + filters
@@ -1873,6 +1874,9 @@ struct MusicSearchView: View {
         } else if !extCatalogs.isEmpty, extFailed {
             failed.append(.ext)
         }
+        // Coda platform plugins switched on in 账号管理 search
+        // globally too (Jack 2026-12-13), not only in 探索.
+        mergedLists.append(contentsOf: await AlohaGlobalPlugin.searchTracks(query: text))
         let merged = SourcedSearch.merge(mergedLists, query: text)
         results = merged
         // Land YouTube with the catalogs (1.0.139): it used to wait

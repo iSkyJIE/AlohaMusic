@@ -2,8 +2,8 @@
 // `Sources/Coda/DesignSystem/PlatformMark.swift:1-164`
 // (`PlatformGlyph` + `PlatformMark`), verbatim apart from
 // taking the source id/glyph/short name directly instead of
-// Coda's descriptor. The cover-corner marks (:166-240) are
-// not ported: Aloha covers do not badge platforms.
+// Coda's descriptor. The cover-corner marks (:185-237) live
+// in AlohaPluginPlaylistCard's explore badge overlay.
 import CoreText
 import os
 import SwiftUI
@@ -37,6 +37,13 @@ struct AlohaPlatformGlyph: Shape {
             }
         }
         if let drawing = drawings[provider] { return drawing }
+        // YouTube is Aloha's own platform plugin and its manifest
+        // carries no glyph, so it fell through to a "Y" in a ring
+        // (Jack 2026-12-13). Draw its play mark instead, wherever
+        // a platform mark shows.
+        if provider == "youtube" || provider == "aloha-youtube" {
+            return drawing(of: "youtube")
+        }
         return letter(shortName.first.map(String.init) ?? "?")
     }
 
@@ -140,6 +147,18 @@ struct AlohaPlatformGlyph: Shape {
             glyph.curve(9.9, 17.75, 9.5, 17.5, 9.5, 17.05)
             glyph.line(9.5, 13.25)
             glyph.curve(9.5, 12.75, 9.9, 12.5, 10.3, 12.75)
+            glyph.closeSubpath()
+        case "youtube":
+            // The YouTube play mark in the same single-color line
+            // style as the marks above: a rounded-rectangle screen
+            // (wider than tall, as the real mark is) with the play
+            // triangle filled in its center.
+            glyph.addRoundedRect(in: CGRect(x: 1.9, y: 4.9, width: 20.2, height: 14.2),
+                                 cornerSize: CGSize(width: 4.2, height: 4.2))
+            glyph = glyph.strokedPath(line)
+            glyph.move(10.1, 8.7)
+            glyph.line(10.1, 15.3)
+            glyph.line(15.9, 12)
             glyph.closeSubpath()
         default: break
         }

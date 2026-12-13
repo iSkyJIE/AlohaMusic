@@ -203,7 +203,59 @@ final class LyricsStore: ObservableObject {
     /// the catalog IDs, then keyword search), but the panel
     /// keeps whatever it is showing.
     func fetchLyrics(for track: PlaylistTrack) async -> Lyrics? {
-        await loader().load(track: track)
+        if let loaded = await loader().load(track: track) { return loaded }
+        return await Self.pluginLyrics(for: track)
+    }
+
+    /// Lyrics from platform plugins (Coda AlternativeLyricsAPI:
+    /// every active plugin with `lyrics@1`, enabled or
+    /// matchOnly): the track's own plugin first, then the
+    /// other lyric providers matched by search. Jack
+    /// 2026-12-13: plugin 音源 used globally, lyrics included.
+    @MainActor
+    static func pluginLyrics(for track: PlaylistTrack) async -> Lyrics? {
+        let manager = AlohaPluginManager.shared
+        var providers: [String] = []
+        if let ext = track.catalogIDs?[.ext] {
+            let owner = ext.split(separator: "\u{1}", maxSplits: 1).first.map(String.init)
+            if let owner, manager.canFetchLyrics(provider: owner) { providers.append(owner) }
+        }
+        for provider in manager.lyricProviders where !providers.contains(provider) {
+            providers.append(provider)
+        }
+        let keyword = [track.title, track.artist ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        for provider in providers {
+            var song = track.catalogIDs?[.ext].flatMap { ext -> AlohaPluginSong? in
+                let parts = ext.split(separator: "\u{1}", maxSplits: 1).map(String.init)
+                guard parts.count == 2, parts[0] == provider else { return nil }
+                return AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1])
+            }
+            if song == nil {
+                let found = (try? await manager.searchSongs(
+                    provider: provider, keyword: keyword, limit: 10)) ?? []
+                song = AlohaPluginStreamProvider.bestMatch(found, track: track)
+            }
+            guard let song,
+                  let plugin = try? await manager.lyrics(provider: provider, song: song),
+                  let plugin else { continue }
+            var lines: [LyricLine] = []
+            var synced = true
+            if let yrc = plugin.yrc, let parsed = Lyrics.parseYRC(yrc) {
+                lines = parsed
+            } else if let lrc = plugin.lrc {
+                let parsed = Lyrics.parseLRCWithSync(lrc)
+                lines = parsed.lines
+                synced = parsed.synced
+            }
+            guard !lines.isEmpty else { continue }
+            if let translation = plugin.translation, !translation.isEmpty {
+                lines = Lyrics.addingTranslation(lines, translation: translation)
+            }
+            let name = AlohaPluginSourceDirectory.names[provider] ?? provider
+            return Lyrics(lines: lines, sourceLabel: name, synced: synced)
+        }
+        return nil
     }
 
     /// Load the lyric for a track (no-op when it is already the
@@ -275,6 +327,8 @@ final class LyricsStore: ObservableObject {
         isLoading = true
         if let loaded = await loader.load(track: track), loaded != lyrics {
             lyrics = loaded
+        } else if lyrics == nil {
+            lyrics = await Self.pluginLyrics(for: track)
         }
         isLoading = false
     }
@@ -490,6 +544,10 @@ struct LyricsPanelView: View {
     /// Display size: 28pt in the Now Playing panel, 22pt on the
     /// standalone lyrics page.
     var fontSize: CGFloat = 28
+    /// Translation rows under each line; the 简约 player's
+    /// annotation button toggles this (Coda
+    /// `settings.showLyricsTranslation`).
+    var showsTranslation: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The translation size for this panel size (Yingxia
@@ -607,7 +665,7 @@ struct LyricsPanelView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let translation = line.translation, !translation.isEmpty {
+            if showsTranslation, let translation = line.translation, !translation.isEmpty {
                 Text(store.displayText(translation))
                     .font(look.font(size: translationSize, weight: .semibold))
                     .foregroundStyle(lit ? sung : dimmed)
