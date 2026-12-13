@@ -339,7 +339,7 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
         return ResolvedSourceStream(
             url: url, headers: headers,
             claimedQuality: value["quality"]?.string,
-            upstream: platform.descriptor.name)
+            upstream: await platform.descriptor.name)
     }
 }
 
@@ -1061,6 +1061,7 @@ struct AlohaExploreCategory: Identifiable {
     var id: String { title }
 
     /// ExploreCategory.all (AggregateExplore.swift:21-41).
+    @MainActor
     static func all(of platforms: [AlohaScriptPlatform]) -> [AlohaExploreCategory] {
         let aliases = ["国语": "华语", "电音": "电子", "嘻哈": "说唱",
                        "动漫": "ACG", "老歌": "怀旧", "官方歌单": "官方"]
@@ -1173,6 +1174,7 @@ struct AlohaExploreView: View {
     @State private var catalogRevision = 0
 
     private var platforms: [AlohaScriptPlatform] { manager.enabledPlatforms }
+    @MainActor
     private var categories: [AlohaExploreCategory] { AlohaExploreCategory.all(of: platforms) }
 
     var body: some View {
@@ -1580,11 +1582,21 @@ struct AlohaToplistsView: View {
 
 // MARK: - Detail pages (playlist / album / artist / song list)
 
-struct AlohaSongsPageRequest: Identifiable {
+struct AlohaSongsPageRequest: Identifiable, Hashable {
     let title: String
     let platform: AlohaScriptPlatform
     let songs: [AlohaPluginSong]
     var id: String { platform.provider + ":" + title }
+
+    static func == (lhs: AlohaSongsPageRequest, rhs: AlohaSongsPageRequest) -> Bool {
+        lhs.platform === rhs.platform && lhs.title == rhs.title && lhs.songs == rhs.songs
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(ObjectIdentifier(platform))
+        hasher.combine(title)
+        hasher.combine(songs)
+    }
 }
 
 /// A recommended song list (AggregateSongsPage,

@@ -94,7 +94,9 @@ final class AlohaScriptPlatform: ObservableObject {
     /// .swift:653-670); nil until refreshed.
     var dynamicExploreShelves: [AlohaExploreShelf]?
 
-    var provider: String { source.id }
+    /// Immutable source id; readable off the main actor
+    /// (stream provider resolution runs nonisolated).
+    nonisolated var provider: String { source.id }
 
     // Session
     private var credentials: [String: String] = [:]
