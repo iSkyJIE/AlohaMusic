@@ -840,7 +840,6 @@
 "sources.stat.sources" = "소스";
 "sources.find" = "구독에서 소스 찾기";
 "sources.clear" = "지우기";
-"sources.accounts.footer" = "듣는 채널에 로그인하면 팔로우와 더 높은 음질을 사용할 수 있습니다.";
 "sources.turnOn" = "켜기";
 "sources.turnOff" = "끄기";
 "sources.add" = "소스 추가";
@@ -929,7 +928,6 @@
 "disclaimer.clause6.title" = "기타";
 "disclaimer.clause6.body" = "권리 침해 우려는 GitHub Issues로 연락해 주세요. 약관이 업데이트되면 다시 확인해야 합니다.";
 "accounts.title" = "계정 관리";
-"accounts.footer" = "설치된 플랫폼 플러그인이 있는 플랫폼만 표시됩니다.";
 "accounts.notLoggedIn" = "로그인 안 됨";
 "accounts.loggedIn" = "로그인됨";
 "accounts.logout" = "로그아웃";
@@ -979,7 +977,6 @@
 "plugin.list.title" = "설치된 플러그인";
 "plugin.list.enabledCount" = "%d개 활성화됨";
 "plugin.list.empty" = "아직 플랫폼 플러그인이 없습니다";
-"plugin.footer" = "설치할 플러그인과 그 서비스·계정은 본인 책임입니다. Aloha는 플랫폼 플러그인을 내장하지 않습니다.";
 "plugin.delete.title" = "플러그인 삭제";
 "plugin.delete.message" = "“%@”을(를) 삭제합니다. 다시 사용하려면 다시 가져와야 합니다.";
 "plugin.delete" = "삭제";
@@ -1014,7 +1011,6 @@
 "plugin.sources.add" = "플러그인 소스 추가";
 "plugin.sources.addButton" = "추가";
 "plugin.sources.urlPlaceholder" = "플러그인 소스 인덱스 URL (JSON)";
-"plugin.sources.footer" = "플러그인 소스는 설치 가능한 플랫폼 플러그인의 JSON 인덱스를 반환하는 URL입니다. 소스를 눌러 인덱스를 불러온 뒤 「설치」를 누르세요.";
 "plugin.sources.loading" = "인덱스 불러오는 중…";
 "plugin.sources.count" = "플러그인 %d개";
 "plugin.sources.noPlugins" = "이 소스에 플러그인이 없습니다";
@@ -1138,7 +1134,6 @@
 "plugin.install.failedTitle" = "플러그인을 설치할 수 없습니다";
 "plugin.install.fromURLTitle" = "URL에서 플러그인 설치";
 "plugin.install.linkHint" = ".codaplugin 또는 .alohaPlugin 파일의 https 주소를 입력하세요";
-"plugin.legacy.footer" = "켜면 플러그인이 Aloha가 이전에 저장한 이 플랫폼의 로그인 자격 증명을 읽을 수 있어 다시 로그인할 필요가 없습니다. 자격 증명은 플러그인 작성자의 코드에 전달됩니다.";
 "plugin.legacy.granted" = "이전 플랫폼 로그인 승계됨: %@";
 "plugin.legacy.title" = "이전 플랫폼 승계";
 "plugin.legacy.toggle" = "저장된 %@ 로그인 전달";
@@ -1159,7 +1154,6 @@
 "plugin.restart" = "다시 시작";
 "plugin.signature" = "서명";
 "plugin.signature.firstRecord" = "서명됨. 작성자 키를 처음 기록합니다(%@…)";
-"plugin.signature.footer" = "Aloha는 플러그인 내용이 작성자가 처음 설치한 것과 일치하는지만 확인합니다. 플러그인이 안전하거나 합법적이라는 뜻은 아닙니다.";
 "plugin.signature.keyChanged" = "작성자 키가 변경되었습니다";
 "plugin.signature.mismatch" = "서명이 처음 설치와 일치하지 않습니다";
 "plugin.signature.missing" = "서명이 없습니다";

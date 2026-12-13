@@ -771,9 +771,6 @@ struct AlohaAccountsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 AlohaAccountCardsSection(settingsStore: settingsStore)
-                Text(L.string("accounts.footer"))
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
             }
             .padding(16)
             .frame(maxWidth: 1240)

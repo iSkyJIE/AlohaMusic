@@ -840,7 +840,6 @@
 "sources.stat.sources" = "隨選來源";
 "sources.find" = "尋不訂閱取的來點";
 "sources.clear" = "清除";
-"sources.accounts.footer" = "登入你收聽的管道帳號，取得關示與較醒喇質。";
 "sources.turnOn" = "開啟";
 "sources.turnOff" = "關閉";
 "sources.add" = "加入來源";
@@ -929,7 +928,6 @@
 "disclaimer.clause6.title" = "其他";
 "disclaimer.clause6.body" = "如有侵權請透過 GitHub Issues 聯繫。條款更新後需重新確認。";
 "accounts.title" = "帳號管理";
-"accounts.footer" = "只顯示已安裝平台插件的平台。沒裝插件，平台不會出現。";
 "accounts.notLoggedIn" = "未登入";
 "accounts.loggedIn" = "已登入";
 "accounts.logout" = "登出";
@@ -979,7 +977,6 @@
 "plugin.list.title" = "插件列表";
 "plugin.list.enabledCount" = "%d 個已啟用";
 "plugin.list.empty" = "還沒有平台插件，從上面安裝一個吧";
-"plugin.footer" = "平台插件由你自行選擇安裝，插件存取的服務與帳號由你自行承擔責任，請遵守所在地法律法規。Aloha 不內置任何平台插件。";
 "plugin.delete.title" = "刪除插件";
 "plugin.delete.message" = "將刪除「%@」，之後需要重新匯入才能使用。";
 "plugin.delete" = "刪除";
@@ -1014,7 +1011,6 @@
 "plugin.sources.add" = "新增插件源";
 "plugin.sources.addButton" = "新增";
 "plugin.sources.urlPlaceholder" = "插件源索引網址（JSON）";
-"plugin.sources.footer" = "插件源是一個返回 JSON 索引的網址，索引裡列出可安裝的平台插件。點插件源讀取索引，點「安裝」安裝插件。";
 "plugin.sources.loading" = "正在讀取索引…";
 "plugin.sources.count" = "%d 個插件";
 "plugin.sources.noPlugins" = "這個源裡沒有插件";
@@ -1138,7 +1134,6 @@
 "plugin.install.failedTitle" = "無法安裝插件";
 "plugin.install.fromURLTitle" = "從網址安裝插件";
 "plugin.install.linkHint" = "輸入 .codaplugin 或 .alohaPlugin 檔案的 https 位址";
-"plugin.legacy.footer" = "開啟後，插件可以讀取 Aloha 之前儲存的該平台登入憑證，免去重新登入。憑證會交給插件的作者編寫的程式碼處理。";
 "plugin.legacy.granted" = "已承接舊平台登入：%@";
 "plugin.legacy.title" = "承接舊平台";
 "plugin.legacy.toggle" = "交給它 %@ 已儲存的登入";
@@ -1159,7 +1154,6 @@
 "plugin.restart" = "重新啟動";
 "plugin.signature" = "簽名";
 "plugin.signature.firstRecord" = "已簽名，首次記錄作者金鑰（%@…）";
-"plugin.signature.footer" = "Aloha 只確認插件內容與作者首次安裝時一致，不代表插件安全或合法。";
 "plugin.signature.keyChanged" = "作者金鑰已變更";
 "plugin.signature.mismatch" = "簽名與首次安裝不符";
 "plugin.signature.missing" = "簽名缺失";

@@ -394,10 +394,6 @@ struct AlohaPluginApprovalView: View {
                             }
                         } header: {
                             Text(L.string("plugin.legacy.title"))
-                        } footer: {
-                            Text(L.string("plugin.legacy.footer"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
                         }
                     }
 
@@ -407,10 +403,6 @@ struct AlohaPluginApprovalView: View {
                             .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
-                    } footer: {
-                        Text(L.string("plugin.signature.footer"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)

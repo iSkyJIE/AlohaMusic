@@ -864,7 +864,6 @@
 "sources.stat.sources" = "Sources";
 "sources.find" = "Find a source in subscriptions";
 "sources.clear" = "Clear";
-"sources.accounts.footer" = "Sign in to the channels you listen with, for your follows and higher quality.";
 "sources.turnOn" = "Turn On";
 "sources.turnOff" = "Turn Off";
 "sources.add" = "Add a Source";
@@ -956,7 +955,6 @@
 "disclaimer.clause6.title" = "Other";
 "disclaimer.clause6.body" = "For infringement concerns, contact us via GitHub Issues. Updated terms must be confirmed again.";
 "accounts.title" = "Accounts";
-"accounts.footer" = "Only platforms with an installed platform plugin are shown. Without a plugin, the platform does not appear.";
 "accounts.notLoggedIn" = "Not signed in";
 "accounts.loggedIn" = "Signed in";
 "accounts.logout" = "Sign Out";
@@ -1006,7 +1004,6 @@
 "plugin.list.title" = "Installed Plugins";
 "plugin.list.enabledCount" = "%d enabled";
 "plugin.list.empty" = "No platform plugins yet — install one above";
-"plugin.footer" = "You choose which platform plugins to install and are responsible for the services and accounts they access. Aloha bundles no platform plugins.";
 "plugin.delete.title" = "Delete Plugin";
 "plugin.delete.message" = "“%@” will be deleted; you will need to import it again to use it.";
 "plugin.delete" = "Delete";
@@ -1041,7 +1038,6 @@
 "plugin.sources.add" = "Add Plugin Source";
 "plugin.sources.addButton" = "Add";
 "plugin.sources.urlPlaceholder" = "Plugin source index URL (JSON)";
-"plugin.sources.footer" = "A plugin source is a URL serving a JSON index of installable platform plugins. Tap a source to load its index, then tap Install.";
 "plugin.sources.loading" = "Loading index…";
 "plugin.sources.count" = "%d plugins";
 "plugin.sources.noPlugins" = "No plugins in this source";
@@ -1165,7 +1161,6 @@
 "plugin.install.failedTitle" = "Could not install plugin";
 "plugin.install.fromURLTitle" = "Install plugin from URL";
 "plugin.install.linkHint" = "Enter the https address of a .codaplugin or .alohaPlugin file";
-"plugin.legacy.footer" = "When on, the plugin can read this platform's sign-in credentials Aloha saved earlier, so you do not need to sign in again. The credentials are handed to code written by the plugin's author.";
 "plugin.legacy.granted" = "Legacy platform sign-in handed over: %@";
 "plugin.legacy.title" = "Take over legacy platform";
 "plugin.legacy.toggle" = "Hand it the saved %@ sign-in";
@@ -1186,7 +1181,6 @@
 "plugin.restart" = "Restart";
 "plugin.signature" = "Signature";
 "plugin.signature.firstRecord" = "Signed. Recording the author's key for the first time (%@…)";
-"plugin.signature.footer" = "Aloha only confirms the plugin matches what its author first installed. That does not mean the plugin is safe or lawful.";
 "plugin.signature.keyChanged" = "The author's key has changed";
 "plugin.signature.mismatch" = "Signature does not match the first install";
 "plugin.signature.missing" = "Signature missing";

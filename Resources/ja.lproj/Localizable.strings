@@ -840,7 +840,6 @@
 "sources.stat.sources" = "配信ソース";
 "sources.find" = "サブスクリプションでソースを探す";
 "sources.clear" = "クリア";
-"sources.accounts.footer" = "聴くチャンネルにサインインすると、フォローと高音質を利用できます。";
 "sources.turnOn" = "オンにする";
 "sources.turnOff" = "オフにする";
 "sources.add" = "ソースを追加";
@@ -929,7 +928,6 @@
 "disclaimer.clause6.title" = "その他";
 "disclaimer.clause6.body" = "権利侵害の懸念は GitHub Issues でご連絡ください。条項が更新されたら再度確認が必要です。";
 "accounts.title" = "アカウント管理";
-"accounts.footer" = "インストール済みプラットフォームプラグインのプラットフォームのみ表示されます。";
 "accounts.notLoggedIn" = "未ログイン";
 "accounts.loggedIn" = "ログイン済み";
 "accounts.logout" = "ログアウト";
@@ -979,7 +977,6 @@
 "plugin.list.title" = "プラグイン一覧";
 "plugin.list.enabledCount" = "%d 個が有効";
 "plugin.list.empty" = "プラットフォームプラグインはまだありません";
-"plugin.footer" = "インストールするプラグインとそのサービス・アカウントは自己責任です。Aloha はプラットフォームプラグインを同梱しません。";
 "plugin.delete.title" = "プラグインを削除";
 "plugin.delete.message" = "「%@」を削除します。再度使うにはインポートし直す必要があります。";
 "plugin.delete" = "削除";
@@ -1014,7 +1011,6 @@
 "plugin.sources.add" = "プラグインソースを追加";
 "plugin.sources.addButton" = "追加";
 "plugin.sources.urlPlaceholder" = "プラグインソースのインデックスURL（JSON）";
-"plugin.sources.footer" = "プラグインソースは、インストール可能なプラットフォームプラグインのJSONインデックスを返すURLです。ソースをタップして読み込み、「インストール」をタップしてください。";
 "plugin.sources.loading" = "インデックスを読み込み中…";
 "plugin.sources.count" = "%d 個のプラグイン";
 "plugin.sources.noPlugins" = "このソースにプラグインはありません";
@@ -1138,7 +1134,6 @@
 "plugin.install.failedTitle" = "プラグインをインストールできません";
 "plugin.install.fromURLTitle" = "URL からプラグインをインストール";
 "plugin.install.linkHint" = ".codaplugin または .alohaPlugin ファイルの https アドレスを入力してください";
-"plugin.legacy.footer" = "オンにすると、プラグインは Aloha が以前保存したこのプラットフォームのログイン認証情報を読み取れるため、再ログインは不要です。認証情報はプラグイン作者のコードに渡されます。";
 "plugin.legacy.granted" = "旧プラットフォームのログインを引き継ぎ済み：%@";
 "plugin.legacy.title" = "旧プラットフォームの引き継ぎ";
 "plugin.legacy.toggle" = "保存済みの %@ ログインを渡す";
@@ -1159,7 +1154,6 @@
 "plugin.restart" = "再起動";
 "plugin.signature" = "署名";
 "plugin.signature.firstRecord" = "署名済み。作者のキーを初めて記録します（%@…）";
-"plugin.signature.footer" = "Aloha はプラグインの内容が作者の初回インストール時と一致することだけを確認します。プラグインが安全または合法であることを意味しません。";
 "plugin.signature.keyChanged" = "作者のキーが変更されました";
 "plugin.signature.mismatch" = "署名が初回インストールと一致しません";
 "plugin.signature.missing" = "署名がありません";

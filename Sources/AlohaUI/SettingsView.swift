@@ -4746,8 +4746,7 @@ struct AlohaSourcesAccountsView: View {
     }
 
     private var accountsSection: some View {
-        section(title: L.string("sources.filter.accounts"), count: accountCount,
-                footer: L.string("sources.accounts.footer")) {
+        section(title: L.string("sources.filter.accounts"), count: accountCount) {
             VStack(alignment: .leading, spacing: 12) {
                 // 账号管理 cards (Coda MusicAccountsSection /
                 // SwitcherCard): one per installed+enabled
