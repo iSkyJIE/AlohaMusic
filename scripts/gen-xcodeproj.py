@@ -151,6 +151,7 @@ PLUGIN_FILES = [
     "AlohaDisclaimer.swift",
     "AlohaAccounts.swift",
     "AlohaPluginInstall.swift",
+    "AlohaPlatformPlugins.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
@@ -785,10 +786,20 @@ pbxproj = """// !$*UTF8*$!
 \t\t100000000000000000000015 /* Release */ = {
 \t\t\tisa = XCBuildConfiguration;
 \t\t\tbuildSettings = {
+\t\t\t\tASSETCATALOG_COMPILER_OPTIMIZATION = space;
 \t\t\t\tCODE_SIGN_IDENTITY = "";
 \t\t\t\tCODE_SIGN_STYLE = Automatic;
+\t\t\t\tDEAD_CODE_STRIPPING = YES;
 \t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 \t\t\t\tDEFINES_MODULE = YES;
+\t\t\t\t// Packaging copies a plain Release build (no archive),
+\t\t\t\t// which never strips: the shipped binary carried its
+\t\t\t\t// whole symbol table (~16 MB of __LINKEDIT). Deployment
+\t\t\t\t// postprocessing makes the plain build strip in place;
+\t\t\t\t// non-global keeps exported symbols, and the entry
+\t\t\t\t// class is found via ObjC metadata, not the symtab.
+\t\t\t\tDEPLOYMENT_POSTPROCESSING = YES;
+\t\t\t\tENABLE_TESTABILITY = NO;
 \t\t\t\tDYLIB_COMPATIBILITY_VERSION = 1;
 \t\t\t\tDYLIB_CURRENT_VERSION = 1;
 \t\t\t\tDYLIB_INSTALL_NAME_BASE = "@rpath";
@@ -808,6 +819,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"$(SRCROOT)/Sources/AlohaSoundC/include",
 \t\t\t\t);
+\t\t\t\tGCC_OPTIMIZATION_LEVEL = s;
 \t\t\t\tINFOPLIST_FILE = "GnoixPlugin-Info.plist";
 \t\t\t\tINFOPLIST_KEY_NSHumanReadableCopyright = "";
 \t\t\t\tINSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
@@ -826,8 +838,12 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"$(SRCROOT)/Sources/AlohaSoundC/include",
 \t\t\t\t);
 \t\t\t\tSKIP_INSTALL = YES;
+\t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;
+\t\t\t\tSTRIP_STYLE = "non-global";
+\t\t\t\tSTRIP_SWIFT_SYMBOLS = YES;
 \t\t\t\tSUPPORTS_MACCATALYST = NO;
-\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-O";
+\t\t\t\tSWIFT_COMPILATION_MODE = wholemodule;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";
 \t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
 \t\t\t};
 \t\t\tname = Release;
@@ -871,13 +887,20 @@ pbxproj = """// !$*UTF8*$!
 \t\t100000000000000000000115 /* Release */ = {
 \t\t\tisa = XCBuildConfiguration;
 \t\t\tbuildSettings = {
+\t\t\t\tASSETCATALOG_COMPILER_OPTIMIZATION = space;
 \t\t\t\tASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = \"AppIcon-A AppIcon-B AppIcon-C AppIcon-D AppIcon-E AppIcon-F AppIcon-G AppIcon-H\";
 \t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 \t\t\t\tCODE_SIGN_ENTITLEMENTS = "App/Aloha.entitlements";
 \t\t\t\tCODE_SIGNING_ALLOWED = NO;
 \t\t\t\tCODE_SIGNING_REQUIRED = NO;
 \t\t\t\tCURRENT_PROJECT_VERSION = 1;
+\t\t\t\tDEAD_CODE_STRIPPING = YES;
 \t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+\t\t\t\t// See the plugin Release config: packaging copies a
+\t\t\t\t// plain build, so strip via deployment postprocessing.
+\t\t\t\tDEPLOYMENT_POSTPROCESSING = YES;
+\t\t\t\tENABLE_TESTABILITY = NO;
+\t\t\t\tGCC_OPTIMIZATION_LEVEL = s;
 \t\t\t\tGENERATE_INFOPLIST_FILE = NO;
 \t\t\t\tHEADER_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
@@ -898,7 +921,11 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"$(SRCROOT)/Sources/AlohaSoundC/include",
 \t\t\t\t);
-\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-O";
+\t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;
+\t\t\t\tSTRIP_STYLE = all;
+\t\t\t\tSTRIP_SWIFT_SYMBOLS = YES;
+\t\t\t\tSWIFT_COMPILATION_MODE = wholemodule;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";
 \t\t\t\tSWIFT_VERSION = 5.0;
 \t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
 \t\t\t};

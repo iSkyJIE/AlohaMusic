@@ -4524,18 +4524,16 @@ struct AlohaSourcesAccountsView: View {
         .navigationTitle(L.string("settings.sourcesAccounts.title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // (1.0.141) Aux navigation button beside "+":
-            // 安装插件 (Coda custom-source install/manage on
-            // Aloha's LX store; see AlohaPluginInstall.swift).
-            if let lxSources {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink {
-                        AlohaPluginInstallView(settingsStore: settingsStore, store: lxSources)
-                    } label: {
-                        Label(L.string("plugin.install.title"), systemImage: "puzzlepiece.extension")
-                    }
-                    .accessibilityIdentifier("sources.plugins")
+            // Aux navigation button beside "+": 安装插件 —
+            // platform plugins (.codaplugin), NOT LX音源
+            // (Jack 2026-12-12; see AlohaPluginInstall.swift).
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink {
+                    AlohaPluginInstallView(settingsStore: settingsStore)
+                } label: {
+                    Label(L.string("plugin.install.title"), systemImage: "puzzlepiece.extension")
                 }
+                .accessibilityIdentifier("sources.plugins")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { adding = true } label: {

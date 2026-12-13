@@ -39,12 +39,16 @@ import SwiftUI
 //   settings form (clean glass cards, colour-theme accent, no
 //   system blue) instead of Coda's flowing artwork cards.
 //
-// Honest gaps, stated not faked:
-// - Only NetEase login is wired. QQ / 酷狗 / 汽水 / 波点 rows
-//   show 未登录 and open a page saying that platform's login
-//   is not connected yet — no fake QR (Coda's
-//   PlatformLoginSheet and its 18k-line platform API are not
-//   ported).
+// Jack correction (2026-12-12): platforms are PLATFORM
+// PLUGINS (.codaplugin), not built in and not LX音源. The
+// accounts page lists ONLY installed+enabled platform
+// plugins; with none installed it pops an alert prompting
+// plugin installation. Login runs the plugin's own auth@1
+// QR flow (createQr/checkLogin) in the Aloha host runtime
+// (AlohaPlatformPlugins.swift); credentials the plugin
+// returns are kept in the Keychain per plugin. The native
+// NetEase QR below remains as the fallback for a NetEase
+// login saved before plugins existed.
 // - One NetEase account (no Coda multi-account manager, no
 //   aggregate enable/disable, no export/import of login data).
 // - Credentials live in the Keychain through the existing
@@ -400,15 +404,24 @@ final class AlohaAccountStore: ObservableObject {
         neteaseNickname = isNeteaseLoggedIn ? saved["nickname"] : nil
     }
 
-    /// Settings account-card subtitle: the logged-in platform
-    /// and nickname, or 未登录.
+    /// Settings account-card subtitle: first logged-in
+    /// installed platform + nickname, or 未登录 / 未安装插件.
     var accountCardSubtitle: String {
-        guard isNeteaseLoggedIn else { return L.string("accounts.notLoggedIn") }
-        let platform = AlohaAccountPlatform.netease.name
-        if let neteaseNickname, !neteaseNickname.isEmpty {
-            return "\(platform) · \(neteaseNickname)"
+        let plugins = AlohaPlatformPluginStore.shared.enabledPlugins
+        guard !plugins.isEmpty else { return L.string("accounts.noPlugin") }
+        for plugin in plugins {
+            if let nickname = AlohaPluginAccount.nickname(pluginID: plugin.id) {
+                return nickname.isEmpty ? plugin.name : "\(plugin.name) · \(nickname)"
+            }
         }
-        return platform
+        if isNeteaseLoggedIn, plugins.contains(where: { $0.id == "netease" }) {
+            let platform = AlohaAccountPlatform.netease.name
+            if let neteaseNickname, !neteaseNickname.isEmpty {
+                return "\(platform) · \(neteaseNickname)"
+            }
+            return platform
+        }
+        return L.string("accounts.notLoggedIn")
     }
 
     /// Persist a fresh QR login (cookies from the isolated
@@ -454,30 +467,33 @@ final class AlohaAccountStore: ObservableObject {
 struct AlohaAccountsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject private var accounts = AlohaAccountStore.shared
+    @ObservedObject private var plugins = AlohaPlatformPluginStore.shared
+    @State private var showInstallPrompt = false
+    @State private var goInstall = false
 
     var body: some View {
         Form {
             Section {
-                ForEach(AlohaAccountPlatform.allCases) { platform in
+                ForEach(plugins.enabledPlugins) { plugin in
                     NavigationLink {
-                        destination(platform)
+                        AlohaPluginAccountView(settingsStore: settingsStore, plugin: plugin)
                     } label: {
                         HStack(spacing: 8) {
                             SettingsFormLabel(
-                                symbol: platform.symbol,
+                                symbol: "puzzlepiece.extension.fill",
                                 tint: settingsStore.settings.themeAccent,
-                                title: platform.name,
+                                title: plugin.name,
                                 titleColor: settingsStore.settings.themeAccent)
                                 .lineLimit(1).layoutPriority(1)
                             Spacer(minLength: 0)
-                            Text(statusText(platform))
+                            Text(statusText(plugin))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         .contentShape(Rectangle())
                     }
                     .settingsFormRowButton()
-                    .accessibilityIdentifier("accounts." + platform.rawValue)
+                    .accessibilityIdentifier("accounts." + plugin.id)
                 }
             } header: {
                 Text(L.string("accounts.title"))
@@ -489,62 +505,289 @@ struct AlohaAccountsView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("accounts.title"))
         .navigationBarTitleDisplayMode(.inline)
-        .task { await accounts.refreshNeteaseNickname() }
+        .navigationDestination(isPresented: $goInstall) {
+            AlohaPluginInstallView(settingsStore: settingsStore)
+        }
+        // No platform plugin installed: the platform does not
+        // appear at all — pop the install prompt instead
+        // (Jack 2026-12-12, Coda behaviour).
+        .alert(L.string("accounts.installPrompt.title"), isPresented: $showInstallPrompt) {
+            Button(L.string("accounts.installPrompt.button")) { goInstall = true }
+            Button(L.string("plugin.cancel"), role: .cancel) {}
+        } message: {
+            Text(L.string("accounts.installPrompt.body"))
+        }
+        .onAppear {
+            plugins.reload()
+            accounts.reload()
+            if plugins.enabledPlugins.isEmpty { showInstallPrompt = true }
+        }
     }
 
-    private func statusText(_ platform: AlohaAccountPlatform) -> String {
-        guard platform == .netease, accounts.isNeteaseLoggedIn else {
-            return L.string("accounts.notLoggedIn")
+    private func statusText(_ plugin: AlohaPlatformPlugin) -> String {
+        if let nickname = AlohaPluginAccount.nickname(pluginID: plugin.id) {
+            return nickname.isEmpty ? L.string("accounts.loggedIn") : nickname
         }
-        if let nickname = accounts.neteaseNickname, !nickname.isEmpty {
-            return nickname
+        if plugin.id == "netease", accounts.isNeteaseLoggedIn {
+            return accounts.neteaseNickname ?? L.string("accounts.loggedIn")
         }
-        return L.string("accounts.loggedIn")
-    }
-
-    @ViewBuilder
-    private func destination(_ platform: AlohaAccountPlatform) -> some View {
-        if platform == .netease {
-            if accounts.isNeteaseLoggedIn {
-                AlohaNeteaseAccountView(settingsStore: settingsStore)
-            } else {
-                AlohaNeteaseQRLoginView(settingsStore: settingsStore)
-            }
-        } else {
-            AlohaPlatformNotYetView(settingsStore: settingsStore, platform: platform)
-        }
+        return L.string("accounts.notLoggedIn")
     }
 }
 
-/// A platform whose login is not connected yet: says so
-/// plainly instead of showing a QR that cannot work.
-private struct AlohaPlatformNotYetView: View {
+/// Per-plugin account credentials in the Keychain: the
+/// credentials dictionary the plugin's auth@1.checkLogin
+/// returned, plus the nickname.
+enum AlohaPluginAccount {
+    private static func keychain(_ pluginID: String) -> MusicServerKeychain {
+        MusicServerKeychain(service: "aloha-account-\(pluginID)")
+    }
+
+    static func nickname(pluginID: String) -> String? {
+        let saved = keychain(pluginID).passwords()
+        guard saved["credentials"] != nil else { return nil }
+        return saved["nickname"] ?? ""
+    }
+
+    static func credentials(pluginID: String) -> [String: Any]? {
+        guard let raw = keychain(pluginID).password(for: "credentials"),
+              let json = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+        else { return nil }
+        return json
+    }
+
+    static func save(pluginID: String, credentials: [String: Any], nickname: String?) {
+        let kc = keychain(pluginID)
+        if let data = try? JSONSerialization.data(withJSONObject: credentials) {
+            try? kc.setPassword(String(decoding: data, as: UTF8.self), for: "credentials")
+        }
+        try? kc.setPassword(nickname, for: "nickname")
+    }
+
+    static func clear(pluginID: String) {
+        try? keychain(pluginID).removeAll()
+    }
+}
+
+/// One installed platform: signed-in state + logout, or the
+/// plugin's own auth@1 QR login.
+private struct AlohaPluginAccountView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
-    let platform: AlohaAccountPlatform
+    let plugin: AlohaPlatformPlugin
+    @ObservedObject private var accounts = AlohaAccountStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var isLoggingOut = false
+    @State private var refreshTick = 0
+
+    private var nickname: String? { AlohaPluginAccount.nickname(pluginID: plugin.id) }
+    private var legacyNetease: Bool {
+        plugin.id == "netease" && nickname == nil && accounts.isNeteaseLoggedIn
+    }
 
     var body: some View {
+        Group {
+            if nickname != nil || legacyNetease {
+                signedIn
+            } else {
+                AlohaPluginQRLoginView(settingsStore: settingsStore, plugin: plugin) {
+                    refreshTick += 1
+                }
+            }
+        }
+        .id(refreshTick)
+    }
+
+    private var signedIn: some View {
         Form {
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Image(systemName: platform.symbol)
-                        .font(.system(size: 34, weight: .medium))
-                        .foregroundStyle(settingsStore.settings.themeAccent)
-                        .accessibilityHidden(true)
-                    Text(String(format: L.string("accounts.notYet.title"), platform.name))
-                        .font(.headline)
-                        .foregroundStyle(settingsStore.settings.themeAccent)
-                    Text(L.string("accounts.notYet.body"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 14) {
+                    AlohaAccountAvatar(accent: settingsStore.settings.themeAccent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(displayName)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(plugin.name)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    Spacer()
                 }
                 .padding(.vertical, 8)
+            }
+            Section {
+                Button(role: .destructive) {
+                    isLoggingOut = true
+                    Task { await logout() }
+                } label: {
+                    HStack {
+                        Text(L.string("accounts.logout"))
+                        Spacer()
+                        if isLoggingOut { ProgressView().controlSize(.small) }
+                    }
+                }
+                .disabled(isLoggingOut)
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(platform.name)
+        .navigationTitle(plugin.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var displayName: String {
+        if let nickname, !nickname.isEmpty { return nickname }
+        if legacyNetease, let name = accounts.neteaseNickname, !name.isEmpty { return name }
+        return plugin.name
+    }
+
+    private func logout() async {
+        let runtime = AlohaPlatformPluginStore.shared.runtime(for: plugin)
+        if let credentials = AlohaPluginAccount.credentials(pluginID: plugin.id) {
+            _ = try? await runtime.call(capability: "auth@1", method: "revoke",
+                                        arguments: [credentials])
+        }
+        _ = try? await runtime.call(capability: "auth@1", method: "logout")
+        AlohaPluginAccount.clear(pluginID: plugin.id)
+        if legacyNetease { await accounts.logoutNetease() }
+        isLoggingOut = false
+        dismiss()
+    }
+}
+
+/// QR login driven by the platform plugin's auth@1
+/// (createQr -> {key,url,prompt}; checkLogin(key) ->
+/// {status,credentials,nickname}). Same phases/layout as the
+/// Coda LoginSheet port below.
+private struct AlohaPluginQRLoginView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let plugin: AlohaPlatformPlugin
+    var onLoggedIn: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private enum Phase: Equatable {
+        case loading, waiting, scanned, expired, success, failed(String)
+    }
+
+    @State private var phase: Phase = .loading
+    @State private var qrImage: UIImage?
+    @State private var prompt: String?
+    @State private var pollTask: Task<Void, Never>?
+
+    private var accent: Color { settingsStore.settings.themeAccent }
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 16) {
+                    Text(prompt ?? String(format: L.string("accounts.qr.titleGeneric"), plugin.name))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    AlohaLoginQRCodeFrame(image: qrImage, obscuresImage: phase == .expired) {
+                        if phase == .expired {
+                            VStack(spacing: 8) {
+                                Image(systemName: "arrow.clockwise.circle.fill")
+                                    .font(.system(size: 34))
+                                    .foregroundStyle(accent)
+                                Text(L.string("accounts.qr.expired"))
+                                    .font(.caption.weight(.medium))
+                                Button(L.string("accounts.qr.refresh")) { startLogin() }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(accent)
+                                    .controlSize(.small)
+                            }
+                            .padding(12)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+                    Group {
+                        switch phase {
+                        case .loading: Text(L.string("accounts.qr.loading"))
+                        case .waiting: Text(L.string("accounts.qr.waitingGeneric"))
+                        case .scanned: Text(L.string("accounts.qr.confirmWaiting"))
+                        case .expired: Text(L.string("accounts.qr.expiredHint"))
+                        case .success: Text(L.string("accounts.qr.success"))
+                        case .failed(let message): Text(message).foregroundStyle(accent)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(plugin.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if pollTask == nil { startLogin() } }
+        .onDisappear { pollTask?.cancel() }
+    }
+
+    private func startLogin() {
+        pollTask?.cancel()
+        phase = .loading
+        qrImage = nil
+        let runtime = AlohaPlatformPluginStore.shared.runtime(for: plugin)
+        pollTask = Task {
+            do {
+                guard let created = try await runtime.call(
+                    capability: "auth@1", method: "createQr") as? [String: Any],
+                      let key = created["key"] as? String,
+                      let url = created["url"] as? String else {
+                    throw AlohaPlatformPluginError.plugin(L.string("accounts.qr.failed"))
+                }
+                prompt = created["prompt"] as? String
+                qrImage = AlohaNeteaseQRLoginView.generateQR(from: url)
+                phase = .waiting
+                var consecutiveErrors = 0
+                while !Task.isCancelled {
+                    try await Task.sleep(nanoseconds: 1_500_000_000)
+                    let check: [String: Any]
+                    do {
+                        guard let result = try await runtime.call(
+                            capability: "auth@1", method: "checkLogin",
+                            arguments: [key]) as? [String: Any] else { continue }
+                        check = result
+                        consecutiveErrors = 0
+                    } catch {
+                        consecutiveErrors += 1
+                        if consecutiveErrors >= 15 { throw error }
+                        continue
+                    }
+                    switch check["status"] as? String {
+                    case "expired":
+                        phase = .expired
+                        return
+                    case "scanned":
+                        phase = .scanned
+                    case "confirmed":
+                        phase = .success
+                        let credentials = check["credentials"] as? [String: Any] ?? [:]
+                        AlohaPluginAccount.save(
+                            pluginID: plugin.id, credentials: credentials,
+                            nickname: check["nickname"] as? String)
+                        _ = try? await runtime.call(
+                            capability: "auth@1", method: "restoreSession",
+                            arguments: [credentials])
+                        try? await Task.sleep(nanoseconds: 800_000_000)
+                        onLoggedIn()
+                        dismiss()
+                        return
+                    case "error":
+                        throw AlohaPlatformPluginError.plugin(
+                            check["message"] as? String ?? L.string("accounts.qr.failed"))
+                    default:
+                        if phase != .waiting { phase = .waiting }
+                    }
+                }
+            } catch {
+                if !Task.isCancelled { phase = .failed(error.localizedDescription) }
+            }
+        }
     }
 }
 
@@ -831,7 +1074,7 @@ struct AlohaNeteaseQRLoginView: View {
         if pollTask == nil || pollTask?.isCancelled == true { startLogin(reusingKey: true) }
     }
 
-    private static func generateQR(from string: String) -> UIImage? {
+    static func generateQR(from string: String) -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
         filter.correctionLevel = "M"
