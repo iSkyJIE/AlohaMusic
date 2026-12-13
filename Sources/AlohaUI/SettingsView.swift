@@ -3821,7 +3821,7 @@ struct AlohaDiagnosticsView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(visible) { entry in
-                            Button { selected = entry } label: {
+                            Button { self.selected = entry } label: {
                                 AlohaDiagnosticRow(entry: entry, compact: compact,
                                                    tint: levelTint(entry.level))
                                     .foregroundStyle(.primary)
