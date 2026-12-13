@@ -64,10 +64,14 @@ private enum AlohaLibraryLayout: String, CaseIterable, Identifiable {
     var symbol: String { self == .merged ? "square.grid.2x2" : "rectangle.grid.1x2" }
 }
 
-private struct AlohaLibraryEntry: Identifiable {
+private struct AlohaLibraryEntry: Identifiable, Hashable {
     let playlist: AlohaPluginPlaylist
     let platform: AlohaScriptPlatform
     var id: String { platform.provider + ":" + playlist.id }
+    /// Hashable by identity alone (navigationDestination item):
+    /// the platform is a class, so equality/hash use `id`.
+    static func == (lhs: AlohaLibraryEntry, rhs: AlohaLibraryEntry) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
     var isLiked: Bool {
         playlist.title.contains("喜欢") || playlist.data[AlohaPluginModels.likedKey]?.bool == true
     }

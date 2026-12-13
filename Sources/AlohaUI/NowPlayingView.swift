@@ -934,7 +934,7 @@ private struct NowPlayingWait: View {
         switch player.presentedStyle {
         case .studio:
             Color(red: 0.925, green: 0.925, blue: 0.94)
-        case .glass, .turntable:
+        case .glass, .turntable, .coda:
             Color.black
         case .standard:
             LinearGradient(colors: [tint.darkened(by: 0.2), tint.darkened(by: 0.62)], startPoint: .top, endPoint: .bottom)
