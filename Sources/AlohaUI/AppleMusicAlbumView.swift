@@ -205,13 +205,16 @@ struct AppleMusicAlbumView: View {
     }
 
     private func loadTracks() async {
-        guard viewModel.subscription.hasOfficialSource,
+        guard viewModel.subscription.hasOfficialSource
+                || AlohaChannelPlugin.isAvailable("apple"),
               let collectionID = metadata.collectionID else { return }
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         do {
-            tracks = try await AppleMusicCatalog().albumTracks(collectionID: collectionID)
+            tracks = AlohaChannelPlugin.isAvailable("apple")
+                ? try await AlohaChannelPlugin.appleAlbumTracks(collectionID: collectionID)
+                : try await AppleMusicCatalog().albumTracks(collectionID: collectionID)
             loadFailed = false
         } catch {
             loadFailed = true

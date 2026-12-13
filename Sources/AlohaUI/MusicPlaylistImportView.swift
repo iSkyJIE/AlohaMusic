@@ -156,10 +156,17 @@ struct MusicPlaylistImportView: View {
         // Matching catalogs come only from added sources: the
         // official source's catalogs when it is added, plus
         // user music extensions. No source = no matches.
+        let channelCatalogs: [any MusicCatalogSource] =
+            [MusicPlatform.qq, .netease, .migu, .kuwo].compactMap { platform in
+                if AlohaChannelPlugin.isAvailable(platform) {
+                    return AlohaChannelCatalog(platform: platform)
+                }
+                return viewModel.subscription.hasOfficialSource
+                    ? MusicPlaylistMatcher.defaultCatalogs().first { $0.platform == platform }
+                    : nil
+            }
         let catalogs: [any MusicCatalogSource] =
-            (viewModel.subscription.hasOfficialSource
-                ? MusicPlaylistMatcher.defaultCatalogs() : [])
-            + viewModel.extSources.catalogs()
+            channelCatalogs + viewModel.extSources.catalogs()
         session = MusicPlaylistImportSession(
             matcher: MusicPlaylistMatcher(catalogs: catalogs))
         session.start(input)

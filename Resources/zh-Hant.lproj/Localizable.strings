@@ -321,6 +321,9 @@
 "home.downloads" = "已快取的歌曲";
 "home.emptyTitle" = "搜尋歌曲";
 "home.emptyBody" = "輸入歌章，隱歌章入歌理。本lPha安會不為這首歌的入喇，並從目快最好的管道無法，優先無損。";
+"home.noSourceTitle" = "尚未添加來源或插件";
+"home.noSourceBody" = "Aloha 不內置內容。請先添加來源，或安裝音樂插件後再搜尋和播放。";
+"home.installPlugin" = "安裝插件";
 "home.viewAll" = "查看全部";
 "history.removeFromHistory" = "從最近播放中移除";
 "home.clear" = "清除";

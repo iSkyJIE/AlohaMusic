@@ -341,6 +341,9 @@
 "home.downloads" = "Cached Songs";
 "home.emptyTitle" = "Search for a Song";
 "home.emptyBody" = "Type a song's name, or its name and the artist. Aloha finds the recording and plays it from the best channel available, lossless first.";
+"home.noSourceTitle" = "No Source or Plugin Yet";
+"home.noSourceBody" = "Aloha has no built-in content. Add a source, or install a music plugin, to search and play.";
+"home.installPlugin" = "Install Plugin";
 "home.viewAll" = "See All";
 "history.removeFromHistory" = "Remove from Recently Played";
 "home.clear" = "Clear";

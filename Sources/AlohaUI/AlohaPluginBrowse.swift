@@ -418,6 +418,132 @@ enum AlohaYouTubePlugin {
     }
 }
 
+// MARK: - Channel plugins qq/netease/kuwo/migu/apple (Jack 2026-12-12)
+//
+// Original catalog content is not built in either: each channel
+// works through its installed+enabled+used AlohaPlugin
+// (search@1 / catalog@1, catalog only — playback still resolves
+// through LX sources unchanged). Where a channel plugin is
+// present it replaces the official-source gate for that channel;
+// without it the official source's catalogs answer as before.
+@MainActor
+enum AlohaChannelPlugin {
+    static let ids = ["qq", "netease", "migu", "kuwo", "apple"]
+    static func platform(_ id: String) -> AlohaScriptPlatform? {
+        AlohaPluginManager.shared.browsingPlatforms.first { $0.provider == id }
+    }
+    static func isAvailable(_ id: String) -> Bool { platform(id) != nil }
+    static func isAvailable(_ platform: MusicPlatform) -> Bool { isAvailable(platform.rawValue) }
+    static var anyAvailable: Bool { ids.contains { isAvailable($0) } }
+
+    private static func track(_ song: AlohaPluginSong, id: String) -> PlaylistTrack {
+        let platform = MusicPlatform(rawValue: id)
+        var albumIDs: [MusicPlatform: String]?
+        if let platform, let albumID = song.data["albumMid"]?.string ?? song.data["albumId"]?.string,
+           !albumID.isEmpty {
+            albumIDs = [platform: albumID]
+        }
+        return PlaylistTrack(
+            videoId: song.id, title: song.title,
+            artist: song.artists.isEmpty ? nil : song.artists,
+            durationSeconds: song.duration > 0 ? song.duration : nil,
+            coverURLString: song.coverURL?.absoluteString,
+            source: PlaylistSource(rawValue: id),
+            catalogIDs: platform.map { [$0: song.id] },
+            album: song.album.isEmpty ? nil : song.album,
+            albumIDs: albumIDs)
+    }
+
+    static func searchTracks(_ platform: MusicPlatform, query: String,
+                             limit: Int = 30) async throws -> [PlaylistTrack] {
+        guard let plugin = self.platform(platform.rawValue) else { throw SourceError.noChannels }
+        let songs = try await plugin.searchSongs(keyword: query, limit: limit)
+        AlohaPluginSongRegistry.shared.remember(songs)
+        return songs.map { track($0, id: platform.rawValue) }
+    }
+
+    /// search@1.searchPlaylists as collections (qq/netease
+    /// playlists; apple albums — its searchPlaylists returns
+    /// albums). Kuwo/migu return none.
+    static func searchCollections(_ id: String, query: String,
+                                  kind: MusicCollection.Kind) async throws -> [MusicCollection] {
+        guard let plugin = platform(id), let platform = MusicPlatform(rawValue: id) else {
+            throw SourceError.noChannels
+        }
+        let value = try await plugin.call("search@1", "searchPlaylists",
+                                          .string(query), .number(30), .number(0))
+        return AlohaPluginModels.playlists(value, provider: id).map {
+            MusicCollection(kind: kind, platform: platform, collectionID: $0.id,
+                            title: $0.title,
+                            subtitle: $0.data[AlohaPluginModels.creatorNameKey]?.string,
+                            artworkURLString: $0.coverURL?.absoluteString,
+                            trackCount: $0.trackCount > 0 ? $0.trackCount : nil)
+        }
+    }
+
+    /// catalog@1.getPlaylistDetail tracks for a channel playlist
+    /// (apple: an album's tracks).
+    static func playlistTracks(_ id: String, playlistId: String) async throws
+        -> (title: String?, tracks: [PlaylistTrack]) {
+        guard let plugin = platform(id) else { throw SourceError.noChannels }
+        let playlist = AlohaPluginPlaylist(
+            id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
+            ownerID: nil, isOwned: nil, isSubscribed: nil,
+            data: ["playlistId": .string(playlistId)], provider: id)
+        let value = try await plugin.call("catalog@1", "getPlaylistDetail",
+                                          AlohaPluginModels.json(playlist))
+        let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: id)
+        AlohaPluginSongRegistry.shared.remember(songs)
+        return (value["title"]?.string, songs.map { track($0, id: id) })
+    }
+
+    // Apple metadata shapes for the search page / album page.
+    static func appleSongs(query: String) async throws -> [AppleMusicMetadata] {
+        guard let plugin = platform("apple") else { throw SourceError.noChannels }
+        return try await plugin.searchSongs(keyword: query, limit: 25).map {
+            AppleMusicMetadata(kind: .song, trackID: $0.id,
+                               collectionID: $0.data["collectionId"]?.string,
+                               title: $0.title,
+                               artist: $0.artists.isEmpty ? nil : $0.artists,
+                               album: $0.album.isEmpty ? nil : $0.album,
+                               artworkURLString: $0.coverURL?.absoluteString,
+                               durationSeconds: $0.duration > 0 ? $0.duration : nil)
+        }
+    }
+
+    static func appleAlbums(query: String) async throws -> [AppleMusicMetadata] {
+        guard let plugin = platform("apple") else { throw SourceError.noChannels }
+        let value = try await plugin.call("search@1", "searchPlaylists",
+                                          .string(query), .number(25), .number(0))
+        return AlohaPluginModels.playlists(value, provider: "apple").map {
+            AppleMusicMetadata(kind: .album, collectionID: $0.id, title: $0.title,
+                               artist: $0.data[AlohaPluginModels.creatorNameKey]?.string,
+                               artworkURLString: $0.coverURL?.absoluteString,
+                               trackCount: $0.trackCount > 0 ? $0.trackCount : nil)
+        }
+    }
+
+    static func appleAlbumTracks(collectionID: String) async throws -> [AppleMusicMetadata] {
+        let result = try await playlistTracks("apple", playlistId: collectionID)
+        return result.tracks.map {
+            AppleMusicMetadata(kind: .song, trackID: $0.videoId, collectionID: collectionID,
+                               title: $0.title, artist: $0.artist, album: $0.album,
+                               artworkURLString: $0.coverURLString,
+                               durationSeconds: $0.durationSeconds)
+        }
+    }
+}
+
+/// Channel plugin as a MusicCatalogSource for import matching
+/// (search only; playback via LX unchanged).
+struct AlohaChannelCatalog: MusicCatalogSource {
+    let platform: MusicPlatform
+    func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
+        guard page == 1 else { return [] }
+        return try await AlohaChannelPlugin.searchTracks(platform, query: query, limit: 30)
+    }
+}
+
 extension AlohaPluginManager {
     /// Enabled platforms that can play, as resolver providers +
     /// routes (appended after channels/LX/ext in PlayerViewModel).

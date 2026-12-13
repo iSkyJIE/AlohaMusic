@@ -455,6 +455,23 @@ struct MusicCollectionView: View {
     }
 
     private func loadTracks() async {
+        // Channel plugin present → it reads the playlist
+        // (catalog@1), replacing the official-source gate.
+        if collection.kind == .playlist,
+           AlohaChannelPlugin.isAvailable(collection.platform) {
+            guard !isLoading else { return }
+            isLoading = true; loadError = nil
+            defer { isLoading = false }
+            do {
+                tracks = try await AlohaChannelPlugin.playlistTracks(
+                    collection.platform.rawValue, playlistId: collection.collectionID).tracks
+                loadFailed = tracks.isEmpty
+            } catch {
+                loadFailed = true
+                loadError = error.localizedDescription
+            }
+            return
+        }
         // No catalog serves this platform's collections (Kuwo /
         // Migu / extensions have search only, no collection
         // endpoint): that is a failed load, not a silent empty
@@ -583,11 +600,14 @@ struct MusicCollectionView: View {
     /// album, so the title has to match after normalizing (the
     /// search already ranks by title).
     private func loadAppleEnrichment() async {
-        guard viewModel.subscription.hasOfficialSource,
+        guard viewModel.subscription.hasOfficialSource
+                || AlohaChannelPlugin.isAvailable("apple"),
               collection.kind == .album else { return }
         let query = ([collection.title] + [collection.subtitle].compactMap { $0 }).joined(separator: " ")
         guard !query.isEmpty else { return }
-        let matches = (try? await AppleMusicCatalog().searchAlbums(query)) ?? []
+        let matches = AlohaChannelPlugin.isAvailable("apple")
+            ? ((try? await AlohaChannelPlugin.appleAlbums(query: query)) ?? [])
+            : ((try? await AppleMusicCatalog().searchAlbums(query)) ?? [])
         let wanted = SourcedSearch.normalize(collection.title)
         if let match = matches.first(where: { SourcedSearch.normalize($0.title) == wanted }) {
             apple = match

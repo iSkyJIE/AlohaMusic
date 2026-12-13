@@ -321,6 +321,9 @@
 "home.downloads" = "キャッシュした曲";
 "home.emptyTitle" = "曲を検索";
 "home.emptyBody" = "曲名、または曲名とアーティスト名を入力してください。Aloha が録音を見つけ、利用できる最良のチャンネルから、ロスレスを優先して再生します。";
+"home.noSourceTitle" = "ソースまたはプラグインがありません";
+"home.noSourceBody" = "Aloha にはコンテンツが内蔵されていません。ソースを追加するか、音楽プラグインをインストールしてください。";
+"home.installPlugin" = "プラグインをインストール";
 "home.viewAll" = "すべて表示";
 "history.removeFromHistory" = "最近再生した項目から削除";
 "home.clear" = "クリア";

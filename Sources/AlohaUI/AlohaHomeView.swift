@@ -1003,11 +1003,14 @@ struct AlohaHomeView: View {
     /// cover re-downloads, and the pointless history
     /// republication every 5 s of playback.
     @State private var showSettings = false
+    @State private var settingsRoute: SettingsRoute?
 
     /// The settings page: pushed in the app, sheet in the
     /// plugin (host presentation). Pass the own model
     /// (1.0.96): without it servers/local never render.
-    private var settingsPage: some View {
+    private var settingsPage: some View { settingsPage(route: nil) }
+
+    private func settingsPage(route: SettingsRoute?) -> some View {
         SettingsView(
             settingsStore: viewModel.settingsStore,
             subscription: viewModel.subscription,
@@ -1018,7 +1021,8 @@ struct AlohaHomeView: View {
             ownModel: MusicOwnModel.shared,
             dataDirectory: viewModel.context.dataDirectory,
             viewModel: viewModel,
-            startsAtMusicSettings: true
+            startsAtMusicSettings: route == nil,
+            startsAtRoute: route
         )
     }
 
@@ -1223,6 +1227,7 @@ struct AlohaHomeView: View {
                     .accessibilityLabel(L.string("home.musicSettings"))
                     #else
                     Button {
+                        settingsRoute = nil
                         showSettings = true
                     } label: {
                         Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
@@ -1235,7 +1240,7 @@ struct AlohaHomeView: View {
             }
             #if !ALOHA_APP
             .sheet(isPresented: $showSettings) {
-                settingsPage
+                settingsPage(route: settingsRoute)
             }
             #endif
             // (1.0.53) No `.navigationDestination(isPresented:)`
@@ -1962,50 +1967,94 @@ struct AlohaHomeView: View {
     /// disc, the 24pt bold title, the 15pt message, the prominent
     /// Music Settings button with its icon. The copy keeps Aloha's
     /// name (Jack's override), not Yingxia's.
+    /// No content source at all: no official source, no channel
+    /// / YouTube plugin in use, no extension. Then the empty
+    /// state prompts adding a source or plugin instead of
+    /// searching (Jack 2026-12-12; Coda no-plugin copy shape,
+    /// MusicAccountsSection).
+    private var hasContentSource: Bool {
+        viewModel.subscription.hasOfficialSource
+            || AlohaChannelPlugin.anyAvailable
+            || AlohaYouTubePlugin.isAvailable
+            || !viewModel.extSources.catalogs().isEmpty
+    }
+
     private var emptyState: some View {
         VStack(spacing: 20) {
             StateArtDisc(
-                symbol: "music.note",
+                symbol: hasContentSource ? "music.note" : "puzzlepiece.extension",
                 size: 96,
                 settings: viewModel.settingsStore.settings
             )
             .padding(.bottom, 20 * 0.35)
             VStack(spacing: 20 * 0.4) {
-                Text(L.string("home.emptyTitle"))
+                Text(L.string(hasContentSource ? "home.emptyTitle" : "home.noSourceTitle"))
                     .font(.system(size: 24, weight: .bold))
-                Text(L.string("home.emptyBody"))
+                Text(L.string(hasContentSource ? "home.emptyBody" : "home.noSourceBody"))
                     .font(.system(size: 15))
                     .foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: 420)
-            Group {
-            #if ALOHA_APP
-            NavigationLink {
-                settingsPage
-            } label: {
-                Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
-                    .padding(.horizontal, 8)
+            if hasContentSource {
+                Group {
+                #if ALOHA_APP
+                NavigationLink {
+                    settingsPage
+                } label: {
+                    Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
+                        .padding(.horizontal, 8)
+                }
+                #else
+                Button {
+                    settingsRoute = nil
+                    showSettings = true
+                } label: {
+                    Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
+                        .padding(.horizontal, 8)
+                }
+                #endif
+                }
+                .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
+                .padding(.top, 20 * 0.35)
+            } else {
+                HStack(spacing: 12) {
+                    emptyStateButton(route: .sources,
+                                     title: L.string("settings.sourcesAccounts.title"),
+                                     symbol: "antenna.radiowaves.left.and.right", prominent: true)
+                    emptyStateButton(route: .plugins,
+                                     title: L.string("home.installPlugin"),
+                                     symbol: "puzzlepiece.extension", prominent: false)
+                }
+                .padding(.top, 20 * 0.35)
             }
-            #else
-            Button {
-                showSettings = true
-            } label: {
-                Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
-                    .padding(.horizontal, 8)
-            }
-            #endif
-            }
-            // (1.0.52) Yingxia `EmptyPage`'s action button is
-            // `.controlButton(prominent:)` (`StateViews.swift:154-155`),
-            // filled with `Brand.accent` (`GlassKit.swift:2181-2182`) —
-            // the untinted default filled it with the system accent.
-            .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
-            .padding(.top, 20 * 0.35)
         }
         .frame(maxWidth: .infinity)
         .frame(minHeight: 420)
         .padding(16)
+    }
+
+    @ViewBuilder
+    private func emptyStateButton(route: SettingsRoute, title: String,
+                                  symbol: String, prominent: Bool) -> some View {
+        Group {
+        #if ALOHA_APP
+        NavigationLink {
+            settingsPage(route: route)
+        } label: {
+            Label(title, systemImage: symbol).padding(.horizontal, 8)
+        }
+        #else
+        Button {
+            settingsRoute = route
+            showSettings = true
+        } label: {
+            Label(title, systemImage: symbol).padding(.horizontal, 8)
+        }
+        #endif
+        }
+        .buttonStyle(GlassButtonStyle(prominent: prominent,
+                                      tint: viewModel.settingsStore.settings.themeAccent))
     }
 
     /// The shelf card's source name: YouTube / Spotify by brand

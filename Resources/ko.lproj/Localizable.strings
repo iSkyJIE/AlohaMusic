@@ -321,6 +321,9 @@
 "home.downloads" = "캐시된 노래";
 "home.emptyTitle" = "노래 검색";
 "home.emptyBody" = "곡 이름을 입력하거나 곡 이름과 아티스트를 함께 입력하세요. Aloha가 녹음을 찾아 사용 가능한 가장 좋은 채널에서 무손실을 우선해 재생합니다.";
+"home.noSourceTitle" = "소스 또는 플러그인이 없습니다";
+"home.noSourceBody" = "Aloha에는 내장 콘텐츠가 없습니다. 소스를 추가하거나 음악 플러그인을 설치하세요.";
+"home.installPlugin" = "플러그인 설치";
 "home.viewAll" = "모두 보기";
 "history.removeFromHistory" = "최근 재생한 항목에서 제거";
 "home.clear" = "지우기";

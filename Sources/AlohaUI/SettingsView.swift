@@ -414,7 +414,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // player reads the live settings); no restart is needed.
 
 enum SettingsRoute: Hashable {
-    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts
+    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins
 }
 
 struct SettingsView: View {
@@ -452,6 +452,9 @@ struct SettingsView: View {
     /// For storage detail 已下载 -> 已缓存的歌曲 page.
     let viewModel: AlohaViewModel?
     let startsAtMusicSettings: Bool
+    /// Home empty state deep links (Jack 2026-12-12): open
+    /// straight at 来源与账号 / 插件.
+    let startsAtRoute: SettingsRoute?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     /// Platform accounts (Coda 0.1.6 MusicAccountsSection):
@@ -465,7 +468,7 @@ struct SettingsView: View {
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -476,6 +479,8 @@ struct SettingsView: View {
         self.dataDirectory = dataDirectory
         self.viewModel = viewModel
         self.startsAtMusicSettings = startsAtMusicSettings
+        self.startsAtRoute = startsAtRoute
+        _route = State(initialValue: startsAtRoute)
     }
 
     private var languageCode: String {
@@ -519,6 +524,7 @@ struct SettingsView: View {
                 case .diagnostics: AlohaDiagnosticsView(settingsStore: settingsStore)
                 case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory, viewModel: viewModel)
                 case .accounts: AlohaAccountsView(settingsStore: settingsStore)
+                case .plugins: AlohaPluginsView(settingsStore: settingsStore)
                 }
             }
             .navigationTitle(L.string("settings.title"))

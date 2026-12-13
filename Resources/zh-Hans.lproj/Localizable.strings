@@ -341,6 +341,9 @@
 "home.downloads" = "已缓存的歌曲";
 "home.emptyTitle" = "搜索歌曲";
 "home.emptyBody" = "输入歌名，或歌名加歌手。Aloha 会找到这首歌的录音，并从当前最好的渠道播放，优先无损。";
+"home.noSourceTitle" = "尚未添加源或插件";
+"home.noSourceBody" = "Aloha 不内置内容。请先添加源，或安装音乐插件后再搜索和播放。";
+"home.installPlugin" = "安装插件";
 "home.viewAll" = "查看全部";
 "history.removeFromHistory" = "从最近播放中移除";
 "home.clear" = "清空";
