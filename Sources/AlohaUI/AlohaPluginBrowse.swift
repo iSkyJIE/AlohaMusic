@@ -674,6 +674,10 @@ struct AlohaPluginSectionHeader: View {
     /// `Theme.Typography.sectionTitle` = .title2 semibold,
     /// Theme.swift:75) for 推荐/探索; own music page keeps title3.
     var codaStyle = false
+    /// Colour-theme accent for the chevron on 推荐/探索
+    /// (Jack 2026-12-13: highlight follows the colour theme,
+    /// not a fixed colour); own music page leaves it nil.
+    var accent: Color?
     var action: (() -> Void)?
 
     private var titleFont: Font {
@@ -690,7 +694,8 @@ struct AlohaPluginSectionHeader: View {
                     HStack(spacing: 5) {
                         Text(title).font(titleFont).lineLimit(1)
                         Image(systemName: "chevron.right")
-                            .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(accent ?? Color.secondary)
                     }
                     .contentShape(.rect)
                 }
@@ -856,6 +861,9 @@ struct AlohaPluginSongRow: View {
     var chartRank: Int?
     var previousChartRank: Int?
     var chartGrowthRatio: Double?
+    /// Colour-theme accent for chart highlights (top-3 rank,
+    /// rising movement, NEW) on 探索; nil keeps Coda red.
+    var accent: Color?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -888,7 +896,7 @@ struct AlohaPluginSongRow: View {
                 VStack(alignment: .center, spacing: 3) {
                     Text(String(chartRank))
                         .font(.system(size: 13, weight: .medium).monospacedDigit())
-                        .foregroundStyle(chartRank <= 3 ? Color.red : Color.secondary)
+                        .foregroundStyle(chartRank <= 3 ? (accent ?? Color.red) : Color.secondary)
                     chartMovement(rank: chartRank)
                 }
                 .frame(width: 52, alignment: .center)
@@ -913,10 +921,11 @@ struct AlohaPluginSongRow: View {
                 Text("\(abs(ratio).formatted(.number.precision(.fractionLength(0...1))))%")
                     .font(.system(size: 10).monospacedDigit())
             }
-            .foregroundStyle(ratio > 0 ? Color.red : ratio < 0 ? Color.green : Color.secondary)
+            .foregroundStyle(ratio > 0 ? (accent ?? Color.red) : ratio < 0 ? Color.green : Color.secondary)
         } else if let previousChartRank {
             if previousChartRank <= 0 {
                 Text("NEW").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(accent ?? Color.primary)
             } else {
                 let change = previousChartRank - rank
                 HStack(spacing: 2) {
@@ -927,7 +936,7 @@ struct AlohaPluginSongRow: View {
                     Text(change == 0 ? "—" : String(abs(change)))
                         .font(.system(size: 10).monospacedDigit())
                 }
-                .foregroundStyle(change > 0 ? Color.red : change < 0 ? Color.green : Color.secondary)
+                .foregroundStyle(change > 0 ? (accent ?? Color.red) : change < 0 ? Color.green : Color.secondary)
             }
         } else {
             Text("—").font(.system(size: 10)).foregroundStyle(.tertiary)
@@ -1096,6 +1105,15 @@ final class AlohaRecommendModel: ObservableObject {
 
 struct AlohaRecommendView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// Observed directly so a colour-theme change recolours
+    /// this page at once (Jack 2026-12-13), like 音乐库.
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    private var accent: Color { settingsStore.settings.themeAccent }
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
     @StateObject private var model = AlohaRecommendModel()
@@ -1123,7 +1141,8 @@ struct AlohaRecommendView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
         .navigationTitle(L.string("coda.recommend"))
         // Coda pageTitle = .largeTitle.bold() (Theme.swift:74),
         // tab-root title (AggregateHomeView:54 / SearchView:360-362).
@@ -1404,7 +1423,7 @@ struct AlohaRecommendView: View {
         VStack(alignment: .leading, spacing: 8) {
             switch section.content {
             case .failure(let title, let message):
-                AlohaPluginSectionHeader(platform: platform, title: title, codaStyle: true)
+                AlohaPluginSectionHeader(platform: platform, title: title, codaStyle: true, accent: accent)
                 HStack(spacing: 12) {
                     Text(message).foregroundStyle(.secondary).lineLimit(2)
                     Button(L.string("coda.retry")) {
@@ -1414,10 +1433,10 @@ struct AlohaRecommendView: View {
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             case .loading(let title):
-                AlohaPluginSectionHeader(platform: platform, title: title, codaStyle: true)
+                AlohaPluginSectionHeader(platform: platform, title: title, codaStyle: true, accent: accent)
                 ProgressView().frame(maxWidth: .infinity, minHeight: 120)
             case .songs(let tracks, let title):
-                AlohaPluginSectionHeader(platform: platform, title: title, codaStyle: true) {
+                AlohaPluginSectionHeader(platform: platform, title: title, codaStyle: true, accent: accent) {
                     songsPage = AlohaSongsPageRequest(title: title, platform: platform, songs: tracks)
                 }
                 VStack(spacing: 1) {
@@ -1429,7 +1448,7 @@ struct AlohaRecommendView: View {
                     }
                 }
             case .playlists(let playlists, let slot):
-                AlohaPluginSectionHeader(platform: platform, title: platform.homeTitle(for: slot), codaStyle: true) {
+                AlohaPluginSectionHeader(platform: platform, title: platform.homeTitle(for: slot), codaStyle: true, accent: accent) {
                     songsPage = nil
                 }
                 ScrollStrip {
@@ -1452,7 +1471,7 @@ struct AlohaRecommendView: View {
                     }
                 }
             case .albums(let albums):
-                AlohaPluginSectionHeader(platform: platform, title: L.string("coda.newAlbums"), codaStyle: true)
+                AlohaPluginSectionHeader(platform: platform, title: L.string("coda.newAlbums"), codaStyle: true, accent: accent)
                 ScrollStrip {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(albums) { album in
@@ -1471,7 +1490,7 @@ struct AlohaRecommendView: View {
                     }
                 }
             case .artists(let artists):
-                AlohaPluginSectionHeader(platform: platform, title: L.string("coda.recommendedArtists"), codaStyle: true)
+                AlohaPluginSectionHeader(platform: platform, title: L.string("coda.recommendedArtists"), codaStyle: true, accent: accent)
                 ScrollStrip {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(artists) { artist in
@@ -1617,6 +1636,15 @@ final class AlohaExploreCategoryModel: ObservableObject {
 
 struct AlohaExploreView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// Observed directly so a colour-theme change recolours
+    /// this page at once (Jack 2026-12-13), like 音乐库.
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    private var accent: Color { settingsStore.settings.themeAccent }
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
     @State private var searchText = ""
@@ -1641,10 +1669,10 @@ struct AlohaExploreView: View {
                         .frame(maxWidth: .infinity, minHeight: 360)
                 } else {
                     if platforms.contains(where: { $0.descriptor.supports("toplists") }) {
-                        AlohaExploreToplists(platforms: platforms, viewModel: viewModel)
+                        AlohaExploreToplists(platforms: platforms, viewModel: viewModel, accent: accent)
                     }
                     ForEach(categories) { category in
-                        AlohaExploreCategoryShelf(category: category, viewModel: viewModel)
+                        AlohaExploreCategoryShelf(category: category, viewModel: viewModel, accent: accent)
                     }
                 }
             }
@@ -1653,7 +1681,8 @@ struct AlohaExploreView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
         .navigationTitle(L.string("coda.explore"))
         // Coda pageTitle = .largeTitle.bold() (Theme.swift:74),
         // tab-root title (AggregateHomeView:54 / SearchView:360-362).
@@ -1743,6 +1772,7 @@ struct AlohaExploreView: View {
 private struct AlohaExploreToplists: View {
     let platforms: [AlohaScriptPlatform]
     @ObservedObject var viewModel: AlohaViewModel
+    let accent: Color
     @State private var charts: [(platform: AlohaScriptPlatform, chart: AlohaPluginPlaylist)] = []
     @State private var previews: [String: [AlohaChartPreviewRow]] = [:]
     @State private var loading = true
@@ -1755,7 +1785,7 @@ private struct AlohaExploreToplists: View {
                 HStack(spacing: 5) {
                     Text(L.string("coda.toplists")).font(.title2.bold())
                     Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.bold)).foregroundStyle(accent)
                 }
                 .contentShape(.rect)
             }
@@ -1829,7 +1859,8 @@ private struct AlohaExploreToplists: View {
                         } label: {
                             AlohaPluginSongRow(song: row.song, chartRank: index + 1,
                                                previousChartRank: row.previousRank,
-                                               chartGrowthRatio: row.growthRatio)
+                                               chartGrowthRatio: row.growthRatio,
+                                               accent: accent)
                         }
                         .buttonStyle(.plain)
                     }
@@ -1876,6 +1907,7 @@ private struct AlohaExploreToplists: View {
 private struct AlohaExploreCategoryShelf: View {
     let category: AlohaExploreCategory
     @ObservedObject var viewModel: AlohaViewModel
+    let accent: Color
     @StateObject private var model = AlohaExploreCategoryModel()
 
     var body: some View {
@@ -1886,7 +1918,7 @@ private struct AlohaExploreCategoryShelf: View {
                 HStack(spacing: 5) {
                     Text(category.title).font(.title2.weight(.semibold))
                     Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.bold)).foregroundStyle(accent)
                 }
                 .contentShape(.rect)
             }
@@ -1940,6 +1972,16 @@ private struct AlohaExploreCategoryShelf: View {
 struct AlohaExploreCategoryView: View {
     let category: AlohaExploreCategory
     @ObservedObject var viewModel: AlohaViewModel
+    /// Observed directly so a colour-theme change recolours
+    /// this page at once (Jack 2026-12-13), like 音乐库.
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    private var accent: Color { settingsStore.settings.themeAccent }
+
+    init(category: AlohaExploreCategory, viewModel: AlohaViewModel) {
+        self.category = category
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
     @StateObject private var model = AlohaExploreCategoryModel()
 
     var body: some View {
@@ -1979,7 +2021,8 @@ struct AlohaExploreCategoryView: View {
             .frame(maxWidth: 1240)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
         .navigationTitle(category.title)
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -1992,6 +2035,16 @@ struct AlohaExploreCategoryView: View {
 struct AlohaToplistsView: View {
     let platforms: [AlohaScriptPlatform]
     @ObservedObject var viewModel: AlohaViewModel
+    /// Observed directly so a colour-theme change recolours
+    /// this page at once (Jack 2026-12-13), like 音乐库.
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    private var accent: Color { settingsStore.settings.themeAccent }
+
+    init(platforms: [AlohaScriptPlatform], viewModel: AlohaViewModel) {
+        self.platforms = platforms
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
     @State private var chartsByProvider: [String: [AlohaPluginPlaylist]] = [:]
     @State private var failed: Set<String> = []
     @State private var loading = true
@@ -2001,7 +2054,7 @@ struct AlohaToplistsView: View {
             VStack(alignment: .leading, spacing: 28) {
                 ForEach(platforms.filter { $0.descriptor.supports("toplists") }, id: \.provider) { platform in
                     VStack(alignment: .leading, spacing: 8) {
-                        AlohaPluginSectionHeader(platform: platform, title: platform.descriptor.name, codaStyle: true)
+                        AlohaPluginSectionHeader(platform: platform, title: platform.descriptor.name, codaStyle: true, accent: accent)
                         if let charts = chartsByProvider[platform.provider], !charts.isEmpty {
                             ScrollStrip {
                                 LazyHStack(alignment: .top, spacing: 14) {
@@ -2039,7 +2092,8 @@ struct AlohaToplistsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
         .navigationTitle(L.string("coda.toplists"))
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -2187,7 +2241,24 @@ private struct AlohaPluginSongListPage: View {
     let isLoading: Bool
     let error: String?
     @ObservedObject var viewModel: AlohaViewModel
+    /// Observed directly so a colour-theme change recolours
+    /// this page at once (Jack 2026-12-13), like 音乐库.
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    private var accent: Color { settingsStore.settings.themeAccent }
     @State private var filter = ""
+
+    init(title: String, subtitle: String, coverURL: URL?,
+         songs: [AlohaPluginSong], isLoading: Bool, error: String?,
+         viewModel: AlohaViewModel) {
+        self.title = title
+        self.subtitle = subtitle
+        self.coverURL = coverURL
+        self.songs = songs
+        self.isLoading = isLoading
+        self.error = error
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
 
     private var displayed: [AlohaPluginSong] {
         guard !filter.isEmpty else { return songs }
@@ -2228,7 +2299,7 @@ private struct AlohaPluginSongListPage: View {
                             Label(L.string("coda.playAll"), systemImage: "play.fill")
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(viewModel.settingsStore.settings.themeAccent)
+                        .tint(accent)
                         .disabled(displayed.isEmpty)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2260,7 +2331,8 @@ private struct AlohaPluginSongListPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $filter, prompt: L.string("coda.searchInList"))
@@ -2273,7 +2345,7 @@ private struct AlohaPluginSongListPage: View {
                                    title: song.title, subtitle: song.artists)
             },
             isLoading: isLoading,
-            accent: viewModel.settingsStore.settings.themeAccent,
+            accent: accent,
             onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })
     }
 }
