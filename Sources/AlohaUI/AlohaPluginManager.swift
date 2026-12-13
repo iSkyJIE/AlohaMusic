@@ -315,6 +315,16 @@ final class AlohaPluginManager: ObservableObject {
             && AlohaAggregateMode.shared.isBrowsing("aloha-original", signedIn: false, noAuth: true)
     }
 
+    /// 官方源 plugin installed, regardless of enabled state
+    /// or account-card toggle: its 音乐类 row in 来源与账号
+    /// stays listed (Jack 2026-12-12).
+    var officialSourcePluginInstalled: Bool {
+        plugins.contains { plugin in
+            plugin.id == "aloha-channels"
+                && plugin.manifest.sources.contains { $0.id == "aloha-original" }
+        }
+    }
+
     /// Enabled foreign/source-only stream sources with their
     /// runtime, for the playback chain (Coda ScriptAudioSource
     /// foreign mode). Aggregate card toggle gates use.

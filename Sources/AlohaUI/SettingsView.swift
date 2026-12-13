@@ -4619,7 +4619,7 @@ struct AlohaSourcesAccountsView: View {
     private var musicCount: Int {
         // Only the 官方源 row itself; its 6 channels are
         // not listed here (Jack 2026-12-12).
-        (subscription.hasOfficialSource ? 1 : 0)
+        (subscription.showsOfficialSourceRow ? 1 : 0)
             + (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
     }
@@ -4849,7 +4849,7 @@ struct AlohaSourcesAccountsView: View {
                 // from the added address or the 官方源 plugin
                 // (Jack 2026-12-12); only the 6 channel rows
                 // are not listed.
-                if subscription.hasOfficialSource,
+                if subscription.showsOfficialSourceRow,
                    matches(L.string("sources.official"))
                     || matches(subscription.officialSourceURL?.host() ?? "")
                     || matches(subscription.officialSourceURL?.absoluteString ?? "") {

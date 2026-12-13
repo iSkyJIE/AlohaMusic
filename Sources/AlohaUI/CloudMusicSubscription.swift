@@ -32,6 +32,14 @@ final class CloudMusicSubscription: ObservableObject {
         officialSourceURL != nil
             || AlohaPluginManager.shared.officialSourcePluginActive
     }
+    /// 音乐类 listing only: show the 官方源 row whenever
+    /// the plugin is installed (card toggle off included)
+    /// or the address was added; content still requires
+    /// `hasOfficialSource` (Jack 2026-12-12).
+    var showsOfficialSourceRow: Bool {
+        officialSourceURL != nil
+            || AlohaPluginManager.shared.officialSourcePluginInstalled
+    }
 
     private let dataDirectory: URL
     private let network: any AlohaNetworkMonitoring
