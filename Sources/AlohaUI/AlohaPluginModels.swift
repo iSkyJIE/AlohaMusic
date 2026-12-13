@@ -43,6 +43,9 @@ struct AlohaPluginPlaylist: Identifiable, Hashable, Sendable {
     var ownerID: String?
     var isOwned: Bool?
     var isSubscribed: Bool?
+    /// The list's introduction, read from `getPlaylistDetail`
+    /// (coda.d.ts Playlist.description).
+    var description: String? = nil
     var data: AlohaPluginData
     var provider: String
 }
@@ -56,6 +59,12 @@ struct AlohaPluginAlbum: Identifiable, Hashable, Sendable {
     var trackCount: Int?
     var releaseType: String?
     var releaseDateMS: Int?
+    /// Album introduction / first credited artist, read from
+    /// `getAlbumDetail` (coda.d.ts Album.description,
+    /// artists ArtistCredit id/coverUrl).
+    var description: String? = nil
+    var artistID: String? = nil
+    var artistAvatarURL: URL? = nil
     var provider: String
 }
 
@@ -64,6 +73,7 @@ struct AlohaPluginArtist: Identifiable, Hashable, Sendable {
     var id: String
     var name: String
     var coverURL: URL?
+    var description: String? = nil
     var provider: String
 }
 
@@ -142,7 +152,9 @@ enum AlohaPluginModels {
             id: id, title: object["title"]?.string ?? object["name"]?.string ?? "",
             coverURL: url(object["coverUrl"]), trackCount: object["trackCount"]?.int ?? 0,
             ownerID: object["ownerId"]?.string, isOwned: object["isOwned"]?.bool,
-            isSubscribed: object["isSubscribed"]?.bool, data: data, provider: provider)
+            isSubscribed: object["isSubscribed"]?.bool,
+            description: object["description"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+            data: data, provider: provider)
     }
 
     static func playlists(_ value: AlohaJSONValue?, provider: String) -> [AlohaPluginPlaylist] {
@@ -156,9 +168,17 @@ enum AlohaPluginModels {
         case let other?: credits(other).map(\.name).joined(separator: " / ")
         case nil: ""
         }
+        let credit = credits(object["artist"] ?? object["artists"]).first
+        let avatar: URL? = switch object["artist"] ?? object["artists"] {
+        case .object: url((object["artist"] ?? object["artists"])?["coverUrl"])
+        case .array(let list): url(list.first?["coverUrl"])
+        default: nil
+        }
         return AlohaPluginAlbum(id: id, title: object["title"]?.string ?? object["name"]?.string ?? "", artistName: artist,
                                 coverURL: url(object["coverUrl"]), trackCount: object["trackCount"]?.int,
                                 releaseType: object["releaseType"]?.string, releaseDateMS: object["releaseDate"]?.int,
+                                description: object["description"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+                                artistID: credit?.id, artistAvatarURL: avatar,
                                 provider: provider)
     }
 
@@ -168,7 +188,9 @@ enum AlohaPluginModels {
 
     static func artist(_ value: AlohaJSONValue, provider: String) -> AlohaPluginArtist? {
         guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
-        return AlohaPluginArtist(id: id, name: object["name"]?.string ?? "", coverURL: url(object["coverUrl"]), provider: provider)
+        return AlohaPluginArtist(id: id, name: object["name"]?.string ?? "", coverURL: url(object["coverUrl"]),
+                                 description: object["description"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+                                 provider: provider)
     }
 
     static func artists(_ value: AlohaJSONValue?, provider: String) -> [AlohaPluginArtist] {

@@ -514,10 +514,20 @@ extension AlohaModule: GnoixNowPlayingProviding {
 /// the shared view model exists.
 private struct NowPlayingMiniHost: View {
     @ObservedObject var module: AlohaModule
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
 
     var body: some View {
         if let viewModel = module.sharedViewModel {
-            PlayerStrip(player: viewModel.player)
+            // The mini-bar pick applies here too: Aloha's
+            // original strip, or Coda's mini capsule (the
+            // landscape chrome bar rides the pages' own
+            // inset in the plugin, never this host slot).
+            if miniBarStyle == .coda {
+                AlohaCoverFlowMiniPlayer(player: viewModel.player)
+                    .frame(height: 52)
+            } else {
+                PlayerStrip(player: viewModel.player)
+            }
         } else {
             EmptyView()
         }

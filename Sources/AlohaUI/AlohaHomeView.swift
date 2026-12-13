@@ -3538,21 +3538,31 @@ extension View {
     }
 }
 
-/// `alohaPlayerInset`'s body. Portrait: the mini strip as
-/// before, only while a track plays. Landscape
-/// (width > height, PhoneCoverFlow.swift:174-183): Coda's
-/// chrome bar instead of the mini capsule/panel (Jack
-/// 2026-12-13), always up like Coda's window bar
-/// (IOSMainWindow.swift:1028-1042) — in the app the root
-/// mounts it over every main page and this inset only
-/// keeps the clearance (`alohaLandscapeChromeAtRoot`);
-/// in the plugin there is no root, so the page carries
-/// the bar itself (shortcut taps inert — no tab bar to
-/// switch; the mini player in it works).
+/// `alohaPlayerInset`'s body, by the mini-bar pick
+/// (`AlohaMiniBarStyle`, Jack 2026-12-13 two sets so
+/// Coda's bar never conflicts with Aloha's own):
+/// - `.aloha`: the original strip in both orientations,
+///   only while a track plays; the system tab
+///   bar/sidebar stays up (the app root mounts no chrome
+///   bar and hides nothing).
+/// - `.coda`: portrait Coda's mini-player capsule above
+///   the tab bar (GlassTabBar.swift:226-340 legacyOverlay;
+///   Theme.Layout.FloatingChrome horizontalMargin 12,
+///   barSpacing 8, miniPlayerHeight 52), landscape
+///   (width > height, PhoneCoverFlow.swift:174-183) the
+///   chrome bar instead of the capsule/panel, always up
+///   like Coda's window bar (IOSMainWindow.swift:
+///   1028-1042) — in the app the root mounts it over
+///   every main page and this inset only keeps the
+///   clearance (`alohaLandscapeChromeAtRoot`); in the
+///   plugin there is no root, so the page carries the
+///   bar itself (shortcut taps inert — no tab bar to
+///   switch; the mini player in it works).
 private struct AlohaPlayerInsetModifier: ViewModifier {
     let player: PlayerViewModel
     let contentGap: CGFloat
     @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     @State private var landscape = false
 
     func body(content: Content) -> some View {
@@ -3561,7 +3571,7 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                 landscape = size.width > size.height && size.width > 0
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if landscape {
+                if miniBarStyle == .coda, landscape {
                     if chromeAtRoot {
                         // The root bar floats here; keep the
                         // same clearance (52 + 12) under it.
@@ -3577,6 +3587,18 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                             })
                             .padding(.horizontal, 16)
                             .padding(.bottom, 12)
+                    }
+                } else if miniBarStyle == .coda {
+                    // Portrait Coda capsule, always up (未在
+                    // 播放 when idle, as Coda's bar stays
+                    // visible while idle, GlassTabBar.swift:
+                    // 342-345).
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: contentGap)
+                        AlohaCoverFlowMiniPlayer(player: player)
+                            .frame(height: 52)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
                     }
                 } else if player.currentTrack != nil {
                     VStack(spacing: 0) {

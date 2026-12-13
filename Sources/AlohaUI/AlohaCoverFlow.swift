@@ -46,6 +46,27 @@ import UIKit
 // the mini strip for the bar in `alohaPlayerInset`
 // (shortcut taps inert there — no tab bar to switch).
 
+/// The two mini-bar sets (Jack 2026-12-13: 迷你条做两套
+/// 切换, so Coda's bar never conflicts with Aloha's own):
+/// `.aloha` is the original strip (`PlayerStrip` — 48pt
+/// capsule compact, `NowPlayingPanel` regular, only while
+/// a track plays, system tab bar/sidebar stays up in both
+/// orientations); `.coda` is Coda's set (portrait the
+/// `IOSMiniPlayerBar` capsule above the tab bar, landscape
+/// the `LandscapeChromeBar` in place of the tab bar/sidebar,
+/// always up like Coda's window bar). Chosen in
+/// 设置 › 外观 › 迷你条样式, persisted under
+/// `aloha.miniBarStyle`; default `.coda`, the behaviour
+/// Jack asked for first (横屏迷你条), with the original
+/// one pick away. Cover Flow follows the same pick for
+/// its bottom bar. Read with `@AppStorage` wherever a bar
+/// is mounted, so a pick applies at once, no restart.
+enum AlohaMiniBarStyle: String, CaseIterable, Identifiable {
+    case aloha, coda
+    static let key = "aloha.miniBarStyle"
+    var id: String { rawValue }
+}
+
 /// Coda `LandscapeShortcut` (GlassTabBar.swift:376-408):
 /// leading 推荐/探索/音乐库, trailing 云盘/最近/下载/收藏.
 enum AlohaCoverFlowShortcut: Hashable {
@@ -262,6 +283,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
 
     @Environment(\.dismiss) private var dismiss
     @State private var presented = false
+    @State private var isLandscape = false
     /// Back / shortcut / open left the row while still
     /// landscape: stay down until the phone turns back.
     @State private var suppressed = false
@@ -270,6 +292,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
         content
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                 let landscape = size.width > size.height && size.width > 0
+                isLandscape = landscape
                 if landscape {
                     if !suppressed { presented = true }
                 } else {
@@ -277,7 +300,25 @@ private struct AlohaCoverFlowModifier: ViewModifier {
                     suppressed = false
                 }
             }
-            .fullScreenCover(isPresented: $presented) {
+            .fullScreenCover(isPresented: $presented, onDismiss: {
+                // Rotation dismissal race (Jack 2026-12-13:
+                // portrait then back to landscape, the row
+                // never returns): the cover can finish
+                // dismissing after the phone is landscape
+                // again, leaving `presented` stuck true with
+                // nothing on screen, so the next
+                // `presented = true` is a no-op. Reset the
+                // binding on every dismissal and re-present
+                // if still landscape and not suppressed
+                // (back/shortcut/open set `suppressed` first,
+                // portrait clears `isLandscape` first, so
+                // neither re-presents).
+                presented = false
+                guard isLandscape, !suppressed else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    if isLandscape, !suppressed { presented = true }
+                }
+            }) {
                 AlohaCoverFlowScreen(title: title, items: items,
                                      isLoading: isLoading, settings: settings,
                                      player: player, current: current,
@@ -328,10 +369,20 @@ private struct AlohaCoverFlowScreen: View {
     let onOpen: (Int) -> Void
     let onBack: () -> Void
     let onShortcut: (AlohaCoverFlowShortcut) -> Void
+    /// The bottom bar follows the mini-bar pick
+    /// (`AlohaMiniBarStyle`): Coda chrome, or Aloha's
+    /// original capsule (only while a track plays, as
+    /// everywhere else).
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
 
     /// LandscapeChromeBar.height + bottomInset
-    /// (GlassTabBar.swift:413-414, PhoneCoverFlow.swift:232).
-    private var bottomInset: CGFloat { 52 + 12 }
+    /// (GlassTabBar.swift:413-414, PhoneCoverFlow.swift:232);
+    /// Aloha's capsule is 48 + 8 bottom padding
+    /// (`PlayerBar`), and only while a track plays.
+    private var bottomInset: CGFloat {
+        miniBarStyle == .coda ? 52 + 12
+            : (player.currentTrack != nil ? 48 + 8 : 0)
+    }
 
     /// The floor colour the reflection/dimming fade into:
     /// the theme canvas's dark end (Jack 2026-12-13), not
@@ -362,11 +413,20 @@ private struct AlohaCoverFlowScreen: View {
                 if showsBack {
                     backButton(sideInset: sideInset)
                 }
-                AlohaLandscapeChromeBar(player: player, accent: settings.themeAccent,
-                                        current: current, onSelect: onShortcut)
-                    .padding(.horizontal, sideInset)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                if miniBarStyle == .coda {
+                    AlohaLandscapeChromeBar(player: player, accent: settings.themeAccent,
+                                            current: current, onSelect: onShortcut)
+                        .padding(.horizontal, sideInset)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                } else if player.currentTrack != nil {
+                    // Aloha's original capsule, as on ordinary
+                    // pages; no shortcut capsules — the back
+                    // button above is the way out, as before
+                    // the chrome bar existed.
+                    PlayerBar(player: player)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
@@ -530,7 +590,11 @@ struct AlohaLandscapeChromeBar: View {
 /// symbols, spacing 10, padding h12 v6, glass capsule;
 /// tap the summary opens Now Playing, swipe up expands
 /// (:342-374, threshold -24 / predicted -60).
-private struct AlohaCoverFlowMiniPlayer: View {
+/// Also the portrait Coda-style mini bar on ordinary
+/// pages (`alohaPlayerInset`): Coda's legacyOverlay
+/// capsule above the tab bar (GlassTabBar.swift:226-340,
+/// IOSMainWindow.swift:1152-1168 legacyBottomBar).
+struct AlohaCoverFlowMiniPlayer: View {
     let player: PlayerViewModel
 
     var body: some View {

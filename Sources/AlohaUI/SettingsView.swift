@@ -4153,6 +4153,7 @@ struct AlohaAppearancePage: View {
     @AppStorage("aloha.appearance") private var appearance = "system"
     @AppStorage("aloha.language") private var language = ""
     @AppStorage("aloha.iconStyle") private var iconStyle = "kubai"
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     @AppStorage("aloha.contentScript") private var showsContentInAppScript = false
     @AppStorage("aloha.launchTab") private var launchTab = "home"
     @AppStorage("aloha.tabLabels") private var showsTabLabels = true
@@ -4229,6 +4230,21 @@ struct AlohaAppearancePage: View {
                                           title: L.string("settings.appearance.iconStyle"),
                                           titleColor: accent)
                     }
+                    // The two mini-bar sets (Jack 2026-12-13):
+                    // Aloha's original strip, or Coda's bar
+                    // (portrait mini capsule, landscape chrome
+                    // bar in place of the tab bar/sidebar).
+                    // Persisted under `aloha.miniBarStyle`,
+                    // applied at once in both orientations.
+                    Picker(selection: $miniBarStyle) {
+                        Text(L.string("settings.appearance.miniBarAloha")).tag(AlohaMiniBarStyle.aloha)
+                        Text(L.string("settings.appearance.miniBarCoda")).tag(AlohaMiniBarStyle.coda)
+                    } label: {
+                        SettingsFormLabel(symbol: "dock.rectangle", tint: .teal,
+                                          title: L.string("settings.appearance.miniBarStyle"),
+                                          titleColor: accent)
+                    }
+                    .accessibilityIdentifier("settings.miniBarStyle")
                 }
                 // Footer only once the pick differs from the
                 // launched language (Yingxia :3068).

@@ -72,8 +72,14 @@ private struct AlohaMainNavigation: View {
     /// Landscape (width > height): Coda's chrome bar
     /// replaces the sidebar/tab bar + mini capsule on
     /// every main page (Jack 2026-12-13; Coda
-    /// IOSMainWindow.swift:819-822,1028-1042).
+    /// IOSMainWindow.swift:819-822,1028-1042) — only
+    /// while the Coda mini-bar set is picked
+    /// (`AlohaMiniBarStyle`); Aloha's original set keeps
+    /// the system sidebar/tab bar and the strip in both
+    /// orientations, so the two never conflict.
     @State private var landscape = false
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var showsChromeBar: Bool { landscape && miniBarStyle == .coda }
 
     /// The chrome shortcut the shown section maps to
     /// (Coda `coverFlowShortcut`, IOSMainWindow.swift:
@@ -141,10 +147,10 @@ private struct AlohaMainNavigation: View {
         // clearance in `alohaPlayerInset`; the bar itself
         // floats 12pt off the bottom edge
         // (LandscapeChromeBar.bottomInset).
-        .background(AlohaNativeTabBarVisibility(hidesBar: landscape))
-        .environment(\.alohaLandscapeChromeAtRoot, true)
+        .background(AlohaNativeTabBarVisibility(hidesBar: showsChromeBar))
+        .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
         .overlay(alignment: .bottom) {
-            if landscape {
+            if showsChromeBar {
                 GeometryReader { proxy in
                     // LandscapeChromeBar.sideInset
                     // (GlassTabBar.swift:417-427): 52 with
@@ -296,10 +302,11 @@ private struct AlohaMainNavigation: View {
             dataDirectory: model.environment.dataDirectory,
             viewModel: viewModel)
         // Settings carries no `alohaPlayerInset` (Yingxia
-        // settings has no mini bar); in landscape it still
-        // keeps the chrome bar's clearance.
+        // settings has no mini bar); in landscape with the
+        // Coda set picked it still keeps the chrome bar's
+        // clearance.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if landscape { Color.clear.frame(height: 52 + 12) }
+            if showsChromeBar { Color.clear.frame(height: 52 + 12) }
         }
     }
 
