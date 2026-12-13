@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -18,9 +19,9 @@ import UIKit
 //   (switch mark + muted background), embedded in 来源与账号's
 //   账户 section (Jack 2026-12-12). The flowing artwork
 //   background (`MusicAccountCard.swift:23-27` ->
-//   `Features/Home/FlowingMixArtwork.swift:47-58`): the
-//   static palette gradient is ported, the animated clouds
-//   are not (stated gap). Card tap toggles aggregate
+//   `Features/Home/FlowingMixArtwork.swift`): animated
+//   clouds ported (AlohaFlowingMixArtwork below). Card
+//   tap toggles aggregate
 //   use/don't-use exactly as Coda
 //   (`MusicAccountsSection.swift:176-200` accountCard/
 //   guestCard -> `AggregateMode.toggle/toggleGuest`,
@@ -656,21 +657,18 @@ struct AlohaAccountSwitcherCard: View {
         }
     }
 
-    /// isOn: flowing artwork static gradient palette[1] ->
-    /// palette[3] + palette[2] 0.55 bottom overlay
-    /// (FlowingMixArtwork.swift:47-58, clouds not ported);
-    /// off: muted palette[1] -> palette[2], saturation
-    /// 0.22, black 0.18 (MusicAccountCard.swift:31-34).
+    /// isOn: flowing artwork, animated clouds
+    /// (MusicAccountCard.swift:23-27 variant 0,
+    /// FlowingMixArtwork.swift:31-58); off: muted
+    /// palette[1] -> palette[2], saturation 0.22, black
+    /// 0.18 (MusicAccountCard.swift:31-34). Sized by
+    /// GeometryReader as SwitcherCard does (:80-82).
     @ViewBuilder
     private var cardBackground: some View {
         if isOn {
-            LinearGradient(colors: [palette[1], palette[3]],
-                           startPoint: .top, endPoint: .bottom)
-                .overlay {
-                    LinearGradient(stops: [.init(color: palette[0].opacity(0), location: 0.5),
-                                           .init(color: palette[2].opacity(0.55), location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
+            GeometryReader { geo in
+                AlohaFlowingMixArtwork(palette: palette, sourceID: source.id, size: geo.size)
+            }
         } else {
             LinearGradient(colors: [palette[1], palette[2]],
                            startPoint: .top, endPoint: .bottom)
@@ -1114,5 +1112,344 @@ struct AlohaLoginQRCodeFrame: View {
                 ProgressView()
             }
         }
+    }
+}
+
+/// Coda `FlowingMixArtwork` (Features/Home/
+/// FlowingMixArtwork.swift:31-58) + `MixClouds`/
+/// `MixCloudsView` (:60-518), iOS branch only: blurred
+/// color clouds pre-rendered once per palette into tiny
+/// bitmaps (scale 0.25, :135-150), Core Animation drifts
+/// them additive/autoreversing at 15-30fps (:503-518) —
+/// no timer, no per-frame blur. Pauses: reduce motion
+/// (:42, :57), qishui rests (:44-45), low power
+/// (:427), app backgrounded (MainWindowVisibility iOS
+/// clause, Core/MainWindowVisibility.swift:43-64),
+/// scrolling ancestors hold + rasterize (:336-398,
+/// :470-487), off-window stops (:268-273). Held clouds
+/// resume where they stopped (:431-468). Adaptations:
+/// palette/source-id instead of MusicProvider; no
+/// TabVisibility/RenderActivity/showNowPlaying in Aloha
+/// (stated gaps); design size 250x334 is FeaturedCard's
+/// (FeaturedCard.swift:5-6), canvas scales to the card.
+struct AlohaFlowingMixArtwork: View {
+    let palette: [Color]
+    let sourceID: String
+    var size: CGSize
+    var cornerRadius: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var flows: Bool { sourceID != "qishui" }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            LinearGradient(colors: [palette[1], palette[3]], startPoint: .top, endPoint: .bottom)
+                .clipShape(shape)
+            AlohaMixClouds(palette: palette, sourceID: sourceID, variant: 0,
+                           reduceMotion: reduceMotion || !flows, cornerRadius: cornerRadius)
+            LinearGradient(stops: [.init(color: palette[0].opacity(0), location: 0.5),
+                                   .init(color: palette[2].opacity(0.55), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .clipShape(shape)
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct AlohaMixClouds: UIViewRepresentable {
+    let palette: [Color]
+    let sourceID: String
+    let variant: Int
+    let reduceMotion: Bool
+    let cornerRadius: CGFloat
+
+    func makeUIView(context: Context) -> AlohaMixCloudsView { AlohaMixCloudsView() }
+    func updateUIView(_ view: AlohaMixCloudsView, context: Context) {
+        view.update(palette: palette, sourceID: sourceID, variant: variant,
+                    reduceMotion: reduceMotion, cornerRadius: cornerRadius)
+    }
+}
+
+/// One blurred ellipse and its drift (FlowingMixArtwork
+/// .swift:89-150, values verbatim).
+private struct AlohaMixCloud {
+    let color: Int
+    let opacity: Double
+    let size: CGSize
+    let blur: CGFloat
+    let offset: CGPoint
+    let degrees: CGFloat
+    let drift: CGSize
+    let swing: CGFloat
+    let seconds: (x: Double, y: Double, swing: Double)
+
+    static let design = CGSize(width: 250, height: 334)
+
+    static let all: [AlohaMixCloud] = {
+        let width = design.width, height = design.height
+        return [
+            AlohaMixCloud(color: 0, opacity: 1, size: CGSize(width: width * 1.1, height: height * 0.26), blur: 26,
+                          offset: CGPoint(x: -width * 0.22, y: -height * 0.24), degrees: 28,
+                          drift: CGSize(width: 52, height: 34), swing: 16, seconds: (7.5, 6.1, 9.7)),
+            AlohaMixCloud(color: 3, opacity: 0.9, size: CGSize(width: width * 0.8, height: height * 0.3), blur: 24,
+                          offset: CGPoint(x: -width * 0.25, y: -height * 0.02), degrees: -18,
+                          drift: CGSize(width: 64, height: 40), swing: 20, seconds: (8.3, 6.7, 10.9)),
+            AlohaMixCloud(color: 2, opacity: 1, size: CGSize(width: width * 0.5, height: height * 0.11), blur: 16,
+                          offset: CGPoint(x: width * 0.16, y: -height * 0.06), degrees: -14,
+                          drift: CGSize(width: 58, height: 46), swing: 28, seconds: (6.7, 7.9, 8.9)),
+            AlohaMixCloud(color: 0, opacity: 0.85, size: CGSize(width: width * 0.95, height: height * 0.12), blur: 24,
+                          offset: CGPoint(x: width * 0.02, y: height * 0.17), degrees: -24,
+                          drift: CGSize(width: 60, height: 38), swing: 18, seconds: (9.1, 7.1, 10.1)),
+        ]
+    }()
+
+    var bounds: CGRect {
+        CGRect(x: 0, y: 0, width: size.width + blur * 6, height: size.height + blur * 6)
+    }
+
+    @MainActor private static var images: [String: [CGImage?]] = [:]
+
+    @MainActor
+    static func images(key: String, palette: [Color]) -> [CGImage?] {
+        if let images = images[key] { return images }
+        let rendered = all.map { cloud in
+            let renderer = ImageRenderer(
+                content: Ellipse().fill(palette[cloud.color].opacity(cloud.opacity))
+                    .frame(width: cloud.size.width, height: cloud.size.height)
+                    .blur(radius: cloud.blur)
+                    .frame(width: cloud.bounds.width, height: cloud.bounds.height))
+            renderer.scale = 0.25
+            return renderer.cgImage
+        }
+        images[key] = rendered
+        return rendered
+    }
+}
+
+private final class AlohaMixCloudsView: UIView {
+    private let canvas = CALayer()
+    private var clouds: [CALayer] = []
+    private var sourceID: String?
+    private var variant = 0
+    private var reduceMotion = false
+    private var cornerRadius: CGFloat = 0
+    private var flowing = false
+    private var flowCommitted = false
+    private var held = false
+    private var heldSince: CFTimeInterval = 0
+    private var heldTotal: CFTimeInterval = 0
+    private var scrolling = false
+    private var appVisible = true
+    private var scrollObservations: [NSKeyValueObservation] = []
+    private var scrollSettle: DispatchWorkItem?
+    private var observers: Set<AnyCancellable> = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        canvas.masksToBounds = true
+        for cloud in AlohaMixCloud.all {
+            let layer = CALayer()
+            layer.bounds = cloud.bounds
+            layer.contentsGravity = .resize
+            layer.magnificationFilter = .linear
+            canvas.addSublayer(layer)
+            clouds.append(layer)
+        }
+        layer.addSublayer(canvas)
+        // Nothing moves while the card cannot be seen
+        // (FlowingMixArtwork.swift:191-199, iOS visibility
+        // per MainWindowVisibility.swift:43-64).
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .map { _ in false }
+            .merge(with: NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification).map { _ in true },
+                   NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { [weak self] _ in self?.appVisible ?? true })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] visible in
+                MainActor.assumeIsolated {
+                    self?.appVisible = visible
+                    self?.updateFlow()
+                }
+            }
+            .store(in: &observers)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func update(palette: [Color], sourceID: String, variant: Int, reduceMotion: Bool, cornerRadius: CGFloat) {
+        if cornerRadius != self.cornerRadius {
+            self.cornerRadius = cornerRadius
+            layer.cornerRadius = cornerRadius
+            layer.cornerCurve = .continuous
+            layer.masksToBounds = cornerRadius > 0
+            updateRasterization()
+        }
+        let artworkChanged = sourceID != self.sourceID || variant != self.variant
+        guard artworkChanged || reduceMotion != self.reduceMotion else { return }
+        self.reduceMotion = reduceMotion
+        if artworkChanged {
+            self.sourceID = sourceID
+            self.variant = variant
+            let images = AlohaMixCloud.images(key: sourceID, palette: palette)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (layer, image) in zip(clouds, images) { layer.contents = image }
+            CATransaction.commit()
+            stopFlow()
+            placeClouds()
+        }
+        updateFlow()
+    }
+
+    override func layoutSubviews() { super.layoutSubviews(); placeClouds() }
+    override func didMoveToWindow() { super.didMoveToWindow(); windowChanged() }
+
+    private func windowChanged() {
+        observeScrolling()
+        stopFlow()
+        updateFlow()
+    }
+
+    private func placeClouds() {
+        let flip: CGFloat = variant == 0 ? 1 : -1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let design = CGRect(origin: .zero, size: AlohaMixCloud.design)
+        let scale = max(bounds.width / design.width, bounds.height / design.height)
+        canvas.bounds = design
+        canvas.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        canvas.transform = CATransform3DMakeScale(scale, scale, 1)
+        if !held {
+            for (cloud, layer) in zip(AlohaMixCloud.all, clouds) {
+                layer.position = CGPoint(x: design.midX + cloud.offset.x * flip,
+                                         y: design.midY + cloud.offset.y)
+                layer.transform = CATransform3DMakeRotation(cloud.degrees * flip * .pi / 180, 0, 0, 1)
+            }
+        }
+        CATransaction.commit()
+    }
+
+    // Scrolling ancestors hold the clouds still
+    // (FlowingMixArtwork.swift:336-398 iOS branch).
+    private func observeScrolling() {
+        scrollObservations = []
+        scrollSettle?.cancel()
+        scrolling = false
+        guard window != nil else { return }
+        var ancestor = superview
+        while let view = ancestor {
+            if let scroll = view as? UIScrollView {
+                scrollObservations.append(scroll.observe(\.contentOffset) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.scrollMoved() }
+                })
+            }
+            ancestor = view.superview
+        }
+    }
+
+    private func scrollMoved() {
+        scrollSettle?.cancel()
+        let settle = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.scrolling = false
+            self.updateFlow()
+        }
+        scrollSettle = settle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: settle)
+        guard !scrolling else { return }
+        scrolling = true
+        updateFlow()
+    }
+
+    // Flow (FlowingMixArtwork.swift:402-518).
+    private func updateFlow() {
+        guard sourceID != nil, window != nil, !reduceMotion,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            stopFlow()
+            return
+        }
+        let still = scrolling || !appVisible
+        if !flowing && (!held || !still) { startFlow() }
+        if still { hold() }
+        updateRasterization()
+    }
+
+    private func stopFlow() {
+        guard flowing || held else { return }
+        for layer in clouds { layer.removeAllAnimations() }
+        flowing = false
+        held = false
+        placeClouds()
+        updateRasterization()
+    }
+
+    private func startFlow() {
+        if held {
+            heldTotal += CACurrentMediaTime() - heldSince
+            held = false
+            placeClouds()
+        }
+        flowing = true
+        flowCommitted = false
+        // Phases follow the clock; each platform its own
+        // (seed per source id, cf. :444-446).
+        let seed = Double(abs(sourceID?.hashValue ?? 0) % 97) * 3.7
+        let now = CACurrentMediaTime() - heldTotal + seed
+        for (index, (cloud, layer)) in zip(AlohaMixCloud.all, clouds).enumerated() {
+            let shift = Double(index) * 2.3
+            add("position.x", amount: cloud.drift.width, seconds: cloud.seconds.x, phase: now + shift, to: layer)
+            add("position.y", amount: cloud.drift.height, seconds: cloud.seconds.y, phase: now + shift * 1.7, to: layer)
+            add("transform.rotation.z", amount: cloud.swing * .pi / 180, seconds: cloud.seconds.swing,
+                phase: now + shift * 0.6, to: layer)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, self.flowing, !self.flowCommitted else { return }
+            self.flowCommitted = true
+            self.updateFlow()
+        }
+    }
+
+    private func hold() {
+        guard flowing, flowCommitted else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in clouds {
+            if let shown = layer.presentation() {
+                layer.position = shown.position
+                layer.transform = shown.transform
+            }
+            layer.removeAllAnimations()
+        }
+        CATransaction.commit()
+        flowing = false
+        held = true
+        heldSince = CACurrentMediaTime()
+    }
+
+    private func updateRasterization() {
+        let rasterize = cornerRadius > 0 && !flowing
+        let scale = max(1, traitCollection.displayScale)
+        if layer.shouldRasterize != rasterize {
+            layer.rasterizationScale = scale
+            layer.shouldRasterize = rasterize
+        }
+    }
+
+    private func add(_ keyPath: String, amount: CGFloat, seconds: Double, phase: Double, to layer: CALayer) {
+        let animation = CABasicAnimation(keyPath: keyPath)
+        animation.isAdditive = true
+        animation.fromValue = -amount
+        animation.toValue = amount
+        animation.duration = seconds
+        animation.autoreverses = true
+        animation.repeatCount = .infinity
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        animation.timeOffset = phase.truncatingRemainder(dividingBy: seconds * 2)
+        animation.isRemovedOnCompletion = false
+        animation.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
+        layer.add(animation, forKey: keyPath)
     }
 }
