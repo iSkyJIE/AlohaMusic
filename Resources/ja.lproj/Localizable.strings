@@ -269,6 +269,7 @@
 "nowplaying.channels.playable" = "再生可能";
 "nowplaying.channels.notTried" = "未試行";
 "settings.playerStyle.studio" = "制作会社";
+"settings.playerStyle.coda" = "シンプル";
 "settings.playerStyle.turntable" = "ターンテーブル";
 "ext.title" = "音楽拡張機能";
 "ext.footer" = "拡張機能は .ext スクリプトファイルです。曲を検索し、音声 URL を取得します。プラグイン内で実行され、再生中にのみ音声をリクエストします。";

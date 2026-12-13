@@ -269,6 +269,7 @@
 "nowplaying.channels.playable" = "재생 가능";
 "nowplaying.channels.notTried" = "아직 시도 안 함";
 "settings.playerStyle.studio" = "스튜디오";
+"settings.playerStyle.coda" = "심플";
 "settings.playerStyle.turntable" = "턴테이블";
 "ext.title" = "음악 확장 프로그램";
 "ext.footer" = "확장 프로그램은 .ext 스크립트 파일입니다. 곡을 검색하고 오디오 URL을 가져옵니다. 플러그인 안에서 실행되며 재생 중에만 오디오를 요청합니다.";

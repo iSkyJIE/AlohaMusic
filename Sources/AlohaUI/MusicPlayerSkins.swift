@@ -59,6 +59,7 @@ private func skinStyleName(_ style: PlayerStyle) -> String {
     case .glass: return L.string("settings.playerStyle.glass")
     case .studio: return L.string("settings.playerStyle.studio")
     case .turntable: return L.string("settings.playerStyle.turntable")
+    case .coda: return L.string("settings.playerStyle.coda")
     }
 }
 

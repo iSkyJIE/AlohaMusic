@@ -1115,6 +1115,7 @@ struct SettingsView: View {
         case .glass: return L.string("settings.playerStyle.glass")
         case .studio: return L.string("settings.playerStyle.studio")
         case .turntable: return L.string("settings.playerStyle.turntable")
+    case .coda: return L.string("settings.playerStyle.coda")
         }
     }
 
@@ -4058,6 +4059,13 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     /// Yingxia AppSection.kubai (MoreView.swift:116-134);
     /// playlists has no Yingxia section: k-playlist-indigo
     /// (plainSymbols playlist + settings list.and.film map).
+    /// Coda sections have no Yingxia artwork either; reuse
+    /// shipped Kubai art (recommend home, explore compass,
+    /// report calendar-clock, library grid) so More tiles/
+    /// rows render full-size Kubai like the other cards
+    /// instead of a small bare SF symbol in both styles
+    /// (Jack 2026-12-13). Classic/system keeps `symbol`
+    /// on the SectionGlyph plate at the same sizes.
     var kubai: String {
         switch self {
         case .home: "k-music-pink"
@@ -4066,10 +4074,10 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .history: "k-history-amber"
         case .favorites: "k-heart-rose"
         case .cache: "k-download-teal"
-        case .recommend: "house.fill"
-        case .explore: "safari.fill"
-        case .report: "chart.pie"
-        case .library: "music.note.square.stack"
+        case .recommend: "k-home-green"
+        case .explore: "k-compass-violet"
+        case .report: "k-calendar-clock-purple"
+        case .library: "k-grid-indigo"
         case .settings, .more: "k-settings-gray"
         }
     }

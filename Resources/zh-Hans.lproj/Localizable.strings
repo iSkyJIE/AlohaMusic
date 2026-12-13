@@ -287,6 +287,7 @@
 "nowplaying.channels.playable" = "可播放";
 "nowplaying.channels.notTried" = "尚未尝试";
 "settings.playerStyle.studio" = "录音室";
+"settings.playerStyle.coda" = "简约";
 "settings.playerStyle.turntable" = "黑胶唱机";
 "ext.title" = "音乐扩展";
 "ext.footer" = "扩展是 .ext 脚本文件：搜索歌曲、解析音频地址。扩展在插件内运行，只在播放时请求音频。";

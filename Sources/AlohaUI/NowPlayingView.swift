@@ -236,6 +236,9 @@ struct NowPlayingView: View {
         case .turntable:
             // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 40pt).
             TurntableSkinView(player: player, menu: moreMenu(labelStyle: .turntable))
+        case .coda:
+            // Coda's own label: title3 semibold ellipsis in 40pt (NowPlayingView.swift:1625-1635).
+            CodaPlayerSkinView(player: player, menu: moreMenu(labelStyle: .coda))
         }
     }
 
@@ -1928,6 +1931,8 @@ struct NowPlayingMoreMenu: View {
         case studio
         /// Turntable: 17pt (the skin frames it 40pt).
         case turntable
+        /// Coda: title3 semibold (the skin frames it 44pt).
+        case coda
     }
 
     var body: some View {
@@ -1969,6 +1974,9 @@ struct NowPlayingMoreMenu: View {
         case .turntable:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 40, height: 40).contentShape(.rect)
+        case .coda:
+            Image(systemName: "ellipsis").font(.title3.weight(.semibold))
+                .frame(width: 40, height: 40).contentShape(Circle())
         }
     }
 
@@ -2184,6 +2192,7 @@ struct NowPlayingMoreMenu: View {
         case .glass: return L.string("settings.playerStyle.glass")
         case .studio: return L.string("settings.playerStyle.studio")
         case .turntable: return L.string("settings.playerStyle.turntable")
+        case .coda: return L.string("settings.playerStyle.coda")
         }
     }
 

@@ -155,4 +155,5 @@ public enum PlayerStyle: String, Codable, Sendable, CaseIterable {
     case glass
     case studio
     case turntable
+    case coda
 }
