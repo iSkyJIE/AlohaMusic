@@ -1009,3 +1009,4 @@
 "accounts.noPlugin.title" = "登入音樂平台";
 "accounts.noPlugin.headline" = "尚未安裝平台插件";
 "accounts.noPlugin.body" = "請先在「設定 → 來源與帳號 → 插件」中安裝音樂平台插件後再登入帳號";
+"accounts.noPlugin.back" = "返回";

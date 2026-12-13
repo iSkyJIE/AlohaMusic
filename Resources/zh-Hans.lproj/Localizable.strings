@@ -1036,3 +1036,4 @@
 "accounts.noPlugin.title" = "登录音乐平台";
 "accounts.noPlugin.headline" = "尚未安装平台插件";
 "accounts.noPlugin.body" = "请先在「设置 → 来源与账号 → 插件」中安装音乐平台插件后再登录账号";
+"accounts.noPlugin.back" = "返回";

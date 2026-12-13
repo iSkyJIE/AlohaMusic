@@ -1036,3 +1036,4 @@
 "accounts.noPlugin.title" = "Sign In to a Music Platform";
 "accounts.noPlugin.headline" = "No Platform Plugin Installed Yet";
 "accounts.noPlugin.body" = "Install a music platform plugin in Settings → Sources & Accounts → Plugins first, then sign in to your account.";
+"accounts.noPlugin.back" = "Back";

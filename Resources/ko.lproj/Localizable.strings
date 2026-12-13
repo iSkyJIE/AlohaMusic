@@ -1009,3 +1009,4 @@
 "accounts.noPlugin.title" = "음악 플랫폼 로그인";
 "accounts.noPlugin.headline" = "아직 플랫폼 플러그인이 설치되지 않았습니다";
 "accounts.noPlugin.body" = "먼저 「설정 → 소스 및 계정 → 플러그인」에서 음악 플랫폼 플러그인을 설치한 뒤 계정에 로그인하세요.";
+"accounts.noPlugin.back" = "뒤로";

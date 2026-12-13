@@ -1009,3 +1009,4 @@
 "accounts.noPlugin.title" = "音楽プラットフォームにログイン";
 "accounts.noPlugin.headline" = "プラットフォームプラグインが未インストールです";
 "accounts.noPlugin.body" = "先に「設定 → ソースとアカウント → プラグイン」で音楽プラットフォームプラグインをインストールしてからログインしてください。";
+"accounts.noPlugin.back" = "戻る";

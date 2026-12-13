@@ -528,7 +528,7 @@ final class AlohaPlatformPluginRuntime: @unchecked Sendable {
         switch op {
         case "md5": return result(Data(Insecure.MD5.hash(data: bytes("data"))))
         case "sha1": return result(Data(Insecure.SHA1.hash(data: bytes("data"))))
-        case "sha256": return result(Data(SHA256.hash(data: bytes("data"))))
+        case "sha256": return result(Data(CryptoKit.SHA256.hash(data: bytes("data"))))
         case "random":
             let count = (payload["count"] as? NSNumber)?.intValue ?? 0
             var data = Data(count: max(0, count))

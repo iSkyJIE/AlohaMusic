@@ -470,10 +470,8 @@ struct AlohaNoPluginLoginSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        NavigationStack {
         VStack(spacing: 0) {
-            Text(L.string("accounts.noPlugin.title"))
-                .font(.title2.weight(.bold))
-                .padding(.top, 28)
             Spacer()
             Image(systemName: "puzzlepiece")
                 .font(.system(size: 64, weight: .light))
@@ -488,12 +486,20 @@ struct AlohaNoPluginLoginSheet: View {
                 .padding(.top, 10)
                 .padding(.horizontal, 32)
             Spacer()
-            Button(L.string("plugin.cancel")) { dismiss() }
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 28)
-                .accessibilityIdentifier("accounts.noPlugin.cancel")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle(L.string("accounts.noPlugin.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { dismiss() } label: {
+                    Label(L.string("accounts.noPlugin.back"),
+                          systemImage: "chevron.left")
+                }
+                .accessibilityIdentifier("accounts.noPlugin.back")
+            }
+        }
+        }
     }
 }
 
