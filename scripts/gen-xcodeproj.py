@@ -151,7 +151,18 @@ PLUGIN_FILES = [
     "AlohaDisclaimer.swift",
     "AlohaAccounts.swift",
     "AlohaPluginInstall.swift",
-    "AlohaPlatformPlugins.swift",
+    "AlohaPluginManifest.swift",
+    "AlohaPluginArchive.swift",
+    "AlohaPluginCrypto.swift",
+    "AlohaPluginHostPreload.swift",
+    "AlohaPluginStores.swift",
+    "AlohaPluginDecrypt.swift",
+    "AlohaPluginRuntime.swift",
+    "AlohaPluginModels.swift",
+    "AlohaScriptPlatform.swift",
+    "AlohaPluginManager.swift",
+    "AlohaPluginInterface.swift",
+    "AlohaPlatformMark.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).

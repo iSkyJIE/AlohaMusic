@@ -1,736 +1,805 @@
+// Ported from Coda 0.1.6 (575e364)
+// `Sources/Coda/Features/Pages/Plugins/PluginsView.swift:1-792`
+// (flow :15-129, list :131-244, row/dot :246-294, approval
+// :296-442, descriptions :444-484, detail :486-652, indexes
+// :654-746, log :748-792), verbatim apart from:
+// - Aloha glass frame + color-theme accent instead of Coda's
+//   `pageFormStyle`/`Theme` (no Coda red);
+// - every string through `L.string` (zh-Hans is Coda's text,
+//   Coda→Aloha where it names the app);
+// - `.alohaPlugin` accepted as an alias extension for the
+//   same package (see `UTType.alohaPlugin`); the link prompt
+//   names both extensions;
+// - Coda's Settings row (:770-792 `PluginsSettingsLink`) is
+//   not ported: Aloha's entry is the 来源与账号 aux button.
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Platform plugins page （插件）
-//
-// Jack screenshot (2026-12-12, Coda plugin page): title
-// 插件； section 已安装 (empty card: 尚未安装插件）; section
-// 安装插件 with rows 从文件安装… / 从网址安装… / 插件源
-// (pushes the plugin-sources page). Coda's red accent is
-// replaced by the Aloha color-theme accent (frame + theme
-// are Jack-decided; text/icon colors follow the theme).
-// Platform plugins (.codaplugin) only — LX音源 are not
-// plugins and stay in the 来源与账号 music-source pages.
-// A platform appears in accounts/login only after its
-// plugin is installed here.
+extension UTType {
+    /// A `.codaplugin` package (a zip archive). Looked up by extension:
+    /// this is the same dynamic type the system gives the file, so the
+    /// picker accepts it either way. (A type made with `conformingTo:`
+    /// is a different dynamic type and greys the file out.)
+    /// (Coda `UTType.codaPlugin`, `PluginsView.swift:4-13`; Aloha does
+    /// not declare the type in Info.plist.)
+    static var codaPlugin: UTType {
+        UTType(filenameExtension: "codaplugin") ?? .zip
+    }
 
-struct AlohaPluginInstallView: View {
-    @ObservedObject var settingsStore: PluginSettingsStore
-    @ObservedObject private var store = AlohaPlatformPluginStore.shared
+    /// The `.alohaPlugin` alias: the same package format under
+    /// Aloha's name. Same zip, same `plugin.json`, no second format.
+    static var alohaPlugin: UTType {
+        UTType(filenameExtension: "alohaPlugin") ?? .zip
+    }
+}
 
-    @State private var importLink = ""
-    @State private var isImporting = false
-    @State private var isShowingFileImporter = false
-    @State private var isShowingLinkAlert = false
-    @State private var statusMessage: String?
-    @State private var statusFailed = false
-    @State private var pendingDeletion: AlohaPlatformPlugin?
-    @State private var previewQueue: [AlohaPluginPreview] = []
+/// Installs from file, link or plugin index, and holds the confirmation sheet.
+@MainActor
+final class AlohaPluginInstallFlow: ObservableObject {
+    private struct PendingFile {
+        let fileName: String
+        let payload: Result<Data, Error>
+    }
 
-    private var accent: Color { settingsStore.settings.themeAccent }
+    @Published var staged: AlohaStagedPlugin?
+    @Published var isWorking = false
+    @Published var error: String?
+    @Published var showsLinkPrompt = false
+    @Published var link = ""
+    private var pendingFiles: [PendingFile] = []
 
-    var body: some View {
-        Form {
-            installedSection
-            installSection
-            if isImporting || statusMessage != nil {
-                statusSection
-            }
-        }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("plugin.page.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $isShowingFileImporter,
-                      allowedContentTypes: [.data, .zip],
-                      allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls):
-                Task { await importFiles(urls) }
-            case .failure(let error):
-                show(error.localizedDescription, failed: true)
-            }
-        }
-        .sheet(item: Binding(get: { previewQueue.first },
-                             set: { if $0 == nil, !previewQueue.isEmpty { previewQueue.removeFirst() } })) { preview in
-            AlohaPluginInstallConfirmSheet(settingsStore: settingsStore, preview: preview) { enable in
-                let plugin = try await store.install(data: preview.data, enable: enable)
-                show(String(format: L.string("plugin.import.doneOne"), plugin.name), failed: false)
-            }
-        }
-        .alert(L.string("plugin.install.fromURL"), isPresented: $isShowingLinkAlert) {
-            TextField(L.string("plugin.import.linkPlaceholder"), text: $importLink)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .keyboardType(.URL)
-            Button(L.string("plugin.import.button")) {
-                Task { await importFromLink() }
-            }
-            Button(L.string("plugin.cancel"), role: .cancel) { importLink = "" }
-        }
-        .alert(L.string("plugin.delete.title"),
-               isPresented: Binding(get: { pendingDeletion != nil },
-                                    set: { if !$0 { pendingDeletion = nil } })) {
-            Button(L.string("plugin.delete"), role: .destructive) {
-                if let plugin = pendingDeletion { store.remove(plugin) }
-                pendingDeletion = nil
-            }
-            Button(L.string("plugin.cancel"), role: .cancel) { pendingDeletion = nil }
-        } message: {
-            if let plugin = pendingDeletion {
-                Text(String(format: L.string("plugin.delete.message"), plugin.name))
+    /// Every file stays pickable (`.item`): packages arrive with any extension
+    /// or type the providing app gave them, and `AlohaPluginArchive` checks the content.
+    static let packageContentTypes: [UTType] = [.item, .data, .codaPlugin, .alohaPlugin, .zip]
+
+    func stage(_ operation: @escaping @MainActor () async throws -> AlohaStagedPlugin) {
+        guard !isWorking else { return }
+        isWorking = true
+        Task { @MainActor in
+            defer { isWorking = false }
+            do { staged = try await operation() } catch {
+                pendingFiles.removeAll()
+                self.error = error.localizedDescription
+                AlohaDiagnostics.shared.record("插件安装失败：\(error.localizedDescription)", level: "warn", tag: "plugin")
             }
         }
     }
 
-    // 已安装 — empty card reads 尚未安装插件 (screenshot).
-    private var installedSection: some View {
-        Section {
-            if store.plugins.isEmpty {
-                Text(L.string("plugin.installed.empty"))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(store.plugins) { plugin in
-                    pluginRow(plugin)
-                }
-            }
-        } header: {
-            Text(L.string("plugin.installed.title"))
-        }
-        .settingsGlassRows(store: settingsStore, glow: true)
-    }
-
-    // 安装插件 — three rows per screenshot.
-    private var installSection: some View {
-        Section {
-            Button {
-                isShowingFileImporter = true
-            } label: {
-                Label {
-                    Text(L.string("plugin.install.fromFile"))
-                        .foregroundStyle(accent)
-                } icon: {
-                    Image(systemName: "doc.badge.plus")
-                        .foregroundStyle(accent)
-                }
-            }
-            .disabled(isImporting)
-            .accessibilityIdentifier("plugin.install.file")
-
-            Button {
-                isShowingLinkAlert = true
-            } label: {
-                Label {
-                    Text(L.string("plugin.install.fromURL"))
-                        .foregroundStyle(accent)
-                } icon: {
-                    Image(systemName: "link.badge.plus")
-                        .foregroundStyle(accent)
-                }
-            }
-            .disabled(isImporting)
-            .accessibilityIdentifier("plugin.install.url")
-
-            NavigationLink {
-                AlohaPluginSourcesView(settingsStore: settingsStore)
-            } label: {
-                Label {
-                    Text(L.string("plugin.sources.title"))
-                } icon: {
-                    Image(systemName: "tray")
-                        .foregroundStyle(accent)
-                }
-            }
-            .accessibilityIdentifier("plugin.sources")
-        } header: {
-            Text(L.string("plugin.install.section"))
-        } footer: {
-            Text(L.string("plugin.footer"))
-        }
-        .settingsGlassRows(store: settingsStore, glow: true)
-    }
-
-    private var statusSection: some View {
-        Section {
-            if isImporting {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(L.string("plugin.import.importing"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if let statusMessage {
-                Text(statusMessage)
-                    .font(.caption)
-                    .foregroundStyle(statusFailed ? accent : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .settingsGlassRows(store: settingsStore, glow: true)
-    }
-
-    private func pluginRow(_ plugin: AlohaPlatformPlugin) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "puzzlepiece.extension.fill")
-                .font(.title3)
-                .foregroundStyle(accent)
-                .frame(width: 34, height: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(plugin.name)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text("\(plugin.id) · v\(plugin.version)" +
-                     (plugin.author.isEmpty ? "" : " · \(plugin.author)"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if !plugin.description.isEmpty {
-                    Text(plugin.description)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(2)
-                }
-            }
-            Spacer(minLength: 8)
-            Toggle("", isOn: Binding(
-                get: { plugin.enabled },
-                set: { store.setEnabled(plugin.id, $0) }))
-                .labelsHidden()
-                .tint(accent)
-        }
-        .padding(.vertical, 2)
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive) {
-                pendingDeletion = plugin
-            } label: {
-                Label(L.string("plugin.delete"), systemImage: "trash")
-            }
-        }
-        .accessibilityIdentifier("plugin." + plugin.id)
-    }
-
-    private func show(_ message: String, failed: Bool) {
-        statusMessage = message
-        statusFailed = failed
-    }
-
-    private func importFiles(_ urls: [URL]) async {
-        isImporting = true
-        defer { isImporting = false }
-        var failures: [String] = []
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let data = try Data(contentsOf: url)
-                previewQueue.append(try store.preview(data: data, filename: url.lastPathComponent))
-            } catch {
-                failures.append(error.localizedDescription)
-            }
-        }
-        if !failures.isEmpty {
-            show(failures.joined(separator: "；"), failed: true)
+    func importFiles(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            importFiles(urls)
+        case .failure(let error):
+            if (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
         }
     }
 
-    private func importFromLink() async {
-        let text = importLink.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: text), url.scheme == "https" || url.scheme == "http" else {
-            show(L.string("plugin.error.badLink"), failed: true)
+    private func importFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        guard !isWorking, staged == nil else {
+            AlohaPluginToastCenter.shared.show(L.string("plugin.reading.wait"))
             return
         }
-        isImporting = true
-        defer { isImporting = false }
+        pendingFiles = urls.map { url in
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            let payload = Result<Data, Error> {
+                let values = try url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+                guard values.isDirectory != true else { throw AlohaPluginArchive.Failure.notZip }
+                guard (values.fileSize ?? 0) <= AlohaPluginArchive.sizeLimit else { throw AlohaPluginArchive.Failure.tooLarge }
+                return try Data(contentsOf: url)
+            }
+            return PendingFile(fileName: url.lastPathComponent, payload: payload)
+        }
+        stageNextPendingFile()
+    }
+
+    private func stageNextPendingFile() {
+        guard !pendingFiles.isEmpty else { return }
+        let next = pendingFiles.removeFirst()
+        stage {
+            let data = try next.payload.get()
+            return try await AlohaPluginManager.shared.stage(data, origin: .file(next.fileName))
+        }
+    }
+
+    private func advancePendingFiles() {
+        guard !pendingFiles.isEmpty else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            stageNextPendingFile()
+        }
+    }
+
+    func importLink() {
+        let address = link
+        stage { try await AlohaPluginManager.shared.stage(remote: address) }
+    }
+
+    func install(_ entry: AlohaPluginIndex.Entry, from index: AlohaPluginIndex?) {
+        stage { try await AlohaPluginManager.shared.stage(remote: entry.url, expectedSHA256: entry.sha256, index: index?.name) }
+    }
+
+    func finish(_ staged: AlohaStagedPlugin, enabling: Bool, legacy: [String]) {
+        self.staged = nil
         do {
-            let data = try await AlohaPluginDownload.data(from: url)
-            previewQueue.append(try store.preview(
-                data: data,
-                filename: url.lastPathComponent.isEmpty ? "plugin.codaplugin" : url.lastPathComponent))
-            importLink = ""
+            let installed = try AlohaPluginManager.shared.install(staged)
+            if enabling { AlohaPluginManager.shared.approve(installed.id, legacy: legacy) }
+            AlohaDiagnostics.shared.record("已安装插件 \(installed.manifest.name.localized) \(installed.manifest.version)", level: "info", tag: "plugin")
+            AlohaPluginToastCenter.shared.show(String(format: L.string("plugin.import.doneOne"), installed.manifest.name.localized))
+            advancePendingFiles()
         } catch {
-            show(error.localizedDescription, failed: true)
+            AlohaPluginManager.shared.discard(staged)
+            pendingFiles.removeAll()
+            self.error = error.localizedDescription
         }
+    }
+
+    func cancel(_ staged: AlohaStagedPlugin) {
+        self.staged = nil
+        AlohaPluginManager.shared.discard(staged)
+        advancePendingFiles()
     }
 }
 
-// MARK: - Plugin sources （插件源）
-//
-// A plugin source is a URL serving a JSON index of platform
-// plugins. Supported index shapes (common ones):
-//   [ {name, version, description, url}, ... ]
-//   {"plugins": [...]}, {"items": [...]},
-//   {"data": [...]}, {"sources": [...]}
-// Entry download URL keys: url / downloadUrl / download_url
-// / file; relative URLs resolve against the source URL.
-// Tapping an entry installs it through the same platform
-// plugin installer as file/URL install. Source URLs persist
-// in UserDefaults; nothing is built in.
-
-struct AlohaPluginSourceEntry: Identifiable, Equatable {
-    let name: String
-    let version: String
-    let description: String
-    let url: URL
-    var id: String { url.absoluteString }
-}
-
-enum AlohaPluginSourceError: LocalizedError {
-    case badIndex
-    case http(Int)
-
-    var errorDescription: String? {
-        switch self {
-        case .badIndex: return L.string("plugin.sources.error.badIndex")
-        case .http(let code):
-            return String(format: L.string("plugin.sources.error.http"), code)
-        }
-    }
-}
-
-struct AlohaPluginSourcesView: View {
+/// Settings → 来源与账号 → 插件. Aloha ships no plugin: everything
+/// here was added by the user. (Coda `PluginsView`, :131-244.)
+struct AlohaPluginsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
-    @ObservedObject private var store = AlohaPlatformPluginStore.shared
-
-    @State private var sources: [String] = AlohaPluginSourcesView.loadSources()
-    @State private var newSource = ""
-    @State private var isShowingAddAlert = false
-    @State private var entriesBySource: [String: [AlohaPluginSourceEntry]] = [:]
-    @State private var loadingSource: String?
-    @State private var installingURL: URL?
-    @State private var pendingPreview: AlohaPluginPreview?
-    @State private var statusMessage: String?
-    @State private var statusFailed = false
-
-    private static let defaultsKey = "aloha.pluginSources.urls"
-    private var accent: Color { settingsStore.settings.themeAccent }
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @StateObject private var flow = AlohaPluginInstallFlow()
+    @StateObject private var fileImporter = AlohaFilePicker()
 
     var body: some View {
         Form {
-            Section {
-                if sources.isEmpty {
-                    Text(L.string("plugin.sources.empty"))
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(sources, id: \.self) { source in
-                        sourceRows(source)
+            Group {
+                if !manager.crashedPlugins.isEmpty {
+                    Section {
+                        Label(String(format: L.string("plugin.crashed.notice"), manager.crashedPlugins.compactMap { manager.plugin($0)?.manifest.name.localized }.joined(separator: L.string("plugin.confirm.separator"))),
+                              systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
                     }
                 }
-            } header: {
-                Text(L.string("plugin.sources.title"))
+
+                Section(L.string("plugin.installed.title")) {
+                    if manager.plugins.isEmpty {
+                        Text(L.string("plugin.installed.empty"))
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(manager.plugins) { plugin in
+                        NavigationLink {
+                            AlohaPluginDetailView(settingsStore: settingsStore, pluginID: plugin.id, flow: flow)
+                        } label: {
+                            AlohaPluginRow(plugin: plugin)
+                        }
+                    }
+                }
+
+                Section(L.string("plugin.install.section")) {
+                    Button {
+                        fileImporter.present(AlohaPluginInstallFlow.packageContentTypes, asCopy: true,
+                                             allowsMultipleSelection: true) { [flow] in flow.importFiles($0) }
+                    } label: {
+                        Label(L.string("plugin.install.fromFile"), systemImage: "doc.badge.plus")
+                    }
+                    Button {
+                        flow.link = ""
+                        flow.showsLinkPrompt = true
+                    } label: {
+                        Label(L.string("plugin.install.fromURL"), systemImage: "link.badge.plus")
+                    }
+                    NavigationLink {
+                        AlohaPluginIndexesView(settingsStore: settingsStore, flow: flow)
+                    } label: {
+                        Label(L.string("plugin.sources.title"), systemImage: "tray.full")
+                    }
+                    if flow.isWorking { ProgressView(L.string("plugin.reading")) }
+                }
+                .disabled(flow.isWorking)
+
+                if !manager.updates.isEmpty {
+                    Section(L.string("plugin.updates.title")) {
+                        ForEach(manager.updates.values.sorted { $0.id < $1.id }) { entry in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.name)
+                                    Text("\(manager.plugin(entry.id)?.manifest.version ?? "") → \(entry.version)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button(L.string("plugin.update")) { flow.install(entry, from: nil) }
+                                    .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
             }
             .settingsGlassRows(store: settingsStore, glow: true)
-
-            Section {
-                Button {
-                    isShowingAddAlert = true
-                } label: {
-                    Text(L.string("plugin.sources.add"))
-                        .foregroundStyle(accent)
-                }
-                .accessibilityIdentifier("plugin.sources.add")
-            }
-            .settingsGlassRows(store: settingsStore, glow: true)
-
-            if let statusMessage {
-                Section {
-                    Text(statusMessage)
-                        .font(.caption)
-                        .foregroundStyle(statusFailed ? accent : .secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .settingsGlassRows(store: settingsStore, glow: true)
-            }
         }
         .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("plugin.sources.title"))
+        .tint(settingsStore.settings.themeAccent)
+        .navigationTitle(L.string("plugin.page.title"))
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $pendingPreview) { preview in
-            AlohaPluginInstallConfirmSheet(settingsStore: settingsStore, preview: preview) { enable in
-                let plugin = try await store.install(data: preview.data, enable: enable)
-                show(String(format: L.string("plugin.import.doneOne"), plugin.name), failed: false)
-            }
-        }
-        .alert(L.string("plugin.sources.add"), isPresented: $isShowingAddAlert) {
-            TextField(L.string("plugin.sources.urlPlaceholder"), text: $newSource)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .keyboardType(.URL)
-            Button(L.string("plugin.sources.addButton")) { addSource() }
-            Button(L.string("plugin.cancel"), role: .cancel) { newSource = "" }
+        .alohaFilePickerHost(fileImporter)
+        .modifier(AlohaPluginInstallPresenter(settingsStore: settingsStore, flow: flow))
+        .task {
+            await AlohaPluginManager.shared.bootstrap()
+            await manager.refreshIndexes()
+            await manager.checkUpdateURLs()
         }
     }
+}
 
-    @ViewBuilder
-    private func sourceRows(_ source: String) -> some View {
-        Button {
-            Task { await loadIndex(source) }
-        } label: {
-            HStack(spacing: 12) {
-                Text(source)
-                    .font(.subheadline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 8)
-                if loadingSource == source {
-                    ProgressView().controlSize(.small)
+/// The link prompt, the confirmation sheet and errors of one install flow.
+struct AlohaPluginInstallPresenter: ViewModifier {
+    @ObservedObject var flow: AlohaPluginInstallFlow
+
+    func body(content: Content) -> some View {
+        content
+            .alert(L.string("plugin.install.fromURLTitle"), isPresented: $flow.showsLinkPrompt) {
+                TextField("https://…/plugin.codaplugin", text: $flow.link)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
+                Button(L.string("plugin.cancel"), role: .cancel) {}
+                Button(L.string("plugin.read")) { flow.importLink() }
+            } message: {
+                Text(L.string("plugin.install.linkHint"))
+            }
+            .alert(L.string("plugin.install.failedTitle"), isPresented: Binding(get: { flow.error != nil }, set: { if !$0 { flow.error = nil } })) {
+                Button(L.string("plugin.ok"), role: .cancel) {}
+            } message: {
+                Text(flow.error ?? "")
+            }
+            .sheet(item: $flow.staged) { staged in
+                AlohaPluginApprovalView(settingsStore: settingsStore, manifest: staged.manifest, digest: staged.digest, signature: staged.signature?.publicKey,
+                                   pinnedKey: staged.replacing?.pinnedKey, replacing: staged.replacing,
+                                   mode: .install(staged.origin)) { decision in
+                    switch decision {
+                    case .cancel: flow.cancel(staged)
+                    case .install: flow.finish(staged, enabling: false, legacy: [])
+                    case .enable(let legacy): flow.finish(staged, enabling: true, legacy: legacy)
+                    }
                 }
             }
-        }
-        .buttonStyle(.plain)
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive) {
-                removeSource(source)
-            } label: {
-                Label(L.string("plugin.delete"), systemImage: "trash")
-            }
-        }
-
-        if let entries = entriesBySource[source] {
-            if entries.isEmpty {
-                Text(L.string("plugin.sources.noPlugins"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(entries) { entry in
-                    entryRow(entry)
-                }
-            }
-        }
     }
+}
 
-    private func entryRow(_ entry: AlohaPluginSourceEntry) -> some View {
+struct AlohaPluginRow: View {
+    let plugin: AlohaInstalledPlugin
+    @ObservedObject private var manager = AlohaPluginManager.shared
+
+    var body: some View {
         HStack(spacing: 12) {
-            Text(entry.name)
-                .font(.subheadline)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            if installingURL == entry.url {
-                ProgressView().controlSize(.small)
-            } else if store.plugins.contains(where: { $0.name == entry.name }) {
-                Text(L.string("plugin.sources.installed"))
+            AlohaPluginStatusDot(plugin: plugin)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(plugin.manifest.name.localized)
+                    Text(plugin.manifest.version)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if plugin.isDevelopment {
+                        Text(L.string("plugin.development")).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                Text(summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else {
-                Button(L.string("plugin.import.button")) {
-                    Task { await install(entry) }
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(accent)
-                .disabled(installingURL != nil)
+                    .lineLimit(2)
             }
         }
-        .accessibilityIdentifier("plugin.sources.entry." + entry.name)
     }
 
-    // MARK: Sources persistence
-
-    private static func loadSources() -> [String] {
-        UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
-    }
-
-    private func saveSources() {
-        UserDefaults.standard.set(sources, forKey: Self.defaultsKey)
-    }
-
-    private func addSource() {
-        let text = newSource.trimmingCharacters(in: .whitespacesAndNewlines)
-        newSource = ""
-        guard let url = URL(string: text),
-              url.scheme == "https" || url.scheme == "http",
-              url.host != nil else {
-            show(L.string("plugin.error.badLink"), failed: true)
-            return
-        }
-        let normalized = url.absoluteString
-        guard !sources.contains(normalized) else {
-            show(L.string("plugin.sources.duplicate"), failed: true)
-            return
-        }
-        sources.append(normalized)
-        saveSources()
-        Task { await loadIndex(normalized) }
-    }
-
-    private func removeSource(_ source: String) {
-        sources.removeAll { $0 == source }
-        entriesBySource[source] = nil
-        saveSources()
-    }
-
-    // MARK: Index fetch + install
-
-    private func loadIndex(_ source: String) async {
-        guard let url = URL(string: source) else { return }
-        loadingSource = source
-        defer { if loadingSource == source { loadingSource = nil } }
-        do {
-            var request = URLRequest(url: url)
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse,
-               !(200..<300).contains(http.statusCode) {
-                throw AlohaPluginSourceError.http(http.statusCode)
-            }
-            entriesBySource[source] = try Self.parseIndex(data, base: url)
-            statusMessage = nil
-        } catch {
-            entriesBySource[source] = nil
-            show(error.localizedDescription, failed: true)
-        }
-    }
-
-    private func install(_ entry: AlohaPluginSourceEntry) async {
-        installingURL = entry.url
-        defer { installingURL = nil }
-        do {
-            let data = try await AlohaPluginDownload.data(from: entry.url)
-            pendingPreview = try store.preview(
-                data: data,
-                filename: entry.url.lastPathComponent.isEmpty
-                    ? entry.name + ".codaplugin" : entry.url.lastPathComponent)
-        } catch {
-            show(error.localizedDescription, failed: true)
-        }
-    }
-
-    private func show(_ message: String, failed: Bool) {
-        statusMessage = message
-        statusFailed = failed
-    }
-
-    static func parseIndex(_ data: Data, base: URL) throws -> [AlohaPluginSourceEntry] {
-        let object = try JSONSerialization.jsonObject(with: data)
-        let list: [Any]
-        if let array = object as? [Any] {
-            list = array
-        } else if let dict = object as? [String: Any] {
-            var found: [Any]?
-            for key in ["plugins", "items", "data", "sources"] {
-                if let array = dict[key] as? [Any] { found = array; break }
-            }
-            guard let found else { throw AlohaPluginSourceError.badIndex }
-            list = found
-        } else {
-            throw AlohaPluginSourceError.badIndex
-        }
-        var entries: [AlohaPluginSourceEntry] = []
-        for item in list {
-            guard let dict = item as? [String: Any] else { continue }
-            let rawURL = ["url", "downloadUrl", "download_url", "file"]
-                .compactMap { dict[$0] as? String }
-                .first { !$0.isEmpty }
-            guard let rawURL,
-                  let url = URL(string: rawURL, relativeTo: base)?.absoluteURL,
-                  url.scheme == "https" || url.scheme == "http" else { continue }
-            let name = (dict["name"] as? String)
-                ?? (dict["title"] as? String)
-                ?? (dict["id"] as? String)
-                ?? url.deletingPathExtension().lastPathComponent
-            entries.append(AlohaPluginSourceEntry(
-                name: name,
-                version: dict["version"] as? String ?? "",
-                description: dict["description"] as? String ?? "",
-                url: url))
-        }
-        return entries
+    private var summary: String {
+        if !plugin.isApproved { return L.string("plugin.status.needsApproval") }
+        if case .failed(let message) = manager.status(of: plugin.id) { return String(format: L.string("plugin.status.failedMessage"), message) }
+        return plugin.manifest.sources.map { "\($0.name.localized) · \(manager.state(of: $0.id).title)" }.joined(separator: "，")
     }
 }
 
-// MARK: - Install-confirm sheet
-//
-// Jack screenshot: 取消 (left) / 安装插件 (title) /
-// 安装并启用 (right, accent); card with plugin name,
-// version · author, description, divider, 文件：<name>;
-// section 提供： source name (id) + capabilities;
-// section 权限： one row per permission; bottom
-// 仅安装，暂不启用. 取消 aborts, nothing is installed.
+struct AlohaPluginStatusDot: View {
+    let plugin: AlohaInstalledPlugin
+    @ObservedObject private var manager = AlohaPluginManager.shared
 
-enum AlohaPluginDownload {
-    static func data(from url: URL) async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(from: url)
-        if let http = response as? HTTPURLResponse,
-           !(200..<300).contains(http.statusCode) {
-            throw AlohaPluginSourceError.http(http.statusCode)
+    var body: some View {
+        let (color, label): (Color, String) = switch manager.status(of: plugin.id) {
+        case .running: (.green, L.string("plugin.status.running"))
+        case .starting: (.yellow, L.string("plugin.status.starting"))
+        case .failed: (.red, L.string("plugin.status.failed"))
+        case .stopped: (.gray, L.string("plugin.status.stopped"))
         }
-        return data
+        Circle().fill(color).frame(width: 8, height: 8).accessibilityLabel(label)
     }
 }
 
-struct AlohaPluginInstallConfirmSheet: View {
+// MARK: - Confirmation
+
+/// Shows what a plugin asks for before it may run: its platforms, network
+/// hosts, permissions and signature. Confirming binds to this exact package.
+struct AlohaPluginApprovalView: View {
+    enum Mode { case install(AlohaInstalledPlugin.Origin), enable }
+    enum Decision { case cancel, install, enable(legacy: [String]) }
+
     @ObservedObject var settingsStore: PluginSettingsStore
-    let preview: AlohaPluginPreview
-    /// Throws on install failure; sheet stays up with error.
-    let onInstall: (Bool) async throws -> Void
+    let manifest: AlohaPluginManifest
+    let digest: String
+    let signature: String?
+    let pinnedKey: String?
+    let replacing: AlohaInstalledPlugin?
+    let mode: Mode
+    let decide: (Decision) -> Void
+    @State private var legacy: Set<String> = []
 
-    @Environment(\.dismiss) private var dismiss
-    @State private var isInstalling = false
-    @State private var errorMessage: String?
-
-    private var accent: Color { settingsStore.settings.themeAccent }
+    private var isUpdate: Bool { replacing != nil }
+    private var keepsApproval: Bool { replacing?.approvedDigest != nil }
 
     var body: some View {
         NavigationStack {
             Form {
-                cardSection
-                if !preview.sources.isEmpty { providesSection }
-                if !preview.permissions.isEmpty { permissionsSection }
-                if let errorMessage {
+                Group {
                     Section {
-                        Text(errorMessage)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(manifest.name.localized).font(.title3.weight(.bold))
+                            Text([manifest.version, manifest.author].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            if let description = manifest.description?.localized, !description.isEmpty {
+                                Text(description).font(.caption)
+                            }
+                        }
+                        if let replacing {
+                            LabeledContent(L.string("plugin.update"), value: "\(replacing.manifest.version) → \(manifest.version)")
+                        }
+                        if case .install(let origin) = mode {
+                            Text(origin.title).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Section(L.string("plugin.confirm.providesSection")) {
+                        ForEach(manifest.sources, id: \.id) { source in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(source.name.localized)（\(source.id)）")
+                                Text(AlohaPluginDescriptions.capabilities(source.requires))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                if let notice = source.enableNotice?.localized {
+                                    Text(notice).font(.caption).foregroundStyle(.orange)
+                                }
+                            }
+                        }
+                    }
+
+                    Section {
+                        ForEach(manifest.permissions ?? [], id: \.self) { permission in
+                            Label(AlohaPluginDescriptions.permission(permission), systemImage: AlohaPluginDescriptions.permissionIcon(permission))
+                        }
+                        if manifest.allows(permission: "net") {
+                            Text(AlohaPluginDescriptions.hosts(manifest.hosts ?? []))
+                                .font(.caption)
+                                .foregroundStyle((manifest.hosts ?? []).contains("*") ? .orange : .secondary)
+                        }
+                    } header: {
+                        Text(L.string("plugin.confirm.permissionsSection"))
+                    }
+
+                    if let legacyPlatforms = manifest.legacy, !legacyPlatforms.isEmpty {
+                        Section {
+                            ForEach(legacyPlatforms.keys.sorted(), id: \.self) { platform in
+                                Toggle(isOn: Binding(get: { legacy.contains(platform) },
+                                                     set: { if $0 { legacy.insert(platform) } else { legacy.remove(platform) } })) {
+                                    Text(String(format: L.string("plugin.legacy.toggle"), AlohaPluginProvider(rawValue: platform)?.name ?? platform))
+                                }
+                            }
+                        } header: {
+                            Text(L.string("plugin.legacy.title"))
+                        } footer: {
+                            Text(L.string("plugin.legacy.footer"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Section {
+                        LabeledContent(L.string("plugin.signature"), value: signatureText)
+                        Text("SHA-256 \(digest)")
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    } footer: {
+                        Text(L.string("plugin.signature.footer"))
                             .font(.caption)
-                            .foregroundStyle(accent)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(.secondary)
                     }
-                    .settingsGlassRows(store: settingsStore, glow: true)
-                }
-                Section {
-                    Button {
-                        Task { await install(enable: false) }
-                    } label: {
-                        Text(L.string("plugin.confirm.installOnly"))
-                            .frame(maxWidth: .infinity)
-                            .foregroundStyle(accent)
-                    }
-                    .disabled(isInstalling)
-                    .accessibilityIdentifier("plugin.confirm.installOnly")
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
             }
             .settingsGlassPage(store: settingsStore, glow: true)
-            .navigationTitle(L.string("plugin.install.section"))
+        .tint(settingsStore.settings.themeAccent)
+            .navigationTitle(isUpdate ? L.string("plugin.update.title") : L.string("plugin.install.section"))
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L.string("plugin.cancel")) { dismiss() }
-                        .disabled(isInstalling)
+                    Button(L.string("plugin.cancel")) { decide(.cancel) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if isInstalling {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button(L.string("plugin.confirm.installEnable")) {
-                            Task { await install(enable: true) }
-                        }
-                        .fontWeight(.semibold)
-                        .foregroundStyle(accent)
-                        .accessibilityIdentifier("plugin.confirm.installEnable")
-                    }
+                    Button(primaryTitle) { decide(.enable(legacy: legacy.sorted())) }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                if case .install = mode, !keepsApproval {
+                    Button(L.string("plugin.confirm.installOnly")) { decide(.install) }
+                        .buttonStyle(.borderless)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        // A bar of its own: without it the button floats over the list.
+                        .background(.bar)
+                }
+            }
+            .onAppear { legacy = Set(replacing?.legacyGrants ?? []) }
         }
     }
 
-    private var cardSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(preview.name)
-                    .font(.title2.weight(.bold))
-                let meta = [preview.version.isEmpty ? "" : "v\(preview.version)",
-                            preview.author]
-                    .filter { !$0.isEmpty }.joined(separator: " · ")
-                if !meta.isEmpty {
-                    Text(meta)
-                        .font(.subheadline)
+    private var primaryTitle: String {
+        switch mode {
+        case .enable: L.string("plugin.enable")
+        case .install: isUpdate ? L.string("plugin.confirm.updateEnable") : L.string("plugin.confirm.installEnable")
+        }
+    }
+
+    private var signatureText: String {
+        guard let signature else {
+            return pinnedKey == nil ? L.string("plugin.signature.unsigned") : L.string("plugin.signature.missing")
+        }
+        let short = String(signature.prefix(12))
+        if let pinnedKey { return pinnedKey == signature ? String(format: L.string("plugin.signature.sameAuthor"), short) : L.string("plugin.signature.keyChanged") }
+        return String(format: L.string("plugin.signature.firstRecord"), short)
+    }
+}
+
+enum AlohaPluginDescriptions {
+    static func permission(_ name: String) -> String {
+        switch name {
+        case "net": L.string("plugin.perm.net")
+        case "storage": L.string("plugin.perm.storageLocal")
+        case "secrets": L.string("plugin.perm.secretsKeychain")
+        case "ui.web": L.string("plugin.perm.webLogin")
+        case "files.pick": L.string("plugin.perm.filesRead")
+        default: name
+        }
+    }
+
+    static func permissionIcon(_ name: String) -> String {
+        switch name {
+        case "net": "network"
+        case "storage": "internaldrive"
+        case "secrets": "key"
+        case "ui.web": "globe"
+        case "files.pick": "doc"
+        default: "questionmark.circle"
+        }
+    }
+
+    static func hosts(_ hosts: [String]) -> String {
+        if hosts.contains("*") { return L.string("plugin.hosts.any") }
+        if hosts.isEmpty { return L.string("plugin.hosts.none") }
+        return L.string("plugin.hosts.list") + hosts.joined(separator: L.string("plugin.confirm.separator"))
+    }
+
+    static func capabilities(_ ids: [String]) -> String {
+        let names: [String: String] = [
+            "search@1": L.string("plugin.cap.search"), "songs@1": L.string("plugin.cap.songs"),
+            "playback.audio@1": L.string("plugin.cap.playback"), "reports@1": L.string("plugin.cap.reports"),
+            "lyrics@1": L.string("plugin.cap.lyrics"), "auth@1": L.string("plugin.cap.auth"), "library@1": L.string("plugin.cap.library"),
+            "catalog@1": L.string("plugin.cap.catalog"), "recommendations@1": L.string("plugin.cap.recommendations"),
+            "explore@1": L.string("plugin.cap.explore"), "mutations@1": L.string("plugin.cap.mutations"), "covers@1": L.string("plugin.cap.covers"),
+            "coda.home@1": L.string("plugin.cap.home"), "coda.charts@1": L.string("plugin.cap.charts"), "coda.browse@1": L.string("plugin.cap.browse"),
+            "coda.comments@1": L.string("plugin.cap.comments"), "coda.cloud@1": L.string("plugin.cap.cloud"), "coda.stats@1": L.string("plugin.cap.stats"),
+            "coda.settingsSync@1": L.string("plugin.cap.settingsSync"),
+        ]
+        return ids.map { names[$0] ?? $0 }.joined(separator: L.string("plugin.confirm.separator"))
+    }
+}
+
+// MARK: - Detail
+
+struct AlohaPluginDetailView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let pluginID: String
+    @ObservedObject var flow: AlohaPluginInstallFlow
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var approving = false
+    @State private var confirmsUninstall = false
+    @State private var confirmsClear = false
+
+    var body: some View {
+        Group {
+            if let plugin = manager.plugin(pluginID) {
+                form(plugin)
+            } else {
+                Text(L.string("plugin.uninstalled")).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle(manager.plugin(pluginID)?.manifest.name.localized ?? L.string("plugin.page.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func form(_ plugin: AlohaInstalledPlugin) -> some View {
+        Form {
+            Group {
+                Section {
+                    LabeledContent(L.string("plugin.version"), value: plugin.manifest.version)
+                    if let author = plugin.manifest.author { LabeledContent(L.string("plugin.author"), value: author) }
+                    if let description = plugin.manifest.description?.localized, !description.isEmpty {
+                        Text(description).font(.caption)
+                    }
+                    HStack {
+                        AlohaPluginStatusDot(plugin: plugin)
+                        Text(statusText(plugin))
+                        Spacer()
+                        if plugin.isApproved {
+                            Button(L.string("plugin.restart")) { manager.restart(plugin.id) }.buttonStyle(.borderless)
+                        }
+                    }
+                    if !plugin.isApproved {
+                        Button {
+                            approving = true
+                        } label: {
+                            Label(plugin.approvedDigest == nil ? L.string("plugin.approve.enable") : L.string("plugin.approve.changed"), systemImage: "checkmark.shield")
+                        }
+                    }
+                    if let update = manager.updates[plugin.id] {
+                        Button {
+                            flow.install(update, from: nil)
+                        } label: {
+                            Label(String(format: L.string("plugin.updateTo"), update.version), systemImage: "arrow.down.circle")
+                        }
+                    }
+                }
+
+                Section {
+                    ForEach(plugin.manifest.sources, id: \.id) { source in
+                        Picker(selection: Binding(get: { manager.state(of: source.id) },
+                                                  set: { manager.setState($0, for: source.id) })) {
+                            ForEach(AlohaPluginSourceState.allCases, id: \.self) { Text($0.title).tag($0) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(source.name.localized)
+                                Text(AlohaPluginDescriptions.capabilities(source.requires))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(!plugin.isApproved)
+                    }
+                } header: {
+                    Text(L.string("plugin.detail.sources"))
+                } footer: {
+                    Text(L.string("plugin.detail.matchOnlyFooter"))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if !preview.description.isEmpty {
-                    Text(preview.description)
-                        .font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Divider()
-                Text(String(format: L.string("plugin.confirm.file"), preview.filename))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 4)
-        }
-        .settingsGlassRows(store: settingsStore, glow: true)
-    }
 
-    private var providesSection: some View {
-        Section {
-            ForEach(preview.sources) { source in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(source.name.isEmpty ? source.id : "\(source.name) (\(source.id))")
-                        .font(.headline)
-                    let labels = source.requires.map(Self.capabilityLabel)
-                    if !labels.isEmpty {
-                        Text(labels.joined(separator: L.string("plugin.confirm.separator")))
-                            .font(.subheadline)
+                Section(L.string("plugin.confirm.permissionsSection")) {
+                    ForEach(plugin.manifest.permissions ?? [], id: \.self) { permission in
+                        Label(AlohaPluginDescriptions.permission(permission), systemImage: AlohaPluginDescriptions.permissionIcon(permission))
+                    }
+                    if plugin.manifest.allows(permission: "net") {
+                        Text(AlohaPluginDescriptions.hosts(plugin.manifest.hosts ?? []))
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !plugin.legacyGrants.isEmpty {
+                        Text(String(format: L.string("plugin.legacy.granted"), plugin.legacyGrants.map { AlohaPluginProvider(rawValue: $0)?.name ?? $0 }.joined(separator: L.string("plugin.confirm.separator"))))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.vertical, 2)
+
+                Section(L.string("plugin.detail.origin")) {
+                    Text(plugin.origin.title).font(.caption)
+                    LabeledContent(L.string("plugin.signature"), value: signatureText(plugin))
+                    Text("SHA-256 \(plugin.digest)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    if let repository = plugin.manifest.repository, let url = URL(string: repository) {
+                        Button(L.string("plugin.detail.homepage")) { openURL(url) }
+                    }
+                    if let bugs = plugin.manifest.bugs, let url = URL(string: bugs) {
+                        Button(L.string("plugin.detail.bugs")) { openURL(url) }
+                    }
+                }
+
+                AlohaPluginLogSection(settingsStore: settingsStore, pluginID: plugin.id)
+
+                Section {
+                    Button(L.string("plugin.detail.clearData")) { confirmsClear = true }
+                    if !plugin.isDevelopment {
+                        Button(L.string("plugin.detail.uninstall"), role: .destructive) { confirmsUninstall = true }
+                            .foregroundStyle(.red)
+                    }
+                } footer: {
+                    Text(L.string("plugin.detail.clearFooter"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
-        } header: {
-            Text(L.string("plugin.confirm.provides"))
+            .settingsGlassRows(store: settingsStore, glow: true)
         }
-        .settingsGlassRows(store: settingsStore, glow: true)
-    }
-
-    private var permissionsSection: some View {
-        Section {
-            ForEach(preview.permissions, id: \.self) { permission in
-                permissionRow(permission)
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .tint(settingsStore.settings.themeAccent)
+        .sheet(isPresented: $approving) {
+            AlohaPluginApprovalView(settingsStore: settingsStore, manifest: plugin.manifest, digest: plugin.digest, signature: plugin.signedBy,
+                               pinnedKey: plugin.pinnedKey, replacing: nil, mode: .enable) { decision in
+                approving = false
+                if case .enable(let legacy) = decision { manager.approve(plugin.id, legacy: legacy) }
             }
-        } header: {
-            Text(L.string("plugin.confirm.permissions"))
         }
-        .settingsGlassRows(store: settingsStore, glow: true)
-    }
-
-    @ViewBuilder
-    private func permissionRow(_ permission: String) -> some View {
-        // Only 访问网络 (globe) is shown in Jack's screenshot;
-        // unshown permissions are plain plugin.json text,
-        // no invented icons or descriptions.
-        if permission == "net" {
-            Label {
-                Text(L.string("plugin.perm.net"))
-            } icon: {
-                Image(systemName: "globe")
-                    .foregroundStyle(accent)
+        .confirmationDialog(String(format: L.string("plugin.detail.uninstallTitle"), plugin.manifest.name.localized), isPresented: $confirmsUninstall, titleVisibility: .visible) {
+            Button(L.string("plugin.detail.uninstallButton"), role: .destructive) {
+                manager.uninstall(plugin.id)
+                AlohaDiagnostics.shared.record("已卸载插件 \(plugin.manifest.name.localized)", level: "info", tag: "plugin")
+                dismiss()
             }
-        } else {
-            Text(permission)
+        } message: {
+            Text(L.string("plugin.detail.uninstallMessage"))
+        }
+        .confirmationDialog(String(format: L.string("plugin.detail.clearTitle"), plugin.manifest.name.localized), isPresented: $confirmsClear, titleVisibility: .visible) {
+            Button(L.string("plugin.detail.clearButton"), role: .destructive) { manager.clearData(plugin.id) }
         }
     }
 
-    private func install(enable: Bool) async {
-        isInstalling = true
-        defer { isInstalling = false }
-        do {
-            try await onInstall(enable)
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
+    private func statusText(_ plugin: AlohaInstalledPlugin) -> String {
+        guard plugin.isApproved else { return L.string("plugin.status.notEnabled") }
+        return switch manager.status(of: plugin.id) {
+        case .running: L.string("plugin.status.running")
+        case .starting: L.string("plugin.status.startingEllipsis")
+        case .stopped: L.string("plugin.status.stopped")
+        case .failed(let message): String(format: L.string("plugin.status.failedMessage"), message)
         }
     }
 
-    // requires[] -> capability labels (Jack screenshot list).
-    static func capabilityLabel(_ require: String) -> String {
-        let base = require.split(separator: "@").first.map(String.init) ?? require
-        let key: String
-        switch base {
-        case "search": key = "plugin.cap.search"
-        case "songs": key = "plugin.cap.songs"
-        case "playback.audio": key = "plugin.cap.playback"
-        case "reports": key = "plugin.cap.reports"
-        case "lyrics": key = "plugin.cap.lyrics"
-        case "auth": key = "plugin.cap.auth"
-        case "library": key = "plugin.cap.library"
-        case "catalog": key = "plugin.cap.catalog"
-        case "recommendations": key = "plugin.cap.recommendations"
-        case "explore": key = "plugin.cap.explore"
-        case "mutations": key = "plugin.cap.mutations"
-        case "coda.home": key = "plugin.cap.home"
-        case "coda.charts": key = "plugin.cap.charts"
-        case "coda.browse": key = "plugin.cap.browse"
-        case "coda.comments": key = "plugin.cap.comments"
-        default: return base
+    private func signatureText(_ plugin: AlohaInstalledPlugin) -> String {
+        switch plugin.signatureState {
+        case .unsigned: L.string("plugin.signature.unsigned")
+        case .pinned: String(format: L.string("plugin.signature.signed"), String((plugin.signedBy ?? "").prefix(12)))
+        case .mismatch: L.string("plugin.signature.mismatch")
         }
-        return L.string(key)
+    }
+}
+
+// MARK: - Indexes
+
+/// User-added plugin indexes: JSON lists of plugins at an https address.
+struct AlohaPluginIndexesView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var flow: AlohaPluginInstallFlow
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @State private var showsAdd = false
+    @State private var address = ""
+    @State private var error: String?
+    @State private var isAdding = false
+
+    var body: some View {
+        Form {
+            Group {
+                if manager.indexes.isEmpty {
+                    Section {
+                        Text(L.string("plugin.sources.empty")).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(manager.indexes) { index in
+                    Section {
+                        ForEach(index.entries) { entry in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(entry.name) \(entry.version)")
+                                    if let description = entry.description {
+                                        Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                    }
+                                }
+                                Spacer()
+                                Button(buttonTitle(entry)) { flow.install(entry, from: index) }
+                                    .buttonStyle(.borderless)
+                                    .disabled(flow.isWorking || manager.plugin(entry.id)?.manifest.version == entry.version)
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text(index.name)
+                            Spacer()
+                            Button(L.string("plugin.sources.remove")) { manager.removeIndex(index.url) }
+                                .buttonStyle(.borderless)
+                                .font(.caption)
+                        }
+                    } footer: {
+                        Text(index.url).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    Button {
+                        address = ""
+                        showsAdd = true
+                    } label: {
+                        Label(L.string("plugin.sources.addEllipsis"), systemImage: "plus")
+                    }
+                    if isAdding { ProgressView() }
+                }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .tint(settingsStore.settings.themeAccent)
+        .navigationTitle(L.string("plugin.sources.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await manager.refreshIndexes() }
+        .alert(L.string("plugin.sources.add"), isPresented: $showsAdd) {
+            TextField("https://…/index.json", text: $address)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+                .autocorrectionDisabled()
+            Button(L.string("plugin.cancel"), role: .cancel) {}
+            Button(L.string("plugin.sources.addButton")) {
+                let value = address
+                isAdding = true
+                Task {
+                    defer { isAdding = false }
+                    do { try await manager.addIndex(value) } catch { self.error = error.localizedDescription }
+                }
+            }
+        }
+        .alert(L.string("plugin.sources.addFailedTitle"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button(L.string("plugin.ok"), role: .cancel) {}
+        } message: {
+            Text(error ?? "")
+        }
+        .modifier(AlohaPluginInstallPresenter(settingsStore: settingsStore, flow: flow))
     }
 
+    private func buttonTitle(_ entry: AlohaPluginIndex.Entry) -> String {
+        guard let installed = manager.plugin(entry.id) else { return L.string("plugin.import.button") }
+        return installed.manifest.version == entry.version ? L.string("plugin.sources.installed") : L.string("plugin.update")
+    }
+}
+
+private struct AlohaPluginLogSection: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let pluginID: String
+    @ObservedObject private var logStore = AlohaPluginManager.LogStore.shared
+
+    var body: some View {
+        Section(L.string("plugin.log.title")) {
+            let entries = logStore.entriesByPlugin[pluginID] ?? []
+            if entries.isEmpty {
+                Text(L.string("plugin.log.empty")).foregroundStyle(.secondary)
+            }
+            ForEach(entries.suffix(30).reversed()) { entry in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(entry.date.formatted(date: .omitted, time: .standard)) \(entry.level)")
+                        .font(.caption)
+                        .foregroundStyle(entry.level == "error" ? .red : entry.level == "warn" ? .orange : .secondary)
+                    Text(entry.message)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .lineLimit(6)
+                }
+            }
+        }
+    }
+}
+
+
+/// The 来源与账号 aux entry point (name kept from the earlier
+/// page so Settings wiring is unchanged).
+struct AlohaPluginInstallView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+
+    var body: some View {
+        AlohaPluginsView(settingsStore: settingsStore)
+    }
 }

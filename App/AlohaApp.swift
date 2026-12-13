@@ -34,6 +34,9 @@ struct AlohaApp: App {
             // First-open disclaimer gate (Coda
             // FirstLaunchOnboarding; AlohaDisclaimer.swift).
             .alohaDisclaimerGate(accent: model.settingsStore.settings.themeAccent)
+            // Platform plugins (Coda 0.1.6 PluginManager):
+            // load the registry and start enabled plugins.
+            .task { await AlohaPluginManager.shared.bootstrap() }
         }
     }
 }

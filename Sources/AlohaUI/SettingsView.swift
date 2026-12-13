@@ -454,10 +454,10 @@ struct SettingsView: View {
     let startsAtMusicSettings: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
-    /// Platform accounts (1.0.141, Coda MusicAccountsSection):
-    /// the account card subtitle follows the NetEase login.
+    /// Platform accounts (Coda 0.1.6 MusicAccountsSection):
+    /// platforms exist only while a plugin provides them.
     @ObservedObject private var accountStore = AlohaAccountStore.shared
-    @ObservedObject private var platformPlugins = AlohaPlatformPluginStore.shared
+    @ObservedObject private var pluginManager = AlohaPluginManager.shared
     @State private var showNoPluginLogin = false
     @State private var route: SettingsRoute?
     @State private var isShowingTTMLMirrorEditor = false
@@ -529,6 +529,8 @@ struct SettingsView: View {
             .sheet(isPresented: $showNoPluginLogin) {
                 AlohaNoPluginLoginSheet()
             }
+            .alohaPluginInterfaceHost()
+            .task { await AlohaPluginManager.shared.bootstrap() }
     }
 
     /// The settings form. (1.0.120) Switches, picker values
@@ -580,10 +582,10 @@ struct SettingsView: View {
             // (Coda MusicAccountsSection); the subtitle is the
             // logged-in platform/nickname, or 未登录.
             Button {
-                platformPlugins.reload()
+                accountStore.reload()
                 // No platform plugin: Coda sheet, no platform
                 // list (Jack 2026-12-12).
-                if platformPlugins.enabledPlugins.isEmpty {
+                if pluginManager.enabledSources.isEmpty {
                     showNoPluginLogin = true
                 } else {
                     route = .accounts

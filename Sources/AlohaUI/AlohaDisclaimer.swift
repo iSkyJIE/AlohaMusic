@@ -2,18 +2,22 @@ import SwiftUI
 
 // MARK: - Disclaimer gate (Coda port, 1.0.141)
 //
-// Exact port of Coda (iSkyJIE/Coda 705ce5c)
-// `Sources/Coda/Features/Pages/DisclaimerView.swift:1-131`
-// (summary + 10 clauses + gate footer + decline alert) and the
+// Exact port of Coda 0.1.6 (575e364)
+// `Sources/Coda/Features/Pages/DisclaimerView.swift:1-123`
+// (summary + 6 clauses, version 5 in Coda, + gate footer +
+// decline alert) and the
 // first-launch sheet gate of
 // `Sources/Coda/Features/Pages/OnboardingView.swift:125-170`
 // (`FirstLaunchOnboarding`: acceptedVersion persisted, sheet
 // until the current version is accepted). Deviations, stated:
 // - Name Coda -> Aloha only; clause bodies otherwise verbatim
-//   (zh-Hans). Clause 7's GNU AGPL v3.0 sentence is kept as
-//   written: Aloha's own LICENSE is AGPL v3 too, so the
-//   sentence is true of Aloha unchanged.
-// - `version` starts at 1 for Aloha (Coda is at 3) and the key
+//   (zh-Hans). Clause 4's iCloud sync sentence and clause 5's
+//   AGPL v3.0 sentence are kept as written (Aloha's LICENSE
+//   is AGPL v3 too; account sync itself is not ported — see
+//   AlohaPluginManager — so that sentence is ahead of the
+//   feature and flagged in the report).
+// - `version` is 2 for Aloha (1 was the old 10-clause text;
+//   Coda 0.1.6 is at 5) so everyone re-accepts, and the key
 //   is `aloha.disclaimer.acceptedVersion`.
 // - Declining does NOT quit: Coda's decline handler suspends
 //   and exits iOS (`OnboardingView.swift:156-170`); a Gnoix
@@ -32,7 +36,7 @@ import SwiftUI
 /// every user is asked to accept again on next launch.
 /// (Coda `DisclaimerView.swift:3-6`.)
 enum AlohaDisclaimer {
-    static let version = 1
+    static let version = 2
     static let acceptedVersionKey = "aloha.disclaimer.acceptedVersion"
 
     struct Clause: Identifiable {
@@ -41,11 +45,11 @@ enum AlohaDisclaimer {
         let body: String
     }
 
-    /// Coda `Disclaimer.summary` (`DisclaimerView.swift:14`),
+    /// Coda `Disclaimer.summary` (`DisclaimerView.swift:13`),
     /// localized; zh-Hans verbatim with the name swapped.
     static var summary: String { L.string("disclaimer.summary") }
 
-    /// Coda `Disclaimer.clauses` (`DisclaimerView.swift:16-37`),
+    /// Coda `Disclaimer.clauses` (`DisclaimerView.swift:15-28`),
     /// localized; zh-Hans verbatim with the name swapped. Keys
     /// are literals so check-project.py can verify all five
     /// strings files define them.
@@ -63,21 +67,13 @@ enum AlohaDisclaimer {
                    body: L.string("disclaimer.clause5.body")),
             Clause(id: 6, title: L.string("disclaimer.clause6.title"),
                    body: L.string("disclaimer.clause6.body")),
-            Clause(id: 7, title: L.string("disclaimer.clause7.title"),
-                   body: L.string("disclaimer.clause7.body")),
-            Clause(id: 8, title: L.string("disclaimer.clause8.title"),
-                   body: L.string("disclaimer.clause8.body")),
-            Clause(id: 9, title: L.string("disclaimer.clause9.title"),
-                   body: L.string("disclaimer.clause9.body")),
-            Clause(id: 10, title: L.string("disclaimer.clause10.title"),
-                   body: L.string("disclaimer.clause10.body")),
         ]
     }
 }
 
 /// Disclaimer page. With `onAgree` it is the first-launch gate;
 /// without it it is a read-only page with a close button.
-/// (Coda `DisclaimerView`, `DisclaimerView.swift:40-131`.)
+/// (Coda `DisclaimerView`, `DisclaimerView.swift:40-123`.)
 struct AlohaDisclaimerView: View {
     /// The Aloha colour theme's accent (Coda `Theme.accent`).
     let accent: Color
@@ -126,7 +122,7 @@ struct AlohaDisclaimerView: View {
                 .padding(.vertical, 16)
         }
         .interactiveDismissDisabled(isGate)
-        // Coda `DisclaimerView.swift:96-100`: declining shows
+        // Coda `DisclaimerView.swift:88-92`: declining shows
         // this notice and returns to reading (no exit; see the
         // file header for the deviation).
         .alert(L.string("disclaimer.decline.title"), isPresented: $showsDeclineNotice) {

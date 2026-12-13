@@ -357,6 +357,8 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         // FirstLaunchOnboarding; AlohaDisclaimer.swift) — the
         // same gate the standalone app mounts on its root.
         let (settingsStore, _, _, _, _, _, _, _) = sharedStores(context: context)
+        // Platform plugins (Coda 0.1.6 PluginManager).
+        Task { @MainActor in await AlohaPluginManager.shared.bootstrap() }
         return AnyView(
             AlohaRootView(viewModel: sharedViewModel(context: context))
                 .alohaDisclaimerGate(accent: settingsStore.settings.themeAccent))
