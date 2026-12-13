@@ -1219,3 +1219,11 @@
 "coda.searchPrompt" = "搜尋歌曲、歌手、專輯、歌單";
 "coda.songCount" = "%d 首歌曲";
 "coda.toplists" = "排行榜";
+"accounts.enablePlatform" = "啟用平台";
+"accounts.disablePlatform" = "關閉平台";
+"accounts.enableAccount" = "啟用帳號";
+"accounts.disableAccount" = "關閉帳號";
+"accounts.enabled" = "已啟用";
+"accounts.disabled" = "已關閉";
+"accounts.hint.enable" = "輕點啟用此平台";
+"accounts.hint.disable" = "輕點關閉此平台";

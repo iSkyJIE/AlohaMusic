@@ -1246,3 +1246,11 @@
 "coda.searchPrompt" = "搜索歌曲、歌手、专辑、歌单";
 "coda.songCount" = "%d 首歌曲";
 "coda.toplists" = "排行榜";
+"accounts.enablePlatform" = "启用平台";
+"accounts.disablePlatform" = "关闭平台";
+"accounts.enableAccount" = "启用账号";
+"accounts.disableAccount" = "关闭账号";
+"accounts.enabled" = "已启用";
+"accounts.disabled" = "已关闭";
+"accounts.hint.enable" = "轻点启用此平台";
+"accounts.hint.disable" = "轻点关闭此平台";

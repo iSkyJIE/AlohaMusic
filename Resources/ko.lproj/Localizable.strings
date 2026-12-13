@@ -1219,3 +1219,11 @@
 "coda.searchPrompt" = "곡, 아티스트, 앨범, 플레이리스트 검색";
 "coda.songCount" = "%d곡";
 "coda.toplists" = "차트";
+"accounts.enablePlatform" = "플랫폼 활성화";
+"accounts.disablePlatform" = "플랫폼 비활성화";
+"accounts.enableAccount" = "계정 활성화";
+"accounts.disableAccount" = "계정 비활성화";
+"accounts.enabled" = "활성화됨";
+"accounts.disabled" = "비활성화됨";
+"accounts.hint.enable" = "탭하여 이 플랫폼 활성화";
+"accounts.hint.disable" = "탭하여 이 플랫폼 비활성화";

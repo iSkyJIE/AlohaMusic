@@ -1219,3 +1219,11 @@
 "coda.searchPrompt" = "曲、アーティスト、アルバム、プレイリストを検索";
 "coda.songCount" = "%d 曲";
 "coda.toplists" = "チャート";
+"accounts.enablePlatform" = "プラットフォームを有効化";
+"accounts.disablePlatform" = "プラットフォームを無効化";
+"accounts.enableAccount" = "アカウントを有効化";
+"accounts.disableAccount" = "アカウントを無効化";
+"accounts.enabled" = "有効";
+"accounts.disabled" = "無効";
+"accounts.hint.enable" = "タップしてこのプラットフォームを有効化";
+"accounts.hint.disable" = "タップしてこのプラットフォームを無効化";

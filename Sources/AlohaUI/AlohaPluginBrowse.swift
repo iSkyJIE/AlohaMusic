@@ -365,6 +365,17 @@ extension AlohaPluginManager {
     var enabledPlatforms: [AlohaScriptPlatform] {
         enabledSources.compactMap { platform(forSource: $0.source.id) }
     }
+
+    /// Platforms switched on in 账号管理 (Coda
+    /// `AggregateMode.browsingProviders`,
+    /// AggregateMode.swift:104-106): 推荐/探索/搜索 only
+    /// include these.
+    @MainActor
+    var browsingPlatforms: [AlohaScriptPlatform] {
+        enabledPlatforms.filter {
+            AlohaAggregateMode.shared.isBrowsing($0.provider, signedIn: $0.isSignedIn)
+        }
+    }
 }
 
 // MARK: - Shared page pieces (Aloha frame / theme)
@@ -650,10 +661,11 @@ final class AlohaRecommendModel: ObservableObject {
 struct AlohaRecommendView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var aggregate = AlohaAggregateMode.shared
     @StateObject private var model = AlohaRecommendModel()
     @State private var songsPage: AlohaSongsPageRequest?
 
-    private var platforms: [AlohaScriptPlatform] { manager.enabledPlatforms }
+    private var platforms: [AlohaScriptPlatform] { manager.browsingPlatforms }
 
     var body: some View {
         ScrollView {
@@ -1167,13 +1179,14 @@ final class AlohaExploreCategoryModel: ObservableObject {
 struct AlohaExploreView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var aggregate = AlohaAggregateMode.shared
     @State private var searchText = ""
     @State private var searchResults: [AlohaPluginSong] = []
     @State private var searching = false
     @State private var searchError: String?
     @State private var catalogRevision = 0
 
-    private var platforms: [AlohaScriptPlatform] { manager.enabledPlatforms }
+    private var platforms: [AlohaScriptPlatform] { manager.browsingPlatforms }
     @MainActor
     private var categories: [AlohaExploreCategory] { AlohaExploreCategory.all(of: platforms) }
 

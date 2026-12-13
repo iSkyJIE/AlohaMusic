@@ -1246,3 +1246,11 @@
 "coda.searchPrompt" = "Search songs, artists, albums, playlists";
 "coda.songCount" = "%d songs";
 "coda.toplists" = "Charts";
+"accounts.enablePlatform" = "Enable platform";
+"accounts.disablePlatform" = "Disable platform";
+"accounts.enableAccount" = "Enable account";
+"accounts.disableAccount" = "Disable account";
+"accounts.enabled" = "Enabled";
+"accounts.disabled" = "Disabled";
+"accounts.hint.enable" = "Tap to enable this platform";
+"accounts.hint.disable" = "Tap to disable this platform";

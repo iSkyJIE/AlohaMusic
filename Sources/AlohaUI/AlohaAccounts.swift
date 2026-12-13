@@ -17,23 +17,34 @@ import UIKit
 //   (SwitcherCard) + `Features/Pages/MusicAccountCard.swift:1-38`
 //   (switch mark + muted background), embedded in 来源与账号's
 //   账户 section (Jack 2026-12-12). The flowing artwork
-//   background (`MusicAccountCard.swift:23-27`) is not ported:
-//   signed-in cards use the muted gradient too (stated gap).
-//   Coda's tap toggles aggregate enable/disable
-//   (`MusicAccountsSection.swift:176-188`); Aloha has no
-//   aggregate switch, so a guest card tap opens QR login and
-//   a signed-in card tap opens its actions (移除账号), with
-//   the same actions on the context menu. The trailing
-//   minus/check is Coda's switch mark
-//   (`MusicAccountCard.swift:4-15`), not a remove button.
+//   background (`MusicAccountCard.swift:23-27` ->
+//   `Features/Home/FlowingMixArtwork.swift:47-58`): the
+//   static palette gradient is ported, the animated clouds
+//   are not (stated gap). Card tap toggles aggregate
+//   use/don't-use exactly as Coda
+//   (`MusicAccountsSection.swift:176-200` accountCard/
+//   guestCard -> `AggregateMode.toggle/toggleGuest`,
+//   `Core/Storage/AggregateMode.swift:143-174`): bright
+//   flowing + check when used, muted + minus when not
+//   (`AccountSwitcherCard.swift:50-52`,
+//   `MusicAccountCard.swift:4-15`). Login only via the
+//   登录账号 action row (`MusicAccountsSection.swift:
+//   118-128`) and the guest card's context menu (:190);
+//   removal only via the account card's context menu
+//   (:179-183) + dialog (:388-410).
 // - Platforms exist only while a plugin provides them
 //   (enabled sources); with none, the account card opens the
 //   尚未安装平台插件 sheet. Login is the plugin's own
 //   `auth@1` QR flow; there is no built-in platform login.
 //
 // Deviations (stated, never faked): one account per source —
-// Coda's multi-account manager, aggregate enable/disable,
-// reorder, and export/import of login data are not ported.
+// Coda's multi-account manager, reorder, and export/import
+// of login data are not ported. Aggregate state is
+// per-platform (`AlohaAggregateMode` below, mirroring
+// `AggregateMode.swift:18-24,143-174`); browsing/search
+// include only used platforms (`browsingProviders`
+// :104-106; Coda search uses every platform :109, Aloha
+// follows Jack: search too only used platforms).
 // Credentials live in the Keychain (`aloha-account-<source>`),
 // never on disk. The pre-plugin NetEase login
 // (`aloha-netease-account`) is kept only as the legacy
@@ -180,6 +191,71 @@ final class AlohaAccountStore: ObservableObject {
     }
 }
 
+
+/// Aggregate use/don't-use per platform, mirroring Coda
+/// `AggregateMode` (`Core/Storage/AggregateMode.swift`):
+/// `disabledProviders` (signed-in but switched off) and
+/// `guestProviders` (switched on without an account),
+/// persisted in UserDefaults (:18-24, :33-35; Aloha keys).
+@MainActor
+final class AlohaAggregateMode: ObservableObject {
+    static let shared = AlohaAggregateMode()
+
+    @Published private(set) var disabledProviders: Set<String>
+    @Published private(set) var guestProviders: Set<String>
+
+    private static let disabledKey = "aloha.aggregate.disabledProviders"
+    private static let guestKey = "aloha.aggregate.guestProviders"
+    private let defaults = UserDefaults.standard
+
+    private init() {
+        disabledProviders = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
+        guestProviders = Set(defaults.stringArray(forKey: Self.guestKey) ?? [])
+    }
+
+    /// `AggregateMode.isEnabled` (:143).
+    func isEnabled(_ source: String) -> Bool { !disabledProviders.contains(source) }
+
+    /// `AggregateMode.isUsing` (:148-150), one account per
+    /// platform: signed-in card is on while enabled.
+    func isUsing(_ source: String, signedIn: Bool) -> Bool {
+        signedIn ? isEnabled(source) : isUsingGuest(source)
+    }
+
+    /// `AggregateMode.isUsingGuest` (:167).
+    func isUsingGuest(_ source: String) -> Bool {
+        isEnabled(source) && guestProviders.contains(source)
+    }
+
+    /// `AggregateMode.browsingProviders` (:104-106): only
+    /// used platforms feed 推荐/探索/搜索.
+    func isBrowsing(_ source: String, signedIn: Bool) -> Bool {
+        isEnabled(source) && (signedIn || guestProviders.contains(source))
+    }
+
+    /// Card tap (`MusicAccountsSection.swift:176-200`):
+    /// account -> `toggle` (:153-164, enable/disable only;
+    /// one account per platform, no base switching), guest
+    /// -> `toggleGuest` (:170-176).
+    func toggle(_ source: String, signedIn: Bool) {
+        if signedIn {
+            setEnabled(!isUsing(source, signedIn: true), source: source)
+        } else {
+            let enable = !isUsingGuest(source)
+            if enable { guestProviders.insert(source) } else { guestProviders.remove(source) }
+            defaults.set(guestProviders.sorted(), forKey: Self.guestKey)
+            if enable { setEnabled(true, source: source) }
+        }
+    }
+
+    /// `AggregateMode.setEnabled` (:178-187).
+    func setEnabled(_ enabled: Bool, source: String) {
+        guard enabled != isEnabled(source) else { return }
+        if enabled { disabledProviders.remove(source) } else { disabledProviders.insert(source) }
+        defaults.set(disabledProviders.sorted(), forKey: Self.disabledKey)
+    }
+}
+
 // MARK: - No-plugin sheet
 
 /// No platform plugin installed: Coda's empty login page
@@ -236,10 +312,10 @@ struct AlohaAccountCardsSection: View {
     var query: String = ""
     @ObservedObject private var accounts = AlohaAccountStore.shared
     @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var aggregate = AlohaAggregateMode.shared
     @StateObject private var session = AlohaPlatformLoginSession()
     @State private var loginSource: String?
     @State private var pendingRemoval: String?
-    @State private var actionSource: String?
     @State private var showNoPlugin = false
 
     private var sources: [(plugin: AlohaInstalledPlugin, source: AlohaPluginManifest.Source)] {
@@ -287,20 +363,6 @@ struct AlohaAccountCardsSection: View {
         }
         .sheet(isPresented: $showNoPlugin) { AlohaNoPluginLoginSheet() }
         .onChange(of: session.isFinished) { if $0 { loginSource = nil } }
-        // Signed-in card tap: its actions (Coda context menu
-        // :179-183, minus aggregate toggle/reorder).
-        .confirmationDialog(actionTitle,
-                            isPresented: Binding(get: { actionSource != nil },
-                                                 set: { if !$0 { actionSource = nil } }),
-                            titleVisibility: .visible) {
-            if let source = actionSource {
-                Button(L.string("accounts.remove.button"), role: .destructive) {
-                    pendingRemoval = source
-                    actionSource = nil
-                }
-            }
-            Button(L.string("plugin.cancel"), role: .cancel) { actionSource = nil }
-        }
         // Removal dialog (Coda MusicAccountsPresenter :388-410).
         .confirmationDialog(L.string("accounts.remove.title"),
                             isPresented: Binding(get: { pendingRemoval != nil },
@@ -322,13 +384,6 @@ struct AlohaAccountCardsSection: View {
         }
     }
 
-    private var actionTitle: String {
-        guard let actionSource,
-              let entry = manager.enabledSources.first(where: { $0.source.id == actionSource })
-        else { return L.string("accounts.title") }
-        return entry.source.name.localized
-    }
-
     private struct LoginRequest: Identifiable {
         let source: String
         var id: String { source }
@@ -337,39 +392,54 @@ struct AlohaAccountCardsSection: View {
     @ViewBuilder
     private func card(_ source: AlohaPluginManifest.Source) -> some View {
         let record = accounts.accounts[source.id]
+        let isOn = aggregate.isUsing(source.id, signedIn: record != nil)
         Button {
-            // Guest: QR login (Coda guest context 登录 :190).
-            // Signed in: account actions (see header note).
-            if record == nil { loginSource = source.id } else { actionSource = source.id }
+            // Tap toggles use/don't-use, never login
+            // (MusicAccountsSection.swift:176-200).
+            aggregate.toggle(source.id, signedIn: record != nil)
         } label: {
-            AlohaAccountSwitcherCard(source: source, record: record,
+            AlohaAccountSwitcherCard(source: source, record: record, isOn: isOn,
                                      validity: accounts.validity[source.id] ?? .unknown,
                                      accent: settingsStore.settings.themeAccent)
         }
         .buttonStyle(AlohaAccountCardButtonStyle())
         .contextMenu {
+            // Coda context menus (:179-183 account, :189-193
+            // guest), minus reorder (not ported).
             if record == nil {
+                Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
+                       systemImage: isOn ? "minus" : "checkmark") {
+                    aggregate.toggle(source.id, signedIn: false)
+                }
                 Button(String(format: L.string("accounts.loginPlatform"), source.name.localized),
                        systemImage: "person.badge.plus") { loginSource = source.id }
             } else {
+                Button(isOn ? L.string("accounts.disableAccount") : L.string("accounts.enableAccount"),
+                       systemImage: isOn ? "minus" : "checkmark") {
+                    aggregate.toggle(source.id, signedIn: true)
+                }
                 Button(L.string("accounts.remove.button"), systemImage: "minus.circle",
                        role: .destructive) { pendingRemoval = source.id }
             }
         }
         .accessibilityIdentifier("accounts." + source.id)
         .accessibilityLabel(source.name.localized)
-        .accessibilityValue(record == nil ? L.string("accounts.notLoggedIn")
-                                          : L.string("accounts.loggedIn"))
+        .accessibilityValue(isOn ? L.string("accounts.enabled") : L.string("accounts.disabled"))
+        .accessibilityHint(isOn ? L.string("accounts.hint.disable") : L.string("accounts.hint.enable"))
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : [.isButton])
     }
 }
 
 /// Coda `SwitcherCard` (AccountSwitcherCard.swift:42-137):
 /// avatar 40, platform mark 16 + title 14 bold, subtitle 12,
-/// switch mark 22, radius 16, minHeight 60, white text on
-/// the muted palette gradient (MusicAccountCard.swift:28-35).
+/// switch mark 22, radius 16, minHeight 60, white text;
+/// background flowing when used, muted when not
+/// (AccountSwitcherCard.swift:50-52).
 struct AlohaAccountSwitcherCard: View {
     let source: AlohaPluginManifest.Source
     let record: AlohaPluginAccountRecord?
+    /// Aggregate use state (AccountSwitcherCard.swift:45,50-52).
+    let isOn: Bool
     let validity: AlohaAccountValidity
     let accent: Color
 
@@ -377,18 +447,40 @@ struct AlohaAccountSwitcherCard: View {
         RoundedRectangle(cornerRadius: 16, style: .continuous)
     }
 
-    /// Muted background tones: palette[1] -> palette[2]
-    /// (MusicAccountCard.swift:31-34); fallback grays are
-    /// Coda's descriptor default (ScriptPlatform.swift:191).
-    private var tones: [Color] {
+    /// Palette tones; fallback grays are Coda's descriptor
+    /// default (ScriptPlatform.swift:191).
+    private var palette: [Color] {
         let values = (source.mark?.palette ?? [])
             .compactMap { UInt32($0.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) }
-        let palette = values.count >= 4 ? Array(values.prefix(4))
-                                        : [0x8E8E93, 0xAEAEB2, 0x636366, 0xC7C7CC]
-        return [palette[1], palette[2]].map {
+        let raw = values.count >= 4 ? Array(values.prefix(4))
+                                    : [0x8E8E93, 0xAEAEB2, 0x636366, 0xC7C7CC]
+        return raw.map {
             Color(red: Double($0 >> 16 & 0xFF) / 255,
                   green: Double($0 >> 8 & 0xFF) / 255,
                   blue: Double($0 & 0xFF) / 255)
+        }
+    }
+
+    /// isOn: flowing artwork static gradient palette[1] ->
+    /// palette[3] + palette[2] 0.55 bottom overlay
+    /// (FlowingMixArtwork.swift:47-58, clouds not ported);
+    /// off: muted palette[1] -> palette[2], saturation
+    /// 0.22, black 0.18 (MusicAccountCard.swift:31-34).
+    @ViewBuilder
+    private var cardBackground: some View {
+        if isOn {
+            LinearGradient(colors: [palette[1], palette[3]],
+                           startPoint: .top, endPoint: .bottom)
+                .overlay {
+                    LinearGradient(stops: [.init(color: palette[0].opacity(0), location: 0.5),
+                                           .init(color: palette[2].opacity(0.55), location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+        } else {
+            LinearGradient(colors: [palette[1], palette[2]],
+                           startPoint: .top, endPoint: .bottom)
+                .saturation(0.22)
+                .overlay(Color.black.opacity(0.18))
         }
     }
 
@@ -416,23 +508,19 @@ struct AlohaAccountSwitcherCard: View {
             }
             Spacer(minLength: 0)
             // Switch mark (MusicAccountCard.swift:4-15):
-            // check while signed in, minus while guest.
-            Image(systemName: record != nil ? "checkmark" : "minus")
+            // check while used, minus while not.
+            Image(systemName: isOn ? "checkmark" : "minus")
                 .font(.system(size: 22 * 0.46, weight: .bold))
-                .foregroundStyle(record != nil ? accent : .white)
+                .foregroundStyle(isOn ? accent : .white)
                 .frame(width: 22, height: 22)
-                .background(record != nil ? Color.white : .black.opacity(0.2), in: Circle())
+                .background(isOn ? Color.white : .black.opacity(0.2), in: Circle())
                 .accessibilityHidden(true)
         }
         .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, minHeight: 60)
         .foregroundStyle(.white)
-        .background {
-            LinearGradient(colors: tones, startPoint: .top, endPoint: .bottom)
-                .saturation(0.22)
-                .overlay(Color.black.opacity(0.18))
-        }
+        .background { cardBackground }
         .clipShape(shape)
         .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
         .contentShape(shape)
