@@ -29,6 +29,8 @@ struct LyricsPickerView: View {
     /// The theme's accent for the picked row's checkmark
     /// (1.0.125: no system accent, Classic included).
     let accent: Color
+    /// The theme's failure amber (no fixed orange).
+    let amber: Color
     @Environment(\.dismiss) private var dismiss
     @State private var source = Source.platforms
     @State private var query = ""
@@ -223,11 +225,11 @@ struct LyricsPickerView: View {
                 if let sourceName { Text(sourceName).font(.caption).foregroundStyle(.secondary) }
                 if let entryID, failed == entryID {
                     if sourceName != nil {
-                        Text(L.string("lyrics.choose.downloadFailed")).font(.footnote).foregroundStyle(.orange)
+                        Text(L.string("lyrics.choose.downloadFailed")).font(.footnote).foregroundStyle(amber)
                             .accessibilityIdentifier("music.lyricsPicker.downloadError")
                         Text(L.string("lyrics.choose.downloadFailedNote")).font(.footnote).foregroundStyle(.secondary)
                     } else {
-                        Text(L.string("lyrics.choose.noLyrics")).font(.footnote).foregroundStyle(.orange)
+                        Text(L.string("lyrics.choose.noLyrics")).font(.footnote).foregroundStyle(amber)
                     }
                 }
             }

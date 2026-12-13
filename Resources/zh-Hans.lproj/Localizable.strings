@@ -1251,6 +1251,9 @@
 "coda.networkFailed" = "网络连接失败";
 "coda.newAlbums" = "新碟上架";
 "coda.noChartSongs" = "暂无榜单歌曲";
+"coda.chartFailed" = "榜单歌曲加载失败";
+"coda.loadFailed" = "加载失败";
+"coda.loadMoreFailed" = "加载更多失败，点击重试";
 "coda.noContent" = "无内容";
 "coda.noContentShort" = "暂无内容";
 "coda.noMatchingSongs" = "没有匹配的歌曲";

@@ -1224,6 +1224,9 @@
 "coda.networkFailed" = "ネットワーク接続に失敗しました";
 "coda.newAlbums" = "新着アルバム";
 "coda.noChartSongs" = "チャート曲はまだありません";
+"coda.chartFailed" = "チャート曲を読み込めませんでした";
+"coda.loadFailed" = "読み込みに失敗しました";
+"coda.loadMoreFailed" = "さらに読み込めませんでした。タップして再試行";
 "coda.noContent" = "コンテンツなし";
 "coda.noContentShort" = "まだ何もありません";
 "coda.noMatchingSongs" = "一致する曲がありません";

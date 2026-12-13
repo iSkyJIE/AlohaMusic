@@ -634,7 +634,8 @@ struct AlohaAccountCardsSection: View {
         } label: {
             AlohaAccountSwitcherCard(source: display, record: nil, isOn: isOn,
                                      validity: .unknown,
-                                     accent: settingsStore.settings.themeAccent)
+                                     accent: settingsStore.settings.themeAccent,
+                                     amber: settingsStore.settings.themeAmber)
         }
         .buttonStyle(AlohaAccountCardButtonStyle())
         .contextMenu {
@@ -682,7 +683,8 @@ struct AlohaAccountCardsSection: View {
         } label: {
             AlohaAccountSwitcherCard(source: source, record: record, isOn: isOn,
                                      validity: accounts.validity[source.id] ?? .unknown,
-                                     accent: settingsStore.settings.themeAccent)
+                                     accent: settingsStore.settings.themeAccent,
+                                     amber: settingsStore.settings.themeAmber)
         }
         .buttonStyle(AlohaAccountCardButtonStyle())
         .contextMenu {
@@ -724,6 +726,7 @@ struct AlohaAccountSwitcherCard: View {
     let isOn: Bool
     let validity: AlohaAccountValidity
     let accent: Color
+    let amber: Color
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -778,7 +781,7 @@ struct AlohaAccountSwitcherCard: View {
                     if record != nil {
                         // White rim keeps the dot readable
                         // (AccountSwitcherCard.swift:74-78).
-                        AlohaAccountValidityBadge(status: validity)
+                        AlohaAccountValidityBadge(status: validity, accent: accent, amber: amber)
                             .padding(2)
                             .background(.white, in: Circle())
                     }
@@ -885,6 +888,10 @@ struct AlohaAccountsView: View {
 /// `MusicAccountsSection.swift:289-342`.)
 struct AlohaAccountValidityBadge: View {
     let status: AlohaAccountValidity
+    /// Theme accent = valid, theme amber = expired (no fixed
+    /// green/red; Jack 2026-12-13).
+    let accent: Color
+    let amber: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -903,9 +910,9 @@ struct AlohaAccountValidityBadge: View {
 
     private var color: Color {
         switch status {
-        case .valid: return .green
-        case .invalid: return .red
-        case .checking, .unknown: return .gray
+        case .valid: return accent
+        case .invalid: return amber
+        case .checking, .unknown: return .secondary
         }
     }
 

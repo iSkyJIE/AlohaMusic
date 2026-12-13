@@ -723,7 +723,7 @@ private struct MusicImportRow: View {
 
     private var tint: Color {
         switch item.match.state {
-        case .matched: .green
+        case .matched: accent
         case .unsure: amber
         case .pending, .notFound: .secondary
         }

@@ -638,7 +638,9 @@ struct SettingsView: View {
                 Button { route = .iCloud } label: {
                     AlohaStatusTile(artwork: "k-cloud-blue",
                                     title: L.string("settings.iCloud.title"),
-                                    status: AlohaCloudSync.statusText)
+                                    status: AlohaCloudSync.statusText,
+                                    dotColor: AlohaCloudSync.statusText == L.string("settings.iCloud.on")
+                                        ? settingsStore.settings.themeAccent : nil)
                 }
                 Button { route = .appearance } label: {
                     AlohaStatusTile(artwork: "k-palette-purple",
@@ -1574,9 +1576,7 @@ struct AlohaStatusTile: View {
             Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
             HStack(spacing: 6) {
                 Circle()
-                    .fill(dotColor ?? (status == L.string("settings.iCloud.on")
-                          ? Color(red: 0.19, green: 0.82, blue: 0.35)
-                          : Color.secondary.opacity(0.55)))
+                    .fill(dotColor ?? Color.secondary.opacity(0.55))
                     .frame(width: 8, height: 8)
                 Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -2613,7 +2613,7 @@ struct AlohaICloudSyncView: View {
                         .settingsFormRowButton()
                     }
                     if let error = errorMessage {
-                        Text(error).font(.caption).foregroundStyle(.red)
+                        Text(error).font(.caption).foregroundStyle(settingsStore.settings.themeAmber)
                     }
                 } footer: {
                     if let message = sync.message { Text(message) }
@@ -3590,7 +3590,7 @@ struct AlohaDiagnosticsView: View {
 
     private var accent: Color { settingsStore.settings.themeAccent }
     private var amber: Color { settingsStore.settings.themeAmber }
-    private var rose: Color { Color(red: 0.95, green: 0.38, blue: 0.42) }
+    private var rose: Color { settingsStore.settings.themeAmber }
 
     /// Both real log sources merged, newest last: the core
     /// MusicDiagnostics producers (playback, database, sound…)
@@ -4087,18 +4087,15 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     /// history amber, favorites rose, cache/downloads teal,
     /// settings/more grey. Playlists has no Yingxia section;
     /// indigo matches its k-playlist-indigo artwork.
-    var glyphTint: Color {
+    /// Theme-derived (Jack 2026-12-13: one app, one colour
+    /// theme): sections take the theme's accent and its decor
+    /// colours (cyan / teal / amber), not fixed Yingxia hues.
+    func glyphTint(_ settings: PluginSettings) -> Color {
         switch self {
-        case .home: Color(red: 1.0, green: 0.34, blue: 0.56)
-        case .playlists: Color(red: 0.42, green: 0.50, blue: 1.0)
-        case .search: Color(red: 0.36, green: 0.60, blue: 1.0)
-        case .history: Color(red: 1.0, green: 0.76, blue: 0.30)
-        case .favorites: Color(red: 0.95, green: 0.38, blue: 0.42)
-        case .cache: Color(red: 0.20, green: 0.84, blue: 0.80)
-        case .recommend: Color(red: 1.0, green: 0.45, blue: 0.20)
-        case .explore: Color(red: 0.43, green: 0.48, blue: 1.0)
-        case .report: Color(red: 0.62, green: 0.36, blue: 0.95)
-        case .library: Color(red: 0.95, green: 0.30, blue: 0.35)
+        case .home, .search, .favorites, .library: settings.themeAccent
+        case .playlists, .explore: settings.themeCyan
+        case .history, .recommend: settings.themeAmber
+        case .cache, .report: settings.themeTeal
         case .settings, .more: Color(white: 0.56)
         }
     }
@@ -4522,7 +4519,7 @@ struct AlohaTabBarEditorPage: View {
                         ForEach(bar + more) { tab in
                             HStack(spacing: 12) {
                                 SectionGlyph(icon: tab.symbol,
-                                             tint: tab.glyphTint, size: 30)
+                                             tint: tab.glyphTint(settingsStore.settings), size: 30)
                                 Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
                             }
                             .padding(.vertical, 3)
@@ -4543,7 +4540,8 @@ struct AlohaTabBarEditorPage: View {
                 AlohaTabBarCollectionView(bar: $bar, more: $more, slots: slots,
                                           footerText: footerText,
                                           accent: settingsStore.settings.themeAccent,
-                                          palette: settingsStore.settings.themePalette)
+                                          palette: settingsStore.settings.themePalette,
+                                          settings: settingsStore.settings)
                     .ignoresSafeArea()
             }
         }
@@ -4652,6 +4650,7 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
     let footerText: String
     let accent: Color
     let palette: ThemePalette
+    let settings: PluginSettings
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -4738,7 +4737,7 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
             let tabReg = UICollectionView.CellRegistration<UICollectionViewListCell, AlohaMainTab> { cell, _, tab in
                 cell.contentConfiguration = UIHostingConfiguration {
                     HStack(spacing: 12) {
-                        SectionGlyph(icon: tab.symbol, tint: tab.glyphTint, size: 30)
+                        SectionGlyph(icon: tab.symbol, tint: tab.glyphTint(parent.settings), size: 30)
                         Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -5053,7 +5052,7 @@ struct AlohaSourcesAccountsView: View {
                  symbol: "person.crop.circle", tint: settingsStore.settings.themeAmber)
             Divider().frame(height: 40)
             stat(musicCount, L.string("sources.filter.music"),
-                 symbol: "music.note", tint: .red)
+                 symbol: "music.note", tint: accent)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -5239,7 +5238,7 @@ struct AlohaSourcesAccountsView: View {
                             AlohaLXSourcePage(settingsStore: settingsStore, store: lxSources,
                                               sourceID: source.id, fallback: source)
                         } label: {
-                            row(artwork: "k-music-pink", tint: source.enabled ? .pink : .gray, title: source.info.name,
+                            row(artwork: "k-music-pink", tint: source.enabled ? settingsStore.settings.themeAccent : .gray, title: source.info.name,
                                 value: source.enabled ? nil : L.string("sources.off"), dimmed: !source.enabled)
                         }
                         .buttonStyle(.plain)
@@ -5620,7 +5619,7 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                     set: { aggregate.setUsingGuest(["aloha-original"], on: $0) }
                 )) {
                     SettingsFormLabel(symbol: "music.note",
-                                      tint: isOn ? .pink : .gray,
+                                      tint: isOn ? settingsStore.settings.themeAccent : .gray,
                                       title: L.string("lx.useThisSource"),
                                       titleColor: settingsStore.settings.themeAccent)
                 }
@@ -5637,14 +5636,14 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
                 } label: {
-                    SettingsFormLabel(symbol: "link", tint: .blue,
+                    SettingsFormLabel(symbol: "link", tint: settingsStore.settings.themeAccent,
                                       title: L.string("lx.address"),
                                       titleColor: settingsStore.settings.themeAccent)
                 }
                 Button {
                     Task { await update() }
                 } label: {
-                    SettingsActionLabel(symbol: "arrow.clockwise", tint: .blue,
+                    SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
                                         title: L.string("lx.updateSource"),
                                         busy: updating,
                                         titleColor: settingsStore.settings.themeAccent)

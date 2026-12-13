@@ -198,7 +198,7 @@ struct LikedSongsView: View {
                             } label: {
                                 Image(systemName: viewModel.isLikedSync(track: track) ? "heart.fill" : "heart")
                                     .font(.title3)
-                                    .foregroundStyle(viewModel.isLikedSync(track: track) ? Color(red: 0.95, green: 0.38, blue: 0.42) : .secondary)
+                                    .foregroundStyle(viewModel.isLikedSync(track: track) ? viewModel.settingsStore.settings.themeAccent : .secondary)
                             }
                             .buttonStyle(.plain)
                             .fixedSize()

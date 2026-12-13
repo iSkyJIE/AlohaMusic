@@ -1224,6 +1224,9 @@
 "coda.networkFailed" = "網路連線失敗";
 "coda.newAlbums" = "新碟上架";
 "coda.noChartSongs" = "暫無榜單歌曲";
+"coda.chartFailed" = "榜單歌曲載入失敗";
+"coda.loadFailed" = "載入失敗";
+"coda.loadMoreFailed" = "載入更多失敗，點按重試";
 "coda.noContent" = "無內容";
 "coda.noContentShort" = "暫無內容";
 "coda.noMatchingSongs" = "沒有符合的歌曲";

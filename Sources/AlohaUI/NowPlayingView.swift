@@ -157,7 +157,7 @@ struct NowPlayingView: View {
                 }
             case .lyricsPicker:
                 if let track = player.currentTrack, let store = player.lyricsStore {
-                    LyricsPickerView(store: store, track: track, accent: player.themeAccent)
+                    LyricsPickerView(store: store, track: track, accent: player.themeAccent, amber: player.themeAmber)
                 }
             case .lyricsAppearance:
                 NavigationStack {
@@ -609,7 +609,7 @@ struct NowPlayingView: View {
                     // `MusicNowPlayingScreen.swift:286-288`): rose
                     // when liked, secondary when not — not the
                     // system's red / white this used to draw.
-                    .foregroundStyle(player.isCurrentTrackLiked ? Color(red: 0.95, green: 0.38, blue: 0.42) : .secondary)
+                    .foregroundStyle(player.isCurrentTrackLiked ? player.themeAccent : .secondary)
                     // (1.0.112) Yingxia's heart label carries a
                     // 44pt frame (`artworkBadge(false)`,
                     // `FavoriteControls.swift:44-46`, HEAD

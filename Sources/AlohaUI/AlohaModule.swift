@@ -124,11 +124,15 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     private func registerSettingsEntry() {
         guard !settingsEntryRegistered else { return }
         settingsEntryRegistered = true
+        // Host settings-entry icon follows the colour theme
+        // (no fixed purple; Jack 2026-12-13).
+        let accent = lastContext.map { sharedStores(context: $0).0.settings.themeAccent }
+            ?? Color.primary
         ModuleSettingsRegistry.shared.register(ModuleSettingsEntry(
             moduleID: "aloha",
             title: "Aloha",
             iconSystemName: "music.note.list",
-            tintColor: .purple,
+            tintColor: accent,
             destination: { [weak self] in
                 guard let self, let context = self.lastContext else {
                     return AnyView(Text("请先打开一次Aloha"))

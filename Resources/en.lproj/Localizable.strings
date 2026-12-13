@@ -1251,6 +1251,9 @@
 "coda.networkFailed" = "Network connection failed";
 "coda.newAlbums" = "New Albums";
 "coda.noChartSongs" = "No chart songs yet";
+"coda.chartFailed" = "Couldn't load chart songs";
+"coda.loadFailed" = "Failed to load";
+"coda.loadMoreFailed" = "Couldn't load more. Tap to retry";
 "coda.noContent" = "No content";
 "coda.noContentShort" = "Nothing yet";
 "coda.noMatchingSongs" = "No matching songs";

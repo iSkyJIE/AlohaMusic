@@ -1224,6 +1224,9 @@
 "coda.networkFailed" = "네트워크 연결 실패";
 "coda.newAlbums" = "새 앨범";
 "coda.noChartSongs" = "차트 곡이 없습니다";
+"coda.chartFailed" = "차트 곡을 불러오지 못했습니다";
+"coda.loadFailed" = "불러오기 실패";
+"coda.loadMoreFailed" = "더 불러오지 못했습니다. 눌러서 다시 시도";
 "coda.noContent" = "콘텐츠 없음";
 "coda.noContentShort" = "아직 콘텐츠가 없습니다";
 "coda.noMatchingSongs" = "일치하는 곡이 없습니다";

@@ -2354,7 +2354,7 @@ struct MusicTrackRow: View {
             // between downloaded and non-downloaded rows.)
             Group {
                 if downloadedMark {
-                    DownloadState(status: .completed, fraction: 1, accent: player.themeAccent)
+                    DownloadState(status: .completed, fraction: 1, accent: player.themeAccent, amber: player.themeAmber)
                 }
             }
             .frame(width: DownloadState.size * 1.2)
@@ -2388,7 +2388,7 @@ struct MusicRowHeart: View {
         Button { Task { await viewModel.toggleLike(track: track) } } label: {
             Image(systemName: on ? "heart.fill" : "heart")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(on ? AnyShapeStyle(Color(red: 0.95, green: 0.38, blue: 0.42)) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(on ? AnyShapeStyle(viewModel.settingsStore.settings.themeAccent) : AnyShapeStyle(.tertiary))
                 .contentTransition(.symbolEffect(.replace))
                 .opacity(on || revealed ? 1 : 0)
                 .frame(width: 36, height: 44)

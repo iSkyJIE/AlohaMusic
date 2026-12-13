@@ -303,9 +303,9 @@ private struct AppMorePage: View {
     private func tint(_ entry: MainTab) -> Color {
         // Yingxia glyphTint (MoreView.swift:100-121).
         switch entry {
-        case .search: Color(red: 0.36, green: 0.60, blue: 1.0)
+        case .search: settings.themeAccent
         case .history: settings.themeAmber
-        case .favorites: Color(red: 0.95, green: 0.38, blue: 0.42)
+        case .favorites: settings.themeAccent
         case .cache: settings.themeTeal
         case .playlists: settings.themeAccent
         default: Color(white: 0.56)

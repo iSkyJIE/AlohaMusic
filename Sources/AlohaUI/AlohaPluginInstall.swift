@@ -157,7 +157,7 @@ struct AlohaPluginsView: View {
                     Section {
                         Label(String(format: L.string("plugin.crashed.notice"), manager.crashedPlugins.compactMap { manager.plugin($0)?.manifest.name.localized }.joined(separator: L.string("plugin.confirm.separator"))),
                               systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(settingsStore.settings.themeAmber)
                     }
                 }
 
@@ -170,7 +170,7 @@ struct AlohaPluginsView: View {
                         NavigationLink {
                             AlohaPluginDetailView(settingsStore: settingsStore, pluginID: plugin.id, flow: flow)
                         } label: {
-                            AlohaPluginRow(plugin: plugin)
+                            AlohaPluginRow(plugin: plugin, settingsStore: settingsStore)
                         }
                     }
                 }
@@ -269,11 +269,12 @@ struct AlohaPluginInstallPresenter: ViewModifier {
 
 struct AlohaPluginRow: View {
     let plugin: AlohaInstalledPlugin
+    @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject private var manager = AlohaPluginManager.shared
 
     var body: some View {
         HStack(spacing: 12) {
-            AlohaPluginStatusDot(plugin: plugin)
+            AlohaPluginStatusDot(plugin: plugin, accent: settingsStore.settings.themeAccent, amber: settingsStore.settings.themeAmber)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(plugin.manifest.name.localized)
@@ -281,7 +282,7 @@ struct AlohaPluginRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if plugin.isDevelopment {
-                        Text(L.string("plugin.development")).font(.caption).foregroundStyle(.orange)
+                        Text(L.string("plugin.development")).font(.caption).foregroundStyle(settingsStore.settings.themeAmber)
                     }
                 }
                 Text(summary)
@@ -301,14 +302,18 @@ struct AlohaPluginRow: View {
 
 struct AlohaPluginStatusDot: View {
     let plugin: AlohaInstalledPlugin
+    /// Theme accent = running, theme amber = starting/failed
+    /// (no fixed green/yellow/red; Jack 2026-12-13).
+    let accent: Color
+    let amber: Color
     @ObservedObject private var manager = AlohaPluginManager.shared
 
     var body: some View {
         let (color, label): (Color, String) = switch manager.status(of: plugin.id) {
-        case .running: (.green, L.string("plugin.status.running"))
-        case .starting: (.yellow, L.string("plugin.status.starting"))
-        case .failed: (.red, L.string("plugin.status.failed"))
-        case .stopped: (.gray, L.string("plugin.status.stopped"))
+        case .running: (accent, L.string("plugin.status.running"))
+        case .starting: (amber.opacity(0.7), L.string("plugin.status.starting"))
+        case .failed: (amber, L.string("plugin.status.failed"))
+        case .stopped: (.secondary, L.string("plugin.status.stopped"))
         }
         Circle().fill(color).frame(width: 8, height: 8).accessibilityLabel(label)
     }
@@ -365,7 +370,7 @@ struct AlohaPluginApprovalView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 if let notice = source.enableNotice?.localized {
-                                    Text(notice).font(.caption).foregroundStyle(.orange)
+                                    Text(notice).font(.caption).foregroundStyle(settingsStore.settings.themeAmber)
                                 }
                             }
                         }
@@ -378,7 +383,7 @@ struct AlohaPluginApprovalView: View {
                         if manifest.allows(permission: "net") {
                             Text(AlohaPluginDescriptions.hosts(manifest.hosts ?? []))
                                 .font(.caption)
-                                .foregroundStyle((manifest.hosts ?? []).contains("*") ? .orange : .secondary)
+                                .foregroundStyle((manifest.hosts ?? []).contains("*") ? settingsStore.settings.themeAmber : .secondary)
                         }
                     } header: {
                         Text(L.string("plugin.confirm.permissionsSection"))
@@ -531,7 +536,7 @@ struct AlohaPluginDetailView: View {
                         Text(description).font(.caption)
                     }
                     HStack {
-                        AlohaPluginStatusDot(plugin: plugin)
+                        AlohaPluginStatusDot(plugin: plugin, accent: settingsStore.settings.themeAccent, amber: settingsStore.settings.themeAmber)
                         Text(statusText(plugin))
                         Spacer()
                         if plugin.isApproved {
@@ -775,7 +780,7 @@ private struct AlohaPluginLogSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(entry.date.formatted(date: .omitted, time: .standard)) \(entry.level)")
                         .font(.caption)
-                        .foregroundStyle(entry.level == "error" ? .red : entry.level == "warn" ? .orange : .secondary)
+                        .foregroundStyle(entry.level == "error" ? settingsStore.settings.themeAmber : entry.level == "warn" ? settingsStore.settings.themeAmber.opacity(0.7) : .secondary)
                     Text(entry.message)
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)

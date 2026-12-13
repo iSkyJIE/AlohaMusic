@@ -1518,7 +1518,7 @@ struct AlohaHomeView: View {
                     LikedSongsView(viewModel: viewModel)
                 } label: {
                     homeLinkRow(
-                        glyph: SectionGlyph(icon: "heart.fill", tint: Self.favoritesRose),
+                        glyph: SectionGlyph(icon: "heart.fill", tint: viewModel.settingsStore.settings.themeAccent),
                         title: L.string("home.likedSongs"),
                         subtitle: String(format: L.string("home.likedSongsCount"), viewModel.favorites.tracks.count)
                     )
@@ -1686,9 +1686,9 @@ struct AlohaHomeView: View {
         }
     }
 
-    /// Yingxia `Brand.rose` (App/GlassKit.swift:613): the
-    /// favorites glyph tint, fixed across themes.
-    private static let favoritesRose = Color(red: 0.95, green: 0.38, blue: 0.42)
+    /// The favorites glyph tint: the colour theme's accent
+    /// (Jack 2026-12-13: one app, one theme — no fixed rose).
+    private var favoritesTint: Color { viewModel.settingsStore.settings.themeAccent }
 
     /// The downloads subtitle (Yingxia `MusicDownloadsLink.
     /// details`, `App/MusicDownloadsView.swift:474-483`): "%lld
@@ -1727,7 +1727,7 @@ struct AlohaHomeView: View {
             .font(.system(size: 48 * 0.42, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: 48, height: 48)
-            .background(Self.favoritesRose.gradient, in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
+            .background(favoritesTint.gradient, in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
             .accessibilityHidden(true)
     }
 
@@ -1741,7 +1741,7 @@ struct AlohaHomeView: View {
             .font(.system(size: 48 * 0.42, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: 48, height: 48)
-            .background(Self.favoritesRose.gradient, in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
+            .background(favoritesTint.gradient, in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
             .accessibilityHidden(true)
     }
 
