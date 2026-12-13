@@ -4734,10 +4734,11 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
             }
             let accent = parent.accent
             let palette = parent.palette
+            let settings = parent.settings
             let tabReg = UICollectionView.CellRegistration<UICollectionViewListCell, AlohaMainTab> { cell, _, tab in
                 cell.contentConfiguration = UIHostingConfiguration {
                     HStack(spacing: 12) {
-                        SectionGlyph(icon: tab.symbol, tint: tab.glyphTint(parent.settings), size: 30)
+                        SectionGlyph(icon: tab.symbol, tint: tab.glyphTint(settings), size: 30)
                         Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 0)
                     }
