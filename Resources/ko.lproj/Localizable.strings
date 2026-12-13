@@ -992,6 +992,7 @@
 "plugin.error.noMain" = "플러그인 진입 파일이 없습니다";
 "plugin.error.badLink" = "링크가 유효하지 않습니다";
 "accounts.noPlugin" = "플러그인 미설치";
+"accounts.installedPlugins" = "플러그인 %d개 설치됨";
 "accounts.installPrompt.title" = "먼저 플러그인을 설치하세요";
 "accounts.installPrompt.body" = "플랫폼 플러그인이 설치되지 않아 음악 플랫폼이 나타나지 않습니다. 먼저 설치한 뒤 로그인하세요.";
 "accounts.installPrompt.button" = "플러그인 설치";
@@ -1227,3 +1228,10 @@
 "accounts.disabled" = "비활성화됨";
 "accounts.hint.enable" = "탭하여 이 플랫폼 활성화";
 "accounts.hint.disable" = "탭하여 이 플랫폼 비활성화";
+"accounts.export" = "로그인 데이터를 클립보드로 내보내기";
+"accounts.import" = "클립보드에서 로그인 데이터 가져오기";
+"accounts.export.done" = "로그인 데이터가 클립보드에 복사되었습니다";
+"accounts.import.done" = "계정 %d개를 가져왔습니다. 목록에서 활성화할 수 있습니다";
+"accounts.import.none" = "이미 로그인되어 있어 다시 가져올 필요가 없습니다";
+"accounts.transfer.empty" = "내보낼 로그인 데이터가 없습니다. 먼저 로그인하세요.";
+"accounts.transfer.invalid" = "클립보드에 유효한 Aloha 로그인 데이터가 없거나 지원되지 않는 데이터 버전입니다.";

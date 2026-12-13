@@ -1019,6 +1019,7 @@
 "plugin.error.noMain" = "Platform plugin package is missing its entry file";
 "plugin.error.badLink" = "Invalid link";
 "accounts.noPlugin" = "No plugin installed";
+"accounts.installedPlugins" = "%d plugins installed";
 "accounts.installPrompt.title" = "Install a Plugin First";
 "accounts.installPrompt.body" = "No platform plugin is installed yet, so no music platform appears. Install a platform plugin, then come back to sign in.";
 "accounts.installPrompt.button" = "Install Plugin";
@@ -1254,3 +1255,10 @@
 "accounts.disabled" = "Disabled";
 "accounts.hint.enable" = "Tap to enable this platform";
 "accounts.hint.disable" = "Tap to disable this platform";
+"accounts.export" = "Export Login Data to Clipboard";
+"accounts.import" = "Import Login Data from Clipboard";
+"accounts.export.done" = "Login data copied to clipboard";
+"accounts.import.done" = "Imported %d account(s); enable them in the list";
+"accounts.import.none" = "Already signed in; no need to import again";
+"accounts.transfer.empty" = "No login data to export. Sign in first.";
+"accounts.transfer.invalid" = "No valid Aloha login data on the clipboard, or the data version is unsupported.";

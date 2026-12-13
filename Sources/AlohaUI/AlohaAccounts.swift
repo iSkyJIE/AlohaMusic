@@ -37,9 +37,20 @@ import UIKit
 //   尚未安装平台插件 sheet. Login is the plugin's own
 //   `auth@1` QR flow; there is no built-in platform login.
 //
+// - Actions group （登录账号 / 导出登录数据到剪贴板 /
+//   从剪贴板导入登录数据）: `MusicAccountsSection.swift:
+//   104-144` (actionsSection), export/import
+//   `Core/Storage/MusicAccountManager.swift:78-140`
+//   (`LoginTransfer` coda-login v1, same wire format),
+//   pasteboard `Core/PlatformCompatibility.swift:108-112`.
+//   The settings account card always opens this page
+//   (Jack 2026-12-12); it never pops the install-plugin
+//   sheet. With no plugin the page shows just the actions
+//   group, and 登录账号 opens the 尚未安装平台插件 sheet.
+//
 // Deviations (stated, never faked): one account per source —
-// Coda's multi-account manager, reorder, and export/import
-// of login data are not ported. Aggregate state is
+// Coda's multi-account manager and reorder are not ported.
+// Aggregate state is
 // per-platform (`AlohaAggregateMode` below, mirroring
 // `AggregateMode.swift:18-24,143-174`); browsing/search
 // include only used platforms (`browsingProviders`
@@ -119,18 +130,45 @@ final class AlohaAccountStore: ObservableObject {
         }
     }
 
-    /// Settings account-card subtitle: first signed-in enabled
-    /// platform + nickname, or 未登录 / 未安装插件.
-    var accountCardSubtitle: String {
-        let sources = AlohaPluginManager.shared.enabledSources
-        guard !sources.isEmpty else { return L.string("accounts.noPlugin") }
-        for entry in sources {
-            if let record = accounts[entry.source.id] {
-                let name = entry.source.name.localized
-                return record.nickname.isEmpty ? name : "\(name) · \(record.nickname)"
+    /// Real installed-plugin count from the registry
+    /// (Jack 2026-12-12: the card must show how many are
+    /// installed, not 未安装插件 forever). Installed means
+    /// in `AlohaPluginManager.plugins`, whatever the
+    /// source's enabled/registered state — the old subtitle
+    /// read `enabledSources`, so an installed-but-not-yet-
+    /// enabled/registered plugin still read 未安装插件.
+    var installedPluginCount: Int {
+        AlohaPluginManager.shared.plugins.filter { !$0.isDevelopment }.count
+    }
+
+    /// First signed-in platform among installed plugins, in
+    /// registry order: drives the settings card's dynamic
+    /// avatar (Coda `AccountSwitcherCard.swift:100-118`:
+    /// avatar URL, else nickname initial) and subtitle.
+    var accountCardIdentity: (source: AlohaPluginManifest.Source,
+                              record: AlohaPluginAccountRecord)? {
+        for plugin in AlohaPluginManager.shared.plugins where !plugin.isDevelopment {
+            for source in plugin.manifest.sources {
+                if let record = accounts[source.id] { return (source, record) }
             }
         }
-        return L.string("accounts.notLoggedIn")
+        return nil
+    }
+
+    /// Settings account-card subtitle: real installed count,
+    /// then the signed-in platform/nickname or 未登录;
+    /// 未安装插件 only when the registry is truly empty.
+    var accountCardSubtitle: String {
+        let count = installedPluginCount
+        guard count > 0 else { return L.string("accounts.noPlugin") }
+        let installed = String(format: L.string("accounts.installedPlugins"), count)
+        guard let identity = accountCardIdentity else {
+            return "\(installed) · \(L.string("accounts.notLoggedIn"))"
+        }
+        let name = identity.source.name.localized
+        let who = identity.record.nickname.isEmpty
+            ? name : "\(name) · \(identity.record.nickname)"
+        return "\(installed) · \(who)"
     }
 
     /// A plugin platform arrived (installed/enabled/restarted):
@@ -174,6 +212,110 @@ final class AlohaAccountStore: ObservableObject {
                                 nickname: record.nickname, avatarURL: record.avatarURL)
         validity[source] = .valid
         AlohaDiagnostics.shared.record("已保存 \(source) 登录", level: "info", tag: "account")
+    }
+
+    // MARK: Export / import login data
+    // (Coda `MusicAccountManager.swift:78-140`)
+
+    /// Coda `LoginTransfer` (:78-82), same wire format so a
+    /// Coda export imports here and vice versa. `provider` is
+    /// the source id string (Aloha sources are open strings).
+    struct LoginTransfer: Codable {
+        struct Account: Codable {
+            let id: String
+            let provider: String
+            let userID: String
+            var nickname: String
+            var credentials: [String: String]
+            var avatarURL: String? = nil
+        }
+        let format: String
+        let version: Int
+        let accounts: [Account]
+    }
+
+    /// Coda `TransferError` (:84-92); Aloha names itself.
+    enum TransferError: LocalizedError {
+        case empty, invalid
+        var errorDescription: String? {
+            switch self {
+            case .empty: return L.string("accounts.transfer.empty")
+            case .invalid: return L.string("accounts.transfer.invalid")
+            }
+        }
+    }
+
+    /// Coda `exportLoginData` (:94-103).
+    func exportLoginData() throws -> String {
+        reload()
+        let exported = accounts.keys.sorted().compactMap { source -> LoginTransfer.Account? in
+            guard let record = accounts[source] else { return nil }
+            let userID = record.userID.isEmpty ? record.credentials.platformUserID : record.userID
+            guard !userID.isEmpty, !record.credentials.isEmpty else { return nil }
+            return LoginTransfer.Account(
+                id: "\(source):\(userID)", provider: source, userID: userID,
+                nickname: record.nickname, credentials: record.credentials,
+                avatarURL: record.avatarURL)
+        }
+        guard !exported.isEmpty else { throw TransferError.empty }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(
+            LoginTransfer(format: "coda-login", version: 1, accounts: exported))
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Coda `decodeLoginTransfer` (:106-112): product/version
+    /// validation before accessing or writing credentials.
+    static func decodeLoginTransfer(_ text: String) throws -> LoginTransfer {
+        guard text.utf8.count <= 5_000_000,
+              let transfer = try? JSONDecoder().decode(LoginTransfer.self, from: Data(text.utf8)),
+              transfer.format == "coda-login", transfer.version == 1,
+              !transfer.accounts.isEmpty, transfer.accounts.count <= 100 else {
+            throw TransferError.invalid
+        }
+        return transfer
+    }
+
+    /// Coda `importLoginData` (:114-140): validate the whole
+    /// payload before writing anything. One account per
+    /// source, so an identical saved login counts as already
+    /// imported (Coda excludes the active account, :131-139).
+    /// Returns how many accounts were newly saved.
+    func importLoginData(_ text: String) throws -> Int {
+        let transfer = try Self.decodeLoginTransfer(text)
+        var seen = Set<String>()
+        for item in transfer.accounts {
+            // Coda :120-124 + ScriptPlatform acceptsImported
+            // (ScriptPlatform.swift:362-365).
+            guard !item.provider.isEmpty, !item.userID.isEmpty, item.userID != "0",
+                  item.id == "\(item.provider):\(item.userID)",
+                  seen.insert(item.id).inserted,
+                  !item.credentials.isEmpty,
+                  item.credentials.platformUserID == item.userID else {
+                throw TransferError.invalid
+            }
+        }
+        var count = 0
+        for item in transfer.accounts {
+            let record = AlohaPluginAccountRecord(
+                credentials: item.credentials, nickname: item.nickname,
+                userID: item.userID, avatarURL: item.avatarURL)
+            if accounts[item.provider] == record { continue }
+            persist(item.provider, record)
+            accounts[item.provider] = record
+            count += 1
+            // Hand the imported session to its platform if it
+            // is installed (Coda refreshes after import,
+            // MusicAccountsSection.swift:130-133).
+            if let platform = AlohaPluginManager.shared.platform(forSource: item.provider) {
+                platform.restoreSession(credentials: record.credentials, userID: record.userID,
+                                        nickname: record.nickname, avatarURL: record.avatarURL)
+                Task { await refreshValidity(source: item.provider) }
+            }
+        }
+        UserDefaults.standard.set(Array(accounts.keys).sorted(), forKey: Self.indexKey)
+        return count
     }
 
     /// Removes the saved login (Coda 移除账号： local credentials
@@ -317,6 +459,10 @@ struct AlohaAccountCardsSection: View {
     @State private var loginSource: String?
     @State private var pendingRemoval: String?
     @State private var showNoPlugin = false
+    /// Coda `MusicAccountsPresentation.errorMessage`
+    /// (MusicAccountsSection.swift:7-9), shown by the
+    /// presenter alert (:381-383).
+    @State private var errorMessage: String?
 
     private var sources: [(plugin: AlohaInstalledPlugin, source: AlohaPluginManifest.Source)] {
         let needle = query.trimmingCharacters(in: .whitespaces)
@@ -333,27 +479,49 @@ struct AlohaAccountCardsSection: View {
             ForEach(sources, id: \.source.id) { entry in
                 card(entry.source)
             }
-            // 登录账号 action (Coda actionsSection :118-128):
-            // start on the first platform not signed in yet;
-            // no plugin -> the no-plugin sheet.
-            Button {
-                if manager.enabledSources.isEmpty {
-                    showNoPlugin = true
-                } else {
-                    loginSource = manager.enabledSources
-                        .first { accounts.accounts[$0.source.id] == nil }?.source.id
-                        ?? manager.enabledSources.first?.source.id
+            // Actions group (Coda actionsSection :104-144):
+            // 登录账号 / 导出登录数据到剪贴板 /
+            // 从剪贴板导入登录数据 in one grouped block
+            // (:49-51), accent instead of Coda red (Jack).
+            VStack(spacing: 0) {
+                actionRow(L.string("accounts.login"), systemImage: "person.badge.plus",
+                          identifier: "accounts.login") {
+                    // Start on the first platform not signed
+                    // in yet (:107-110); no plugin -> the
+                    // no-plugin sheet (PlatformLoginPanel
+                    // empty state :486-490).
+                    if manager.enabledSources.isEmpty {
+                        showNoPlugin = true
+                    } else {
+                        loginSource = manager.enabledSources
+                            .first { accounts.accounts[$0.source.id] == nil }?.source.id
+                            ?? manager.enabledSources.first?.source.id
+                    }
                 }
-            } label: {
-                Label(L.string("accounts.login"), systemImage: "person.badge.plus")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                Divider().padding(.leading, 44)
+                actionRow(L.string("accounts.export"), systemImage: "square.and.arrow.up",
+                          identifier: "accounts.export") {
+                    // Coda :116-124; pasteboard
+                    // PlatformCompatibility.swift:110-112.
+                    do {
+                        UIPasteboard.general.string = try accounts.exportLoginData()
+                        AlohaPluginToastCenter.shared.show(L.string("accounts.export.done"))
+                    } catch { errorMessage = error.localizedDescription }
+                }
+                Divider().padding(.leading, 44)
+                actionRow(L.string("accounts.import"), systemImage: "square.and.arrow.down",
+                          identifier: "accounts.import") {
+                    // Coda :126-140; pasteboard
+                    // PlatformCompatibility.swift:108.
+                    do {
+                        let count = try accounts.importLoginData(UIPasteboard.general.string ?? "")
+                        AlohaPluginToastCenter.shared.show(
+                            count > 0 ? String(format: L.string("accounts.import.done"), count)
+                                      : L.string("accounts.import.none"))
+                    } catch { errorMessage = error.localizedDescription }
+                }
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(settingsStore.settings.themeAccent)
-            .padding(.horizontal, 16).padding(.vertical, 12)
             .background { Color.clear.contentPanel(cornerRadius: 22) }
-            .accessibilityIdentifier("accounts.login")
         }
         .sheet(item: Binding(get: { loginSource.map(LoginRequest.init) },
                              set: { if $0 == nil { loginSource = nil } }),
@@ -362,6 +530,12 @@ struct AlohaAccountCardsSection: View {
                             addsAccount: true, session: session)
         }
         .sheet(isPresented: $showNoPlugin) { AlohaNoPluginLoginSheet() }
+        // Coda presenter alert (:381-383).
+        .alert(L.string("accounts.error.title"),
+               isPresented: Binding(get: { errorMessage != nil },
+                                    set: { if !$0 { errorMessage = nil } })) {
+            Button(L.string("plugin.ok"), role: .cancel) { errorMessage = nil }
+        } message: { Text(errorMessage ?? "") }
         .onChange(of: session.isFinished) { if $0 { loginSource = nil } }
         // Removal dialog (Coda MusicAccountsPresenter :388-410).
         .confirmationDialog(L.string("accounts.remove.title"),
@@ -387,6 +561,21 @@ struct AlohaAccountCardsSection: View {
     private struct LoginRequest: Identifiable {
         let source: String
         var id: String { source }
+    }
+
+    /// One actions-group row (Coda `actionLabel`
+    /// MusicAccountsSection.swift:280-284).
+    private func actionRow(_ title: String, systemImage: String, identifier: String,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(settingsStore.settings.themeAccent)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .accessibilityIdentifier(identifier)
     }
 
     @ViewBuilder

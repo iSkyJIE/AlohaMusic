@@ -992,6 +992,7 @@
 "plugin.error.noMain" = "プラグインのエントリファイルがありません";
 "plugin.error.badLink" = "リンクが無効です";
 "accounts.noPlugin" = "プラグイン未インストール";
+"accounts.installedPlugins" = "プラグイン %d 件インストール済み";
 "accounts.installPrompt.title" = "先にプラグインをインストール";
 "accounts.installPrompt.body" = "プラットフォームプラグインが未インストールのため、音楽プラットフォームは表示されません。先にインストールしてください。";
 "accounts.installPrompt.button" = "プラグインをインストール";
@@ -1227,3 +1228,10 @@
 "accounts.disabled" = "無効";
 "accounts.hint.enable" = "タップしてこのプラットフォームを有効化";
 "accounts.hint.disable" = "タップしてこのプラットフォームを無効化";
+"accounts.export" = "ログイン情報をクリップボードへ書き出す";
+"accounts.import" = "クリップボードからログイン情報を読み込む";
+"accounts.export.done" = "ログイン情報をクリップボードにコピーしました";
+"accounts.import.done" = "%d 件のアカウントを読み込みました。リストで有効にできます";
+"accounts.import.none" = "すでにログイン済みのため、再度読み込む必要はありません";
+"accounts.transfer.empty" = "書き出せるログイン情報がありません。先にログインしてください。";
+"accounts.transfer.invalid" = "クリップボードに有効な Aloha ログイン情報がないか、データ形式が未対応です。";

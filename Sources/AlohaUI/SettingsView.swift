@@ -457,8 +457,10 @@ struct SettingsView: View {
     /// Platform accounts (Coda 0.1.6 MusicAccountsSection):
     /// platforms exist only while a plugin provides them.
     @ObservedObject private var accountStore = AlohaAccountStore.shared
+    /// Observed so the account card's installed-plugin count
+    /// and avatar refresh the moment a plugin is installed,
+    /// enabled or removed (Jack 2026-12-12).
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
-    @State private var showNoPluginLogin = false
     @State private var route: SettingsRoute?
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
@@ -526,9 +528,6 @@ struct SettingsView: View {
             .sheet(isPresented: $isShowingLyricsServerEditor) {
                 LyricsServerEditorView(settingsStore: settingsStore)
             }
-            .sheet(isPresented: $showNoPluginLogin) {
-                AlohaNoPluginLoginSheet()
-            }
             .alohaPluginInterfaceHost()
             .task { await AlohaPluginManager.shared.bootstrap() }
     }
@@ -583,16 +582,15 @@ struct SettingsView: View {
             // logged-in platform/nickname, or 未登录.
             Button {
                 accountStore.reload()
-                // No platform plugin: Coda sheet, no platform
-                // list (Jack 2026-12-12).
-                if pluginManager.enabledSources.isEmpty {
-                    showNoPluginLogin = true
-                } else {
-                    route = .accounts
-                }
+                // Always the account page (platform cards +
+                // 登录/导出/导入 actions group, Coda
+                // MusicAccountsSection.swift:104-144); never
+                // the install-plugin popup (Jack 2026-12-12).
+                route = .accounts
             } label: {
                 HStack(spacing: 14) {
-                    AlohaAccountAvatar(accent: settingsStore.settings.themeAccent)
+                    AlohaAccountAvatar(accent: settingsStore.settings.themeAccent,
+                                       record: accountStore.accountCardIdentity?.record)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Aloha").font(.title3.weight(.semibold)).foregroundStyle(.primary)
                         Text(accountStore.accountCardSubtitle)
@@ -1440,26 +1438,50 @@ struct LyricsServerEditorView: View {
 
 /// Half-width status tile (Yingxia `StatusTile`,
 /// SettingsDashboard.swift:311-331).
-/// Yingxia account avatar (AccountView.swift:889-910): 58pt;
-/// kubai k-user-round-indigo 64 in 58 frame / system
-/// person.crop.circle.fill hierarchical Brand.indigo 58.
+/// Settings account-card avatar, dynamic per Coda
+/// `AccountSwitcherCard.swift:100-118`: a signed-in
+/// platform shows its avatar URL (nickname initial while
+/// loading/absent) in a circle with a white ring; with no
+/// platform signed in it shows Aloha's current app icon
+/// (Jack 2026-12-12; alternate-icon aware in the app, the
+/// primary icon in the plugin, whose bundle carries
+/// `AlohaIconArt-B`). Hero size stays Yingxia's 58
+/// (AccountView.swift:889-910).
 struct AlohaAccountAvatar: View {
     let accent: Color
-    @AppStorage(IconStyle.key) private var style = IconStyle.kubai
+    let record: AlohaPluginAccountRecord?
+
     var body: some View {
-        if style == .kubai {
-            IconStyle.image("k-user-round-indigo")
-                .resizable().interpolation(.high).scaledToFit()
-                .frame(width: 64, height: 64).frame(width: 58, height: 58)
-                .accessibilityHidden(true)
+        if let record {
+            CachedCoverImage(url: record.avatarURL.flatMap { $0.isEmpty ? nil : URL(string: $0) }) {
+                $0.resizable().scaledToFill()
+            } placeholder: {
+                ZStack {
+                    Circle().fill(accent.opacity(0.25))
+                    Text(String(record.nickname.prefix(1)))
+                        .font(.system(size: 23, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+            }
+            .frame(width: 58, height: 58)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1.5))
+            .accessibilityHidden(true)
         } else {
-            Image(systemName: "person.crop.circle.fill")
-                .resizable().scaledToFit()
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(Color(red: 0.42, green: 0.50, blue: 1))
+            Image(currentIconArt)
+                .resizable().interpolation(.high).scaledToFill()
                 .frame(width: 58, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 58 * 0.225, style: .continuous))
                 .accessibilityHidden(true)
         }
+    }
+
+    private var currentIconArt: String {
+        #if ALOHA_APP
+        AlohaAppIcon.currentArt
+        #else
+        "AlohaIconArt-B"
+        #endif
     }
 }
 
@@ -3935,6 +3957,12 @@ enum AlohaAppIcon {
         let choice = choices.first { $0.name == current } ?? choices[0]
         return L.string(choice.titleKey)
     }
+    /// Artwork of the icon currently in use (account-card
+    /// avatar when no platform is signed in).
+    static var currentArt: String {
+        let current = UIApplication.shared.alternateIconName
+        return (choices.first { $0.name == current } ?? choices[0]).art
+    }
 }
 
 /// Yingxia `AppIconSettingsView` iOS branch
@@ -4483,6 +4511,7 @@ private enum AlohaSourceFilter: String, CaseIterable, Identifiable {
 struct AlohaSourcesAccountsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
+    @ObservedObject private var pluginManager = AlohaPluginManager.shared
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     let ownModel: MusicOwnModel?

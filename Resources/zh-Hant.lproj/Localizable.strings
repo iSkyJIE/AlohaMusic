@@ -992,6 +992,7 @@
 "plugin.error.noMain" = "平台插件包缺少入口檔案";
 "plugin.error.badLink" = "連結無效";
 "accounts.noPlugin" = "未安裝插件";
+"accounts.installedPlugins" = "已安裝 %d 個插件";
 "accounts.installPrompt.title" = "請先安裝插件";
 "accounts.installPrompt.body" = "還沒有安裝任何平台插件，音樂平台不會出現。先安裝平台插件，再回來登入。";
 "accounts.installPrompt.button" = "安裝插件";
@@ -1227,3 +1228,10 @@
 "accounts.disabled" = "已關閉";
 "accounts.hint.enable" = "輕點啟用此平台";
 "accounts.hint.disable" = "輕點關閉此平台";
+"accounts.export" = "匯出登入資料到剪貼簿";
+"accounts.import" = "從剪貼簿匯入登入資料";
+"accounts.export.done" = "登入資料已複製到剪貼簿";
+"accounts.import.done" = "已匯入 %d 個帳號，可在列表中啟用";
+"accounts.import.none" = "目前帳號已登入，無需重複匯入";
+"accounts.transfer.empty" = "沒有可匯出的登入資料，請先登入帳號。";
+"accounts.transfer.invalid" = "剪貼簿中沒有有效的 Aloha 登入資料，或資料版本不受支援。";
