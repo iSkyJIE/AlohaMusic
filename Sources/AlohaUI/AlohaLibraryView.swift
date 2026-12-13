@@ -103,6 +103,19 @@ private final class AlohaLibraryModel: ObservableObject {
 
 struct AlohaLibraryView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// Observed directly (not only through the view model) so a
+    /// colour-theme change recolours this page at once, like the
+    /// settings pages that observe the store themselves.
+    @ObservedObject private var settingsStore: PluginSettingsStore
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var onAccent: Color { settingsStore.settings.themePalette.onAccent }
+    private var panel: Color { settingsStore.settings.themePanel }
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
     @StateObject private var model = AlohaLibraryModel()
@@ -146,7 +159,7 @@ struct AlohaLibraryView: View {
                 if !model.albums.isEmpty { albumSection }
                 if signedIn.isEmpty {
                     Text(L.string("coda.noContent"))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(accent)
                         .frame(maxWidth: .infinity, minHeight: 240)
                 }
             }
@@ -155,7 +168,8 @@ struct AlohaLibraryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
         .navigationTitle(L.string("coda.library"))
         .navigationBarTitleDisplayMode(.large)
         .alohaPlayerInset(player: viewModel.player)
@@ -205,7 +219,7 @@ struct AlohaLibraryView: View {
                 }
                 .frame(width: 100, height: 100)
                 .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.background, lineWidth: depth == 0 ? 0 : 2))
+                .overlay(Circle().strokeBorder(panel, lineWidth: depth == 0 ? 0 : 2))
                 .scaleEffect(1 - CGFloat(depth) * 0.12, anchor: .trailing)
                 .offset(x: CGFloat(depth) * 14)
                 .opacity(depth == 0 ? 1 : 0.75 - Double(depth) * 0.15)
@@ -217,8 +231,8 @@ struct AlohaLibraryView: View {
 
     private var placeholder: some View {
         ZStack {
-            Rectangle().fill(Color.secondary.opacity(0.2))
-            Image(systemName: "person.fill").font(.system(size: 40)).foregroundStyle(.secondary)
+            Rectangle().fill(accent.opacity(0.18))
+            Image(systemName: "person.fill").font(.system(size: 40)).foregroundStyle(accent)
         }
     }
 
@@ -239,13 +253,13 @@ struct AlohaLibraryView: View {
                                   name: platform.descriptor.name, size: 16)
                 Text(platform.descriptor.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(accent)
         } else {
             HStack(spacing: 6) {
                 Image(systemName: "music.note").font(.system(size: 13, weight: .medium))
                 Text(verbatim: "Aloha").font(.system(size: 13, weight: .medium)).lineLimit(1)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(accent)
         }
     }
 
@@ -260,14 +274,19 @@ struct AlohaLibraryView: View {
             } label: {
                 Text(L.string("coda.library.login"))
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                    .foregroundStyle(accent)
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
             .buttonStyle(.plain)
         }
     }
 
+    // Glass per Coda LibraryAccountHeader:140-141,209,243-249:
+    // push shortcuts static glass, only the in-place menu is
+    // interactive; no tint wash (it flattened the glass) —
+    // theme colour rides on the accent foreground instead.
     private var shortcuts: some View {
+        GlassGroup(spacing: 8) {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 cloudCapsule
@@ -305,12 +324,13 @@ struct AlohaLibraryView: View {
                     NavigationLink { AlohaListeningReportView(viewModel: viewModel) } label: {
                         Label(L.string("coda.listeningReport"), systemImage: "chart.pie")
                     }
-                } label: { shortcutCircle("ellipsis") }
+                } label: { shortcutCircle("ellipsis", interactive: true) }
                 .accessibilityLabel(L.string("coda.library.moreActions"))
             }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.primary)
+        .foregroundStyle(accent)
+        }
     }
 
     private func capsule(_ title: String, _ icon: String) -> some View {
@@ -320,15 +340,15 @@ struct AlohaLibraryView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 44)
-        .background(.ultraThinMaterial, in: Capsule())
+        .glassSurface(.regular, in: Capsule())
         .contentShape(Capsule())
     }
 
-    private func shortcutCircle(_ icon: String) -> some View {
+    private func shortcutCircle(_ icon: String, interactive: Bool = false) -> some View {
         Image(systemName: icon)
             .font(.system(size: 20, weight: .semibold))
             .frame(width: 48, height: 48)
-            .background(.ultraThinMaterial, in: Circle())
+            .glassSurface(interactive ? .regular.interactive() : .regular, in: Circle())
             .contentShape(Circle())
     }
 
@@ -397,12 +417,13 @@ struct AlohaLibraryView: View {
                         Text(L.string("coda.library.sort"))
                             .font(.subheadline.weight(.semibold))
                     }
+                    .foregroundStyle(accent)
                     .padding(.horizontal, 14).frame(height: 36)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .glassSurface(.regular.interactive(), in: Capsule())
                     .contentShape(Capsule())
                 }
                 Text(String(format: L.string("coda.library.playlistCount"), entries.count))
-                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    .font(.subheadline).foregroundStyle(accent).monospacedDigit()
                 Spacer(minLength: 0)
                 if !creatable.isEmpty {
                     Menu {
@@ -417,8 +438,9 @@ struct AlohaLibraryView: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(accent)
                             .frame(width: 36, height: 36)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .glassSurface(.regular.interactive(), in: Circle())
                             .contentShape(Circle())
                     }
                     .accessibilityLabel(L.string("coda.library.create"))
@@ -479,7 +501,7 @@ struct AlohaLibraryView: View {
                 Text(L.string("coda.noPlaylists"))
             }
         }
-        .font(.subheadline).foregroundStyle(.secondary)
+        .font(.subheadline).foregroundStyle(accent)
         .frame(maxWidth: .infinity, minHeight: 120)
     }
 
@@ -512,8 +534,8 @@ struct AlohaLibraryView: View {
                                       name: platform.descriptor.name, size: 20)
                     Text(platform.descriptor.name).font(.title2.weight(.semibold))
                     Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
-                    Text("\(entries.count)").font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.bold)).foregroundStyle(accent)
+                    Text("\(entries.count)").font(.subheadline).foregroundStyle(accent)
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
@@ -534,7 +556,7 @@ struct AlohaLibraryView: View {
                         Text(L.string("coda.noPlaylists"))
                     }
                 }
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(accent)
                 .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -552,7 +574,7 @@ struct AlohaLibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 if entries.isEmpty {
-                    Text(L.string("coda.noPlaylists")).foregroundStyle(.secondary)
+                    Text(L.string("coda.noPlaylists")).foregroundStyle(accent)
                         .frame(maxWidth: .infinity, minHeight: 300)
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 16)],
@@ -565,7 +587,8 @@ struct AlohaLibraryView: View {
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
         .navigationTitle(platform.descriptor.name)
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -584,9 +607,9 @@ struct AlohaLibraryView: View {
                         Text(String(format: L.string("coda.library.trackBadge"),
                                     entry.playlist.trackCount))
                             .font(.caption2.weight(.semibold)).monospacedDigit()
-                            .foregroundStyle(.white)
+                            .foregroundStyle(onAccent)
                             .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(.black.opacity(0.45), in: Capsule())
+                            .background(accent, in: Capsule())
                             .padding(8)
                     }
                 }
@@ -691,7 +714,8 @@ struct AlohaLibraryView: View {
     // MARK: Reorder (AggregateLibrarySections:576-656)
 
     private func reorderSheet(_ entries: [AlohaLibraryEntry]) -> some View {
-        AlohaLibraryReorderSheet(entries: entries, showsPlatform: signedIn.count > 1) { ordered in
+        AlohaLibraryReorderSheet(entries: entries, showsPlatform: signedIn.count > 1,
+                                 accent: accent, settings: settingsStore.settings) { ordered in
             storedOrder = ordered.map { $0.map(\.id).joined(separator: "\n") } ?? ""
         }
     }
@@ -704,8 +728,8 @@ struct AlohaLibraryView: View {
                 HStack(spacing: 5) {
                     Text(L.string("coda.library.savedAlbums")).font(.title2.weight(.semibold))
                     Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
-                    Text("\(model.albums.count)").font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.bold)).foregroundStyle(accent)
+                    Text("\(model.albums.count)").font(.subheadline).foregroundStyle(accent)
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
@@ -746,7 +770,8 @@ struct AlohaLibraryView: View {
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
         .navigationTitle(L.string("coda.library.savedAlbums"))
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -765,13 +790,18 @@ struct AlohaLibraryView: View {
 
 private struct AlohaLibraryReorderSheet: View {
     let showsPlatform: Bool
+    let accent: Color
+    let settings: PluginSettings
     let onSave: ([AlohaLibraryEntry]?) -> Void
     @State private var entries: [AlohaLibraryEntry]
     @Environment(\.dismiss) private var dismiss
 
-    init(entries: [AlohaLibraryEntry], showsPlatform: Bool,
+    init(entries: [AlohaLibraryEntry], showsPlatform: Bool, accent: Color,
+         settings: PluginSettings,
          onSave: @escaping ([AlohaLibraryEntry]?) -> Void) {
         self.showsPlatform = showsPlatform
+        self.accent = accent
+        self.settings = settings
         self.onSave = onSave
         _entries = State(initialValue: entries)
     }
@@ -785,8 +815,8 @@ private struct AlohaLibraryReorderSheet: View {
                             Group {
                                 if let cover = entry.playlist.coverURL {
                                     CachedCoverImage(url: cover) { $0.resizable().scaledToFill() }
-                                        placeholder: { Color.secondary.opacity(0.2) }
-                                } else { Color.secondary.opacity(0.2) }
+                                        placeholder: { accent.opacity(0.18) }
+                                } else { accent.opacity(0.18) }
                             }
                             .frame(width: 44, height: 44).clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -811,6 +841,9 @@ private struct AlohaLibraryReorderSheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { ThemeBackdrop(settings: settings) }
+            .tint(accent)
             .environment(\.editMode, .constant(.active))
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(L.string("coda.library.reorderTitle"))

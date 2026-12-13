@@ -431,13 +431,23 @@ struct AlohaListeningReport {
 
 struct AlohaListeningReportView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// Observed directly so a colour-theme change recolours
+    /// this page at once (same as the library page).
+    @ObservedObject private var settingsStore: PluginSettingsStore
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
     @ObservedObject private var log = AlohaListeningLog.shared
     @State private var period: AlohaReportPeriod = .month
     @State private var offset = 0
     @State private var sharing = false
     @State private var confirmsClear = false
 
-    private var accent: Color { viewModel.settingsStore.settings.themeAccent }
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var onAccent: Color { settingsStore.settings.themePalette.onAccent }
+    private var panel: Color { settingsStore.settings.themePanel }
     private var report: AlohaListeningReport {
         AlohaListeningReport(events: log.events, tracks: log.tracks, period: period, offset: offset)
     }
@@ -460,7 +470,7 @@ struct AlohaListeningReportView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 320)
                 } else if report.isEmpty {
                     VStack(spacing: 8) {
-                        Image(systemName: "chart.bar.xaxis").font(.largeTitle).foregroundStyle(.secondary)
+                        Image(systemName: "chart.bar.xaxis").font(.largeTitle).foregroundStyle(accent)
                         Text("这段时间还没有听歌记录").font(.headline)
                         Text("播放歌曲后，这里会生成你的听歌报告")
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -485,13 +495,14 @@ struct AlohaListeningReportView: View {
             .padding(.top, 16)
             .padding(.bottom, 120)
         }
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task { await log.load(historyStore: viewModel.historyStore) }
         .onChange(of: period) { _ in offset = 0 }
         .sheet(isPresented: $sharing) {
-            AlohaReportShareSheet(report: report, label: periodLabel, accent: accent)
+            AlohaReportShareSheet(report: report, label: periodLabel, accent: accent, settings: settingsStore.settings)
         }
         .confirmationDialog("清除全部听歌记录？", isPresented: $confirmsClear, titleVisibility: .visible) {
             Button("清除", role: .destructive) { log.clear() }
@@ -538,18 +549,23 @@ struct AlohaListeningReportView: View {
         }
     }
 
+    // Liquid Glass buttons, theme colour on the accent
+    // foreground (same as the library page; no tint wash,
+    // it flattened the glass).
     private func iconLabel(_ icon: String) -> some View {
         Image(systemName: icon).font(.body.weight(.semibold))
+            .foregroundStyle(accent)
             .frame(width: 40, height: 40)
-            .background(Circle().fill(.quaternary.opacity(0.6)))
+            .glassSurface(.regular.interactive(), in: Circle())
             .contentShape(Circle())
     }
     private func stepButton(_ icon: String, label: String, enabled: Bool,
                             action: @escaping () -> Void) -> some View {
         Button { withAnimation { action() } } label: {
             Image(systemName: icon).font(.subheadline.weight(.semibold))
+                .foregroundStyle(accent)
                 .frame(width: 32, height: 32)
-                .background(Circle().fill(.quaternary.opacity(0.6)))
+                .glassSurface(.regular.interactive(), in: Circle())
                 .contentShape(Circle())
         }
         .disabled(!enabled).opacity(enabled ? 1 : 0.35).accessibilityLabel(label)
@@ -560,7 +576,7 @@ struct AlohaListeningReportView: View {
         content().padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(.quaternary.opacity(0.45)))
+                .fill(panel.opacity(0.55)))
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
@@ -656,8 +672,8 @@ struct AlohaListeningReportView: View {
             $0.resizable().scaledToFill()
         } placeholder: {
             ZStack {
-                Rectangle().fill(.quaternary)
-                Image(systemName: "music.note").foregroundStyle(.secondary)
+                Rectangle().fill(accent.opacity(0.18))
+                Image(systemName: "music.note").foregroundStyle(accent)
             }
         }
         .frame(width: size, height: size)
@@ -676,7 +692,7 @@ struct AlohaListeningReportView: View {
                     Label("播放", systemImage: "play.fill")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 14).frame(height: 32)
-                        .background(Capsule().fill(accent.opacity(0.14)))
+                        .glassSurface(.regular.interactive(), in: Capsule())
                         .contentShape(Capsule())
                 }.foregroundStyle(accent)
             }
@@ -736,10 +752,10 @@ struct AlohaListeningReportView: View {
                                 .overlay(alignment: .bottomTrailing) {
                                     Text("\(index + 1)")
                                         .font(.caption2.weight(.bold)).monospacedDigit()
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(index < 3 ? onAccent : accent)
                                         .frame(width: 22, height: 22)
-                                        .background(Circle().fill(index < 3 ? accent : Color.gray))
-                                        .overlay(Circle().stroke(.background, lineWidth: 2))
+                                        .background(Circle().fill(index < 3 ? accent : panel))
+                                        .overlay(Circle().stroke(panel, lineWidth: 2))
                                 }
                             Text(artist.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                             Text("\(artist.plays) 次 · \(AlohaListeningReport.durationText(artist.seconds))")
@@ -903,6 +919,7 @@ struct AlohaReportShareSheet: View {
     let report: AlohaListeningReport
     let label: String
     let accent: Color
+    var settings: PluginSettings? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var rendered: UIImage?
 
@@ -916,7 +933,7 @@ struct AlohaReportShareSheet: View {
                             .shadow(color: .black.opacity(0.25), radius: 20, y: 10)
                     } else {
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(.quaternary.opacity(0.5))
+                            .fill(accent.opacity(0.18))
                             .aspectRatio(360.0 / 640.0, contentMode: .fit)
                             .overlay(ProgressView())
                     }
@@ -933,6 +950,8 @@ struct AlohaReportShareSheet: View {
                 }
             }
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { if let settings { ThemeBackdrop(settings: settings) } }
+            .tint(accent)
             .navigationTitle("分享听歌报告").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
