@@ -2435,7 +2435,7 @@ struct AlohaBackupView: View {
                 // export/import rows, indigo/teal tiles.
                 Section {
                     NavigationLink {
-                        AlohaSubscriptionExportView(settingsStore: settingsStore,
+                        AlohaSubscriptionExportView(settingsStore: settingsStore, subscription: subscription,
                                                     lxSources: lxSources, extSources: extSources)
                     } label: {
                         SettingsFormLabel(symbol: "list.bullet.rectangle.fill", tint: .indigo,
@@ -2443,7 +2443,7 @@ struct AlohaBackupView: View {
                                           titleColor: settingsStore.settings.themeAccent)
                     }
                     NavigationLink {
-                        AlohaSubscriptionImportView(settingsStore: settingsStore,
+                        AlohaSubscriptionImportView(settingsStore: settingsStore, subscription: subscription,
                                                     lxSources: lxSources, extSources: extSources)
                     } label: {
                         SettingsFormLabel(symbol: "text.badge.plus", tint: .teal,
@@ -2871,16 +2871,22 @@ struct AlohaWebDAVRestoreView: View {
 
 // MARK: Subscription list (Yingxia BackupViews.swift:480-560)
 
-/// Music mapping of Yingxia's subscription list: LX sources'
-/// update addresses + extensions' origin addresses, plain
+/// Music mapping of Yingxia's subscription list: the added
+/// official source address + LX sources' update addresses +
+/// extensions' origin addresses, plain
 /// text `name,address` one per line (SubscriptionList
 /// Backup.swift:482-515). File-imported sources with no
 /// address are not listed (Yingxia export footer).
 enum AlohaSubscriptionList {
     struct Item { var name: String; var address: String }
 
-    @MainActor static func items(lx: LXSourceLibraryStore?, ext: ExtLibraryStore?) -> [Item] {
+    @MainActor static func items(lx: LXSourceLibraryStore?, ext: ExtLibraryStore?,
+                                 official: URL? = nil) -> [Item] {
         var seen = Set<String>(), out: [Item] = []
+        if let official, seen.insert(official.absoluteString).inserted {
+            out.append(Item(name: official.host() ?? official.absoluteString,
+                            address: official.absoluteString))
+        }
         for source in lx?.sources ?? [] where !source.updateURL.isEmpty {
             if seen.insert(source.updateURL).inserted {
                 out.append(Item(name: source.info.name, address: source.updateURL))
@@ -2911,12 +2917,14 @@ enum AlohaSubscriptionList {
 /// 484-520): monospaced text, copy, share with preview.
 struct AlohaSubscriptionExportView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     @State private var copied = false
 
     var body: some View {
-        let items = AlohaSubscriptionList.items(lx: lxSources, ext: extSources)
+        let items = AlohaSubscriptionList.items(lx: lxSources, ext: extSources,
+                                                official: subscription.officialSourceURL)
         let text = AlohaSubscriptionList.text(items)
         Form {
             Group {
@@ -2961,12 +2969,14 @@ struct AlohaSubscriptionExportView: View {
 
 /// Yingxia SubscriptionListImportView (BackupViews.swift:
 /// 523-560): paste or choose a text file, add one by one,
-/// skipping addresses already here. Each address tries LX
-/// import first, then extension import (both validate and
+/// skipping addresses already here. Each address tries the
+/// official source first, then LX import, then extension
+/// import (all validate and
 /// roll back on failure); duplicates by address are skipped
 /// before importing (core add() does not dedupe).
 struct AlohaSubscriptionImportView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     @State private var text = ""
@@ -3034,28 +3044,18 @@ struct AlohaSubscriptionImportView: View {
         result = nil
         progress = 0
         Task { @MainActor in
-            let existing = Set(AlohaSubscriptionList.items(lx: lxSources, ext: extSources)
-                .map(\.address))
+            let existing = Set(AlohaSubscriptionList.items(
+                lx: lxSources, ext: extSources,
+                official: subscription.officialSourceURL).map(\.address))
             var added = 0, skipped = 0
             var failed: [String] = []
             for (index, item) in items.enumerated() {
                 progress = index
                 if existing.contains(item.address) { skipped += 1; continue }
-                do {
-                    if let lxSources {
-                        _ = try await lxSources.importFromURL(item.address)
-                    } else if let extSources {
-                        _ = try await extSources.importFromURL(item.address)
-                    } else { throw LXImportError.invalidURL }
+                if await addOne(item.address) {
                     added += 1
-                } catch {
-                    // Not an LX script: try as a music extension.
-                    if let extSources,
-                       (try? await extSources.importFromURL(item.address)) != nil {
-                        added += 1
-                    } else {
-                        failed.append(item.name.isEmpty ? item.address : item.name)
-                    }
+                } else {
+                    failed.append(item.name.isEmpty ? item.address : item.name)
                 }
             }
             progress = nil
@@ -3065,6 +3065,19 @@ struct AlohaSubscriptionImportView: View {
             }
             result = text
         }
+    }
+
+    /// Official source first (a subscription document with
+    /// `yingxiaMusic`), then LX, then extension; each validates
+    /// and rolls back on failure.
+    private func addOne(_ address: String) async -> Bool {
+        if let url = URL(string: address),
+           (try? await subscription.addOfficialSource(url)) != nil { return true }
+        if let lxSources,
+           (try? await lxSources.importFromURL(address)) != nil { return true }
+        if let extSources,
+           (try? await extSources.importFromURL(address)) != nil { return true }
+        return false
     }
 }
 
@@ -4538,7 +4551,8 @@ struct AlohaSourcesAccountsView: View {
     private var servers: [MusicServer] { (ownModel?.servers ?? []).filter { matches($0.displayName) } }
     private var folders: [MusicLocalFolder] { (ownModel?.folders ?? []).filter { matches($0.name) } }
     private var musicCount: Int {
-        (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
+        (subscription.hasOfficialSource ? 1 : 0)
+            + (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
     }
     /// 账户 count: enabled channels + installed platform
@@ -4591,8 +4605,8 @@ struct AlohaSourcesAccountsView: View {
             }
         }
         .sheet(isPresented: $adding) {
-            AlohaAddSourceSheet(settingsStore: settingsStore, lxSources: lxSources,
-                                extSources: extSources, ownModel: ownModel)
+            AlohaAddSourceSheet(settingsStore: settingsStore, subscription: subscription,
+                                lxSources: lxSources, extSources: extSources, ownModel: ownModel)
         }
         .sheet(item: $editingServer) { MusicServerEditor(draft: $0, settingsStore: settingsStore) }
     }
@@ -4774,6 +4788,24 @@ struct AlohaSourcesAccountsView: View {
     private var musicSection: some View {
         section(title: L.string("sources.filter.music"), count: musicCount) {
             LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
+                if let official = subscription.officialSourceURL,
+                   matches(L.string("sources.official")) || matches(official.host() ?? "")
+                    || matches(official.absoluteString) {
+                    NavigationLink { channelsPage } label: {
+                        row(artwork: "k-music-pink", tint: accent,
+                            title: L.string("sources.official"),
+                            value: official.host() ?? official.absoluteString)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            subscription.removeOfficialSource()
+                        } label: {
+                            Label(L.string("sources.official.remove"), systemImage: "trash")
+                        }
+                    }
+                    .accessibilityIdentifier("sources.official")
+                }
                 if let lxSources {
                     ForEach(lx) { source in
                         NavigationLink {
@@ -4872,10 +4904,12 @@ struct AlohaSourcesAccountsView: View {
 
 /// Add a Source (Yingxia AddSourceSheet,
 /// SourcesLibraryView.swift:2101-2300), music kinds only:
-/// paste a link (LX tried first, then extension), add from
+/// paste a link (official source tried first, then LX, then
+/// extension), add from
 /// file, media server, local folder.
 struct AlohaAddSourceSheet: View {
     @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     let ownModel: MusicOwnModel?
@@ -5059,9 +5093,16 @@ struct AlohaAddSourceSheet: View {
         }
     }
 
-    /// LX first, extension second (Yingxia works out the kind
-    /// when adding, AddSourceSheet :2101-2105).
+    /// Official source first (a subscription document with
+    /// `yingxiaMusic` — nothing is built in until the listener
+    /// adds it, Jack 2026-12-12), then LX, then extension
+    /// (Yingxia works out the kind when adding,
+    /// AddSourceSheet :2101-2105).
     private func addLink(_ link: String) async -> Bool {
+        if let url = URL(string: link) {
+            do { try await subscription.addOfficialSource(url); return true }
+            catch { failure = error.localizedDescription }
+        }
         if let lxSources {
             do { _ = try await lxSources.importFromURL(link); return true }
             catch { failure = error.localizedDescription }

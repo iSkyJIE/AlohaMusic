@@ -317,6 +317,7 @@ struct MusicSearchView: View {
     /// — plus the extensions when any are enabled.
     private var allCatalogsFailed: Bool {
         guard hasSearched, !isSearching else { return false }
+        guard viewModel.subscription.hasOfficialSource else { return false }
         guard [MusicPlatform.qq, .netease, .migu, .kuwo].allSatisfy({ failures.contains($0) }) else { return false }
         let extCatalogs = viewModel.extSources.catalogs()
         if !extCatalogs.isEmpty, !failures.contains(.ext) { return false }
@@ -1161,9 +1162,11 @@ struct MusicSearchView: View {
                                     filterCheckedItem(L.string("search.filter.platform.all"), on: platformFilter == nil) {
                                         setPlatformFilter(nil)
                                     }
-                                    ForEach([MusicPlatform.qq, .netease, .migu, .kuwo], id: \.self) { platform in
-                                        filterCheckedItem(L.platformName(platform), on: platformFilter == .catalog(platform)) {
-                                            setPlatformFilter(.catalog(platform))
+                                    if viewModel.subscription.hasOfficialSource {
+                                        ForEach([MusicPlatform.qq, .netease, .migu, .kuwo], id: \.self) { platform in
+                                            filterCheckedItem(L.platformName(platform), on: platformFilter == .catalog(platform)) {
+                                                setPlatformFilter(.catalog(platform))
+                                            }
                                         }
                                     }
                                     if !viewModel.extSources.catalogs().isEmpty {
@@ -1171,11 +1174,15 @@ struct MusicSearchView: View {
                                             setPlatformFilter(.catalog(.ext))
                                         }
                                     }
-                                    filterCheckedItem(SearchPlatformFilter.youtube.title(), on: platformFilter == .youtube) {
-                                        setPlatformFilter(.youtube)
+                                    if AlohaYouTubePlugin.isAvailable {
+                                        filterCheckedItem(SearchPlatformFilter.youtube.title(), on: platformFilter == .youtube) {
+                                            setPlatformFilter(.youtube)
+                                        }
                                     }
-                                    filterCheckedItem(SearchPlatformFilter.apple.title(), on: platformFilter == .apple) {
-                                        setPlatformFilter(.apple)
+                                    if viewModel.subscription.hasOfficialSource {
+                                        filterCheckedItem(SearchPlatformFilter.apple.title(), on: platformFilter == .apple) {
+                                            setPlatformFilter(.apple)
+                                        }
                                     }
                                 } label: {
                                     filterMenuLabel(
@@ -1639,19 +1646,26 @@ struct MusicSearchView: View {
         // page 1 away. `merge` dedups across the two pages. The
         // artists kind is always deep in Yingxia (same lines):
         // an artist's songs fill more than one page.
+        // Nothing built in (Jack 2026-12-12): catalogs,
+        // YouTube search and Apple metadata exist only with
+        // the official source added; user extensions always.
+        let official = viewModel.subscription.hasOfficialSource
         let extCatalogs = viewModel.extSources.catalogs()
         // YouTube runs alongside the catalogs (1.0.138) and is
         // best-effort like Apple: a failure (bot-check included)
         // leaves its section empty, never blocks the rest. The
         // debounce task's cancellation reaches it through the
         // structured `async let` when a new query supersedes.
-        async let youtube = (try? await InnerTubeClient().searchTracks(query: text)) ?? []
+        // YouTube only via its plugin (installed+enabled+used).
+        async let youtube: [PlaylistTrack] = (try? await AlohaYouTubePlugin.searchTracks(query: text)) ?? []
         let deep = hasActiveFilters || selectedKind == .artists
         let perPlatform = await withTaskGroup(of: (MusicPlatform, Result<[PlaylistTrack], Error>).self) { group in
-            group.addTask { (.qq, await Self.searchDeep(QQMusicCatalog(), text, deep: deep)) }
-            group.addTask { (.netease, await Self.searchDeep(NeteaseMusicCatalog(), text, deep: deep)) }
-            group.addTask { (.migu, await Self.searchDeep(MiguMusicCatalog(), text, deep: deep)) }
-            group.addTask { (.kuwo, await Self.searchDeep(KuwoMusicCatalog(), text, deep: deep)) }
+            if official {
+                group.addTask { (.qq, await Self.searchDeep(QQMusicCatalog(), text, deep: deep)) }
+                group.addTask { (.netease, await Self.searchDeep(NeteaseMusicCatalog(), text, deep: deep)) }
+                group.addTask { (.migu, await Self.searchDeep(MiguMusicCatalog(), text, deep: deep)) }
+                group.addTask { (.kuwo, await Self.searchDeep(KuwoMusicCatalog(), text, deep: deep)) }
+            }
             for catalog in extCatalogs {
                 group.addTask { (.ext, await Self.searchDeep(catalog, text, deep: deep)) }
             }
@@ -1671,7 +1685,7 @@ struct MusicSearchView: View {
                     failed.append(platform)
                     details[platform] = error.localizedDescription
                 }
-            } else {
+            } else if official {
                 failed.append(platform)
             }
         }
@@ -1721,7 +1735,7 @@ struct MusicSearchView: View {
         // (`MusicMacBrowse.swift:30,44,54`), so there is no cap
         // here.
         async let albumLists = withTaskGroup(of: [MusicCollection].self) { group in
-            for source in [QQMusicCatalog(), NeteaseMusicCatalog()] as [any MusicCollectionSource] {
+            for source in (official ? [QQMusicCatalog(), NeteaseMusicCatalog()] : []) as [any MusicCollectionSource] {
                 group.addTask { (try? await source.searchCollections(text, kind: .album, page: 1)) ?? [] }
             }
             var collected: [[MusicCollection]] = []
@@ -1729,7 +1743,7 @@ struct MusicSearchView: View {
             return collected
         }
         async let playlistLists = withTaskGroup(of: [MusicCollection].self) { group in
-            for source in [QQMusicCatalog(), NeteaseMusicCatalog()] as [any MusicCollectionSource] {
+            for source in (official ? [QQMusicCatalog(), NeteaseMusicCatalog()] : []) as [any MusicCollectionSource] {
                 group.addTask { (try? await source.searchCollections(text, kind: .playlist, page: 1)) ?? [] }
             }
             var collected: [[MusicCollection]] = []
@@ -1737,8 +1751,8 @@ struct MusicSearchView: View {
             return collected
         }
         let apple = AppleMusicCatalog()
-        async let appleSongs = (try? await apple.searchSongs(text)) ?? []
-        async let appleAlbums = (try? await apple.searchAlbums(text)) ?? []
+        async let appleSongs: [AppleMusicMetadata] = official ? ((try? await apple.searchSongs(text)) ?? []) : []
+        async let appleAlbums: [AppleMusicMetadata] = official ? ((try? await apple.searchAlbums(text)) ?? []) : []
         let ranked = MusicCollections.rank(
             (await albumLists).flatMap { $0 } + (await playlistLists).flatMap { $0 }, query: text)
         collections = ranked

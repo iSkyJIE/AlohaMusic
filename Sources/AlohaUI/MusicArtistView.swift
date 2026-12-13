@@ -351,6 +351,9 @@ struct MusicArtistView: View {
 
     private func load() async {
         guard !loaded, !isLoading else { return }
+        // Nothing built in: catalog artist discovery only
+        // with the official source added.
+        guard viewModel.subscription.hasOfficialSource else { loaded = true; return }
         isLoading = true
         loadFailed = false
         defer { isLoading = false; loaded = true }

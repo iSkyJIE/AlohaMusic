@@ -19,7 +19,6 @@ import Combine
 @MainActor
 final class AlohaViewModel: ObservableObject {
     let context: any AlohaContext
-    private let client = InnerTubeClient()
     private let spotifyClient = SpotifyClient()
     private let store: PlaylistStore
     /// Liked songs and collections (favorites.json, same directory
@@ -213,8 +212,20 @@ final class AlohaViewModel: ObservableObject {
         recentSearches.objectWillChange.sink { [weak self] in
             self?.objectWillChange.send()
         }.store(in: &cancellables)
-        // Refresh the channel subscription in the background (the
-        // bundled snapshot covers the offline case).
+        // Forward source availability (2026-12-12): home,
+        // discover and search gate built-in content on the
+        // added official source and on installed platform
+        // plugins (YouTube), but observe this view model, not
+        // those stores — adding/removing a source or plugin
+        // must redraw them without a restart.
+        subscription.$officialSourceURL.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &cancellables)
+        AlohaPluginManager.shared.objectWillChange.sink { [weak self] in
+            self?.objectWillChange.send()
+        }.store(in: &cancellables)
+        // Refresh the added official source in the background
+        // (no-op when none was added; nothing is built in).
         Task { await subscription.refresh() }
         // Warm the LX source sessions in the background, so imported
         // sources can resolve from the first track — then check
@@ -480,6 +491,7 @@ final class AlohaViewModel: ObservableObject {
     /// lists it. Sets the navigation destination; a no-op when
     /// there is nothing to look for.
     func openAlbum(for track: PlaylistTrack) async {
+        guard subscription.hasOfficialSource else { return }
         let sources: [any MusicCollectionSource] = [QQMusicCatalog(), NeteaseMusicCatalog()]
         if let album = await MusicAlbumLookup.find(track, in: sources) {
             albumDestination = album
@@ -652,7 +664,7 @@ final class AlohaViewModel: ObservableObject {
             if parsed.source == .spotify {
                 playlist = try await spotifyClient.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
             } else {
-                playlist = try await client.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
+                playlist = try await AlohaYouTubePlugin.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
             }
             playlists = try await store.add(playlist)
             // The collage cover (1.0.112), made in the background
@@ -727,7 +739,7 @@ final class AlohaViewModel: ObservableObject {
             if playlist.effectiveSource == .spotify {
                 fresh = try await spotifyClient.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
             } else {
-                fresh = try await client.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
+                fresh = try await AlohaYouTubePlugin.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
             }
             let merged = playlist.merged(with: fresh)
             playlists = try await store.update(merged)
@@ -1016,10 +1028,10 @@ struct AlohaHomeView: View {
         _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
 
-    /// The sections to render, in model order. `browseLoaded` is
-    /// always true here: the shelves view owns its own loading /
-    /// failure UI, so the section is rendered and the shelves
-    /// decide what to show.
+    /// The sections to render, in model order. The browse
+    /// section exists only with the official source added
+    /// (nothing built in, 2026-12-12); then the shelves view
+    /// owns its own loading / failure UI.
     private var homeSections: [HomeSection] {
         // Typed intermediates: one big call with seven member
         // accesses made the compiler give up type-checking this
@@ -1041,19 +1053,18 @@ struct AlohaHomeView: View {
             likedArtistCount: likedArtistCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
-            browseLoaded: true,
+            browseLoaded: viewModel.subscription.hasOfficialSource,
             hasOwnServers: !own.servers.isEmpty,
             showsLocal: own.showsLocal,
             // (1.0.98 G5) The empty decision's real browse and
             // downloads state — Yingxia `MusicView.swift:437`:
             // the downloads *library* and the browse shelves'
             // settled state, not the always-rendered sections.
-            // `browseLoaded` stays true: the `.browse` section
-            // always renders, its view owns the loading /
-            // failure UI.
+            // Without the official source there is no
+            // `.browse` section at all.
             hasDownloads: !viewModel.downloadsStore.tracks.isEmpty,
-            browseHasShelves: !viewModel.browseModel.sections.isEmpty,
-            browseLoading: viewModel.browseModel.loading
+            browseHasShelves: viewModel.subscription.hasOfficialSource && !viewModel.browseModel.sections.isEmpty,
+            browseLoading: viewModel.subscription.hasOfficialSource && viewModel.browseModel.loading
         )
     }
 
@@ -1161,7 +1172,8 @@ struct AlohaHomeView: View {
             // every scroll-away, tab switch and search-and-clear
             // rebuilt it and re-asked the failed catalogs.
             .task(id: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   viewModel.subscription.hasOfficialSource {
                     await viewModel.browseModel.load()
                 }
             }
@@ -1539,9 +1551,9 @@ struct AlohaHomeView: View {
             MusicOwnLinks(viewModel: viewModel)
         case .browse:
             MusicBrowseShelves(
-                sections: viewModel.browseModel.sections,
-                loading: viewModel.browseModel.loading,
-                incomplete: viewModel.browseModel.incomplete,
+                sections: viewModel.subscription.hasOfficialSource ? viewModel.browseModel.sections : [],
+                loading: viewModel.subscription.hasOfficialSource && viewModel.browseModel.loading,
+                incomplete: viewModel.subscription.hasOfficialSource && viewModel.browseModel.incomplete,
                 likedCollectionIDs: Set(viewModel.favorites.collections.map(\.id)),
                 viewModel: viewModel,
                 onRetry: { Task { await viewModel.browseModel.load(bypassBackoff: true) } },

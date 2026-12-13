@@ -1,29 +1,34 @@
 import Foundation
 import Combine
 
-// MARK: - CloudMusic subscription (Yingxia `MusicCloudChannels`, adapted)
+// MARK: - CloudMusic subscription (Yingxia `CloudSources` model)
 //
-// The channel list + resolution order come from Yingxia's public
-// subscription file. At runtime the plugin fetches it when the
-// network is up and caches the raw JSON in the plugin's data
-// directory; when offline (or when the fetch fails) it falls back
-// to the cached copy, then to the bundled snapshot in the core
-// (`CloudMusicListing.bundled`). The bundled snapshot is what
-// keeps playback working when the subscription file is ever
-// unreachable — it is a snapshot, not a live dependency.
-//
-// This is a dependency, stated honestly: if Yingxia's public
-// subscription file goes away, the plugin still plays from the
-// bundled snapshot, but new channels / order changes stop arriving
-// until the file is back. The channels themselves are third-party
-// services and can change or rate-limit independently of us.
+// Nothing is built in (Jack 2026-12-12): no bundled channel
+// snapshot, no subscription address fetched automatically —
+// Yingxia `CloudSources.swift:3-5` ("No subscription address
+// is bundled or fetched automatically"), channels nil until
+// the listener enables a subscription
+// (`MusicCloudChannels.swift:102-103`, `Store.swift:1443`).
+// The listener adds the official source in 来源与账号
+// (AddSourceSheet recognises a subscription document with
+// `yingxiaMusic`); only then do channels, catalog search and
+// browse shelves exist. The added address + last good copy
+// are cached in the data directory; removing the source
+// clears both and the listing goes empty again. User-added
+// LX sources, extensions, platform plugins, local/server
+// libraries and pasted playlist links are separate and keep
+// working without it.
 
 @MainActor
 final class CloudMusicSubscription: ObservableObject {
     static let cacheFileName = "tvbox-music.json"
 
-    @Published private(set) var listing: CloudMusicListing = CloudMusicListing.bundled
+    @Published private(set) var listing: CloudMusicListing = .empty
     @Published private(set) var lastRefresh: Date?
+    /// The official source the listener added; nil = no
+    /// built-in channels/catalogs at all.
+    @Published private(set) var officialSourceURL: URL?
+    var hasOfficialSource: Bool { officialSourceURL != nil }
 
     private let dataDirectory: URL
     private let network: any AlohaNetworkMonitoring
@@ -52,21 +57,59 @@ final class CloudMusicSubscription: ObservableObject {
     // MARK: Cache
 
     private var cacheURL: URL { dataDirectory.appendingPathComponent(Self.cacheFileName) }
+    private var sourceURLFile: URL { dataDirectory.appendingPathComponent("official-source.txt") }
 
     private func loadCache() {
+        // Only a source the listener added counts; a cache
+        // from before this change (auto-fetched) is ignored
+        // until they add the source themselves.
+        guard let text = try? String(contentsOf: sourceURLFile, encoding: .utf8),
+              let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "https" || url.scheme == "http" else { return }
+        officialSourceURL = url
         guard let data = try? Data(contentsOf: cacheURL),
               let listing = try? CloudMusicListing.parse(data) else { return }
         self.listing = listing
     }
 
+    /// Add (or replace) the official source: fetch the
+    /// subscription document, require a parseable
+    /// `yingxiaMusic` listing, then persist address + copy.
+    /// Throws leaving the previous state untouched.
+    func addOfficialSource(_ url: URL) async throws {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw SourceError.invalidResponse("official source: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
+        let listing = try CloudMusicListing.parse(data)
+        try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        try? url.absoluteString.write(to: sourceURLFile, atomically: true, encoding: .utf8)
+        try? data.write(to: cacheURL, options: .atomic)
+        officialSourceURL = url
+        self.listing = listing
+        lastRefresh = Date()
+    }
+
+    /// Remove the official source: channels and catalogs go
+    /// away; user data, playlists and cache stay.
+    func removeOfficialSource() {
+        officialSourceURL = nil
+        listing = .empty
+        lastRefresh = nil
+        try? FileManager.default.removeItem(at: sourceURLFile)
+        try? FileManager.default.removeItem(at: cacheURL)
+    }
+
     // MARK: Refresh
 
-    /// Fetch the subscription file when online. A successful fetch
-    /// replaces the listing and rewrites the cache; any failure
-    /// leaves the current listing (cached or bundled) in place.
+    /// Re-fetch the added official source when online. No
+    /// source added = nothing fetched, ever. A failure leaves
+    /// the cached listing in place.
     func refresh() async {
-        guard network.isConnected else { return }
-        var request = URLRequest(url: CloudMusicListing.subscriptionURL)
+        guard network.isConnected, let officialSourceURL else { return }
+        var request = URLRequest(url: officialSourceURL)
         request.timeoutInterval = 10
         do {
             let (data, response) = try await session.data(for: request)

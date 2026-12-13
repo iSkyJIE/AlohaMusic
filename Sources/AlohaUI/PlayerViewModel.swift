@@ -114,7 +114,6 @@ private final class PlayerObservationTokens {
 
 @MainActor @Observable
 public final class PlayerViewModel {
-    private let client: InnerTubeClient
     private let settingsStore: PluginSettingsStore?
     /// The theme's highlight and failure amber for the player
     /// views (1.0.35): they observe this view model, not the
@@ -561,7 +560,6 @@ public final class PlayerViewModel {
     private static let nowPlayingUpdateInterval: TimeInterval = 1.0
 
     init(
-        client: InnerTubeClient = InnerTubeClient(),
         settingsStore: PluginSettingsStore? = nil,
         subscription: CloudMusicSubscription? = nil,
         lxSources: LXSourceLibraryStore? = nil,
@@ -573,7 +571,6 @@ public final class PlayerViewModel {
         downloadsStore: DownloadsStore? = nil,
         log: @escaping (String) -> Void = { _ in }
     ) {
-        self.client = client
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -2304,7 +2301,7 @@ public final class PlayerViewModel {
         switch track.effectiveSource {
         case .youtube, .spotify:
             let videoId = try await youTubeVideoID(for: track)
-            let media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
+            let media = try await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality)
             let candidate = DownloadCandidate(platform: nil, songID: videoId, provider: "youtube")
             // The progressive file first; otherwise the HLS audio
             // playlist itself — the default audio rendition of the
@@ -2983,7 +2980,7 @@ public final class PlayerViewModel {
                     media = readyMedia
                     dropPrepared()
                 } else {
-                    media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
+                    media = try await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality)
                     guard playGeneration == run else { return }
                 }
                 consecutiveFailures = 0
@@ -3347,6 +3344,8 @@ public final class PlayerViewModel {
         let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes()
         let fingerprint = [
             subscription.listing.channels.map(\.id).joined(separator: ","),
+            subscription.listing.api,
+            subscription.listing.routes.order.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             lx.0.map(\.id).joined(separator: ","),
             lx.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             ext.0.map(\.id).joined(separator: ","),
@@ -3360,7 +3359,10 @@ public final class PlayerViewModel {
             cachedResolver = subscription.makeResolver(
                 settings: settings, extraProviders: lx.0 + ext.0 + plugin.0,
                 extraOrder: lx.1 + ext.1 + plugin.1,
-                catalogs: [QQMusicCatalog(), NeteaseMusicCatalog(), KuwoMusicCatalog(), MiguMusicCatalog()],
+                // Catalog companion lookup only with the
+                // official source added (nothing built in).
+                catalogs: subscription.hasOfficialSource
+                    ? [QQMusicCatalog(), NeteaseMusicCatalog(), KuwoMusicCatalog(), MiguMusicCatalog()] : [],
                 health: healthStore)
             cachedResolverFingerprint = fingerprint
         }
@@ -3802,7 +3804,7 @@ public final class PlayerViewModel {
             switch next.effectiveSource {
             case .youtube, .spotify:
                 guard let videoId = try? await youTubeVideoID(for: next),
-                      let media = try? await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality),
+                      let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
                       !Task.isCancelled else { return }
                 self.prepared = MusicPreparedSelection(trackID: next.videoId, source: nil, media: media, cache: nil)
             case .qq, .netease, .kuwo, .migu, .ext:
@@ -3994,7 +3996,7 @@ public final class PlayerViewModel {
         }
         if let cached = resolvedVideoIDs[track.videoId] { return cached }
         let query = [track.title, track.artist].compactMap { $0 }.joined(separator: " ")
-        let candidates = try await client.searchVideoCandidates(query: query)
+        let candidates = try await AlohaYouTubePlugin.searchTracks(query: query, limit: 10)
         guard let first = candidates.first else {
             throw PlaylistError.noAudioFormat
         }
@@ -4304,9 +4306,9 @@ public final class PlayerViewModel {
         foundMusicVideoTrackId = nil
         foundMusicVideoMedia = nil
         let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
-        guard let videoId = try? await client.searchVideo(query: query),
+        guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId,
               !Task.isCancelled, currentTrack?.videoId == track.videoId,
-              let media = try? await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality),
+              let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
               !Task.isCancelled, currentTrack?.videoId == track.videoId else { return }
         foundMusicVideoMedia = media
         foundMusicVideoTrackId = track.videoId
@@ -4328,11 +4330,11 @@ public final class PlayerViewModel {
         }
         let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
         Task {
-            guard let videoId = try? await client.searchVideo(query: query) else {
+            guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId else {
                 videoErrorKey = "nowplaying.videoUnavailable"
                 return
             }
-            guard let media = try? await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality) else {
+            guard let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality) else {
                 videoErrorKey = "nowplaying.videoUnavailable"
                 return
             }

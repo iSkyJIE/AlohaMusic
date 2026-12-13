@@ -140,7 +140,7 @@ private struct AlohaMainNavigation: View {
             AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
         case .discover:
             MusicBrowseView(viewModel: viewModel)
-                .task { await viewModel.browseModel.load() }
+                .task { if viewModel.subscription.hasOfficialSource { await viewModel.browseModel.load() } }
         case .playlists: MyPlaylistsView(viewModel: viewModel)
         case .search: AppSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
@@ -161,7 +161,7 @@ private struct AlohaMainNavigation: View {
         case .discover:
             tabStack(path: pathBinding(.discover)) {
                 MusicBrowseView(viewModel: viewModel)
-                    .task { await viewModel.browseModel.load() }
+                    .task { if viewModel.subscription.hasOfficialSource { await viewModel.browseModel.load() } }
             }
         case .playlists:
             tabStack(path: pathBinding(.playlists)) { MyPlaylistsView(viewModel: viewModel) }
@@ -335,7 +335,7 @@ private struct AppMorePage: View {
         // section's own page (App/MoreView.swift:183-248).
         case .home: AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
         case .discover: MusicBrowseView(viewModel: viewModel)
-            .task { await viewModel.browseModel.load() }
+            .task { if viewModel.subscription.hasOfficialSource { await viewModel.browseModel.load() } }
         case .playlists: MyPlaylistsView(viewModel: viewModel)
         case .more: EmptyView()
         case .settings: SettingsView(

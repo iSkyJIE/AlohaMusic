@@ -605,7 +605,12 @@ public struct MusicPlaylistReader: Sendable {
                 playlist = try await readAppleMusic(
                     link.id, storefront: link.storefront ?? "us", page: link.url)
             case .spotify: playlist = try await readSpotify(link.id)
-            case .youtube: playlist = try await readYouTube(link.id)
+            case .youtube:
+                // YouTube is a platform plugin, not built in
+                // (Jack 2026-12-12): the UI routes these links
+                // to the plugin; the core reader has no YouTube.
+                throw MusicPlaylistImportError.failed(
+                    "YouTube playlists are read by the YouTube plugin.")
             case .text: throw MusicPlaylistImportError.unrecognized
             }
             playlist.songs = Array(playlist.songs.prefix(limit)).enumerated().map { index, song in

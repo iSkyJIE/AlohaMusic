@@ -867,7 +867,9 @@
 "sources.turnOn" = "Turn On";
 "sources.turnOff" = "Turn Off";
 "sources.add" = "Add a Source";
-"sources.add.hint" = "Paste an LX Music or extension link; Aloha works out what it is.";
+"sources.add.hint" = "Paste an official source, LX Music, or extension link; Aloha works out what it is.";
+"sources.official" = "Official Source";
+"sources.official.remove" = "Remove Official Source";
 "sources.add.found" = "Found %lld link(s)";
 "sources.add.importing" = "Importing…";
 "sources.add.confirm" = "Add";

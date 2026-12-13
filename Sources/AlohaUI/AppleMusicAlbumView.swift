@@ -205,7 +205,8 @@ struct AppleMusicAlbumView: View {
     }
 
     private func loadTracks() async {
-        guard let collectionID = metadata.collectionID else { return }
+        guard viewModel.subscription.hasOfficialSource,
+              let collectionID = metadata.collectionID else { return }
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }

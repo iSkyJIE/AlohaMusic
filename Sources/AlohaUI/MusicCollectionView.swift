@@ -446,8 +446,8 @@ struct MusicCollectionView: View {
     /// QQMusicCatalog.tracks(of:)).
     private var source: (any MusicCollectionSource)? {
         switch collection.platform {
-        case .qq: return QQMusicCatalog()
-        case .netease: return NeteaseMusicCatalog()
+        case .qq: return viewModel.subscription.hasOfficialSource ? QQMusicCatalog() : nil
+        case .netease: return viewModel.subscription.hasOfficialSource ? NeteaseMusicCatalog() : nil
         case .server: return MusicServerCatalog()
         case .local: return MusicLocalCatalog()
         case .kuwo, .migu, .ext: return nil
@@ -583,7 +583,8 @@ struct MusicCollectionView: View {
     /// album, so the title has to match after normalizing (the
     /// search already ranks by title).
     private func loadAppleEnrichment() async {
-        guard collection.kind == .album else { return }
+        guard viewModel.subscription.hasOfficialSource,
+              collection.kind == .album else { return }
         let query = ([collection.title] + [collection.subtitle].compactMap { $0 }).joined(separator: " ")
         guard !query.isEmpty else { return }
         let matches = (try? await AppleMusicCatalog().searchAlbums(query)) ?? []

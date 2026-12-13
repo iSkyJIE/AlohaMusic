@@ -867,7 +867,9 @@
 "sources.turnOn" = "开启";
 "sources.turnOff" = "关闭";
 "sources.add" = "添加来源";
-"sources.add.hint" = "粘贴洛雪音源或音乐扩展链接，Aloha 会自动识别。";
+"sources.add.hint" = "粘贴官方源、洛雪音源或音乐扩展链接，Aloha 会自动识别。";
+"sources.official" = "官方源";
+"sources.official.remove" = "移除官方源";
 "sources.add.found" = "找到 %lld 个链接";
 "sources.add.importing" = "导入中…";
 "sources.add.confirm" = "添加";

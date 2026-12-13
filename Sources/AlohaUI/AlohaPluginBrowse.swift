@@ -343,6 +343,81 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
     }
 }
 
+// MARK: - YouTube via plugin (Jack 2026-12-12)
+//
+// YouTube is not built in: it works only when the youtube
+// platform plugin (.codaplugin, source id "youtube") is
+// installed, enabled and switched on in 账号管理
+// (browsingPlatforms). Playback/download/MV/Spotify matching
+// and pasted YouTube playlists all go through the plugin's
+// search@1 / playback.audio@1 / catalog@1; without it they
+// fail honestly instead of using a built-in InnerTube client.
+@MainActor
+enum AlohaYouTubePlugin {
+    static var platform: AlohaScriptPlatform? {
+        AlohaPluginManager.shared.browsingPlatforms.first { $0.provider == "youtube" }
+    }
+    static var isAvailable: Bool { platform != nil }
+
+    static func searchTracks(query: String, limit: Int = 20) async throws -> [PlaylistTrack] {
+        guard let platform else { throw SourceError.noChannels }
+        let songs = try await platform.searchSongs(keyword: query, limit: limit)
+        AlohaPluginSongRegistry.shared.remember(songs)
+        return songs.map { song in
+            PlaylistTrack(videoId: song.id, title: song.title,
+                          artist: song.artists.isEmpty ? nil : song.artists,
+                          durationSeconds: song.duration > 0 ? song.duration : nil,
+                          coverURLString: song.coverURL?.absoluteString, source: .youtube)
+        }
+    }
+
+    static func media(videoId: String, preferHighQuality: Bool = true) async throws -> ResolvedMedia {
+        guard let platform else { throw SourceError.noChannels }
+        let song = AlohaPluginSong(id: videoId, title: "", artists: "", album: "",
+                                   coverURL: nil, duration: 0, fee: 0,
+                                   data: ["videoId": .string(videoId)], provider: "youtube")
+        let value = try await platform.call(
+            "playback.audio@1", "getAudioSource", AlohaPluginModels.json(song),
+            .string(preferHighQuality ? "exhigh" : "standard"))
+        guard let address = value["url"]?.string, let url = URL(string: address) else {
+            throw SourceError.noResource
+        }
+        let hlsMaster = value["hlsUrl"]?.string.flatMap(URL.init(string:))
+        let progressive = value["progressiveUrl"]?.string.flatMap(URL.init(string:))
+        let isHLS = value["format"]?.string == "hls" || address.contains(".m3u8")
+        return ResolvedMedia(
+            audio: isHLS ? .hls(url) : .progressive(url, itag: 140),
+            progressiveAudioURL: progressive,
+            hlsMasterURL: hlsMaster,
+            trueDurationSeconds: value["durationMs"]?.double.map { $0 / 1000 })
+    }
+
+    static func fetchPlaylist(playlistId: String, sourceInput: String) async throws -> SavedPlaylist {
+        guard let platform else { throw SourceError.noChannels }
+        let playlist = AlohaPluginPlaylist(
+            id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
+            ownerID: nil, isOwned: nil, isSubscribed: nil,
+            data: ["playlistId": .string(playlistId)], provider: "youtube")
+        let value = try await platform.call(
+            "catalog@1", "getPlaylistDetail", AlohaPluginModels.json(playlist))
+        let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: "youtube")
+        AlohaPluginSongRegistry.shared.remember(songs)
+        guard !songs.isEmpty else { throw PlaylistError.noTracks }
+        return SavedPlaylist(
+            playlistId: playlistId,
+            title: value["title"]?.string ?? playlistId,
+            sourceInput: sourceInput,
+            declaredTotalCount: songs.count,
+            isComplete: true,
+            tracks: songs.map { song in
+                PlaylistTrack(videoId: song.id, title: song.title,
+                              artist: song.artists.isEmpty ? nil : song.artists,
+                              durationSeconds: song.duration > 0 ? song.duration : nil,
+                              coverURLString: song.coverURL?.absoluteString, source: .youtube)
+            })
+    }
+}
+
 extension AlohaPluginManager {
     /// Enabled platforms that can play, as resolver providers +
     /// routes (appended after channels/LX/ext in PlayerViewModel).

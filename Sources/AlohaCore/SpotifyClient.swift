@@ -27,8 +27,8 @@ import FoundationNetworking
 //      does not.
 //   3. Each track maps to a PlaylistTrack (source .spotify): the
 //      Spotify track id is stored as videoId — it is NOT a YouTube
-//      videoId, and the player resolves it to one via InnerTube
-//      search at play time (see `InnerTubeClient.searchVideo`).
+//      videoId, and the player resolves it to one via the
+//      YouTube platform plugin's search at play time.
 //
 // Why embed-first: the Web API rate-limits anonymous tokens hard
 // from datacenter IPs — verified live from this VM 2026-12-07, the

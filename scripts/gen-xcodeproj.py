@@ -28,7 +28,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE_FILES = [
     "Models.swift",
     "PlaylistURLParser.swift",
-    "InnerTubeClient.swift",
     "PlaylistStore.swift",
     "PlaybackQueue.swift",
     "URLSession+Compat.swift",

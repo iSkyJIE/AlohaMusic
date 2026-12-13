@@ -6,7 +6,10 @@ import FoundationNetworking
 
 // MARK: - Media resolution (HLS-first audio + video)
 //
-// One player call returns everything a track needs: the audio source,
+// YouTube itself is a platform plugin now (Jack 2026-12-12);
+// this file only carries the resolved-media shapes the plugin
+// bridge hands the player, plus pure HLS master parsing.
+// One resolution returns everything a track needs: the audio source,
 // the HLS master URL for the video player, a progressive audio URL
 // (audio fallback), and the true length. The audio source is HLS-first
 // by design:
@@ -85,7 +88,7 @@ public struct ResolvedMedia: Sendable {
     }
 }
 
-extension InnerTubeClient {
+enum AlohaHLSMaster {
 
     // MARK: - HLS master parsing (pure, covered by tests)
 

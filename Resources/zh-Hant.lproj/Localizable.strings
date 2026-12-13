@@ -843,7 +843,9 @@
 "sources.turnOn" = "開啟";
 "sources.turnOff" = "關閉";
 "sources.add" = "加入來源";
-"sources.add.hint" = "貼上洛雪喇源隱喇樂擴充連結，本lPha安會內動辨別。";
+"sources.add.hint" = "貼上官方來源、洛雪音源或音樂擴充連結，Aloha 會自動辨別。";
+"sources.official" = "官方來源";
+"sources.official.remove" = "移除官方來源";
 "sources.add.found" = "不為安%lld安個連結";
 "sources.add.importing" = "正在匯入…";
 "sources.add.confirm" = "新增";

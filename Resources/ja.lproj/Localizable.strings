@@ -843,7 +843,9 @@
 "sources.turnOn" = "オンにする";
 "sources.turnOff" = "オフにする";
 "sources.add" = "ソースを追加";
-"sources.add.hint" = "LX Music または拡張機能のリンクを貼り付けてください。Aloha が種類を判定します。";
+"sources.add.hint" = "公式ソース、LX Music、または拡張機能のリンクを貼り付けてください。Aloha が種類を判定します。";
+"sources.official" = "公式ソース";
+"sources.official.remove" = "公式ソースを削除";
 "sources.add.found" = "%lld 件のリンクが見つかりました";
 "sources.add.importing" = "読み込み中…";
 "sources.add.confirm" = "追加";

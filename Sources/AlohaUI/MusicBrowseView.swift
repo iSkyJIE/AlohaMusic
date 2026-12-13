@@ -36,9 +36,9 @@ struct MusicBrowseView: View {
     var body: some View {
         ScrollView {
             MusicBrowseShelves(
-                sections: viewModel.browseModel.sections,
-                loading: viewModel.browseModel.loading,
-                incomplete: viewModel.browseModel.incomplete,
+                sections: viewModel.subscription.hasOfficialSource ? viewModel.browseModel.sections : [],
+                loading: viewModel.subscription.hasOfficialSource && viewModel.browseModel.loading,
+                incomplete: viewModel.subscription.hasOfficialSource && viewModel.browseModel.incomplete,
                 likedCollectionIDs: Set(viewModel.favorites.collections.map(\.id)),
                 viewModel: viewModel,
                 onRetry: { Task { await viewModel.browseModel.load(bypassBackoff: true) } },
