@@ -237,20 +237,19 @@ final class LyricsStore: ObservableObject {
                 song = AlohaPluginStreamProvider.bestMatch(found, track: track)
             }
             guard let song,
-                  let plugin = try? await manager.lyrics(provider: provider, song: song),
-                  let plugin else { continue }
+                  let plugin = try? await manager.lyrics(provider: provider, song: song) else { continue }
             var lines: [LyricLine] = []
             var synced = true
-            if let yrc = plugin.yrc, let parsed = Lyrics.parseYRC(yrc) {
+            if let yrc = plugin.yrc, let parsed = LyricParser.parseYRC(yrc) {
                 lines = parsed
             } else if let lrc = plugin.lrc {
-                let parsed = Lyrics.parseLRCWithSync(lrc)
+                let parsed = LyricParser.parseLRCWithSync(lrc)
                 lines = parsed.lines
                 synced = parsed.synced
             }
             guard !lines.isEmpty else { continue }
             if let translation = plugin.translation, !translation.isEmpty {
-                lines = Lyrics.addingTranslation(lines, translation: translation)
+                lines = LyricParser.addingTranslation(lines, translation: translation)
             }
             let name = AlohaPluginSourceDirectory.names[provider] ?? provider
             return Lyrics(lines: lines, sourceLabel: name, synced: synced)

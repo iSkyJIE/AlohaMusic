@@ -2376,7 +2376,7 @@ private struct AlohaPlayRankingPage: View {
             isLoading = false
         } catch {
             guard week == requestedWeek, rankPeriod == period else { return }
-            error = L.string("coda.library.rankingFailed")
+            self.error = L.string("coda.library.rankingFailed")
             isLoading = false
         }
     }

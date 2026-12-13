@@ -426,7 +426,7 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
         if route == .ext {
             return try await resolve(songID, platform: route, quality: quality, key: key)
         }
-        guard let track, platform.has("search@1", "searchSongs") else {
+        guard let track, await platform.has("search@1", "searchSongs") else {
             throw SourceError.noResource
         }
         // Same-platform id handed over directly (qq plugin,
@@ -978,11 +978,11 @@ struct AlohaPluginPlaylistCard: View {
                     CachedCoverImage(url: cover) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        Color.quaternary.opacity(0.5)
+                        Color.secondary.opacity(0.5)
                     }
                 } else {
                     ZStack {
-                        Color.quaternary.opacity(0.5)
+                        Color.secondary.opacity(0.5)
                         Image(systemName: "music.note").font(.title).foregroundStyle(.secondary)
                     }
                 }
@@ -1128,10 +1128,10 @@ struct AlohaPluginSongRow: View {
             Group {
                 if let cover = song.coverURL {
                     CachedCoverImage(url: cover) { image in image.resizable().scaledToFill() }
-                        placeholder: { Color.quaternary.opacity(0.5) }
+                        placeholder: { Color.secondary.opacity(0.5) }
                 } else {
                     ZStack {
-                        Color.quaternary.opacity(0.5)
+                        Color.secondary.opacity(0.5)
                         Image(systemName: "music.note").foregroundStyle(.secondary)
                     }
                 }
@@ -3105,11 +3105,11 @@ private struct AlohaExploreArtistCard: View {
                     CachedCoverImage(url: cover) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        Color.quaternary.opacity(0.5)
+                        Color.secondary.opacity(0.5)
                     }
                 } else {
                     ZStack {
-                        Color.quaternary.opacity(0.5)
+                        Color.secondary.opacity(0.5)
                         Image(systemName: "music.note")
                             .font(.system(size: 20, weight: .medium))
                             .foregroundStyle(.quaternary)
@@ -3208,10 +3208,10 @@ private struct AlohaExploreToplists: View {
                     Group {
                         if let cover = chart.coverURL {
                             CachedCoverImage(url: cover) { image in image.resizable().scaledToFill() }
-                                placeholder: { Color.quaternary.opacity(0.5) }
+                                placeholder: { Color.secondary.opacity(0.5) }
                         } else {
                             ZStack {
-                                Color.quaternary.opacity(0.5)
+                                Color.secondary.opacity(0.5)
                                 Image(systemName: "music.note").foregroundStyle(.secondary)
                             }
                         }
@@ -3837,7 +3837,9 @@ private struct AlohaPluginSongListPage: View {
     /// Observed directly so a colour-theme change recolours
     /// this page at once (Jack 2026-12-13), like 音乐库.
     @ObservedObject private var settingsStore: PluginSettingsStore
-    private var accent: Color { settingsStore.settings.themeAccent }
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var accent: Color { immersive ? .primary : settingsStore.settings.themeAccent }
     @State private var filter = ""
     @State private var sortOrder: AlohaDetailSort = .addedNewestFirst
     @State private var showDescription = false
