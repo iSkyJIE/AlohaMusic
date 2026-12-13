@@ -11,10 +11,21 @@ import UIKit
 // - QR page: `Features/Pages/PlatformLoginSheet.swift:1-45`;
 //   frame `Features/Shared/LoginQRCodeFrame.swift:1-27`;
 //   session holder `Features/Shared/PlatformLoginSession.swift:1-134`.
-// - Account list/actions/validity badge/removal dialog:
-//   `MusicAccountsSection.swift:25-160, 289-342, 388-410`,
-//   rendered in Aloha's glass settings form with the color
-//   theme accent instead of Coda's flowing artwork cards.
+// - Account cards/actions/validity badge/removal dialog:
+//   `MusicAccountsSection.swift:25-160, 388-410` +
+//   `Features/Shared/AccountSwitcherCard.swift:42-137`
+//   (SwitcherCard) + `Features/Pages/MusicAccountCard.swift:1-38`
+//   (switch mark + muted background), embedded in 来源与账号's
+//   账户 section (Jack 2026-12-12). The flowing artwork
+//   background (`MusicAccountCard.swift:23-27`) is not ported:
+//   signed-in cards use the muted gradient too (stated gap).
+//   Coda's tap toggles aggregate enable/disable
+//   (`MusicAccountsSection.swift:176-188`); Aloha has no
+//   aggregate switch, so a guest card tap opens QR login and
+//   a signed-in card tap opens its actions (移除账号), with
+//   the same actions on the context menu. The trailing
+//   minus/check is Coda's switch mark
+//   (`MusicAccountCard.swift:4-15`), not a remove button.
 // - Platforms exist only while a plugin provides them
 //   (enabled sources); with none, the account card opens the
 //   尚未安装平台插件 sheet. Login is the plugin's own
@@ -212,66 +223,85 @@ struct AlohaNoPluginLoginSheet: View {
 
 // MARK: - Accounts page
 
-/// Settings account-card destination: one row per enabled
-/// platform source with its login state (Coda
-/// `MusicAccountsSection` cards + actions, Aloha form).
-struct AlohaAccountsView: View {
+/// The 账号管理 cards (Coda `MusicAccountsSection` cards +
+/// actions), embedded in 来源与账号's 账户 section and on the
+/// settings account page. One card per enabled platform
+/// source; with no plugin, only the 登录账号 action, which
+/// opens the 尚未安装平台插件 sheet (Coda
+/// `MusicAccountsSection.swift:118-128` +
+/// `PlatformLoginPanel` empty state :486-490).
+struct AlohaAccountCardsSection: View {
     @ObservedObject var settingsStore: PluginSettingsStore
+    /// Search filter from 来源与账号; empty shows every card.
+    var query: String = ""
     @ObservedObject private var accounts = AlohaAccountStore.shared
     @ObservedObject private var manager = AlohaPluginManager.shared
     @StateObject private var session = AlohaPlatformLoginSession()
     @State private var loginSource: String?
     @State private var pendingRemoval: String?
-    @State private var errorMessage: String?
+    @State private var actionSource: String?
+    @State private var showNoPlugin = false
 
     private var sources: [(plugin: AlohaInstalledPlugin, source: AlohaPluginManifest.Source)] {
-        manager.enabledSources
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        return manager.enabledSources.filter {
+            needle.isEmpty || $0.source.name.localized.localizedCaseInsensitiveContains(needle)
+        }
     }
 
     var body: some View {
-        Form {
-            Group {
-                Section {
-                    ForEach(sources, id: \.source.id) { entry in
-                        row(entry.source)
-                    }
-                } header: {
-                    Text(L.string("accounts.title"))
-                } footer: {
-                    Text(L.string("accounts.footer"))
-                }
-
-                Section {
-                    Button {
-                        // The sheet switches platforms itself; start on
-                        // the first one not signed in yet. (Coda :120-128.)
-                        loginSource = sources.first { accounts.accounts[$0.source.id] == nil }?.source.id
-                            ?? sources.first?.source.id
-                    } label: {
-                        Label(L.string("accounts.login"), systemImage: "person.badge.plus")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(sources.isEmpty)
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            // One card per platform (Coda cardsSection :60-82,
+            // AccountCardEntry.all AccountSwitcherCard.swift:163-172:
+            // saved account card, else guest card).
+            ForEach(sources, id: \.source.id) { entry in
+                card(entry.source)
             }
-            .settingsGlassRows(store: settingsStore, glow: true)
+            // 登录账号 action (Coda actionsSection :118-128):
+            // start on the first platform not signed in yet;
+            // no plugin -> the no-plugin sheet.
+            Button {
+                if manager.enabledSources.isEmpty {
+                    showNoPlugin = true
+                } else {
+                    loginSource = manager.enabledSources
+                        .first { accounts.accounts[$0.source.id] == nil }?.source.id
+                        ?? manager.enabledSources.first?.source.id
+                }
+            } label: {
+                Label(L.string("accounts.login"), systemImage: "person.badge.plus")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(settingsStore.settings.themeAccent)
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .background { Color.clear.contentPanel(cornerRadius: 22) }
+            .accessibilityIdentifier("accounts.login")
         }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .tint(settingsStore.settings.themeAccent)
-        .navigationTitle(L.string("accounts.title"))
-        .navigationBarTitleDisplayMode(.inline)
         .sheet(item: Binding(get: { loginSource.map(LoginRequest.init) },
                              set: { if $0 == nil { loginSource = nil } }),
                onDismiss: { session.end() }) { request in
             AlohaLoginSheet(settingsStore: settingsStore, initialSource: request.source,
                             addsAccount: true, session: session)
         }
+        .sheet(isPresented: $showNoPlugin) { AlohaNoPluginLoginSheet() }
         .onChange(of: session.isFinished) { if $0 { loginSource = nil } }
-        .alert(L.string("accounts.error.title"),
-               isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-            Button(L.string("plugin.ok"), role: .cancel) { errorMessage = nil }
-        } message: { Text(errorMessage ?? "") }
+        // Signed-in card tap: its actions (Coda context menu
+        // :179-183, minus aggregate toggle/reorder).
+        .confirmationDialog(actionTitle,
+                            isPresented: Binding(get: { actionSource != nil },
+                                                 set: { if !$0 { actionSource = nil } }),
+                            titleVisibility: .visible) {
+            if let source = actionSource {
+                Button(L.string("accounts.remove.button"), role: .destructive) {
+                    pendingRemoval = source
+                    actionSource = nil
+                }
+            }
+            Button(L.string("plugin.cancel"), role: .cancel) { actionSource = nil }
+        }
+        // Removal dialog (Coda MusicAccountsPresenter :388-410).
         .confirmationDialog(L.string("accounts.remove.title"),
                             isPresented: Binding(get: { pendingRemoval != nil },
                                                  set: { if !$0 { pendingRemoval = nil } }),
@@ -286,8 +316,17 @@ struct AlohaAccountsView: View {
         } message: { Text(L.string("accounts.remove.message")) }
         .task {
             accounts.reload()
-            for entry in sources { await accounts.refreshValidity(source: entry.source.id) }
+            for entry in manager.enabledSources {
+                await accounts.refreshValidity(source: entry.source.id)
+            }
         }
+    }
+
+    private var actionTitle: String {
+        guard let actionSource,
+              let entry = manager.enabledSources.first(where: { $0.source.id == actionSource })
+        else { return L.string("accounts.title") }
+        return entry.source.name.localized
     }
 
     private struct LoginRequest: Identifiable {
@@ -296,47 +335,184 @@ struct AlohaAccountsView: View {
     }
 
     @ViewBuilder
-    private func row(_ source: AlohaPluginManifest.Source) -> some View {
+    private func card(_ source: AlohaPluginManifest.Source) -> some View {
         let record = accounts.accounts[source.id]
-        let platform = manager.platform(forSource: source.id)
-        HStack(spacing: 12) {
-            AlohaPlatformMark(provider: source.id, glyph: source.mark?.glyph,
-                              shortName: (source.shortName ?? source.name).localized,
-                              name: source.name.localized, size: 22)
-                .foregroundStyle(settingsStore.settings.themeAccent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(source.name.localized)
-                Text(record.map { $0.nickname.isEmpty ? L.string("accounts.loggedIn") : $0.nickname }
-                     ?? L.string("accounts.notLoggedIn"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            Spacer(minLength: 0)
-            if record != nil {
-                AlohaAccountValidityBadge(status: accounts.validity[source.id] ?? .unknown)
-            }
-            if record == nil {
-                Button(L.string("accounts.login")) { loginSource = source.id }
-                    .buttonStyle(.borderless)
-            }
+        Button {
+            // Guest: QR login (Coda guest context 登录 :190).
+            // Signed in: account actions (see header note).
+            if record == nil { loginSource = source.id } else { actionSource = source.id }
+        } label: {
+            AlohaAccountSwitcherCard(source: source, record: record,
+                                     validity: accounts.validity[source.id] ?? .unknown,
+                                     accent: settingsStore.settings.themeAccent)
         }
-        .contentShape(Rectangle())
+        .buttonStyle(AlohaAccountCardButtonStyle())
         .contextMenu {
             if record == nil {
                 Button(String(format: L.string("accounts.loginPlatform"), source.name.localized),
                        systemImage: "person.badge.plus") { loginSource = source.id }
             } else {
-                Button(L.string("accounts.remove.button"), systemImage: "minus.circle", role: .destructive) {
-                    pendingRemoval = source.id
-                }
+                Button(L.string("accounts.remove.button"), systemImage: "minus.circle",
+                       role: .destructive) { pendingRemoval = source.id }
             }
         }
         .accessibilityIdentifier("accounts." + source.id)
         .accessibilityLabel(source.name.localized)
-        .accessibilityValue(record == nil ? L.string("accounts.notLoggedIn") : L.string("accounts.loggedIn"))
-        .onAppear { _ = platform }
+        .accessibilityValue(record == nil ? L.string("accounts.notLoggedIn")
+                                          : L.string("accounts.loggedIn"))
     }
+}
+
+/// Coda `SwitcherCard` (AccountSwitcherCard.swift:42-137):
+/// avatar 40, platform mark 16 + title 14 bold, subtitle 12,
+/// switch mark 22, radius 16, minHeight 60, white text on
+/// the muted palette gradient (MusicAccountCard.swift:28-35).
+struct AlohaAccountSwitcherCard: View {
+    let source: AlohaPluginManifest.Source
+    let record: AlohaPluginAccountRecord?
+    let validity: AlohaAccountValidity
+    let accent: Color
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+    }
+
+    /// Muted background tones: palette[1] -> palette[2]
+    /// (MusicAccountCard.swift:31-34); fallback grays are
+    /// Coda's descriptor default (ScriptPlatform.swift:191).
+    private var tones: [Color] {
+        let values = (source.mark?.palette ?? [])
+            .compactMap { UInt32($0.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) }
+        let palette = values.count >= 4 ? Array(values.prefix(4))
+                                        : [0x8E8E93, 0xAEAEB2, 0x636366, 0xC7C7CC]
+        return [palette[1], palette[2]].map {
+            Color(red: Double($0 >> 16 & 0xFF) / 255,
+                  green: Double($0 >> 8 & 0xFF) / 255,
+                  blue: Double($0 & 0xFF) / 255)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            avatar
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    AlohaPlatformMark(provider: source.id, glyph: source.mark?.glyph,
+                                      shortName: (source.shortName ?? source.name).localized,
+                                      name: source.name.localized, size: 16)
+                    Text(source.name.localized)
+                        .font(.system(size: 14, weight: .bold)).lineLimit(1)
+                }
+                HStack(spacing: 5) {
+                    if record != nil {
+                        // White rim keeps the dot readable
+                        // (AccountSwitcherCard.swift:74-78).
+                        AlohaAccountValidityBadge(status: validity)
+                            .padding(2)
+                            .background(.white, in: Circle())
+                    }
+                    Text(subtitle).font(.system(size: 12)).opacity(0.95).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            // Switch mark (MusicAccountCard.swift:4-15):
+            // check while signed in, minus while guest.
+            Image(systemName: record != nil ? "checkmark" : "minus")
+                .font(.system(size: 22 * 0.46, weight: .bold))
+                .foregroundStyle(record != nil ? accent : .white)
+                .frame(width: 22, height: 22)
+                .background(record != nil ? Color.white : .black.opacity(0.2), in: Circle())
+                .accessibilityHidden(true)
+        }
+        .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .foregroundStyle(.white)
+        .background {
+            LinearGradient(colors: tones, startPoint: .top, endPoint: .bottom)
+                .saturation(0.22)
+                .overlay(Color.black.opacity(0.18))
+        }
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+        .contentShape(shape)
+    }
+
+    private var subtitle: String {
+        guard let record else { return L.string("accounts.notLoggedIn") }
+        return record.nickname.isEmpty ? L.string("accounts.loggedIn") : record.nickname
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let record {
+            CachedCoverImage(url: record.avatarURL.flatMap { $0.isEmpty ? nil : URL(string: $0) }) {
+                $0.resizable().scaledToFill()
+            } placeholder: {
+                ZStack {
+                    Circle().fill(.white.opacity(0.25))
+                    Text(String(record.nickname.prefix(1)))
+                        .font(.system(size: 16, weight: .semibold))
+                }
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1.5))
+        } else {
+            // Guest dashed avatar (AccountSwitcherCard.swift:107-115).
+            ZStack {
+                Circle().fill(.white.opacity(0.15))
+                Circle().strokeBorder(.white.opacity(0.6),
+                                      style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                Image(systemName: "person.fill").font(.system(size: 17)).opacity(0.85)
+            }
+            .frame(width: 40, height: 40)
+        }
+    }
+}
+
+/// Coda `SwitcherCardButtonStyle`
+/// (AccountSwitcherCard.swift:120-137), minus hover (iOS).
+struct AlohaAccountCardButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(reduceMotion ? 1 : configuration.isPressed ? 0.98 : 1)
+            .animation(.spring(response: 0.35, dampingFraction: 0.8),
+                       value: configuration.isPressed)
+    }
+}
+
+/// Settings account-card destination: the same 账号管理
+/// cards as 来源与账号's 账户 section.
+struct AlohaAccountsView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                AlohaAccountCardsSection(settingsStore: settingsStore)
+                Text(L.string("accounts.footer"))
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+        }
+        .background {
+            ThemeCanvas(palette: settingsStore.settings.themePalette,
+                        dark: colorScheme == .dark).ignoresSafeArea()
+            SettingsGlowView(settings: settingsStore.settings)
+        }
+        .tint(settingsStore.settings.themeAccent)
+        .navigationTitle(L.string("accounts.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
 }
 
 /// Whether the saved login still works: green valid, red

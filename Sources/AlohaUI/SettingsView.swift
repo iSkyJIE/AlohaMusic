@@ -4512,8 +4512,11 @@ struct AlohaSourcesAccountsView: View {
         (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
     }
+    /// 账户 count: enabled channels + installed platform
+    /// plugin accounts (账号管理 cards, Jack 2026-12-12).
     private var accountCount: Int {
         subscription.listing.channels.filter { settingsStore.isChannelEnabled($0.id) }.count
+            + AlohaPluginManager.shared.enabledSources.count
     }
 
     var body: some View {
@@ -4716,7 +4719,14 @@ struct AlohaSourcesAccountsView: View {
     private var accountsSection: some View {
         section(title: L.string("sources.filter.accounts"), count: accountCount,
                 footer: L.string("sources.accounts.footer")) {
-            LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
+                // 账号管理 cards (Coda MusicAccountsSection /
+                // SwitcherCard): one per installed+enabled
+                // platform plugin; no plugin -> 登录账号 row
+                // opening the no-plugin sheet. See
+                // AlohaAccounts.swift.
+                AlohaAccountCardsSection(settingsStore: settingsStore, query: query)
+                LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
                 ForEach(channels, id: \.id) { channel in
                     NavigationLink { channelsPage } label: {
                         row(artwork: "k-user-round-blue",
@@ -4727,6 +4737,7 @@ struct AlohaSourcesAccountsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("sources.account." + channel.id)
+                }
                 }
             }
         }
