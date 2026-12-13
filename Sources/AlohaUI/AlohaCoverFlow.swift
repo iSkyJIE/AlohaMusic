@@ -134,12 +134,29 @@ final class AlohaCoverFlowChrome: ObservableObject {
     @Published private(set) var pending: AlohaCoverFlowShortcut?
     @Published private(set) var pendingToken = 0
     private(set) var hasHandler = false
+    /// Direct delivery to the app navigation. The
+    /// Published/onChange path alone left taps dead on
+    /// device (Jack 2026-12-13, recents Cover Flow:
+    /// capsule marked, page never switched) — the
+    /// navigation sits under the full-screen cover when
+    /// the request is made, so its `onChange` is not a
+    /// reliable delivery. The handler is called
+    /// synchronously; `pending` stays as the fallback
+    /// for a request made before registration.
+    private var handler: ((AlohaCoverFlowShortcut) -> Void)?
 
-    func registerHandler() { hasHandler = true }
+    func registerHandler(_ handler: ((AlohaCoverFlowShortcut) -> Void)? = nil) {
+        hasHandler = true
+        if let handler { self.handler = handler }
+    }
 
     func request(_ shortcut: AlohaCoverFlowShortcut) {
-        pending = shortcut
-        pendingToken += 1
+        if let handler {
+            handler(shortcut)
+        } else {
+            pending = shortcut
+            pendingToken += 1
+        }
     }
 }
 
@@ -744,7 +761,22 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     private func shortcut(_ shortcut: AlohaCoverFlowShortcut) {
         // No tab bar to switch in the plugin: the row stays.
         guard AlohaCoverFlowChrome.shared.hasHandler else { return }
-        leave { AlohaCoverFlowChrome.shared.request(shortcut) }
+        // Switch first, under the row, then take the row
+        // down (Coda opens the page behind Cover Flow's
+        // picture, PhoneCoverFlow.swift:413-415).
+        // Dismissing first and requesting after a delay
+        // left the row stuck on recents with every
+        // capsule dead (Jack 2026-12-13 video): the
+        // request raced the dismissal and the switch
+        // never landed. The target page appears under
+        // the row and raises its own row if it has one
+        // (the onAppear re-present check covers a
+        // presentation dropped while this row was up).
+        suppressed = true
+        AlohaCoverFlowChrome.shared.request(shortcut)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            presented = false
+        }
     }
 }
 

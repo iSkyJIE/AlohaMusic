@@ -197,8 +197,19 @@ private struct AlohaMainNavigation: View {
         }
         .onChange(of: slots, initial: true) { _, _ in openLaunchPage() }
         .onAppear {
-            coverFlowChrome.registerHandler()
+            // Direct handler, not only the Published
+            // pending below: a Cover Flow capsule tap
+            // requests while this navigation is under
+            // the full-screen row, and `onChange` there
+            // never delivered on device (Jack
+            // 2026-12-13, recents stuck). Re-register
+            // when the bar's sections change so the
+            // closure's bar read stays current.
+            coverFlowChrome.registerHandler { applyCoverFlowShortcut($0) }
             orientation.refresh()
+        }
+        .onChange(of: slots) { _, _ in
+            coverFlowChrome.registerHandler { applyCoverFlowShortcut($0) }
         }
         .onChange(of: coverFlowChrome.pendingToken) { _, _ in
             if let shortcut = coverFlowChrome.pending { applyCoverFlowShortcut(shortcut) }
@@ -241,11 +252,20 @@ private struct AlohaMainNavigation: View {
         // `selection == .more`, so comparing sections
         // re-pushed the page already showing, and
         // 云盘/音乐库 share the library section.
-        guard shortcut != landscapeShortcut,
-              !(target == selection && (shortcut == .library || shortcut == .cloud)) else {
+        // The already-there guard only holds when the
+        // target section itself is the shown tab. A
+        // More-folded target can match a stale
+        // `chromeShortcut` while another page (recents,
+        // entered from a More tile) is actually showing
+        // — guarding on the mark alone made that
+        // capsule dead (Jack 2026-12-13). Re-opening a
+        // folded section just resets More's path to it.
+        if shortcut == landscapeShortcut, target == selection {
             chromeShortcut = shortcut
             if shortcut == .library || shortcut == .cloud {
                 paths[.library] = NavigationPath()
+            } else if barTabs.contains(target) {
+                paths[target] = NavigationPath()
             }
             return
         }
