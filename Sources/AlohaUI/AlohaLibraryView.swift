@@ -118,7 +118,6 @@ struct AlohaLibraryView: View {
     }
 
     private var accent: Color { settingsStore.settings.themeAccent }
-    private var onAccent: Color { settingsStore.settings.themePalette.onAccent }
     private var panel: Color { settingsStore.settings.themePanel }
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
@@ -164,7 +163,7 @@ struct AlohaLibraryView: View {
                 if !model.albums.isEmpty { albumSection }
                 if signedIn.isEmpty {
                     Text(L.string("coda.noContent"))
-                        .foregroundStyle(accent)
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 240)
                 }
             }
@@ -252,8 +251,8 @@ struct AlohaLibraryView: View {
 
     private var placeholder: some View {
         ZStack {
-            Rectangle().fill(accent.opacity(0.18))
-            Image(systemName: "person.fill").font(.system(size: 40)).foregroundStyle(accent)
+            Rectangle().fill(panel.opacity(0.5))
+            Image(systemName: "person.fill").font(.system(size: 40)).foregroundStyle(.secondary)
         }
     }
 
@@ -274,13 +273,13 @@ struct AlohaLibraryView: View {
                                   name: platform.descriptor.name, size: 16)
                 Text(platform.descriptor.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
             }
-            .foregroundStyle(accent)
+            .foregroundStyle(.secondary)
         } else {
             HStack(spacing: 6) {
                 Image(systemName: "music.note").font(.system(size: 13, weight: .medium))
                 Text(verbatim: "Aloha").font(.system(size: 13, weight: .medium)).lineLimit(1)
             }
-            .foregroundStyle(accent)
+            .foregroundStyle(.secondary)
         }
     }
 
@@ -305,7 +304,7 @@ struct AlohaLibraryView: View {
     // Glass per Coda LibraryAccountHeader:140-141,209,243-249:
     // push shortcuts static glass, only the in-place menu is
     // interactive; no tint wash (it flattened the glass) —
-    // theme colour rides on the accent foreground instead.
+    // icons/text stay primary like Coda; accent is not sprayed.
     private var shortcuts: some View {
         GlassGroup(spacing: 8) {
         ViewThatFits(in: .horizontal) {
@@ -350,7 +349,7 @@ struct AlohaLibraryView: View {
             }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(accent)
+        .foregroundStyle(.primary)
         }
     }
 
@@ -438,13 +437,13 @@ struct AlohaLibraryView: View {
                         Text(L.string("coda.library.sort"))
                             .font(.subheadline.weight(.semibold))
                     }
-                    .foregroundStyle(accent)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 14).frame(height: 36)
                     .glassSurface(.regular.interactive(), in: Capsule())
                     .contentShape(Capsule())
                 }
                 Text(String(format: L.string("coda.library.playlistCount"), entries.count))
-                    .font(.subheadline).foregroundStyle(accent).monospacedDigit()
+                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                 Spacer(minLength: 0)
                 if !creatable.isEmpty {
                     Menu {
@@ -459,7 +458,7 @@ struct AlohaLibraryView: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(accent)
+                            .foregroundStyle(.primary)
                             .frame(width: 36, height: 36)
                             .glassSurface(.regular.interactive(), in: Circle())
                             .contentShape(Circle())
@@ -522,7 +521,7 @@ struct AlohaLibraryView: View {
                 Text(L.string("coda.noPlaylists"))
             }
         }
-        .font(.subheadline).foregroundStyle(accent)
+        .font(.subheadline).foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, minHeight: 120)
     }
 
@@ -555,8 +554,8 @@ struct AlohaLibraryView: View {
                                       name: platform.descriptor.name, size: 20)
                     Text(platform.descriptor.name).font(.title2.weight(.semibold))
                     Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.bold)).foregroundStyle(accent)
-                    Text("\(entries.count)").font(.subheadline).foregroundStyle(accent)
+                        .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                    Text("\(entries.count)").font(.subheadline).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
@@ -577,7 +576,7 @@ struct AlohaLibraryView: View {
                         Text(L.string("coda.noPlaylists"))
                     }
                 }
-                .font(.subheadline).foregroundStyle(accent)
+                .font(.subheadline).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -595,7 +594,7 @@ struct AlohaLibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 if entries.isEmpty {
-                    Text(L.string("coda.noPlaylists")).foregroundStyle(accent)
+                    Text(L.string("coda.noPlaylists")).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 300)
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 16)],
@@ -628,9 +627,9 @@ struct AlohaLibraryView: View {
                         Text(String(format: L.string("coda.library.trackBadge"),
                                     entry.playlist.trackCount))
                             .font(.caption2.weight(.semibold)).monospacedDigit()
-                            .foregroundStyle(onAccent)
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(accent, in: Capsule())
+                            .background(.black.opacity(0.45), in: Capsule())
                             .padding(8)
                     }
                 }
@@ -749,8 +748,8 @@ struct AlohaLibraryView: View {
                 HStack(spacing: 5) {
                     Text(L.string("coda.library.savedAlbums")).font(.title2.weight(.semibold))
                     Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.bold)).foregroundStyle(accent)
-                    Text("\(model.albums.count)").font(.subheadline).foregroundStyle(accent)
+                        .font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                    Text("\(model.albums.count)").font(.subheadline).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
@@ -836,8 +835,8 @@ private struct AlohaLibraryReorderSheet: View {
                             Group {
                                 if let cover = entry.playlist.coverURL {
                                     CachedCoverImage(url: cover) { $0.resizable().scaledToFill() }
-                                        placeholder: { accent.opacity(0.18) }
-                                } else { accent.opacity(0.18) }
+                                        placeholder: { Color.secondary.opacity(0.15) }
+                                } else { Color.secondary.opacity(0.15) }
                             }
                             .frame(width: 44, height: 44).clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

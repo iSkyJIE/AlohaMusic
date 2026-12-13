@@ -506,10 +506,10 @@ struct AlohaListeningReportView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 320)
                 } else if report.isEmpty {
                     // Coda EmptyStateView (Cards.swift:195-214),
-                    // icon colour themed.
+                    // icon secondary like Coda EmptyStateView.
                     VStack(spacing: 16) {
                         Image(systemName: "chart.bar.xaxis")
-                            .font(.system(size: 40)).foregroundStyle(accent)
+                            .font(.system(size: 40)).foregroundStyle(.secondary)
                         VStack(spacing: 8) {
                             Text("这段时间还没有听歌记录").font(.headline)
                             Text("播放歌曲后，这里会生成你的听歌报告")
@@ -605,10 +605,10 @@ struct AlohaListeningReportView: View {
     }
 
     // Coda ReportIconLabel (ListeningReportView.swift:318-333):
-    // 40 glass circle; icon colour themed.
+    // 40 glass circle; icon primary (Coda header .primary).
     private func iconLabel(_ icon: String) -> some View {
         Image(systemName: icon).font(.body.weight(.semibold))
-            .foregroundStyle(accent)
+            .foregroundStyle(.primary)
             .frame(width: 40, height: 40)
             .glassSurface(.regular.interactive(), in: Circle())
             .contentShape(Circle())
@@ -619,7 +619,7 @@ struct AlohaListeningReportView: View {
                             action: @escaping () -> Void) -> some View {
         Button { withAnimation(.easeInOut(duration: 0.25)) { action() } } label: {
             Image(systemName: icon).font(.subheadline.weight(.semibold))
-                .foregroundStyle(accent)
+                .foregroundStyle(.primary)
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(panel.opacity(0.6)))
                 .contentShape(Circle())
@@ -747,7 +747,7 @@ struct AlohaListeningReportView: View {
                 Rectangle().fill(panel.opacity(0.5))
                 Image(systemName: "music.note")
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(width: size, height: size)
@@ -866,7 +866,7 @@ struct AlohaListeningReportView: View {
                                 y: .value("分钟", bucket.seconds / 60))
                             .foregroundStyle(bucket.id == peak?.id
                                              ? AnyShapeStyle(accentGradient)
-                                             : AnyShapeStyle(accent.opacity(0.4)))
+                                             : AnyShapeStyle(Color.secondary.opacity(0.35)))
                             .cornerRadius(4)
                     }
                     .chartYAxis {
@@ -914,7 +914,7 @@ struct AlohaListeningReportView: View {
                             Image(systemName: hourIcon(report.busiestHour))
                                 .font(.title2).foregroundStyle(accent)
                                 .frame(width: 44, height: 44)
-                                .background(Circle().fill(accent.opacity(0.12)))
+                                .background(Circle().fill(panel.opacity(0.6)))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(type.title).font(.headline)
                                 Text(type.detail).font(.subheadline).foregroundStyle(.secondary)
@@ -942,7 +942,7 @@ struct AlohaListeningReportView: View {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(hour == report.busiestHour
                               ? AnyShapeStyle(accentGradient)
-                              : AnyShapeStyle(accent.opacity(report.hours[hour] > 0 ? 0.4 : 0.12)))
+                              : AnyShapeStyle(Color.secondary.opacity(report.hours[hour] > 0 ? 0.35 : 0.12)))
                         .frame(height: max(4, CGFloat(report.hours[hour] / peak) * 84))
                         .frame(maxWidth: .infinity)
                 }
