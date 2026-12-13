@@ -636,34 +636,22 @@ private struct MoreTile: View {
     }
 }
 
-/// Global Search: the existing search page with its own field,
-/// focused on arrival. The home page keeps its inline search.
+/// Global Search: the existing search page with its own field.
+/// No focus on arrival (Jack 2026-12-13) — the keyboard only
+/// comes up when the search field itself is tapped. The home
+/// page keeps its inline search.
 private struct AppSearchPage: View {
     @ObservedObject var viewModel: AlohaViewModel
     @State private var query = ""
     @State private var submitToken = 0
-    @FocusState private var searchFocused: Bool
 
     var body: some View {
-        MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken)
+        MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken, globalSearch: true)
             .navigationTitle(L.string("more.globalSearch"))
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
-            .modifier(SearchFocusModifier(focused: $searchFocused))
             .onSubmit(of: .search) { submitToken += 1 }
-            .onAppear { searchFocused = true }
-    }
-}
-
-/// `searchFocused` is iOS 18+; deployment target is iOS 17,
-/// so focus-on-arrival applies where available.
-private struct SearchFocusModifier: ViewModifier {
-    var focused: FocusState<Bool>.Binding
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.searchFocused(focused)
-        } else {
-            content
-        }
     }
 }
 

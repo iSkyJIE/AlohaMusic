@@ -225,8 +225,14 @@ struct MusicSearchView: View {
     /// The track offered to "Add to playlist".
     @State private var addToPlaylistTrack: PlaylistTrack?
 
-    init(viewModel: AlohaViewModel, query: Binding<String>, submitToken: Binding<Int>) {
+    /// Global Search page (Yingxia `GlobalSearchView`,
+    /// DiscoveryView.swift:121): idle page and results header
+    /// follow that page, not the home inline search.
+    let globalSearch: Bool
+
+    init(viewModel: AlohaViewModel, query: Binding<String>, submitToken: Binding<Int>, globalSearch: Bool = false) {
         self.viewModel = viewModel
+        self.globalSearch = globalSearch
         self.recentSearches = viewModel.recentSearches
         _query = query
         _submitToken = submitToken
@@ -643,7 +649,11 @@ struct MusicSearchView: View {
             // chip tap (`remember`, MusicView.swift:56-59;
             // cap/dedupe SearchHistory.swift:6-15, limit 20),
             // via `submitSearch` / the tap below.
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            if globalSearch, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                globalIdleSection
+            }
+
+            if !globalSearch, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                !recentSearches.queries.isEmpty {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
@@ -692,6 +702,11 @@ struct MusicSearchView: View {
             // kind chips and the filters only show once something
             // is searched. With an empty field the recent
             // searches show above instead (see there).
+            if globalSearch, hasSearched,
+               !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                globalSummarySection
+            }
+
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 kindChipsSection
                 filterSection
@@ -1043,6 +1058,139 @@ struct MusicSearchView: View {
                 .listRowSeparator(.hidden)
             }
         }
+    }
+
+    // MARK: Global Search idle + summary (Yingxia GlobalSearchView)
+
+    /// Yingxia `idle` (DiscoveryView.swift:990-1053): no history
+    /// shows the magnifier placeholder; history is a title3-bold
+    /// header with Clear over one glass card of 48pt rows
+    /// (`queryList` :1057-1088), not home's chip strip. No
+    /// trending chart: Yingxia's is a video chart
+    /// (`SearchSuggestions.trending`), no music source exists.
+    @ViewBuilder
+    private var globalIdleSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                if recentSearches.queries.isEmpty {
+                    VStack(spacing: 14) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 44, weight: .light))
+                            .foregroundStyle(.tertiary)
+                        Text(L.string("search.globalIdle"))
+                            .font(.title3.weight(.medium))
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80)
+                } else {
+                    HStack {
+                        Text(L.string("search.recentTitle")).font(.title3.weight(.bold))
+                        Spacer()
+                        Button(L.string("home.clear")) { recentSearches.clear() }
+                            .buttonStyle(.plain)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 44)
+                    }
+                    VStack(spacing: 0) {
+                        ForEach(Array(recentSearches.queries.enumerated()), id: \.element) { index, item in
+                            HStack(spacing: 0) {
+                                Button {
+                                    query = item
+                                    recentSearches.add(item)
+                                    submitToken += 1
+                                } label: {
+                                    HStack(spacing: 14) {
+                                        Image(systemName: "clock.arrow.circlepath")
+                                            .font(.body).foregroundStyle(.secondary)
+                                            .frame(width: 24)
+                                        Text(item).font(.body).lineLimit(1)
+                                            .foregroundStyle(.primary)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.leading, 18)
+                                    .frame(minHeight: 48)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Button { recentSearches.remove(item) } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 36, height: 48)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(L.string("home.delete"))
+                                Button {
+                                    query = item
+                                    recentSearches.add(item)
+                                    submitToken += 1
+                                } label: {
+                                    Image(systemName: "arrow.up.left")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.trailing, 18).frame(height: 48)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if index < recentSearches.queries.count - 1 {
+                                Divider().padding(.leading, 56)
+                            }
+                        }
+                    }
+                    .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                }
+            }
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    /// Yingxia `searchSummary` (DiscoveryView.swift:694-711):
+    /// headline result count + subheadline source detail,
+    /// baseline-aligned, above the results. Count is the
+    /// current kind's shown rows; detail is responded/asked
+    /// catalogs once the search lands.
+    private var globalSummarySection: some View {
+        Section {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(String(format: L.string("search.globalResults"), globalResultCount))
+                    .font(.headline).foregroundStyle(.primary)
+                if !isSearching, globalAskedCount > 0 {
+                    Text(String(format: L.string("search.globalResponded"),
+                                globalAskedCount - failures.count, globalAskedCount))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .monospacedDigit()
+            .fixedSize(horizontal: false, vertical: true)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 12, trailing: 16))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    private var globalResultCount: Int {
+        switch selectedKind {
+        case .songs: return filteredTracks.count + filteredYouTubeTracks.count + filteredAppleSongs.count
+        case .artists: return artistTracks.count
+        case .albums: return filteredCollections.filter { $0.kind == .album }.count + filteredAppleAlbums.count
+        case .playlists: return filteredCollections.filter { $0.kind == .playlist }.count
+        }
+    }
+
+    private var globalAskedCount: Int {
+        let catalogs = [MusicPlatform.qq, .netease, .migu, .kuwo].filter {
+            viewModel.subscription.hasOfficialSource || AlohaChannelPlugin.isAvailable($0)
+        }.count
+        return catalogs + (viewModel.extSources.catalogs().isEmpty ? 0 : 1)
     }
 
     // MARK: Kind chips + filters
