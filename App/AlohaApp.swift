@@ -69,15 +69,22 @@ private struct AlohaMainNavigation: View {
     /// GlassTabBar.swift:376-408) land here: the row is
     /// presented full-screen, this navigation owns the tabs.
     @ObservedObject private var coverFlowChrome = AlohaCoverFlowChrome.shared
-    /// Landscape (width > height): Coda's chrome bar
-    /// replaces the sidebar/tab bar + mini capsule on
-    /// every main page (Jack 2026-12-13; Coda
-    /// IOSMainWindow.swift:819-822,1028-1042) — only
-    /// while the Coda mini-bar set is picked
-    /// (`AlohaMiniBarStyle`); Aloha's original set keeps
-    /// the system sidebar/tab bar and the strip in both
-    /// orientations, so the two never conflict.
-    @State private var landscape = false
+    /// Landscape: Coda's chrome bar replaces the
+    /// sidebar/tab bar + mini capsule on every main page
+    /// (Jack 2026-12-13; Coda IOSMainWindow.swift:
+    /// 819-822,1028-1042) — only while the Coda mini-bar
+    /// set is picked (`AlohaMiniBarStyle`); Aloha's
+    /// original set keeps the system sidebar/tab bar
+    /// and the strip in both orientations, so the two
+    /// never conflict. The fact is the window's
+    /// orientation (`AlohaLandscapeState`), not this
+    /// view's geometry: under a full-screen Cover Flow
+    /// this hierarchy leaves the window and its geometry
+    /// froze at landscape, so turning back left the
+    /// chrome bar up and the tab bar/sidebar hidden.
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    private var landscape: Bool { orientation.isLandscape }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     private var showsChromeBar: Bool { landscape && miniBarStyle == .coda }
 
@@ -86,6 +93,13 @@ private struct AlohaMainNavigation: View {
     /// 1197-1202: the tab stays marked on pages below
     /// it). Sections Coda's bar has no shortcut for
     /// （音乐/搜索/歌单/报告/设置/更多） mark none.
+    /// The last capsule shortcut applied: a section
+    /// folded into More leaves `selection == .more`, so
+    /// the selection alone cannot say which shortcut
+    /// page is showing (its mark and the next push's
+    /// direction both need it). A bar tap clears it.
+    @State private var chromeShortcut: AlohaCoverFlowShortcut?
+
     private var landscapeShortcut: AlohaCoverFlowShortcut? {
         switch selection {
         case .recommend: .recommend
@@ -94,6 +108,7 @@ private struct AlohaMainNavigation: View {
         case .history: .recents
         case .cache: .downloaded
         case .favorites: .collections
+        case .more: chromeShortcut
         default: nil
         }
     }
@@ -119,6 +134,7 @@ private struct AlohaMainNavigation: View {
             get: { barTabs.contains(selection) ? selection : .more },
             set: { tab in
                 if tab == selection { paths[tab] = NavigationPath() }
+                chromeShortcut = nil
                 selection = tab
             })
     }
@@ -171,11 +187,19 @@ private struct AlohaMainNavigation: View {
                 .ignoresSafeArea()
             }
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            landscape = size.width > size.height && size.width > 0
+        // Geometry only refreshes the shared window
+        // read (a Duo fold); portrait/landscape itself
+        // comes from the scene orientation, so the
+        // chrome bar comes down and the tab bar/sidebar
+        // returns the moment the window turns back.
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            orientation.refresh()
         }
         .onChange(of: slots, initial: true) { _, _ in openLaunchPage() }
-        .onAppear { coverFlowChrome.registerHandler() }
+        .onAppear {
+            coverFlowChrome.registerHandler()
+            orientation.refresh()
+        }
         .onChange(of: coverFlowChrome.pendingToken) { _, _ in
             if let shortcut = coverFlowChrome.pending { applyCoverFlowShortcut(shortcut) }
         }
@@ -200,15 +224,54 @@ private struct AlohaMainNavigation: View {
     /// list is a library-local push); 收藏 is Aloha's
     /// favorites section.
     private func applyCoverFlowShortcut(_ shortcut: AlohaCoverFlowShortcut) {
-        switch shortcut {
-        case .recommend: openSection(.recommend)
-        case .explore: openSection(.explore)
-        case .library, .cloud:
-            paths[.library] = NavigationPath()
-            openSection(.library)
-        case .recents: openSection(.history)
-        case .downloaded: openSection(.cache)
-        case .collections: openSection(.favorites)
+        let target: MainTab = switch shortcut {
+        case .recommend: .recommend
+        case .explore: .explore
+        case .library, .cloud: .library
+        case .recents: .history
+        case .downloaded: .cache
+        case .collections: .favorites
+        }
+        // Already on that section: pop to root only, no
+        // page push (Coda `slide` guard,
+        // IOSMainWindow.swift:1271-1276).
+        guard target != selection else {
+            chromeShortcut = shortcut
+            if shortcut == .library || shortcut == .cloud {
+                paths[.library] = NavigationPath()
+            }
+            openSection(target)
+            return
+        }
+        // Left/right by capsule order (Coda
+        // `openShortcut`, IOSMainWindow.swift:1214-1219:
+        // forward when the target shortcut sits at or
+        // after the current one in leading+trailing;
+        // no current shortcut counts as the first).
+        let forward = shortcut.orderIndex >= (landscapeShortcut?.orderIndex ?? 0)
+        chromeShortcut = shortcut
+        // Snapshot before the switch covers the tab
+        // view's cross-fade; the push runs once the
+        // target page is in (`AlohaPageSlide`, Coda
+        // `NativeTabPush`). The visible tab is the
+        // section itself, or More when it folds there.
+        let visible = barTabs.contains(target) ? target : .more
+        let prepared = reduceMotion ? nil : AlohaPageSlide.prepare()
+        // The push supplies the motion, so the switch
+        // itself (selection, More path, pop-to-root)
+        // must not also animate under it.
+        var transaction = Transaction()
+        transaction.animation = nil
+        withTransaction(transaction) {
+            if shortcut == .library || shortcut == .cloud {
+                paths[.library] = NavigationPath()
+            }
+            openSection(target)
+        }
+        if let prepared, let index = barTabs.firstIndex(of: visible) {
+            prepared.run(forward: forward, tab: index)
+        } else {
+            prepared?.cancel()
         }
     }
 

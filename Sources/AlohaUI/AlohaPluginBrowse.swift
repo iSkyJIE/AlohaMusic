@@ -2120,6 +2120,23 @@ final class AlohaExploreCategoryModel: ObservableObject {
 
 // MARK: - Explore shared pieces (Coda metrics, Aloha theme)
 
+/// Coda page metrics are idiom-based, not size-class-based:
+/// `Theme.Layout.contentInset` is phonePage=20 on phone,
+/// page=24 otherwise (Theme.swift:97-104), and
+/// `PhonePageLayout.isEnabled` is phone idiom (or a compact
+/// window <760pt, GlassTabBar.swift:29-63) — so Duo's wide
+/// inner screen keeps the 20pt inset and the 20pt song-shelf
+/// peek (TrackListScrollView.swift:190,242;
+/// HomeView.swift:433-435), where a size-class read gave
+/// 24pt / no peek (and can be stale across a fold).
+/// `trackListInset` = contentInset - row inset 12
+/// (Theme.swift:112-115).
+private enum AlohaExploreLayout {
+    static var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    static var contentInset: CGFloat { isPhone ? 20 : 24 }
+    static var trackInset: CGFloat { contentInset - 12 }
+}
+
 /// SectionHeader (Components.swift:113-145): title2 semibold,
 /// chevron 13 semibold accent (theme), spacing tight=4,
 /// minHeight headerHeight=44 (HomeView.swift:7), zIndex above
@@ -2220,13 +2237,23 @@ private struct AlohaExploreEmptyState: View {
 
 /// CardGrid (Cards.swift:138-165): compact two flexible
 /// columns, otherwise fixed 178 columns; column spacing
-/// component=16, row spacing group=24.
+/// component=16, row spacing group=24. This is Coda's one
+/// size-class branch on the explore pages, so it reads the
+/// live window trait (LiveScene.swift): Duo inner (regular)
+/// gets fixed 178 columns even if SwiftUI's environment
+/// class is still the outer screen's compact, which would
+/// stretch two flexible columns across the inner width.
 private struct AlohaExploreCardGrid<Content: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var liveHorizontal: UserInterfaceSizeClass?
     @ViewBuilder let content: Content
 
+    private var isCompact: Bool {
+        (liveHorizontal ?? horizontalSizeClass) == .compact
+    }
+
     private var columns: [GridItem] {
-        horizontalSizeClass == .compact
+        isCompact
             ? [GridItem(.flexible(), spacing: 16, alignment: .top),
                GridItem(.flexible(), spacing: 16, alignment: .top)]
             : [GridItem(.adaptive(minimum: 178, maximum: 178), spacing: 16, alignment: .top)]
@@ -2235,6 +2262,11 @@ private struct AlohaExploreCardGrid<Content: View>: View {
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
             content
+        }
+        .background {
+            LiveTraitsReader { horizontal, _ in
+                liveHorizontal = horizontal
+            }
         }
     }
 }
@@ -2370,32 +2402,56 @@ private struct AlohaExploreSkeletonShape: View {
     }
 }
 
-/// Dense song-row skeletons (MusicLibraryLoadingView shape,
-/// TrackListScrollView.swift:69-160): artwork 44 radius 6,
-/// row 56, internal inset 12.
+/// Dense song-row skeletons (MusicLibraryLoadingView
+/// horizontal shelf, TrackListScrollView.swift:114-132 +
+/// MusicLibraryLoadingRow :136-157): columns of `rows`
+/// dense rows (56, artwork 44 radius 6, spacing 1), column
+/// width songShelfColumnWidth=357 capped by available-peek
+/// 20 on phone, column spacing group=24, inset
+/// trackListInset; title bar full text width h20, subtitle
+/// bar maxWidth 140 h16, spacing tight=4, trailing 30x10.
 private struct AlohaExploreSongSkeletonRows: View {
     let rows: Int
     let horizontalPadding: CGFloat
 
     var body: some View {
+        GeometryReader { geometry in
+            let available = max(1, geometry.size.width - 2 * horizontalPadding)
+            let peek: CGFloat = AlohaExploreLayout.isPhone ? 20 : 0
+            let columnWidth = max(1, min(357, available - peek))
+            let visibleColumns = max(1, Int(ceil(available / (columnWidth + 24))))
+            ScrollStrip {
+                LazyHStack(alignment: .top, spacing: 24) {
+                    ForEach(0..<(visibleColumns + 1), id: \.self) { _ in
+                        column.frame(width: columnWidth)
+                    }
+                }
+                .padding(.horizontal, horizontalPadding)
+            }
+        }
+        .frame(height: CGFloat(rows) * 56 + CGFloat(max(0, rows - 1)))
+        .accessibilityHidden(true)
+    }
+
+    private var column: some View {
         VStack(spacing: 1) {
             ForEach(0..<rows, id: \.self) { _ in
                 HStack(spacing: 12) {
                     AlohaExploreSkeletonShape(cornerRadius: 6)
                         .frame(width: 44, height: 44)
                     VStack(alignment: .leading, spacing: 4) {
-                        AlohaExploreSkeletonShape().frame(width: 140, height: 20)
-                        AlohaExploreSkeletonShape().frame(width: 90, height: 16)
+                        AlohaExploreSkeletonShape()
+                            .frame(maxWidth: .infinity).frame(height: 20)
+                        AlohaExploreSkeletonShape()
+                            .frame(maxWidth: 140).frame(height: 16)
                     }
-                    Spacer(minLength: 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     AlohaExploreSkeletonShape(cornerRadius: 3).frame(width: 30, height: 10)
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 56)
             }
         }
-        .padding(.horizontal, horizontalPadding)
-        .accessibilityHidden(true)
     }
 }
 
@@ -2584,10 +2640,9 @@ struct AlohaExploreView: View {
     /// this page at once (Jack 2026-12-13), like 音乐库.
     @ObservedObject private var settingsStore: PluginSettingsStore
     private var accent: Color { settingsStore.settings.themeAccent }
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    /// Theme.Layout.contentInset (Theme.swift:97-104),
-    /// adaptive: compact 20 / regular 24.
-    private var inset: CGFloat { horizontalSizeClass == .compact ? 20 : 24 }
+    /// Theme.Layout.contentInset (Theme.swift:97-104):
+    /// idiom-based, phone 20 even on Duo's wide inner screen.
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
     /// Theme.Layout.trackListInset: inset - row inset 12.
     private var trackInset: CGFloat { inset - 12 }
 
@@ -2868,7 +2923,7 @@ struct AlohaExploreView: View {
                 }
                 if searching, resultsEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        searchHeader(L.string("coda.search.songs"))
+                        searchHeader(L.string("coda.search.songs"), minHeight: 36)
                         AlohaExploreSongSkeletonRows(rows: 5, horizontalPadding: trackInset)
                     }
                 } else if resultsEmpty, hasSearched {
@@ -2878,19 +2933,8 @@ struct AlohaExploreView: View {
                 } else {
                     if !songHits.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            searchHeader(L.string("coda.search.songs"))
-                            VStack(spacing: 1) {
-                                ForEach(Array(songHits.enumerated()), id: \.element.id) { index, hit in
-                                    Button {
-                                        alohaPlayPluginSongs(songHits.map(\.song), at: index,
-                                                             title: trimmedQuery, viewModel: viewModel)
-                                    } label: {
-                                        AlohaPluginSongRow(song: hit.song, accent: accent, dense: true)
-                                    }
-                                    .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
-                                }
-                            }
-                            .padding(.horizontal, trackInset)
+                            searchHeader(L.string("coda.search.songs"), minHeight: 36)
+                            songShelf
                         }
                     }
                     if !artistHits.isEmpty {
@@ -2905,7 +2949,7 @@ struct AlohaExploreView: View {
                                                                   viewModel: viewModel)
                                         } label: {
                                             AlohaExploreArtistCard(artist: hit.artist,
-                                                                   side: horizontalSizeClass == .compact ? 80 : 100)
+                                                                   side: 128)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
                                     }
@@ -2970,14 +3014,58 @@ struct AlohaExploreView: View {
         }
     }
 
-    /// Section header: title2 semibold, minHeight 36
-    /// (SearchView.swift:674-677), firstTextBaseline, isHeader.
-    private func searchHeader(_ title: String) -> some View {
+    /// Song results are a horizontal shelf, not a list
+    /// (MusicTrackPanel scrollsHorizontally, SearchView
+    /// .swift:750-756 + TrackListScrollView.swift:219-260):
+    /// 5 dense rows per column (SearchLayout.songRows=5,
+    /// SearchView.swift:860-863), row spacing 1, column
+    /// width 357 capped by available-peek 20 on phone,
+    /// column spacing group=24, inset trackListInset,
+    /// no panel padding (showsHorizontalPanel false).
+    private var songShelf: some View {
+        GeometryReader { geometry in
+            let rows = min(5, songHits.count)
+            let available = max(1, geometry.size.width - 2 * trackInset)
+            let peek: CGFloat = AlohaExploreLayout.isPhone && songHits.count > rows ? 20 : 0
+            let columnWidth = max(1, min(357, available - peek))
+            ScrollStrip {
+                LazyHStack(alignment: .top, spacing: 24) {
+                    ForEach(0..<((songHits.count + rows - 1) / rows), id: \.self) { column in
+                        VStack(spacing: 1) {
+                            ForEach(column * rows..<min(column * rows + rows, songHits.count),
+                                    id: \.self) { index in
+                                Button {
+                                    alohaPlayPluginSongs(songHits.map(\.song), at: index,
+                                                         title: trimmedQuery, viewModel: viewModel)
+                                } label: {
+                                    AlohaPluginSongRow(song: songHits[index].song,
+                                                       accent: accent, dense: true)
+                                }
+                                .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
+                            }
+                        }
+                        .frame(width: columnWidth)
+                    }
+                }
+                .padding(.horizontal, trackInset)
+            }
+        }
+        .frame(height: CGFloat(min(5, songHits.count)) * 56
+               + CGFloat(max(0, min(5, songHits.count) - 1)))
+    }
+
+    /// Section header: title2 semibold (SectionHeader,
+    /// Components.swift:113-151), firstTextBaseline, isHeader.
+    /// Only the songs header reserves songHeaderHeight=36
+    /// (SearchView.swift:698-702); the Shelf headers
+    /// (歌手/专辑/歌单, Cards.swift:97-109) take their
+    /// natural title height.
+    private func searchHeader(_ title: String, minHeight: CGFloat? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title).font(.title2.weight(.semibold)).lineLimit(1)
             Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
         .padding(.horizontal, inset)
         .accessibilityAddTraits(.isHeader)
         .zIndex(1)
@@ -3091,9 +3179,9 @@ struct AlohaExploreView: View {
     }
 }
 
-/// Artist card, same shape as the recommend artist shelf
-/// (ProfileDetailArtistCardBody): cover side 80/100, radius
-/// 12, headline name, placeholder quaternary + music.note.
+/// Artist card (SearchView.swift:805-824): cover side
+/// SearchLayout.artistSize=128 at every width, radius
+/// artist=12, spacing small=8, body-medium name.
 private struct AlohaExploreArtistCard: View {
     let artist: AlohaPluginArtist
     let side: CGFloat
@@ -3119,7 +3207,7 @@ private struct AlohaExploreArtistCard: View {
             .frame(width: side, height: side)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text(artist.name).font(.headline).lineLimit(1)
+            Text(artist.name).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
         }
         .frame(width: side)
         .contentShape(.rect)
@@ -3137,7 +3225,6 @@ private struct AlohaExploreToplists: View {
     @ObservedObject var viewModel: AlohaViewModel
     let accent: Color
     let inset: CGFloat
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject private var model = AlohaToplistsModel.shared
 
     /// toplistHeight: header row 56 + gap 4 + 10 rows 56 + 9
@@ -3168,12 +3255,11 @@ private struct AlohaExploreToplists: View {
                 }
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, minHeight: 64)
-                .padding(.horizontal, inset)
             } else {
                 GeometryReader { geometry in
                     let trackInset = inset - 12
                     let available = geometry.size.width - 2 * trackInset
-                    let peek: CGFloat = horizontalSizeClass == .compact && model.charts.count > 1 ? 20 : 0
+                    let peek: CGFloat = AlohaExploreLayout.isPhone && model.charts.count > 1 ? 20 : 0
                     let width = max(1, min(357, available - peek))
                     ScrollStrip {
                         LazyHStack(alignment: .top, spacing: 24) {
@@ -3388,8 +3474,7 @@ struct AlohaExploreCategoryView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var settingsStore: PluginSettingsStore
     private var accent: Color { settingsStore.settings.themeAccent }
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    private var inset: CGFloat { horizontalSizeClass == .compact ? 20 : 24 }
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
     @ObservedObject private var model: AlohaExploreCategoryModel
 
     init(category: AlohaExploreCategory, viewModel: AlohaViewModel) {
@@ -3459,8 +3544,7 @@ struct AlohaToplistsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var settingsStore: PluginSettingsStore
     private var accent: Color { settingsStore.settings.themeAccent }
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    private var inset: CGFloat { horizontalSizeClass == .compact ? 20 : 24 }
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
     @ObservedObject private var model = AlohaToplistsModel.shared
 
     init(platforms: [AlohaScriptPlatform], viewModel: AlohaViewModel) {
@@ -3570,8 +3654,7 @@ private struct AlohaProviderToplistsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var settingsStore: PluginSettingsStore
     private var accent: Color { settingsStore.settings.themeAccent }
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    private var inset: CGFloat { horizontalSizeClass == .compact ? 20 : 24 }
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
     @ObservedObject private var model = AlohaToplistsModel.shared
 
     init(platform: AlohaScriptPlatform, platforms: [AlohaScriptPlatform],

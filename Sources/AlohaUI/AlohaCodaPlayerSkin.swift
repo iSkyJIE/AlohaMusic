@@ -131,13 +131,25 @@
 //   preferredColorScheme nil on iPad / dark on phone, keyboard
 //   safe area ignored at the bottom (:118-128,
 //   NowPlayingPresentation.swift:112-114).
+// - Pull-down dismiss: Coda's zoom presentation drags by
+//   system (NowPlayingPresentation.swift:117-122, metrics
+//   :8-12: dismiss past 110pt, or predicted past 190pt).
+//   Aloha's cover only zooms on iOS 26 phones, so the skin
+//   carries the drag itself: a window pan that begins on a
+//   mostly-downward pull outside the controls (a scrolled
+//   list keeps its pull until it is back at its top), the
+//   page following the finger with scale + corner radius,
+//   release past Coda's thresholds closing to the mini bar,
+//   otherwise springing back.
 // - Utility device button: PlaybackDeviceButton.swift
 //   CurrentPlaybackDeviceButton (icon + name following the
 //   audio route, route picker over the whole label). Built-in
 //   output names the device: iPhone Duo (hardware iPhone19,4,
-//   foldable glyph drawn locally - no SF name is known for it)
-//   / UIDevice model (iPhone / iPad) with iphone / ipad glyphs;
-//   external outputs keep Coda's symbol mapping (:88-114).
+//   folded-phone glyph drawn locally - portrait outline with
+//   the home line, per Jack's screenshot; no SF name is
+//   known for it) / UIDevice model (iPhone / iPad) with
+//   iphone / ipad glyphs; external outputs keep Coda's
+//   symbol mapping (:88-114).
 //   The private MPMediaControls picker is not ported (Coda
 //   notes it is not App Store safe); the public
 //   AVRoutePickerView covers the label instead.
@@ -246,6 +258,9 @@ struct CodaPlayerSkinView: View {
     /// 音源优选 sheet, opened from the quality badge under the
     /// scrubber (NowPlayingQualityControl.open).
     @State private var showsSourcePicker = false
+    /// Pull-down dismiss travel (NowPlayingPresentation
+    /// metrics): how far the page has followed the finger.
+    @State private var dismissDragOffset: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
@@ -315,6 +330,28 @@ struct CodaPlayerSkinView: View {
                 .animation(.spring(duration: 0.35), value: toasts.current),
                 showsArtwork: portraitLayout && showsArtwork,
                 autoHide: !splitLayout)
+            // Pull-down dismiss: the page follows the finger,
+            // shrinking toward the mini bar (scale + corner
+            // radius grow with the travel); release past
+            // Coda's 110 / predicted-190 thresholds closes,
+            // otherwise it springs back (see
+            // AlohaCodaDismissPanObserver).
+            .clipShape(RoundedRectangle(
+                cornerRadius: min(32, max(0, dismissDragOffset) / 4),
+                style: .continuous))
+            .scaleEffect(dismissDragScale, anchor: .center)
+            .offset(y: dismissDragOffset)
+            .background {
+                AlohaCodaDismissPanObserver(
+                    isEnabled: !showsSourcePicker && loginRequest == nil,
+                    // Portrait only: sideways the controls
+                    // float over one column, and a full-width
+                    // exclusion would eat most of the pull.
+                    excludedBottomHeight: portraitLayout && !controlsCollapsed
+                        ? controlsHeight + 16 : 0,
+                    onChanged: dismissDragChanged,
+                    onEnded: dismissDragEnded)
+            }
         }
         .foregroundStyle(.white)
         .tint(.white)
@@ -328,6 +365,9 @@ struct CodaPlayerSkinView: View {
         // a leftover keyboard inset must not lift the page
         // (NowPlayingPresentation.swift:112-114).
         .ignoresSafeArea(.keyboard, edges: .bottom)
+        .onChange(of: player.nowPlayingPresented) { presented in
+            if !presented { dismissDragOffset = 0 }
+        }
         .onChange(of: player.currentCoverURL) { _ in
             // No stale cover on a track change; the backdrop
             // task reloads for the new URL.
@@ -481,6 +521,32 @@ struct CodaPlayerSkinView: View {
             )
             .accessibilityLabel(L.string("player.close"))
             .accessibilityAction { player.closeNowPlaying() }
+    }
+
+    private var dismissDragScale: CGFloat {
+        guard !reduceMotion, dismissDragOffset > 0 else { return 1 }
+        return max(0.82, 1 - dismissDragOffset / 900)
+    }
+
+    private func dismissDragChanged(_ translation: CGFloat) {
+        registerActivity()
+        dismissDragOffset = reduceMotion ? 0
+            : translation > 0 ? translation : translation * 0.15
+    }
+
+    private func dismissDragEnded(_ translation: CGFloat, _ velocity: CGFloat) {
+        // Coda's thresholds (NowPlayingPresentationMetrics
+        // .shouldDismiss): past 110pt, or a flick whose
+        // predicted travel passes 190pt.
+        let predicted = translation + velocity * 0.2
+        if translation > 110 || predicted > 190 {
+            player.closeNowPlaying()
+        } else {
+            withAnimation(reduceMotion ? nil
+                          : .spring(response: 0.38, dampingFraction: 0.82)) {
+                dismissDragOffset = 0
+            }
+        }
     }
 
     private var handleTapDismisses: Bool {
@@ -1274,14 +1340,16 @@ struct CodaPlayerSkinView: View {
 
     /// The served-quality badge under the scrubber
     /// (NowPlayingQualityControl.swift:84-117): tapping opens
-    /// 音源优选. The title is the tier read from the playing
-    /// audio, or 音质 while it is unconfirmed (Coda keeps the
-    /// control available then); lossless carries the wave mark,
-    /// a switch in flight the mini spinner.
+    /// 音源优选. The title is the actual tier of what is
+    /// playing （极高 / 无损 / Hi-Res…, read from the probed
+    /// format, else the channel's claim, else the expected
+    /// stop), so it follows quality and source switches;
+    /// 音质 only while nothing is known. Lossless and above
+    /// carry the wave mark, a switch in flight the spinner.
     @ViewBuilder
     private var qualityBadge: some View {
         if player.currentTrack != nil {
-            let choice = MusicQualityChoice.of(player.currentQualityFormat)
+            let level = player.currentQualityLevel
             Button {
                 guard !player.changingQuality else { return }
                 showsSourcePicker = true
@@ -1289,12 +1357,12 @@ struct CodaPlayerSkinView: View {
                 HStack(spacing: 4) {
                     if player.changingQuality {
                         ProgressView().controlSize(.mini).tint(.white)
-                    } else if choice == .lossless {
+                    } else if level == .lossless || level == .hires || level == .master {
                         AlohaQualityWaveMark()
                             .stroke(style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round))
                             .frame(width: 15, height: 11)
                     }
-                    Text(qualityBadgeTitle(choice))
+                    Text(qualityBadgeTitle(level))
                         .lineLimit(1)
                 }
                 .font(.system(size: 10.5, weight: .medium))
@@ -1323,19 +1391,14 @@ struct CodaPlayerSkinView: View {
             .buttonStyle(.plain)
             .disabled(player.changingQuality)
             .accessibilityLabel(L.string("coda.sourcePicker.currentQuality"))
-            .accessibilityValue(qualityBadgeTitle(choice))
+            .accessibilityValue(qualityBadgeTitle(level))
             .accessibilityHint(L.string("coda.sourcePicker.hint"))
             .accessibilityIdentifier("nowPlayingAudioQuality")
         }
     }
 
-    private func qualityBadgeTitle(_ choice: MusicQualityChoice?) -> String {
-        switch choice {
-        case .lossless: return L.string("play.quality.lossless")
-        case .high: return L.string("settings.audioQuality.high")
-        case .standard: return L.string("settings.audioQuality.standard")
-        case nil: return L.string("play.quality.title")
-        }
+    private func qualityBadgeTitle(_ level: AlohaExpectedQualityLevel?) -> String {
+        level?.title ?? L.string("play.quality.title")
     }
 
     /// One auto-hiding control layer (NowPlayingView.swift:
@@ -2523,10 +2586,10 @@ private struct AlohaPortraitArtworkFrameKey: PreferenceKey {
 /// likewise; Coda's source reads UIDevice.current.model and the
 /// iphone/ipad symbols, which cannot tell a Duo from a slab.
 private struct AlohaPlaybackDeviceButton: View {
-    @State private var deviceName = ""
+    @State private var deviceName = AlohaPlaybackDeviceButton.localDeviceName
     @State private var deviceSymbol: String? =
         UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
-    @State private var showsDuoGlyph = false
+    @State private var showsDuoGlyph = AlohaPlaybackDeviceButton.isIPhoneDuo
 
     var body: some View {
         HStack(spacing: 8) {
@@ -2630,23 +2693,205 @@ private struct AlohaPlaybackDeviceButton: View {
     }
 }
 
-/// Foldable-phone glyph for the iPhone Duo: two panels sharing a
-/// hinge, drawn to sit beside the 19pt SF device symbols. No SF
-/// Symbol name for the Duo is known, so this is not invented
-/// symbol guessing (an unknown name would render blank).
+/// Folded-phone glyph for the iPhone Duo (Jack's screenshot,
+/// 2026-12-13): one portrait phone outline, taller than wide,
+/// with the small horizontal home line near the bottom inside
+/// — like SF `iphone`, for the Duo folded. Not the earlier
+/// two-panel drawing. No SF Symbol name for the Duo is known,
+/// so this is not invented symbol guessing (an unknown name
+/// would render blank); sized to sit beside the 19pt SF
+/// device symbols.
 private struct AlohaDuoGlyph: View {
     var body: some View {
-        HStack(spacing: 1.5) {
-            panel
-            panel
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .stroke(lineWidth: 1.6)
+                .frame(width: 12.5, height: 20)
+            Capsule()
+                .frame(width: 5, height: 1.6)
+                .padding(.bottom, 2.6)
         }
-        .frame(width: 22, height: 17)
+        .frame(width: 24, height: 21)
+    }
+}
+
+/// Pull-down dismiss pan (Coda's zoom-presentation drag,
+/// NowPlayingPresentation.swift:117-122, carried by the skin
+/// because Aloha's cover only zooms on iOS 26 phones): a
+/// window pan, like the controls touch observer, so no
+/// overlay view eats the page's touches. It begins only on a
+/// mostly-downward pull that starts outside the controls
+/// strip at the bottom (scrub / volume / transport keep
+/// their drags) and outside any presented sheet; a list or
+/// lyrics scroll view that is scrolled away from its top
+/// keeps the pull for itself, and one at its top is frozen
+/// for the drag so it does not bounce under the page.
+private struct AlohaCodaDismissPanObserver: UIViewRepresentable {
+    var isEnabled: Bool
+    /// Height at the bottom where a pull must not begin
+    /// (the floating controls), 0 while they are collapsed.
+    var excludedBottomHeight: CGFloat
+    let onChanged: (CGFloat) -> Void
+    let onEnded: (CGFloat, CGFloat) -> Void
+
+    final class ObserverView: UIView, UIGestureRecognizerDelegate {
+        var isEnabled = true
+        var excludedBottomHeight: CGFloat = 0
+        var onChanged: ((CGFloat) -> Void)?
+        var onEnded: ((CGFloat, CGFloat) -> Void)?
+        private weak var observedWindow: UIWindow?
+        private var touchStart: CGPoint = .zero
+        private var frozenScrollViews: [UIScrollView] = []
+        private lazy var pan: UIPanGestureRecognizer = {
+            let gesture = UIPanGestureRecognizer(
+                target: self, action: #selector(panChanged(_:)))
+            gesture.delegate = self
+            gesture.cancelsTouchesInView = true
+            return gesture
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            if let window {
+                window.addGestureRecognizer(pan)
+                observedWindow = window
+            }
+        }
+
+        func detach() {
+            observedWindow?.removeGestureRecognizer(pan)
+            observedWindow = nil
+            restoreScrollViews()
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldReceive touch: UITouch
+        ) -> Bool {
+            guard isEnabled, window != nil else { return false }
+            touchStart = touch.location(in: nil)
+            let bounds = convert(self.bounds, to: nil)
+            guard bounds.contains(touchStart) else { return false }
+            if excludedBottomHeight > 0,
+               touchStart.y > bounds.maxY - excludedBottomHeight {
+                return false
+            }
+            return !touchIsInPresentedSheet()
+        }
+
+        func gestureRecognizerShouldBegin(
+            _ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: nil)
+            guard velocity.y > 0, velocity.y > abs(velocity.x) * 1.4 else {
+                return false
+            }
+            // A scrolled list / lyrics page keeps the pull
+            // until it is back at its top.
+            return !scrollViewsUnderTouch().contains {
+                $0.contentSize.height > $0.bounds.height + 1
+                    && $0.contentOffset.y > -$0.adjustedContentInset.top + 2
+            }
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func panChanged(_ gesture: UIPanGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                freezeScrollViews()
+                onChanged?(gesture.translation(in: nil).y)
+            case .changed:
+                onChanged?(gesture.translation(in: nil).y)
+            case .ended:
+                restoreScrollViews()
+                onEnded?(gesture.translation(in: nil).y,
+                         gesture.velocity(in: nil).y)
+            case .cancelled, .failed:
+                restoreScrollViews()
+                onEnded?(0, 0)
+            default:
+                break
+            }
+        }
+
+        /// A sheet over the player (音源优选, login, the … menu)
+        /// owns its own drags: if the topmost presented
+        /// controller is not the one hosting this view, the
+        /// touch is not the page's.
+        private func touchIsInPresentedSheet() -> Bool {
+            guard let window else { return false }
+            var host: UIViewController?
+            var responder: UIResponder? = self
+            while let current = responder {
+                if let controller = current as? UIViewController {
+                    host = controller
+                    break
+                }
+                responder = current.next
+            }
+            var topmost = window.rootViewController
+            while let presented = topmost?.presentedViewController {
+                topmost = presented
+            }
+            guard let topmost, topmost !== host else { return false }
+            return topmost.view.bounds.contains(
+                topmost.view.convert(touchStart, from: nil))
+        }
+
+        private func scrollViewsUnderTouch() -> [UIScrollView] {
+            guard let window else { return [] }
+            var found: [UIScrollView] = []
+            func walk(_ view: UIView) {
+                guard !view.isHidden, view.alpha > 0.01 else { return }
+                if let scroll = view as? UIScrollView,
+                   scroll.convert(scroll.bounds, to: nil).contains(touchStart) {
+                    found.append(scroll)
+                }
+                view.subviews.forEach(walk)
+            }
+            walk(window)
+            return found
+        }
+
+        private func freezeScrollViews() {
+            frozenScrollViews = scrollViewsUnderTouch().filter(\.isScrollEnabled)
+            frozenScrollViews.forEach { $0.isScrollEnabled = false }
+        }
+
+        private func restoreScrollViews() {
+            frozenScrollViews.forEach { $0.isScrollEnabled = true }
+            frozenScrollViews = []
+        }
     }
 
-    private var panel: some View {
-        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-            .stroke(lineWidth: 1.6)
-            .frame(width: 9.5, height: 17)
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.isUserInteractionEnabled = false
+        view.isEnabled = isEnabled
+        view.excludedBottomHeight = excludedBottomHeight
+        view.onChanged = onChanged
+        view.onEnded = onEnded
+        return view
+    }
+
+    func updateUIView(_ view: ObserverView, context: Context) {
+        view.isEnabled = isEnabled
+        view.excludedBottomHeight = excludedBottomHeight
+        view.onChanged = onChanged
+        view.onEnded = onEnded
+    }
+
+    static func dismantleUIView(_ view: ObserverView, coordinator: ()) {
+        view.onChanged = nil
+        view.onEnded = nil
+        view.detach()
     }
 }
 
@@ -4579,21 +4824,48 @@ private struct AlohaQualityWaveMark: Shape {
     }
 }
 
-/// 音源优选 (Coda `PlaybackSourcePicker.swift`), opened from the
+/// 音源优选 (Coda `PlaybackSourcePicker.swift` +
+/// `PlaybackPreferenceSections.swift`), opened from the
 /// quality badge under the scrubber: the song and what is
-/// playing now, the default-quality preference, this song's
-/// quality choices and every channel the resolver knows, over
-/// Aloha's existing `playQuality` / `defaultAudioQuality` /
-/// `chooseChannel`. Coda's per-platform tier lists have no
-/// Aloha counterpart (channels answer one stream each), so the
-/// channel rows carry their format instead; picking one moves
-/// playback there, as in Coda.
+/// playing now （当前：平台·音质）, the 期望音质 section (Wi-Fi /
+/// 蜂窝网络 sliders over 标准/较高/极高/无损/Hi-Res/母带/最高，
+/// the current network badged, 优先全景声 toggle, Coda's
+/// footer), 切换到最佳音源， then the 播放渠道 list — every
+/// channel the resolver tried plus the 官方源 six, proper
+/// names only, never a raw `plugin:` id. Coda's accent is
+/// Aloha's colour-theme accent here (Jack's standing rule),
+/// not Coda red. Aloha's channels answer one stream each at
+/// standard/high/lossless, so the seven stops collapse onto
+/// those requests and there is no per-platform tier list or
+/// spatial mix to ask for (stated gaps, see
+/// `AlohaExpectedQualityLevel`); picking a channel or the
+/// best moves playback there, as in Coda, and the page stays
+/// open so the header follows the switch.
 private struct AlohaSourcePickerSheet: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
+    /// 优先全景声 mirror: the preference lives in UserDefaults
+    /// (player.preferSpatialAudio), which Observation does not
+    /// track, so the toggle drives this state and writes through.
+    @State private var preferSpatialAudio: Bool
+    /// Whether the cellular slider is the active one; polled
+    /// while the page is open so the 当前网络 badge follows a
+    /// network change.
+    @State private var usesCellular: Bool
+    /// Bumped on a slider commit so the stored stops redraw.
+    @State private var qualityRevision = 0
+
+    init(player: PlayerViewModel) {
+        self.player = player
+        _preferSpatialAudio = State(initialValue: player.preferSpatialAudio)
+        _usesCellular = State(initialValue: player.usesCellularQuality)
+    }
 
     var body: some View {
-        NavigationStack {
+        // Stored stops are read from UserDefaults; a commit
+        // bumps the revision to redraw them.
+        let _ = qualityRevision
+        return NavigationStack {
             Form {
                 if let track = player.currentTrack {
                     Section {
@@ -4605,79 +4877,11 @@ private struct AlohaSourcePickerSheet: View {
                         .padding(.vertical, 2)
                     }
                 }
-                Section {
-                    Picker(selection: Binding(
-                        get: { player.defaultAudioQuality },
-                        set: { player.defaultAudioQuality = $0 }
-                    )) {
-                        ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
-                            Text(defaultQualityLabel(quality)).tag(quality)
-                        }
-                    } label: {
-                        Text(L.string("play.quality.default"))
-                    }
-                }
-                if player.offersQuality {
-                    Section(L.string("play.quality.thisSong")) {
-                        let current = MusicQualityChoice.of(player.currentQualityFormat)
-                        ForEach(MusicQualityChoice.allCases) { choice in
-                            Button {
-                                player.playQuality(choice.preference)
-                            } label: {
-                                HStack {
-                                    Text(choice.title)
-                                        .foregroundStyle(.primary)
-                                    Spacer()
-                                    if choice == current {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(player.themeAccent)
-                                    }
-                                }
-                            }
-                            .disabled(player.changingQuality)
-                        }
-                    }
-                }
-                Section(L.string("nowplaying.menu.channels")) {
-                    if player.channelAttempts.isEmpty {
-                        Text(L.string("nowplaying.channels.empty"))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(Array(player.channelAttempts.enumerated()), id: \.offset) { _, attempt in
-                            let isCurrent: Bool = {
-                                if case .succeeded = attempt.outcome { return true }
-                                return false
-                            }()
-                            Button {
-                                player.chooseChannel(provider: attempt.provider)
-                                dismiss()
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: channelStatusSymbol(attempt, isCurrent: isCurrent))
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(channelStatusTint(attempt, isCurrent: isCurrent))
-                                        .frame(width: 26)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(player.channelDisplayName(for: attempt.provider))
-                                            .foregroundStyle(.primary)
-                                        Text(channelStatusText(attempt))
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if isCurrent {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(player.themeAccent)
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isCurrent)
-                        }
-                    }
-                }
+                expectedQualitySection
+                bestSection
+                channelsSection
             }
+            .tint(player.themeAccent)
             .navigationTitle(L.string("coda.sourcePicker.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -4693,57 +4897,328 @@ private struct AlohaSourcePickerSheet: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
+            .task {
+                await player.loadOfficialChannels()
+                while !Task.isCancelled {
+                    usesCellular = player.usesCellularQuality
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
         }
     }
 
+    // MARK: - 期望音质 (PlaybackPreferenceSections.swift
+    // PlaybackQualitySection + QualitySliderRow)
+
+    private var expectedQualitySection: some View {
+        Section {
+            qualitySliderRow(metered: false)
+            qualitySliderRow(metered: true)
+            Toggle(isOn: Binding(
+                get: { preferSpatialAudio },
+                set: {
+                    preferSpatialAudio = $0
+                    player.preferSpatialAudio = $0
+                }
+            )) {
+                Label(L.string("coda.sourcePicker.preferSpatial"),
+                      systemImage: "headphones")
+            }
+            .accessibilityIdentifier("preferSpatialAudio")
+        } header: {
+            Text(L.string("coda.sourcePicker.expectedQuality"))
+        } footer: {
+            Text(L.string("coda.sourcePicker.expectedFooter"))
+        }
+    }
+
+    /// The stop a slider shows: the stored stop, else the
+    /// settings tier it corresponds to （高 -> 极高， 无损优先 ->
+    /// 无损）, so the page opens on what playback asks for.
+    private func shownLevel(metered: Bool) -> AlohaExpectedQualityLevel {
+        if let stored = player.expectedQuality(metered: metered) { return stored }
+        switch player.defaultAudioQuality {
+        case .standard: return .standard
+        case .high: return .exhigh
+        case .losslessFirst, .losslessOnly: return .lossless
+        }
+    }
+
+    private func qualitySliderRow(metered: Bool) -> some View {
+        AlohaQualitySliderRow(
+            title: L.string(metered
+                ? "coda.sourcePicker.cellular" : "coda.sourcePicker.wifi"),
+            symbol: metered ? "antenna.radiowaves.left.and.right" : "wifi",
+            isActive: usesCellular == metered,
+            accent: player.themeAccent,
+            stored: shownLevel(metered: metered)
+        ) { level in
+            commit(level, metered: metered)
+        }
+    }
+
+    /// Coda's commit: store the stop; the active network's
+    /// slider also moves the song that is playing to it.
+    private func commit(_ level: AlohaExpectedQualityLevel, metered: Bool) {
+        guard player.expectedQuality(metered: metered) != level else { return }
+        player.setExpectedQuality(level, metered: metered)
+        qualityRevision &+= 1
+        if usesCellular == metered, player.currentTrack != nil, player.offersQuality {
+            player.playQuality(level.preference)
+        }
+    }
+
+    // MARK: - 切换到最佳音源 (PlaybackSourcePicker.swift:94-102)
+
+    private var bestAvailable: Bool {
+        guard player.offersQuality else { return false }
+        switch player.currentQualityLevel {
+        case .lossless, .hires, .master, .highest: return false
+        default: return true
+        }
+    }
+
+    private var bestDescription: String {
+        if !player.offersQuality {
+            return L.string("coda.sourcePicker.bestUnavailable")
+        }
+        if !bestAvailable, let level = player.currentQualityLevel {
+            return String(format: L.string("coda.sourcePicker.bestCurrent"),
+                          level.title)
+        }
+        return L.string("coda.sourcePicker.bestDetail")
+    }
+
+    private var bestSection: some View {
+        Section {
+            Button {
+                player.playQuality(.losslessPreferred)
+            } label: {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L.string("coda.sourcePicker.best"))
+                            .foregroundStyle(bestAvailable ? .primary : .secondary)
+                        Text(bestDescription)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    if bestAvailable {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!bestAvailable)
+        } footer: {
+            Text(L.string("coda.sourcePicker.bestFooter"))
+        }
+    }
+
+    // MARK: - 播放渠道
+
+    /// One channel row: a resolver attempt, or an official
+    /// channel the resolver has not tried for this song.
+    private struct ChannelRow: Identifiable {
+        let provider: String
+        let attempt: ResolveAttempt?
+        var id: String { provider }
+        var isCurrent: Bool {
+            if case .succeeded = attempt?.outcome { return true }
+            return false
+        }
+    }
+
+    /// Every attempt in resolver order, then the 官方源 six
+    /// channels not already among them — the list always
+    /// shows the six with proper names while the official
+    /// source is present.
+    private var channelRows: [ChannelRow] {
+        var rows = player.channelAttempts.map {
+            ChannelRow(provider: $0.provider, attempt: $0)
+        }
+        let tried = Set(rows.map(\.provider))
+        for id in player.officialChannelIDs where !tried.contains(id) {
+            rows.append(ChannelRow(provider: id, attempt: nil))
+        }
+        return rows
+    }
+
+    private var channelsSection: some View {
+        Section(L.string("nowplaying.menu.channels")) {
+            if channelRows.isEmpty {
+                Text(L.string("nowplaying.channels.empty"))
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(channelRows) { row in
+                    Button {
+                        player.chooseChannel(provider: row.provider)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: channelStatusSymbol(row))
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(channelStatusTint(row))
+                                .frame(width: 26)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(player.channelDisplayName(for: row.provider))
+                                    .foregroundStyle(.primary)
+                                Text(channelStatusText(row))
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if row.isCurrent {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(player.themeAccent)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    // Untried official channels are listed for
+                    // completeness; only a channel the resolver
+                    // routes to for this song can be picked.
+                    .disabled(row.isCurrent || row.attempt == nil)
+                }
+            }
+        }
+    }
+
+    /// 当前：平台·音质 (PlaybackSourcePicker.currentDescription):
+    /// the song's platform and the tier actually playing.
     private var currentDescription: String {
-        var parts: [String] = []
-        if let label = player.audioSourceLabel { parts.append(label) }
-        if let format = player.currentQualityFormat, format.codec != .unknown {
-            parts.append(format.label)
+        guard let track = player.currentTrack else { return "" }
+        let provider: String
+        if let ext = track.catalogIDs?[.ext],
+           let first = ext.split(separator: "\u{1}").first, !first.isEmpty {
+            provider = String(first)
+        } else if track.videoId.hasPrefix("plugin:") {
+            let parts = track.videoId.split(separator: ":", maxSplits: 2)
+            provider = parts.count == 3 ? String(parts[1])
+                : track.effectiveSource.rawValue
+        } else {
+            provider = track.effectiveSource.rawValue
         }
-        if parts.isEmpty { return L.string("play.quality.unconfirmed") }
-        return L.string("coda.sourcePicker.current") + parts.joined(separator: " · ")
+        let tier = player.currentQualityLevel?.title
+            ?? L.string("play.quality.unconfirmed")
+        return L.string("coda.sourcePicker.current")
+            + player.channelDisplayName(for: provider) + " · " + tier
     }
 
-    private func defaultQualityLabel(_ quality: AudioQualityPreference) -> String {
-        switch quality {
-        case .losslessFirst: return L.string("settings.audioQuality.losslessFirst")
-        case .losslessOnly: return L.string("settings.audioQuality.losslessOnly")
-        case .high: return L.string("settings.audioQuality.high")
-        case .standard: return L.string("settings.audioQuality.standard")
-        }
-    }
-
-    private func channelStatusSymbol(_ attempt: ResolveAttempt, isCurrent: Bool) -> String {
-        if isCurrent { return "speaker.wave.2.fill" }
-        switch attempt.outcome {
+    private func channelStatusSymbol(_ row: ChannelRow) -> String {
+        if row.isCurrent { return "speaker.wave.2.fill" }
+        switch row.attempt?.outcome {
         case .failed: return "exclamationmark.triangle.fill"
-        case .notTried: return "circle.dashed"
         case .succeeded: return "speaker.wave.2.fill"
+        case .notTried, nil: return "circle.dashed"
         }
     }
 
-    private func channelStatusTint(_ attempt: ResolveAttempt, isCurrent: Bool) -> Color {
-        if isCurrent { return player.themeAccent }
-        switch attempt.outcome {
+    private func channelStatusTint(_ row: ChannelRow) -> Color {
+        if row.isCurrent { return player.themeAccent }
+        switch row.attempt?.outcome {
         case .failed: return player.themeAmber
-        case .notTried: return .secondary
         case .succeeded: return player.themeAccent
+        case .notTried, nil: return .secondary
         }
     }
 
-    private func channelStatusText(_ attempt: ResolveAttempt) -> String {
-        switch attempt.outcome {
+    private func channelStatusText(_ row: ChannelRow) -> String {
+        switch row.attempt?.outcome {
         case .succeeded(let format):
             if let format, !format.isEmpty {
-                return "\(L.string("nowplaying.channels.playable")) · \(format)"
+                let tier = AlohaExpectedQualityLevel.claimed(format)?.title ?? format
+                return "\(L.string("nowplaying.channels.playable")) · \(tier)"
             }
             return L.string("nowplaying.channels.playable")
         case .failed(let error):
             return error.localizedDescription
-        case .notTried:
+        case .notTried, nil:
             return L.string("nowplaying.channels.notTried")
         }
+    }
+}
+
+/// One 期望音质 slider row (PlaybackPreferenceSections.swift
+/// QualitySliderRow): network label with the 当前网络 badge
+/// on the active network, the stop's name at the right, a
+/// stepped slider, and the seven stop names under it. The
+/// badge and slider take Aloha's theme accent, not Coda red.
+private struct AlohaQualitySliderRow: View {
+    let title: String
+    let symbol: String
+    let isActive: Bool
+    let accent: Color
+    let stored: AlohaExpectedQualityLevel
+    let onCommit: (AlohaExpectedQualityLevel) -> Void
+
+    @State private var draft: Double?
+    @State private var isEditing = false
+
+    private static let levels = AlohaExpectedQualityLevel.allCases
+
+    private var shown: AlohaExpectedQualityLevel {
+        draft.map { Self.levels[Self.index($0)] } ?? stored
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Label(title, systemImage: symbol)
+                if isActive {
+                    Text(L.string("coda.sourcePicker.currentNetwork"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(accent.opacity(0.12), in: Capsule())
+                }
+                Spacer(minLength: 8)
+                Text(shown.title).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Slider(value: Binding(
+                get: { draft ?? Double(Self.levels.firstIndex(of: stored) ?? 0) },
+                set: { value in
+                    draft = value
+                    // Keyboard and VoiceOver adjust without an editing session.
+                    if !isEditing { commit() }
+                }
+            ), in: 0...Double(Self.levels.count - 1), step: 1) { editing in
+                isEditing = editing
+                if !editing { commit() }
+            }
+            .tint(accent)
+            .accessibilityLabel(title)
+            .accessibilityValue("\(shown.title)，\(shown.detail)")
+            HStack(spacing: 0) {
+                ForEach(Array(Self.levels.enumerated()), id: \.offset) { index, level in
+                    Text(level.title)
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(level == shown ? .primary : .secondary)
+                        .frame(maxWidth: .infinity, alignment: alignment(index))
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func alignment(_ index: Int) -> Alignment {
+        index == 0 ? .leading : index == Self.levels.count - 1 ? .trailing : .center
+    }
+
+    private static func index(_ value: Double) -> Int {
+        min(max(Int(value.rounded()), 0), levels.count - 1)
+    }
+
+    private func commit() {
+        guard let draft else { return }
+        let level = Self.levels[Self.index(draft)]
+        self.draft = nil
+        onCommit(level)
     }
 }

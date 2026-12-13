@@ -45,6 +45,22 @@ import UIKit
 // the plugin has no root to mount on, so its pages swap
 // the mini strip for the bar in `alohaPlayerInset`
 // (shortcut taps inert there — no tab bar to switch).
+// Orientation is one window-level state
+// (`AlohaLandscapeState`), not per-view geometry: a
+// full-screen cover removes the presenting hierarchy
+// from the window, so the pages under Cover Flow never
+// see the turn back to portrait and their geometry
+// state stayed landscape — the row/chrome bar stuck
+// (Jack 2026-12-13). Coda reads the same fact off the
+// window (`isPhoneLandscape`, IOSMainWindow.swift:
+// 819-822: vertical size class compact on a phone);
+// Aloha's Duo inner display is regular both ways, so
+// the scene's interface orientation is the read here,
+// refreshed by notification, which fires covered or
+// not. Landscape shortcut switches push left/right by
+// shortcut order (Coda `openShortcut`/`slide`,
+// IOSMainWindow.swift:1214-1219,1261-1303, PageSlide
+// Theme.swift:191-196).
 
 /// The two mini-bar sets (Jack 2026-12-13: 迷你条做两套
 /// 切换, so Coda's bar never conflicts with Aloha's own):
@@ -74,6 +90,14 @@ enum AlohaCoverFlowShortcut: Hashable {
 
     static let leading: [AlohaCoverFlowShortcut] = [.recommend, .explore, .library]
     static let trailing: [AlohaCoverFlowShortcut] = [.cloud, .recents, .downloaded, .collections]
+
+    /// Bar order, for the left/right page push (Coda
+    /// `openShortcut`, IOSMainWindow.swift:1216-1218:
+    /// `leading + trailing`, forward when the target's
+    /// index is at or after the current shortcut's).
+    var orderIndex: Int {
+        (Self.leading + Self.trailing).firstIndex(of: self) ?? 0
+    }
 
     var icon: String {
         switch self {
@@ -119,6 +143,223 @@ final class AlohaCoverFlowChrome: ObservableObject {
     }
 }
 
+/// The one landscape fact every mini-bar surface reads:
+/// the app root's chrome bar, each page's
+/// `alohaPlayerInset`, the Cover Flow modifier/screen
+/// and the plugin's mini host. Read from the window
+/// scene's interface orientation (bounds aspect while
+/// the orientation is still unknown), never from a
+/// page's own geometry — under a full-screen cover the
+/// presenting hierarchy leaves the window and stops
+/// receiving geometry, so a per-page `width > height`
+/// state froze at landscape when the phone turned back
+/// and the row/chrome bar never came down (Jack
+/// 2026-12-13). Notifications fire covered or not;
+/// visible surfaces also `refresh()` on their geometry
+/// changes, which covers a Duo fold (geometry moves,
+/// device orientation may not). Coda's equivalent read
+/// is `isPhoneLandscape` (IOSMainWindow.swift:819-822);
+/// the Duo inner display is regular in both
+/// orientations, so size class alone cannot say it here.
+@MainActor
+final class AlohaLandscapeState: ObservableObject {
+    static let shared = AlohaLandscapeState()
+    @Published private(set) var isLandscape = false
+    private var observers: [NSObjectProtocol] = []
+    private var refreshToken = 0
+
+    private init() {
+        refresh()
+        #if os(iOS)
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        let center = NotificationCenter.default
+        for name in [UIDevice.orientationDidChangeNotification,
+                     UIApplication.didBecomeActiveNotification,
+                     UIScene.didActivateNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { AlohaLandscapeState.shared.refreshSoon() }
+            })
+        }
+        #endif
+    }
+
+    /// Re-read the scene now. A visible surface calls
+    /// this on geometry change (rotation/fold), so the
+    /// state follows even if a notification is missed.
+    func refresh() {
+        #if os(iOS)
+        guard let scene = UIApplication.shared.appWindowScene else { return }
+        let landscape: Bool
+        if scene.interfaceOrientation.isLandscape {
+            landscape = true
+        } else if scene.interfaceOrientation.isPortrait {
+            landscape = false
+        } else {
+            let bounds = scene.coordinateSpace.bounds
+            landscape = bounds.width > bounds.height && bounds.width > 0
+        }
+        if landscape != isLandscape { isLandscape = landscape }
+        #endif
+    }
+
+    /// The scene's orientation can lag the device
+    /// notification by a turn of the run loop (and the
+    /// rotation animation by more): re-read now, next
+    /// turn, and after the turn would have finished.
+    private func refreshSoon() {
+        refresh()
+        refreshToken += 1
+        let token = refreshToken
+        for delay in [0.05, 0.45] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.refreshToken == token else { return }
+                self.refresh()
+            }
+        }
+    }
+}
+
+#if os(iOS)
+/// Coda's left/right page push for a tab chosen from
+/// code (the landscape nav capsule), adapted from
+/// `NativeTabPush` (IOSMainWindow.swift:1382-1538) with
+/// `AppAnimation.PageSlide` timing (Theme.swift:
+/// 191-196: 0.38s, timingCurve 0.32/0.72/0/1): the
+/// shown page's picture covers the tab view's own
+/// cross-fade and moves out while the container brings
+/// the next page in from the side the capsule order
+/// points to; the fade itself is dropped. `prepare()`
+/// before the selection/path change, `run` after it.
+@MainActor
+enum AlohaPageSlide {
+    static let duration: Double = 0.38
+    private static var timing: CAMediaTimingFunction {
+        CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
+    }
+
+    @MainActor
+    final class Prepared {
+        private let controller: UITabBarController
+        private let container: UIView
+        private let picture: UIView?
+
+        init(controller: UITabBarController, container: UIView, picture: UIView?) {
+            self.controller = controller
+            self.container = container
+            self.picture = picture
+        }
+
+        func cancel() { picture?.removeFromSuperview() }
+
+        /// Wait until the tab view has actually put the
+        /// target page in (some frames after the
+        /// selection change; at once when the visible
+        /// tab stays — a More-folded destination swap),
+        /// then push. Coda `Prepared.run`
+        /// (IOSMainWindow.swift:1426-1438).
+        func run(forward: Bool, tab index: Int) {
+            var waited = 0
+            func check() {
+                let shown = controller.selectedIndex == index
+                    && controller.selectedViewController?.viewIfLoaded?.isDescendant(of: container) == true
+                if shown || waited > 60 { return start(forward: forward) }
+                waited += 1
+                DispatchQueue.main.async(execute: check)
+            }
+            check()
+        }
+
+        private func start(forward: Bool) {
+            let width = container.bounds.width
+            let side: CGFloat = forward ? 1 : -1
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [picture] in picture?.removeFromSuperview() }
+            let incoming = CABasicAnimation(keyPath: "transform.translation.x")
+            incoming.fromValue = side * width
+            incoming.toValue = 0
+            incoming.isAdditive = true
+            incoming.duration = AlohaPageSlide.duration
+            incoming.timingFunction = AlohaPageSlide.timing
+            container.layer.add(incoming, forKey: "aloha.tabPush")
+            AlohaPageSlide.dropFades(in: container, depth: 4)
+            if let picture {
+                let outgoing = CABasicAnimation(keyPath: "transform.translation.x")
+                outgoing.fromValue = 0
+                outgoing.toValue = -side * width
+                outgoing.duration = AlohaPageSlide.duration
+                outgoing.timingFunction = AlohaPageSlide.timing
+                outgoing.fillMode = .forwards
+                outgoing.isRemovedOnCompletion = false
+                picture.layer.add(outgoing, forKey: "aloha.tabPush")
+            }
+            CATransaction.commit()
+            // The tab view starts its fade in this pass
+            // or the next; drop it in both
+            // (IOSMainWindow.swift:1470-1475).
+            let container = container
+            DispatchQueue.main.async {
+                AlohaPageSlide.dropFades(in: container, depth: 4)
+                DispatchQueue.main.async { AlohaPageSlide.dropFades(in: container, depth: 4) }
+            }
+        }
+    }
+
+    static func prepare() -> Prepared? {
+        guard let (controller, container) = pages(),
+              let host = container.superview else { return nil }
+        let picture = container.snapshotView(afterScreenUpdates: false)
+        if let picture {
+            picture.frame = container.frame
+            picture.isUserInteractionEnabled = false
+            host.insertSubview(picture, aboveSubview: container)
+        }
+        return Prepared(controller: controller, container: container, picture: picture)
+    }
+
+    /// Cross-fades only: opacity animations and
+    /// transitions, not the page's own motion
+    /// (IOSMainWindow.swift:1488-1500).
+    fileprivate static func dropFades(in view: UIView, depth: Int) {
+        let layer = view.layer
+        for key in layer.animationKeys() ?? [] where !key.hasPrefix("aloha.") {
+            guard let animation = layer.animation(forKey: key) else { continue }
+            if animation is CATransition
+                || (animation as? CAPropertyAnimation)?.keyPath == "opacity" {
+                layer.removeAnimation(forKey: key)
+            }
+        }
+        guard depth > 0 else { return }
+        for subview in view.subviews { dropFades(in: subview, depth: depth - 1) }
+    }
+
+    /// The tab bar controller's child holding the pages,
+    /// beside the tab bar's own (IOSMainWindow.swift:
+    /// 1502-1538). Nil in the sidebar form / plugin —
+    /// the switch then just happens, unanimated.
+    private static func pages() -> (controller: UITabBarController, container: UIView)? {
+        guard let scene = UIApplication.shared.appWindowScene else { return nil }
+        for window in scene.windows where window.isKeyWindow {
+            guard let controller = tabBarController(in: window.rootViewController) else { continue }
+            let container = controller.view.subviews.first { view in
+                !view.isHidden && view.bounds.size == controller.view.bounds.size
+                    && !controller.tabBar.isDescendant(of: view)
+            }
+            return container.map { (controller, $0) }
+        }
+        return nil
+    }
+
+    private static func tabBarController(in controller: UIViewController?) -> UITabBarController? {
+        guard let controller else { return nil }
+        if let tabs = controller as? UITabBarController { return tabs }
+        for child in controller.children {
+            if let tabs = tabBarController(in: child) { return tabs }
+        }
+        return nil
+    }
+}
+#endif
+
 /// The app mounts the landscape chrome bar at its window
 /// root (every main page, settings included); pages then
 /// keep their own mini strip down in landscape so the bar
@@ -152,17 +393,40 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
     }
 
     final class Probe: UIView {
-        var hidesBar = false
+        var hidesBar = false {
+            didSet { if hidesBar != oldValue { attempts = 0 } }
+        }
+        private var attempts = 0
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             apply()
         }
 
+        override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+            super.traitCollectionDidChange(previousTraitCollection)
+            // A turn/fold re-traits the window: re-assert
+            // the bar's visibility for the orientation
+            // now showing, so portrait always gets its
+            // tab bar/sidebar back even if an earlier
+            // apply raced the controller's layout.
+            apply()
+        }
+
         func apply() {
-            guard window != nil,
-                  let root = window?.rootViewController,
-                  let tabs = Self.tabBarController(in: root) else { return }
+            guard window != nil else { return }
+            guard let root = window?.rootViewController,
+                  let tabs = Self.tabBarController(in: root) else {
+                // At launch this probe can arrive before
+                // the tab bar controller does (Coda
+                // IOSMainWindow.swift:1655-1660 keeps
+                // looking); retry a few turns, then stop.
+                attempts += 1
+                if attempts <= 10 {
+                    DispatchQueue.main.async { [weak self] in self?.apply() }
+                }
+                return
+            }
             if #available(iOS 18.0, *) {
                 if tabs.isTabBarHidden != hidesBar {
                     tabs.setTabBarHidden(hidesBar, animated: false)
@@ -248,7 +512,8 @@ struct AlohaCoverFlowItem: Identifiable, Equatable {
 
 extension View {
     /// Landscape auto Cover Flow over a song-list page
-    /// (PhoneCoverFlow.swift:82-85,174-183: width > height),
+    /// (PhoneCoverFlow.swift:82-85,174-183; the turn is
+    /// read off the window, `AlohaLandscapeState`),
     /// presented full-screen with Coda's landscape chrome:
     /// back glass circle, centred title, shortcut capsules
     /// + mini player bar. `onOpen` (a page push, e.g. a
@@ -283,22 +548,42 @@ private struct AlohaCoverFlowModifier: ViewModifier {
 
     @Environment(\.dismiss) private var dismiss
     @State private var presented = false
-    @State private var isLandscape = false
+    /// Window-level orientation (`AlohaLandscapeState`):
+    /// this page's own geometry stops arriving while
+    /// the cover is up, so it cannot be the source —
+    /// that freeze is what stuck the row in portrait.
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    private var isLandscape: Bool { orientation.isLandscape }
     /// Back / shortcut / open left the row while still
     /// landscape: stay down until the phone turns back.
     @State private var suppressed = false
 
+    /// Landscape raises the row (unless left by hand);
+    /// portrait always takes it down and re-arms it, so
+    /// the next turn raises it again.
+    private func syncOrientation() {
+        if isLandscape {
+            if !suppressed { presented = true }
+        } else {
+            presented = false
+            suppressed = false
+        }
+    }
+
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                let landscape = size.width > size.height && size.width > 0
-                isLandscape = landscape
-                if landscape {
-                    if !suppressed { presented = true }
-                } else {
-                    presented = false
-                    suppressed = false
-                }
+            // Geometry still refreshes the shared read
+            // (a Duo fold moves geometry without a device
+            // orientation change); the decision itself
+            // is the window's orientation, above.
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                orientation.refresh()
+                syncOrientation()
+            }
+            .onChange(of: orientation.isLandscape) { _, _ in syncOrientation() }
+            .onAppear {
+                orientation.refresh()
+                syncOrientation()
             }
             .fullScreenCover(isPresented: $presented, onDismiss: {
                 // Rotation dismissal race (Jack 2026-12-13:
@@ -326,7 +611,19 @@ private struct AlohaCoverFlowModifier: ViewModifier {
                                      onPlay: onPlay,
                                      onOpen: open,
                                      onBack: back,
-                                     onShortcut: shortcut)
+                                     onShortcut: shortcut,
+                                     onPortrait: {
+                                         // Turned back: down
+                                         // without suppressing
+                                         // (not a hand leave),
+                                         // and no page pop —
+                                         // portrait shows the
+                                         // page that was under
+                                         // the row, with its
+                                         // portrait mini/tab.
+                                         suppressed = false
+                                         presented = false
+                                     })
                     .environment(\.colorScheme, .dark)
             }
             .transaction { $0.animation = nil }
@@ -369,6 +666,11 @@ private struct AlohaCoverFlowScreen: View {
     let onOpen: (Int) -> Void
     let onBack: () -> Void
     let onShortcut: (AlohaCoverFlowShortcut) -> Void
+    /// The window turned portrait while the row was up:
+    /// dismiss it (the screen is the one surface that
+    /// certainly sees the turn — it is on top).
+    let onPortrait: () -> Void
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     /// The bottom bar follows the mini-bar pick
     /// (`AlohaMiniBarStyle`): Coda chrome, or Aloha's
     /// original capsule (only while a track plays, as
@@ -433,6 +735,17 @@ private struct AlohaCoverFlowScreen: View {
         .ignoresSafeArea()
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        // This screen rotates with the window even
+        // though the page under it does not report the
+        // turn: refresh the shared orientation from its
+        // geometry, and leave the moment the window is
+        // portrait again.
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            orientation.refresh()
+        }
+        .onChange(of: orientation.isLandscape) { _, landscape in
+            if !landscape { onPortrait() }
+        }
         .onAppear {
             // A search field underneath must not keep the
             // keyboard up (PhoneCoverFlow.swift:296-299).

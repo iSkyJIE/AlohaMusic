@@ -515,22 +515,33 @@ extension AlohaModule: GnoixNowPlayingProviding {
 private struct NowPlayingMiniHost: View {
     @ObservedObject var module: AlohaModule
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    /// Window orientation (`AlohaLandscapeState`), so
+    /// this slot follows the turn back to portrait too
+    /// instead of keeping a landscape-era bar.
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
 
     var body: some View {
-        if let viewModel = module.sharedViewModel {
-            // The mini-bar pick applies here too: Aloha's
-            // original strip, or Coda's mini capsule (the
-            // landscape chrome bar rides the pages' own
-            // inset in the plugin, never this host slot).
-            if miniBarStyle == .coda {
-                AlohaCoverFlowMiniPlayer(player: viewModel.player)
-                    .frame(height: 52)
-            } else {
-                PlayerStrip(player: viewModel.player)
+        Group {
+            if let viewModel = module.sharedViewModel {
+                // The mini-bar pick applies here too:
+                // Aloha's original strip, or Coda's mini
+                // capsule in portrait only — in landscape
+                // the chrome bar rides the pages' own
+                // inset in the plugin, never this host
+                // slot, so the slot empties rather than
+                // doubling the bar; portrait restores
+                // the capsule.
+                if miniBarStyle == .coda {
+                    if !orientation.isLandscape {
+                        AlohaCoverFlowMiniPlayer(player: viewModel.player)
+                            .frame(height: 52)
+                    }
+                } else {
+                    PlayerStrip(player: viewModel.player)
+                }
             }
-        } else {
-            EmptyView()
         }
+        .onAppear { orientation.refresh() }
     }
 }
 

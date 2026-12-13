@@ -112,6 +112,102 @@ private final class PlayerObservationTokens {
     }
 }
 
+/// The expected-quality stops of Coda's 音源优选 sliders
+/// (PlaybackPreferenceSections.swift `QualitySliderRow`,
+/// SettingsManager.swift:149-189 `PlaybackQualityLevel`):
+/// 标准 / 较高 / 极高 / 无损 / Hi-Res / 母带 / 最高. Aloha's
+/// channels answer only standard (128k) / high (320k) /
+/// lossless, so 较高 and 极高 both ask high and 无损 and
+/// above all ask lossless-first — the stops persist and
+/// display as Coda's, the request collapses to what the
+/// resolver can ask for (stated gap: no 192k, Hi-Res,
+/// master or spatial tier reaches a channel).
+enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
+    case standard, higher, exhigh, lossless, hires, master, highest
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .standard: return L.string("coda.quality.level.standard")
+        case .higher: return L.string("coda.quality.level.higher")
+        case .exhigh: return L.string("coda.quality.level.exhigh")
+        case .lossless: return L.string("coda.quality.level.lossless")
+        case .hires: return L.string("coda.quality.level.hires")
+        case .master: return L.string("coda.quality.level.master")
+        case .highest: return L.string("coda.quality.level.highest")
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .standard: return L.string("coda.quality.level.standard.detail")
+        case .higher: return L.string("coda.quality.level.higher.detail")
+        case .exhigh: return L.string("coda.quality.level.exhigh.detail")
+        case .lossless: return L.string("coda.quality.level.lossless.detail")
+        case .hires: return L.string("coda.quality.level.hires.detail")
+        case .master: return L.string("coda.quality.level.master.detail")
+        case .highest: return L.string("coda.quality.level.highest.detail")
+        }
+    }
+
+    /// What the resolver is asked for at this stop.
+    var preference: MusicQualityPreference {
+        switch self {
+        case .standard: return .standard
+        case .higher, .exhigh: return .high
+        case .lossless, .hires, .master, .highest: return .losslessPreferred
+        }
+    }
+
+    /// The persisted settings tier this stop corresponds to,
+    /// so Settings › Audio Quality and the More menu agree
+    /// with the active network's slider.
+    var audioQualityPreference: AudioQualityPreference {
+        switch self {
+        case .standard: return .standard
+        case .higher, .exhigh: return .high
+        case .lossless, .hires, .master, .highest: return .losslessFirst
+        }
+    }
+
+    /// The tier a playing stream's format actually is, for
+    /// the badge under the scrubber: Hi-Res when the file
+    /// itself is above CD depth/rate, else 无损 / 极高 /
+    /// 较高 / 标准 by bitrate. Nil while unconfirmed.
+    static func actual(format: MusicAudioFormat?) -> AlohaExpectedQualityLevel? {
+        guard let format, format.codec != .unknown else { return nil }
+        if format.isLossless {
+            if (format.bitDepth ?? 16) > 16 || (format.sampleRate ?? 44_100) > 48_000 {
+                return .hires
+            }
+            return .lossless
+        }
+        guard let bitrate = format.bitrate else { return nil }
+        if bitrate >= 250 { return .exhigh }
+        if bitrate >= 160 { return .higher }
+        return .standard
+    }
+
+    /// The tier a channel claimed for its stream
+    /// (`ResolvedSourceStream.claimedQuality`: "999", "flac",
+    /// "exhigh", "320", "PQ"…), when the file itself has not
+    /// been probed (plugin streams). Nil for a claim that
+    /// names no tier.
+    static func claimed(_ claim: String?) -> AlohaExpectedQualityLevel? {
+        guard let claim else { return nil }
+        let text = claim.lowercased()
+        if text.contains("master") || text.contains("母带") { return .master }
+        if text.contains("hires") || text.contains("hi-res") || text.contains("24bit") { return .hires }
+        if text.contains("lossless") || text.contains("flac") || text.contains("alac")
+            || text.contains("wav") || text == "999" { return .lossless }
+        if text.contains("exhigh") || text.contains("320") { return .exhigh }
+        if text.contains("higher") || text.contains("192") { return .higher }
+        if text.contains("standard") || text.contains("128") { return .standard }
+        return nil
+    }
+}
+
 @MainActor @Observable
 public final class PlayerViewModel {
     private let settingsStore: PluginSettingsStore?
@@ -518,8 +614,10 @@ public final class PlayerViewModel {
     /// LX source's name, the extension's name — falling back to
     /// the raw provider id when the source is gone.
     func channelDisplayName(for provider: String) -> String {
-        if let channel = subscription?.listing.channels.first(where: { $0.id == provider }) {
-            return channel.displayName(languageCode: Locale.current.language.languageCode?.identifier ?? "en")
+        if let channel = subscription?.displayListing.channels.first(where: { $0.id == provider }) {
+            let name = channel.displayName(
+                languageCode: Locale.current.language.languageCode?.identifier ?? "en")
+            if name != provider { return name }
         }
         if provider.hasPrefix("lx:"), let source = lxSources?.sources.first(where: { "lx:\($0.id)" == provider }) {
             return source.info.name
@@ -527,7 +625,70 @@ public final class PlayerViewModel {
         if provider.hasPrefix("ext:"), let ext = extSources?.extensions.first(where: { "ext:\($0.id)" == provider }) {
             return ext.name
         }
-        return provider
+        // Plugin stream providers answer as "plugin:<source>"
+        // (AlohaPluginStreamProvider / AlohaForeignStreamProvider);
+        // the list shows the source's manifest name, never the
+        // raw id (Jack 2026-12-13).
+        let bare = provider.hasPrefix("plugin:")
+            ? String(provider.dropFirst("plugin:".count)) : provider
+        if let owner = AlohaPluginManager.shared.owner(ofSource: bare),
+           let source = owner.manifest.sources.first(where: { $0.id == bare }) {
+            let name = source.name.localized
+            if !name.isEmpty { return name }
+        }
+        return Self.knownChannelName(bare) ?? bare
+    }
+
+    /// Proper names for the ids playback answers with when no
+    /// listing or manifest names them: the 官方源 six channels
+    /// (original-plugin plugin.json: 咪咕/念心/VKeys/GD音乐台/
+    /// 星海/HYW) and the platforms a plugin source id names.
+    static func knownChannelName(_ id: String) -> String? {
+        switch id {
+        case "migu", "aloha-migu": return L.string("music.platform.migu")
+        case "nianxin": return L.string("coda.channel.nianxin")
+        case "vkeys": return "VKeys"
+        case "gdstudio": return L.string("coda.channel.gdstudio")
+        case "xinghai": return L.string("coda.channel.xinghai")
+        case "hyw": return "HYW"
+        case "netease", "aloha-netease": return L.string("music.platform.netease")
+        case "qq", "aloha-qq": return L.string("music.platform.qq")
+        case "kuwo", "aloha-kuwo": return L.string("music.platform.kuwo")
+        case "youtube", "aloha-youtube": return "YouTube"
+        case "spotify": return "Spotify"
+        case "kugou", "aloha-kugou": return L.string("coda.channel.kugou")
+        case "bodian": return L.string("coda.channel.bodian")
+        case "qishui": return L.string("coda.channel.qishui")
+        case "apple", "aloha-apple": return "Apple Music"
+        case "aloha-original", "aloha-channels": return L.string("sources.official")
+        default: return nil
+        }
+    }
+
+    /// The 官方源 six channel ids, in the plugin's own order
+    /// (original-plugin plugin.json), for the 播放渠道 list:
+    /// the added source's / plugin's listing when it has
+    /// loaded, else the six while the 官方源 plugin is
+    /// installed. Empty without the official source — nothing
+    /// is built in.
+    var officialChannelIDs: [String] {
+        let known = ["migu", "nianxin", "vkeys", "gdstudio", "xinghai", "hyw"]
+        if let subscription {
+            let listed = subscription.displayListing.channels.map(\.id)
+                .filter { known.contains($0) }
+            if !listed.isEmpty { return listed }
+            if subscription.hasOfficialSource
+                || AlohaPluginManager.shared.officialSourcePluginInstalled {
+                return known
+            }
+        }
+        return []
+    }
+
+    /// Load the 官方源 plugin's channel listing for display
+    /// (no-op with an added address or no plugin).
+    func loadOfficialChannels() async {
+        await subscription?.loadPluginChannels()
     }
     /// The last sourced resolution's per-channel outcomes (the
     /// Channels sheet's rows): set when the current track
@@ -1775,7 +1936,7 @@ public final class PlayerViewModel {
                 await notePlayFailure(run: run)
                 return
             }
-            let preference = MusicQualityPreference.from(settings.audioQuality)
+            let preference = effectiveQualityPreference(settings)
             let isRefresh = candidate == failed
             do {
                 var chosen = try await resolver.refresh(
@@ -2501,7 +2662,7 @@ public final class PlayerViewModel {
         if let selection = localSelection(for: track), selection.url == url {
             currentProbe = selection.probe.probeResult()
             let settings = settingsStore?.settings ?? PluginSettings()
-            currentDegraded = MusicQualityPreference.from(settings.audioQuality).wantsLossless && !selection.probe.isLossless
+            currentDegraded = effectiveQualityPreference(settings).wantsLossless && !selection.probe.isLossless
             trustedDuration = selection.probe.duration ?? track.durationSeconds
         } else {
             currentProbe = nil
@@ -2680,7 +2841,7 @@ public final class PlayerViewModel {
         currentResolvedStream = nil
         currentProbe = selection.probe.probeResult()
         let settings = settingsStore?.settings ?? PluginSettings()
-        currentDegraded = MusicQualityPreference.from(settings.audioQuality).wantsLossless && !selection.probe.isLossless
+        currentDegraded = effectiveQualityPreference(settings).wantsLossless && !selection.probe.isLossless
         trustedDuration = selection.probe.duration ?? track.durationSeconds
         let item = AVPlayerItem(url: selection.url)
         observeItemStatus(item, run: run)
@@ -3193,7 +3354,7 @@ public final class PlayerViewModel {
         }
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { return }
-        let preference = MusicQualityPreference.from(settings.audioQuality)
+        let preference = effectiveQualityPreference(settings)
         let candidate = MusicCandidate(
             route: MusicRoutes.Route(platform, provider), songID: resolved.candidate.songID)
         let at = currentTime
@@ -3251,6 +3412,70 @@ public final class PlayerViewModel {
     var defaultAudioQuality: AudioQualityPreference {
         get { settingsStore?.settings.audioQuality ?? .losslessFirst }
         set { settingsStore?.settings.audioQuality = newValue }
+    }
+
+    // MARK: Expected quality (Coda 音源优选 sliders)
+    //
+    // Persisted under Coda's own keys
+    // (SettingsManager.swift:215-219): the Wi-Fi and cellular
+    // stops and the spatial-audio preference. Unset until the
+    // listener moves a slider; until then the settings tier
+    // above is what playback asks for, as before.
+
+    /// Whether the current network is metered, so the cellular
+    /// slider applies (Coda `usesCellularQuality`): an
+    /// expensive path — cellular or a phone hotspot.
+    var usesCellularQuality: Bool { MusicNetworkPath.shared.expensive }
+
+    func expectedQuality(metered: Bool) -> AlohaExpectedQualityLevel? {
+        UserDefaults.standard.string(forKey: metered
+            ? "settings.cellularPlaybackQuality"
+            : "settings.wifiPlaybackQuality")
+            .flatMap(AlohaExpectedQualityLevel.init(rawValue:))
+    }
+
+    /// The active network's expected stop, when one is set.
+    var activeExpectedQuality: AlohaExpectedQualityLevel? {
+        expectedQuality(metered: usesCellularQuality)
+    }
+
+    /// Store a slider stop. The active network's stop also
+    /// becomes the settings tier, so every other quality
+    /// surface agrees; the caller moves the playing song.
+    func setExpectedQuality(_ level: AlohaExpectedQualityLevel, metered: Bool) {
+        UserDefaults.standard.set(level.rawValue, forKey: metered
+            ? "settings.cellularPlaybackQuality"
+            : "settings.wifiPlaybackQuality")
+        if metered == usesCellularQuality {
+            defaultAudioQuality = level.audioQualityPreference
+        }
+    }
+
+    /// 优先全景声 (Coda `settings.preferSpatialAudio`).
+    /// Persisted only: no Aloha channel or plugin API asks
+    /// for a spatial mix, so playback cannot honour it yet
+    /// (stated gap).
+    var preferSpatialAudio: Bool {
+        get { UserDefaults.standard.bool(forKey: "settings.preferSpatialAudio") }
+        set { UserDefaults.standard.set(newValue, forKey: "settings.preferSpatialAudio") }
+    }
+
+    /// What a resolve asks for: the active network's expected
+    /// stop when the listener set one, else the settings tier.
+    func effectiveQualityPreference(_ settings: PluginSettings) -> MusicQualityPreference {
+        activeExpectedQuality?.preference
+            ?? MusicQualityPreference.from(settings.audioQuality)
+    }
+
+    /// The playing stream's actual tier for the quality badge:
+    /// probed format first, then the channel's claim, then
+    /// the expected stop — the badge names a tier, not the
+    /// static 音质, and follows quality/source switches
+    /// because every switch replaces the probe/stream.
+    var currentQualityLevel: AlohaExpectedQualityLevel? {
+        AlohaExpectedQualityLevel.actual(format: currentQualityFormat)
+            ?? AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality)
+            ?? activeExpectedQuality
     }
 
     /// Play the current song at another quality, from the same
@@ -3353,7 +3578,7 @@ public final class PlayerViewModel {
         return try await resolver.select(
             trackIDs: track.allSongIDs,
             track: track,
-            preference: MusicQualityPreference.from(settings.audioQuality),
+            preference: effectiveQualityPreference(settings),
             key: settings.key(for: "hyw"),
             disabledProviders: disabled,
             preferredProvider: preferred
@@ -3713,7 +3938,7 @@ public final class PlayerViewModel {
             currentResolvedStream = nil
             currentProbe = selection.probe.probeResult()
             let settings = settingsStore?.settings ?? PluginSettings()
-            currentDegraded = MusicQualityPreference.from(settings.audioQuality).wantsLossless
+            currentDegraded = effectiveQualityPreference(settings).wantsLossless
                 && !selection.probe.isLossless
             trustedDuration = selection.probe.duration ?? track.durationSeconds
         case .own(let stream):

@@ -3549,7 +3549,7 @@ extension View {
 ///   the tab bar (GlassTabBar.swift:226-340 legacyOverlay;
 ///   Theme.Layout.FloatingChrome horizontalMargin 12,
 ///   barSpacing 8, miniPlayerHeight 52), landscape
-///   (width > height, PhoneCoverFlow.swift:174-183) the
+///   (window orientation, `AlohaLandscapeState`) the
 ///   chrome bar instead of the capsule/panel, always up
 ///   like Coda's window bar (IOSMainWindow.swift:
 ///   1028-1042) — in the app the root mounts it over
@@ -3563,13 +3563,21 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
     let contentGap: CGFloat
     @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
-    @State private var landscape = false
+    /// Window orientation, not this page's geometry:
+    /// under a full-screen Cover Flow the page leaves
+    /// the window and its geometry froze at landscape,
+    /// so the inset kept the chrome clearance/bar in
+    /// portrait instead of restoring the portrait
+    /// capsule (`AlohaLandscapeState`).
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    private var landscape: Bool { orientation.isLandscape }
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                landscape = size.width > size.height && size.width > 0
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                orientation.refresh()
             }
+            .onAppear { orientation.refresh() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if miniBarStyle == .coda, landscape {
                     if chromeAtRoot {
