@@ -525,14 +525,17 @@ private struct NowPlayingMiniHost: View {
             if let viewModel = module.sharedViewModel {
                 // The mini-bar pick applies here too:
                 // Aloha's original strip, or Coda's mini
-                // capsule in portrait only — in landscape
-                // the chrome bar rides the pages' own
-                // inset in the plugin, never this host
-                // slot, so the slot empties rather than
-                // doubling the bar; portrait restores
-                // the capsule.
+                // capsule in portrait only, and only
+                // while a track plays (Jack 2026-12-13:
+                // 竖屏未在播放不显示迷你条) — in
+                // landscape the chrome bar rides the
+                // pages' own inset in the plugin, never
+                // this host slot, so the slot empties
+                // rather than doubling the bar; portrait
+                // restores the capsule with the track.
                 if miniBarStyle == .coda {
-                    if !orientation.isLandscape {
+                    if !orientation.isLandscape,
+                       viewModel.player.currentTrack != nil {
                         AlohaCoverFlowMiniPlayer(player: viewModel.player)
                             .frame(height: 52)
                     }
