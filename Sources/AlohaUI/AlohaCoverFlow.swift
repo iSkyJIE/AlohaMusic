@@ -1389,16 +1389,29 @@ struct AlohaLandscapeChromeBar: View {
     let onSelect: (AlohaCoverFlowShortcut) -> Void
 
     @State private var chosen: AlohaCoverFlowShortcut?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var shown: AlohaCoverFlowShortcut? { chosen ?? current }
 
     var body: some View {
         GeometryReader { proxy in
             let cell = Self.cellWidth(forBarWidth: proxy.size.width)
+            // Duo outer landscape is far narrower than a
+            // slab phone's (~640pt vs ~850pt): the legacy
+            // mini (cover 40 + three 36pt transports +
+            // padding, GlassTabBar.swift:273-340) leaves
+            // no room for the title and it clips to a
+            // sliver (Jack dev196 screenshot). Coda's own
+            // compact form (compactOverlay, :231-234:
+            // inline metrics, own glass) is the narrow
+            // presentation; wide bars keep legacyOverlay.
+            let compact = proxy.size.width < 700
             GlassGroup(spacing: 10) {
                 HStack(spacing: 10) {
                     capsule(AlohaCoverFlowShortcut.leading, cell: cell)
-                    AlohaCoverFlowMiniPlayer(player: player)
+                    AlohaCoverFlowMiniPlayer(
+                        player: player,
+                        presentation: compact ? .compactOverlay : .legacyOverlay)
                         .frame(maxWidth: .infinity)
                     capsule(AlohaCoverFlowShortcut.trailing, cell: cell)
                 }
@@ -1413,7 +1426,12 @@ struct AlohaLandscapeChromeBar: View {
         let available = width - 10 * 2
         let insets: CGFloat = 4 * 4
         let cell = (available * 0.58 - insets) / 7
-        return min(max(cell.rounded(), 46), 68)
+        // No 46pt floor (GlassTabBar.swift:443): on a
+        // narrow Duo outer bar the floor makes the two
+        // capsules eat the centre mini player and clip
+        // its title; the 0.58 share itself is kept, so
+        // proportions stay Coda's at every width.
+        return min(cell.rounded(), 68)
     }
 
     private func capsule(_ items: [AlohaCoverFlowShortcut], cell: CGFloat) -> some View {
@@ -1424,7 +1442,16 @@ struct AlohaLandscapeChromeBar: View {
     /// GlassTabBar.swift:539-547: mark at once, act a turn
     /// later, hand back after 0.8s if nothing opened.
     private func choose(_ item: AlohaCoverFlowShortcut) {
-        chosen = item
+        // Coda GlassTabBar.swift:110: the tap itself runs
+        // inside withAnimation(settle); a bare state set
+        // plus .animation(value:) teleported the pill
+        // (Jack: 点击时的动效全没), because the page
+        // switch that follows commits in a still
+        // transaction and swallows the implicit one.
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15)
+                      : .spring(response: 0.35, dampingFraction: 0.82)) {
+            chosen = item
+        }
         DispatchQueue.main.async { onSelect(item) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             if chosen == item { chosen = nil }
@@ -1488,14 +1515,20 @@ private struct AlohaChromeCapsule: View {
         let icon = min(max((cell * 0.37).rounded(), 19), 23)
         let width = cell * CGFloat(items.count)
         ZStack(alignment: .leading) {
-            if let pillX = pillCentre(width: width) {
-                Capsule(style: .continuous)
-                    .fill(colorScheme == .dark
-                          ? Color.white.opacity(0.10)
-                          : Color.black.opacity(0.075))
-                    .frame(width: cell, height: 52 - 8)
-                    .position(x: pillX, y: (52 - 8) / 2)
-            }
+            // Always in the tree and moved by offset:
+            // a conditional pill inserted at the target
+            // cell (cross-capsule tap) has nothing to
+            // slide from, and .position does not
+            // interpolate under withAnimation the way
+            // offset does. Hidden by opacity when the
+            // selection lives in the other capsule.
+            Capsule(style: .continuous)
+                .fill(colorScheme == .dark
+                      ? Color.white.opacity(0.10)
+                      : Color.black.opacity(0.075))
+                .frame(width: cell, height: 52 - 8)
+                .offset(x: (pillCentre(width: width) ?? cell / 2) - cell / 2)
+                .opacity(pillCentre(width: width) == nil ? 0 : 1)
             HStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element) { index, item in
                     Button { onChoose(item) } label: {
@@ -1518,11 +1551,10 @@ private struct AlohaChromeCapsule: View {
         .frame(width: width, height: 52 - 8)
         .contentShape(Rectangle())
         .simultaneousGesture(dragGesture(width: width))
-        // The pill slides between cells on a tap/commit
-        // and settles after a drag (GlassTabBar :89,118);
-        // while the finger holds it, it tracks 1:1.
-        .animation(isDragging ? nil : settle, value: shownIndex)
-        .animation(isDragging ? nil : settle, value: isDragging)
+        // No implicit .animation(value:) here: tap and
+        // drag-end animate explicitly withAnimation
+        // (GlassTabBar.swift:110,156), drag tracking
+        // stays 1:1 with the finger.
         .padding(4)
         .glassSurface(.regular, in: Capsule())
     }
@@ -1590,9 +1622,9 @@ struct AlohaCoverFlowMiniPlayer: View {
     /// Coda IOSMiniPlayerBar.Presentation (GlassTabBar.swift:227-237):
     /// legacyOverlay draws own glass; bottom/inline accessory are
     /// system-owned surfaces (no glass), inline is compact.
-    enum Presentation { case legacyOverlay, bottomAccessory, inlineAccessory
-        var isInline: Bool { self == .inlineAccessory }
-        var drawsBackground: Bool { self == .legacyOverlay }
+    enum Presentation { case legacyOverlay, bottomAccessory, inlineAccessory, compactOverlay
+        var isInline: Bool { self == .inlineAccessory || self == .compactOverlay }
+        var drawsBackground: Bool { self == .legacyOverlay || self == .compactOverlay }
     }
     let player: PlayerViewModel
     var presentation: Presentation = .legacyOverlay
@@ -1601,6 +1633,7 @@ struct AlohaCoverFlowMiniPlayer: View {
         HStack(spacing: presentation.isInline ? 8 : 10) {
             Button { player.openNowPlaying() } label: { trackSummary }
                 .buttonStyle(.plain)
+                .layoutPriority(1)
                 .disabled(player.currentTrack == nil)
                 .accessibilityLabel(player.currentTrack.map {
                     "\($0.title)，\($0.displayArtist ?? "")"
