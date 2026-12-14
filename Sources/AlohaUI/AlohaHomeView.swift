@@ -1013,23 +1013,24 @@ private struct AlohaPluginMainNavigation: View {
             startsAtMusicSettings: false, embedded: true)
     }
 
-    @ViewBuilder
-    private func destination(_ tab: AlohaMainTab) -> some View {
+    // AnyView, not opaque: destination -> morePage -> destination
+    // would make the opaque return type refer to itself.
+    private func destination(_ tab: AlohaMainTab) -> AnyView {
         switch tab {
-        case .home: AlohaHomeView(viewModel: viewModel)
-        case .playlists: MyPlaylistsView(viewModel: viewModel)
-        case .search: AlohaPluginSearchPage(viewModel: viewModel)
-        case .history: HistoryAllView(viewModel: viewModel)
-        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .home: AnyView(AlohaHomeView(viewModel: viewModel))
+        case .playlists: AnyView(MyPlaylistsView(viewModel: viewModel))
+        case .search: AnyView(AlohaPluginSearchPage(viewModel: viewModel))
+        case .history: AnyView(HistoryAllView(viewModel: viewModel))
+        case .favorites: AnyView(LikedSongsView(viewModel: viewModel))
         case .cache:
-            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                               player: viewModel.player, viewModel: viewModel)
-        case .recommend: AlohaRecommendView(viewModel: viewModel)
-        case .explore: AlohaExploreView(viewModel: viewModel)
-        case .report: AlohaListeningReportView(viewModel: viewModel)
-        case .library: AlohaLibraryView(viewModel: viewModel)
-        case .settings: projectSettingsPage
-        case .more: morePage
+            AnyView(MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                               player: viewModel.player, viewModel: viewModel))
+        case .recommend: AnyView(AlohaRecommendView(viewModel: viewModel))
+        case .explore: AnyView(AlohaExploreView(viewModel: viewModel))
+        case .report: AnyView(AlohaListeningReportView(viewModel: viewModel))
+        case .library: AnyView(AlohaLibraryView(viewModel: viewModel))
+        case .settings: AnyView(projectSettingsPage)
+        case .more: AnyView(morePage)
         }
     }
 
