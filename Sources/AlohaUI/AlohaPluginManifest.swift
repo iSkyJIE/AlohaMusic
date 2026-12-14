@@ -366,7 +366,13 @@ struct AlohaPluginManifest: Codable, Hashable, Sendable {
     /// The Coda host API this build implements. A manifest's
     /// `host` range and `coda.version` name the Coda host, not
     /// Aloha's own version (1.0.141), so both read this.
-    static let hostVersion = "0.1.6"
+    // 0.1.7: Spotify plugin (host >=0.1.7) uses only APIs
+    // already here from Coda 0.1.6 — ui.web/openWebSession
+    // (PluginRuntime.swift:651-667), net/secrets, and
+    // requires all in hostCapabilities above — verified
+    // against its package 2026-12-14. What else Coda
+    // 0.1.7 added is unknown (no 0.1.7 source given).
+    static let hostVersion = "0.1.7"
     static var appVersion: String { hostVersion }
 }
 
