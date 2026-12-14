@@ -69,6 +69,7 @@ private struct AlohaMainNavigation: View {
     /// GlassTabBar.swift:376-408) land here: the row is
     /// presented full-screen, this navigation owns the tabs.
     @ObservedObject private var coverFlowChrome = AlohaCoverFlowChrome.shared
+    @ObservedObject private var coverFlowCenter = AlohaCoverFlowCenter.shared
     /// Landscape: Coda's chrome bar replaces the
     /// sidebar/tab bar + mini capsule on every main page
     /// (Jack 2026-12-13; Coda IOSMainWindow.swift:
@@ -166,6 +167,14 @@ private struct AlohaMainNavigation: View {
         // (LandscapeChromeBar.bottomInset).
         .background(AlohaNativeTabBarVisibility(hidesBar: showsChromeBar))
         .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
+        // Cover Flow at the window root, above the tab
+        // interface and below the chrome bar (Coda
+        // IOSMainWindow.swift:1008-1042): derived from
+        // landscape + the showing page's published row,
+        // so shortcut switches stay in landscape.
+        .overlay {
+            AlohaCoverFlowRootOverlay(expected: landscapeShortcut, gated: true)
+        }
         .overlay(alignment: .bottom) {
             if showsChromeBar {
                 GeometryReader { proxy in
@@ -211,6 +220,16 @@ private struct AlohaMainNavigation: View {
         }
         .onChange(of: slots) { _, _ in
             coverFlowChrome.registerHandler { applyCoverFlowShortcut($0) }
+        }
+        // A Cover Flow page becoming the showing page
+        // (More tile, push, tab) marks its shortcut, so
+        // the root overlay's gate matches it; a switch
+        // to a section without a row changes the mark
+        // first and the stale row stays hidden.
+        .onChange(of: coverFlowCenter.top?.owner) { _, _ in
+            if let current = coverFlowCenter.top?.current {
+                chromeShortcut = current
+            }
         }
         .onChange(of: coverFlowChrome.pendingToken) { _, _ in
             if let shortcut = coverFlowChrome.pending { applyCoverFlowShortcut(shortcut) }
@@ -283,6 +302,9 @@ private struct AlohaMainNavigation: View {
         // switch the same way, so the capsule order —
         // the order Jack sees — drives the push.
         let forward = shortcut.orderIndex >= (landscapeShortcut?.orderIndex ?? 0)
+        // The row above pushes the same way (Coda
+        // `slide`, IOSMainWindow.swift:1261-1263).
+        AlohaPageSlideDirection.set(forward)
         chromeShortcut = shortcut
         // Snapshot before the switch covers the tab
         // view's cross-fade; the push runs once the

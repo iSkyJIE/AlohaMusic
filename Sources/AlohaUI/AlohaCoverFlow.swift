@@ -19,10 +19,11 @@ import UIKit
 // button IOSMainWindow.swift:1174-1193, chrome above the
 // row IOSMainWindow.swift:1028-1042.
 // Coda mounts the row + chrome at the window root, above
-// the tab interface; Aloha's pages live inside a system
-// TabView (sidebar on Duo) / the Gnoix host, so the row is
-// presented full-screen instead — same result: no
-// sidebar, no search field, no song list under it.
+// the tab interface; Aloha does the same (root overlay in
+// the app, plugin root in the host) — pages only publish
+// their row (`AlohaCoverFlowCenter`). The earlier
+// per-page full-screen cover broke landscape switching
+// (dev177) and is gone.
 // Colour is Aloha's (Jack 2026-12-13: Cover Flow 背景不是
 // 黑色，依然应用配色主题): the floor/background is the
 // colour theme's canvas (ThemeBackdrop in the current
@@ -32,7 +33,7 @@ import UIKit
 // primary/secondary, play button keeps Coda's
 // white/black-disc ink.
 // Gaps: no Core Animation flip picture between rows
-// (CoverFlowFlip) — entry is a cut; no playlist/album
+// (CoverFlowFlip) — the live row pushes instead; no playlist/album
 // target playback loading state; shortcut taps navigate
 // only in the standalone app (the plugin has no tab bar
 // to switch — taps are inert there, the row stays up);
@@ -158,6 +159,53 @@ final class AlohaCoverFlowChrome: ObservableObject {
             pending = shortcut
             pendingToken += 1
         }
+    }
+}
+
+/// Coda `PageSlideDirection` + `CoverFlowPush`
+/// (PhoneCoverFlow.swift:33-70): which way pages are
+/// being pushed, read on every frame by the row's
+/// transition — a row on its way out keeps the
+/// transition it had, so the side cannot be baked in.
+/// Set before the switch (shortcut order, detail push
+/// forward, back backward); rests at forward.
+enum AlohaPageSlideDirection {
+    nonisolated(unsafe) static var forward = true
+    nonisolated(unsafe) static var leavingForward = true
+    static func set(_ forward: Bool) {
+        self.forward = forward
+        leavingForward = forward
+        // Rests at forward once the push is over (Coda
+        // `slide` settle, IOSMainWindow.swift:1292-1298);
+        // `leavingForward` is never reset.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.68) {
+            AlohaPageSlideDirection.forward = true
+        }
+    }
+}
+
+/// Pushes the Cover Flow row in or out as one piece
+/// (Coda `CoverFlowPush`, PhoneCoverFlow.swift:44-70):
+/// forward it comes in from the right and leaves to
+/// the left; back, the reverse. Same 0.38s
+/// timingCurve(0.32, 0.72, 0, 1) as the page push
+/// under it (`AppAnimation.PageSlide`, Theme.swift:
+/// 191-196), so row and page move together — no fade,
+/// no jump (Jack 2026-12-13: 所有项的切换都没有
+/// coda的流畅).
+private struct AlohaCoverFlowPush: GeometryEffect {
+    var phase: CGFloat
+    let leaving: Bool
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let forward = leaving ? AlohaPageSlideDirection.leavingForward
+            : AlohaPageSlideDirection.forward
+        let side: CGFloat = forward == leaving ? -1 : 1
+        return ProjectionTransform(
+            CGAffineTransform(translationX: side * phase * size.width, y: 0))
     }
 }
 
@@ -625,6 +673,151 @@ extension View {
     }
 }
 
+/// Coda `PhoneFlowCenter` (PhoneCoverFlow.swift:102-130)
+/// + root overlay (IOSMainWindow.swift:1008-1026): pages
+/// only publish their row; the window root draws Cover
+/// Flow over the tab interface, derived from landscape +
+/// the page now showing. No per-page full-screen cover:
+/// that presentation state is what broke landscape
+/// switching (Jack 2026-12-13, dev177: recents/library
+/// first tap raised the row, second tap fell back to the
+/// portrait page — the leaving page's `suppressed` flag
+/// and dropped presentations under the old cover).
+@MainActor
+final class AlohaCoverFlowCenter: ObservableObject {
+    static let shared = AlohaCoverFlowCenter()
+
+    struct Entry {
+        let owner: UUID
+        var title: String
+        var items: [AlohaCoverFlowItem]
+        var isLoading: Bool
+        var settings: PluginSettings
+        var player: PlayerViewModel
+        var current: AlohaCoverFlowShortcut?
+        var showsBack: Bool
+        var allowsEmpty: Bool
+        var onPlay: (Int) -> Void
+        var onOpen: ((Int) -> Void)?
+        var onBack: () -> Void
+    }
+
+    /// Visible publishers, topmost last (a pushed detail
+    /// over its list, the selected tab's page).
+    @Published private(set) var stack: [Entry] = []
+    var top: Entry? { stack.last }
+
+    func activate(_ entry: Entry) {
+        stack.removeAll { $0.owner == entry.owner }
+        stack.append(entry)
+    }
+
+    /// Refresh a visible page's row (items loading in,
+    /// filter changed) without moving it in the stack.
+    func update(_ entry: Entry) {
+        guard let index = stack.firstIndex(where: { $0.owner == entry.owner }) else { return }
+        stack[index] = entry
+    }
+
+    func deactivate(_ owner: UUID) {
+        stack.removeAll { $0.owner == owner }
+    }
+}
+
+/// The root-layer row (IOSMainWindow.swift:1008-1026
+/// overlay above the tab interface; the chrome bar
+/// overlay sits above this in the app, :1028-1042).
+/// Shown exactly while landscape and the showing page
+/// has a row — switching shortcuts just changes which
+/// page publishes, so the row stays up across switches
+/// and portrait always reveals the page under it.
+/// `expected` is the app root's current shortcut: a
+/// stale publisher from another tab (TabView keeps
+/// pages alive) never covers the showing section.
+/// The plugin passes nil (no gate — its root is the
+/// only navigation).
+struct AlohaCoverFlowRootOverlay: View {
+    var expected: AlohaCoverFlowShortcut? = nil
+    var gated = false
+    @ObservedObject private var center = AlohaCoverFlowCenter.shared
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var entry: AlohaCoverFlowCenter.Entry? {
+        guard orientation.isLandscape, let top = center.top,
+              top.allowsEmpty || !top.items.isEmpty else { return nil }
+        if gated {
+            // 云盘 lands on 音乐库, whose row marks .library.
+            let want = expected == .cloud ? .library : expected
+            guard let want, top.current == want else { return nil }
+        }
+        return top
+    }
+
+    /// Coda `coverFlowTransition`
+    /// (IOSMainWindow.swift:1248-1256) for both ways:
+    /// Coda draws the incoming row with its Core
+    /// Animation picture (`PhoneCoverFlow.enter`), which
+    /// Aloha has not ported, so the live row itself
+    /// pushes in here — same side, timing and curve.
+    private var rowTransition: AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(
+            insertion: .modifier(
+                active: AlohaCoverFlowPush(phase: 1, leaving: false),
+                identity: AlohaCoverFlowPush(phase: 0, leaving: false)),
+            removal: .modifier(
+                active: AlohaCoverFlowPush(phase: 1, leaving: true),
+                identity: AlohaCoverFlowPush(phase: 0, leaving: true)))
+    }
+
+    var body: some View {
+        Group {
+            if let entry {
+                AlohaCoverFlowScreen(
+                    title: entry.title, items: entry.items,
+                    isLoading: entry.isLoading, settings: entry.settings,
+                    player: entry.player, current: entry.current,
+                    showsBack: entry.showsBack, allowsEmpty: entry.allowsEmpty,
+                    drawsChromeBar: !chromeAtRoot,
+                    onPlay: entry.onPlay,
+                    onOpen: { index in
+                        // Into a detail row: pushed forward
+                        // (Coda `go(to:forward: true)`,
+                        // PhoneCoverFlow.swift:555-556).
+                        AlohaPageSlideDirection.set(true)
+                        if let onOpen = entry.onOpen { onOpen(index) }
+                        else { entry.onPlay(index) }
+                    },
+                    onBack: {
+                        AlohaPageSlideDirection.set(false)
+                        entry.onBack()
+                    },
+                    onShortcut: { shortcut in
+                        // No tab bar to switch in the plugin:
+                        // the row stays (handler absent).
+                        AlohaCoverFlowChrome.shared.request(shortcut)
+                    })
+                    .id(entry.owner)
+                    .transition(rowTransition)
+            }
+        }
+        // Coda IOSMainWindow.swift:1020-1025: the row is
+        // pushed over ordinary pages as it comes and
+        // goes, PageSlide timing; reduce motion fades.
+        .animation(reduceMotion ? .easeInOut(duration: 0.25)
+                       : .timingCurve(0.32, 0.72, 0, 1, duration: 0.38),
+                   value: entry?.owner)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            orientation.refresh()
+        }
+    }
+}
+
+/// A song-list page publishing its row to the root
+/// overlay while it is the showing page
+/// (PhoneCoverFlow.swift:82-85,174-183 publisher).
 private struct AlohaCoverFlowModifier: ViewModifier {
     let title: String
     let items: [AlohaCoverFlowItem]
@@ -638,146 +831,35 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     let onOpen: ((Int) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
-    @State private var presented = false
-    /// Window-level orientation (`AlohaLandscapeState`):
-    /// this page's own geometry stops arriving while
-    /// the cover is up, so it cannot be the source —
-    /// that freeze is what stuck the row in portrait.
+    @State private var owner = UUID()
     @ObservedObject private var orientation = AlohaLandscapeState.shared
-    @Environment(\.colorScheme) private var scheme
-    private var isLandscape: Bool { orientation.isLandscape }
-    /// Back / shortcut / open left the row while still
-    /// landscape: stay down until the phone turns back.
-    @State private var suppressed = false
-    @State private var coverVisible = false
 
-    /// Landscape raises the row (unless left by hand);
-    /// portrait always takes it down and re-arms it, so
-    /// the next turn raises it again.
-    private func syncOrientation() {
-        if isLandscape {
-            // Only song-list pages with songs raise the
-            // row; an empty list must not cover the page
-            // with the dark empty state (Jack 2026-12-13,
-            // library root).
-            if !suppressed, allowsEmpty || !items.isEmpty { presented = true }
-            if items.isEmpty, !allowsEmpty { presented = false }
-        } else {
-            presented = false
-            suppressed = false
-        }
+    private var entry: AlohaCoverFlowCenter.Entry {
+        AlohaCoverFlowCenter.Entry(
+            owner: owner, title: title, items: items,
+            isLoading: isLoading, settings: settings,
+            player: player, current: current,
+            showsBack: showsBack, allowsEmpty: allowsEmpty,
+            onPlay: onPlay, onOpen: onOpen,
+            onBack: { dismiss() })
     }
 
     func body(content: Content) -> some View {
         content
-            // Geometry still refreshes the shared read
-            // (a Duo fold moves geometry without a device
-            // orientation change); the decision itself
-            // is the window's orientation, above.
+            // Geometry still refreshes the shared window
+            // read (a Duo fold moves geometry without a
+            // device orientation change).
             .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
                 orientation.refresh()
-                syncOrientation()
             }
-            .onChange(of: orientation.isLandscape) { _, _ in syncOrientation() }
-            .onChange(of: items.count) { _, _ in syncOrientation() }
             .onAppear {
                 orientation.refresh()
-                syncOrientation()
-                // Switching pages in landscape: this page can
-                // appear while the previous row is still
-                // dismissing, and SwiftUI drops the new
-                // presentation leaving `presented` stuck true
-                // over the portrait page (Jack 2026-12-13,
-                // library/recents). If the cover never became
-                // visible, cycle the binding once.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    guard isLandscape, !suppressed, presented, !coverVisible,
-                          allowsEmpty || !items.isEmpty else { return }
-                    presented = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        if isLandscape, !suppressed { presented = true }
-                    }
-                }
+                AlohaCoverFlowCenter.shared.activate(entry)
             }
-            .fullScreenCover(isPresented: $presented, onDismiss: {
-                // Rotation dismissal race (Jack 2026-12-13:
-                // portrait then back to landscape, the row
-                // never returns): the cover can finish
-                // dismissing after the phone is landscape
-                // again, leaving `presented` stuck true with
-                // nothing on screen, so the next
-                // `presented = true` is a no-op. Reset the
-                // binding on every dismissal and re-present
-                // if still landscape and not suppressed
-                // (back/shortcut/open set `suppressed` first,
-                // portrait clears `isLandscape` first, so
-                // neither re-presents).
-                presented = false
-                guard isLandscape, !suppressed, allowsEmpty || !items.isEmpty else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    if isLandscape, !suppressed, allowsEmpty || !items.isEmpty { presented = true }
-                }
-            }) {
-                AlohaCoverFlowScreen(title: title, items: items,
-                                     isLoading: isLoading, settings: settings,
-                                     player: player, current: current,
-                                     showsBack: showsBack, allowsEmpty: allowsEmpty,
-                                     onPlay: onPlay,
-                                     onOpen: open,
-                                     onBack: back,
-                                     onShortcut: shortcut,
-                                     onPortrait: {
-                                         // Turned back: down
-                                         // without suppressing
-                                         // (not a hand leave),
-                                         // and no page pop —
-                                         // portrait shows the
-                                         // page that was under
-                                         // the row, with its
-                                         // portrait mini/tab.
-                                         suppressed = false
-                                         presented = false
-                                     })
-                    .onAppear { coverVisible = true }
-                    .onDisappear { coverVisible = false }
-            }
-            .transaction { $0.animation = nil }
-    }
-
-    private func leave(_ action: @escaping () -> Void) {
-        suppressed = true
-        presented = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: action)
-    }
-
-    private func back() {
-        leave { dismiss() }
-    }
-
-    private func open(_ index: Int) {
-        guard let onOpen else { return onPlay(index) }
-        leave { onOpen(index) }
-    }
-
-    private func shortcut(_ shortcut: AlohaCoverFlowShortcut) {
-        // No tab bar to switch in the plugin: the row stays.
-        guard AlohaCoverFlowChrome.shared.hasHandler else { return }
-        // Switch first, under the row, then take the row
-        // down (Coda opens the page behind Cover Flow's
-        // picture, PhoneCoverFlow.swift:413-415).
-        // Dismissing first and requesting after a delay
-        // left the row stuck on recents with every
-        // capsule dead (Jack 2026-12-13 video): the
-        // request raced the dismissal and the switch
-        // never landed. The target page appears under
-        // the row and raises its own row if it has one
-        // (the onAppear re-present check covers a
-        // presentation dropped while this row was up).
-        suppressed = true
-        AlohaCoverFlowChrome.shared.request(shortcut)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            presented = false
-        }
+            .onDisappear { AlohaCoverFlowCenter.shared.deactivate(owner) }
+            .onChange(of: items) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
+            .onChange(of: isLoading) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
+            .onChange(of: title) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
     }
 }
 
@@ -793,14 +875,15 @@ private struct AlohaCoverFlowScreen: View {
     let current: AlohaCoverFlowShortcut?
     let showsBack: Bool
     let allowsEmpty: Bool
+    /// The app root draws the chrome bar above this row
+    /// (IOSMainWindow.swift:1028-1042); only a root
+    /// without one (the plugin, classic mini-bar set)
+    /// has the row draw its own.
+    var drawsChromeBar = true
     let onPlay: (Int) -> Void
     let onOpen: (Int) -> Void
     let onBack: () -> Void
     let onShortcut: (AlohaCoverFlowShortcut) -> Void
-    /// The window turned portrait while the row was up:
-    /// dismiss it (the screen is the one surface that
-    /// certainly sees the turn — it is on top).
-    let onPortrait: () -> Void
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @Environment(\.colorScheme) private var scheme
     /// The bottom bar follows the mini-bar pick
@@ -855,7 +938,7 @@ private struct AlohaCoverFlowScreen: View {
                 if showsBack {
                     backButton(sideInset: sideInset)
                 }
-                if miniBarStyle == .coda {
+                if miniBarStyle == .coda, drawsChromeBar {
                     AlohaLandscapeChromeBar(player: player, accent: settings.themeAccent,
                                             current: current, onSelect: onShortcut)
                         .padding(.horizontal, sideInset)
@@ -882,9 +965,6 @@ private struct AlohaCoverFlowScreen: View {
         // portrait again.
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
-        }
-        .onChange(of: orientation.isLandscape) { _, landscape in
-            if !landscape { onPortrait() }
         }
         .onAppear {
             // A search field underneath must not keep the

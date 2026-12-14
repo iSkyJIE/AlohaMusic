@@ -847,6 +847,12 @@ struct AlohaRootView: View {
         // question, not a fix in this version.
         AlohaHomeView(viewModel: viewModel, externalPath: homePath)
             .id(language.tick)
+            #if !ALOHA_APP
+            // Plugin root-layer Cover Flow (the app mounts
+            // its own above the TabView): pages publish,
+            // this overlay draws while landscape.
+            .overlay { AlohaCoverFlowRootOverlay() }
+            #endif
             // The colour theme (1.0.31, Yingxia ColorThemes):
             // the accent tints the home's controls and the mini
             // player (Classic included, 1.0.125 — Jack
