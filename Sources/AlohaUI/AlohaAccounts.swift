@@ -949,6 +949,8 @@ final class AlohaPlatformLoginSession: ObservableObject {
     }
 
     @Published private(set) var selection: String?
+    enum Activity { case sendingCode, signingIn }
+    @Published private(set) var activity: Activity?
     @Published private(set) var isSaving = false
     @Published private(set) var isFinished = false
 
@@ -986,9 +988,59 @@ final class AlohaPlatformLoginSession: ObservableObject {
     func platformsChanged() { objectWillChange.send() }
 
     func start(addsAccount: Bool) {
-        guard let attempt, runner == nil, !isFinished,
+        // Coda `PlatformLoginSession.swift:84-88`: only QR auto-starts;
+        // sms/web wait for the user (web opens its page on tap).
+        guard let attempt, attempt.login.method == .qr, runner == nil, !isFinished,
               !attempt.hasStarted || attempt.login.canResume else { return }
         run(addsAccount: addsAccount)
+    }
+
+    /// Coda `PlatformLoginSession.swift:98-107`.
+    func select(_ method: AlohaPlatformQRLogin.Method, addsAccount: Bool) {
+        guard let login = attempt?.login, !isSaving, login.method != method else { return }
+        stopRunner()
+        login.cancelForm()
+        login.message = nil
+        login.method = method
+        if method == .qr { run(addsAccount: addsAccount) }
+    }
+
+    func sendSmsCode() {
+        guard let login = attempt?.login, activity == nil, !isSaving else { return }
+        guard let phone = AlohaPlatformQRLogin.mainlandPhone(login.phone) else {
+            login.message = L.string("accounts.login.phoneInvalid")
+            return
+        }
+        login.phone = phone
+        login.codeSent = false
+        perform(.sendingCode) { login in
+            let seconds = try await login.sendSmsCode(phone: phone)
+            login.resendDate = Date().addingTimeInterval(TimeInterval(min(max(seconds, 1), 600)))
+            login.codeSent = true
+            return nil
+        }
+    }
+
+    func signInWithSms(addsAccount: Bool) {
+        guard let login = attempt?.login, activity == nil, !isSaving else { return }
+        guard let phone = AlohaPlatformQRLogin.mainlandPhone(login.phone),
+              let code = AlohaPlatformQRLogin.smsCode(login.smsCode) else {
+            login.message = L.string("accounts.login.phoneCodeMissing")
+            return
+        }
+        perform(.signingIn, addsAccount: addsAccount) { try await $0.signIn(phone: phone, smsCode: code) }
+    }
+
+    func signInOnWeb(addsAccount: Bool) {
+        guard activity == nil, !isSaving else { return }
+        perform(.signingIn, addsAccount: addsAccount) { try await $0.signInOnWeb() }
+    }
+
+    private func perform(_ activity: Activity, addsAccount: Bool = false,
+                         _ step: @escaping @MainActor (AlohaPlatformQRLogin) async throws -> AlohaPlatformQRLogin.Confirmed?) {
+        attempt?.login.message = nil
+        self.activity = activity
+        launch(addsAccount: addsAccount, step)
     }
 
     func requestNewCode(addsAccount: Bool) {
@@ -998,31 +1050,46 @@ final class AlohaPlatformLoginSession: ObservableObject {
     }
 
     private func run(addsAccount: Bool) {
-        guard let current = attempt else { return }
         attempt?.hasStarted = true
+        launch(addsAccount: addsAccount) { try await $0.run() }
+    }
+
+    /// Coda `PlatformLoginSession.swift:138-160`.
+    private func launch(addsAccount: Bool,
+                        _ step: @escaping @MainActor (AlohaPlatformQRLogin) async throws -> AlohaPlatformQRLogin.Confirmed?) {
+        guard let current = attempt else { return }
         runner?.task.cancel()
         let id = UUID()
         let (source, login) = (current.source, current.login)
         runner = (id, Task { [weak self] in
             do {
-                if let confirmed = try await login.run() {
+                if let confirmed = try await step(login) {
                     await self?.save(confirmed, source: source, login: login)
                 }
             } catch is CancellationError {
             } catch {
                 if !Task.isCancelled {
-                    AlohaDiagnostics.shared.record("\(source) 扫码登录失败：\(error.localizedDescription)",
+                    AlohaDiagnostics.shared.record("\(source) 登录失败（\(login.method.rawValue)）：\(error.localizedDescription)",
                                                    level: "error", tag: "account")
-                    login.status = error.localizedDescription
+                    Self.report(error.localizedDescription, on: login)
                 }
             }
-            if let self, self.runner?.id == id { self.runner = nil }
+            if let self, self.runner?.id == id { self.runner = nil; self.activity = nil }
         })
     }
 
-    private func endAttempt() {
+    private static func report(_ text: String, on login: AlohaPlatformQRLogin) {
+        if login.method == .qr { login.status = text } else { login.message = text }
+    }
+
+    private func stopRunner() {
         runner?.task.cancel()
         runner = nil
+        activity = nil
+    }
+
+    private func endAttempt() {
+        stopRunner()
         attempt?.login.cancel()
         attempt = nil
     }
@@ -1141,9 +1208,14 @@ struct AlohaLoginSheet: View {
     }
 }
 
-/// The selected platform's QR page. (Coda
-/// `PlatformLoginSheet.swift:1-45`; the verification sheet is
-/// not ported — Aloha plugins have no verification view.)
+/// The selected platform's sign-in page, dispatched by the methods the
+/// plugin offers. (Coda `PlatformLoginSheet.swift:8-203`, Wow-CaiCai/Coda
+/// 0.1.7; Theme values: section 20 / component 16 / small 8,
+/// caption footnote, contentInset phone 20, controlHeight 44 —
+/// `DesignSystem/Theme.swift:58-65,78-81,97-106`. Accent is Aloha's
+/// color theme instead of Coda red, per Jack's theme rule. The web
+/// session itself is presented by `AlohaPluginInterfaceHost` when the
+/// plugin calls `coda.ui.openWebSession` inside `webLogin`.)
 struct AlohaPlatformLoginPage: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     let addsAccount: Bool
@@ -1152,36 +1224,206 @@ struct AlohaPlatformLoginPage: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            if !login.channels.isEmpty {
-                Picker(L.string("accounts.qr.channel"), selection: $login.channel) {
-                    ForEach(login.channels) { Text($0.name).tag(Optional($0)) }
+            if login.methods.count > 1 {
+                Picker(L.string("accounts.login.method"), selection: Binding(
+                    get: { login.method },
+                    set: { session.select($0, addsAccount: addsAccount) })) {
+                    ForEach(login.methods) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .padding(.horizontal)
                 .disabled(session.isSaving)
-                .onChange(of: login.channel) { _ in session.requestNewCode(addsAccount: addsAccount) }
             }
-            Text(login.prompt)
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            AlohaLoginQRCodeFrame(image: login.image)
-            Text(login.status)
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            if let hint = login.singleDeviceHint {
-                Text(hint)
-                    .font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
+            switch login.method {
+            case .qr: code
+            case .sms:
+                AlohaPhoneLoginForm(settingsStore: settingsStore, addsAccount: addsAccount,
+                                    session: session, login: login)
+            case .web: web
             }
-            Button(L.string("accounts.qr.refreshCode")) {
-                session.requestNewCode(addsAccount: addsAccount)
-            }
-            .buttonStyle(.plain).font(.caption)
-            .foregroundStyle(settingsStore.settings.themeAccent)
-            .disabled(session.isSaving)
         }
         .onAppear { session.start(addsAccount: addsAccount) }
-        .alohaQRLoginLifecycle(isPending: login.watchesForeground) {
+        .alohaQRLoginLifecycle(isPending: login.method == .qr && login.watchesForeground) {
             session.start(addsAccount: addsAccount)
         }
+    }
+
+    @ViewBuilder
+    private var code: some View {
+        if !login.channels.isEmpty {
+            Picker(L.string("accounts.qr.channel"), selection: $login.channel) {
+                ForEach(login.channels) { Text($0.name).tag(Optional($0)) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal)
+            .disabled(session.isSaving)
+            .onChange(of: login.channel) { _ in session.requestNewCode(addsAccount: addsAccount) }
+        }
+        Text(login.prompt)
+            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        AlohaLoginQRCodeFrame(image: login.image)
+        Text(login.status)
+            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        if let hint = login.singleDeviceHint {
+            Text(hint)
+                .font(.footnote).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
+        }
+        Button(L.string("accounts.qr.refreshCode")) {
+            session.requestNewCode(addsAccount: addsAccount)
+        }
+        .buttonStyle(.plain).font(.footnote)
+        .foregroundStyle(settingsStore.settings.themeAccent)
+        .disabled(session.isSaving)
+    }
+
+    private var web: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "globe")
+                .font(.system(size: 34)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(L.string("accounts.login.webHint"))
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            AlohaLoginMessage(text: login.message, accent: settingsStore.settings.themeAccent)
+            AlohaLoginSubmitButton(title: L.string("accounts.login.openWeb"),
+                                   accent: settingsStore.settings.themeAccent,
+                                   isBusy: session.activity != nil || session.isSaving,
+                                   isEnabled: true) {
+                session.signInOnWeb(addsAccount: addsAccount)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+}
+
+private struct AlohaPhoneLoginForm: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let addsAccount: Bool
+    @ObservedObject var session: AlohaPlatformLoginSession
+    @ObservedObject var login: AlohaPlatformQRLogin
+    @FocusState private var focus: Field?
+
+    private enum Field { case phone, code }
+
+    private var isBusy: Bool { session.activity != nil || session.isSaving }
+    private var hasPhone: Bool { AlohaPlatformQRLogin.mainlandPhone(login.phone) != nil }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 8) {
+                Text(verbatim: "+86").font(.body.weight(.medium)).foregroundStyle(.secondary)
+                TextField(L.string("accounts.login.phone"), text: $login.phone)
+                    .textFieldStyle(.plain).font(.body)
+                    .focused($focus, equals: .phone)
+                    .keyboardType(.phonePad).textContentType(.telephoneNumber)
+            }
+            .alohaLoginFieldChrome()
+            HStack(spacing: 8) {
+                TextField(L.string("accounts.login.smsCode"), text: $login.smsCode)
+                    .textFieldStyle(.plain).font(.body)
+                    .focused($focus, equals: .code)
+                    .onSubmit { submit() }
+                    .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    sendButton(wait: login.resendDate.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0)
+                }
+            }
+            .alohaLoginFieldChrome()
+            if login.codeSent, login.message == nil {
+                Text(L.string("accounts.login.codeSent"))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            AlohaLoginMessage(text: login.message, accent: settingsStore.settings.themeAccent)
+            AlohaLoginSubmitButton(title: L.string("accounts.login.signIn"),
+                                   accent: settingsStore.settings.themeAccent,
+                                   isBusy: session.activity == .signingIn || session.isSaving,
+                                   isEnabled: !isBusy && hasPhone
+                                       && AlohaPlatformQRLogin.smsCode(login.smsCode) != nil,
+                                   action: submit)
+            Text(L.string("accounts.login.smsHint"))
+                .font(.footnote).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func submit() {
+        focus = nil
+        session.signInWithSms(addsAccount: addsAccount)
+    }
+
+    private func sendButton(wait: Int) -> some View {
+        let enabled = !isBusy && hasPhone && wait <= 0
+        return Button {
+            focus = .code
+            session.sendSmsCode()
+        } label: {
+            Group {
+                if session.activity == .sendingCode {
+                    ProgressView().controlSize(.small)
+                } else if wait > 0 {
+                    Text(String(format: L.string("accounts.login.resendIn"), wait)).monospacedDigit()
+                } else {
+                    Text(L.string("accounts.login.getCode"))
+                }
+            }
+            .font(.body.weight(.medium))
+            .foregroundStyle(enabled ? AnyShapeStyle(settingsStore.settings.themeAccent)
+                                     : AnyShapeStyle(.secondary))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+}
+
+private struct AlohaLoginMessage: View {
+    let text: String?
+    let accent: Color
+    var body: some View {
+        if let text {
+            Text(text)
+                .font(.footnote).foregroundStyle(accent).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct AlohaLoginSubmitButton: View {
+    let title: String
+    let accent: Color
+    let isBusy: Bool
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if isBusy { ProgressView().controlSize(.small) } else { Text(title) }
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Capsule().fill(isEnabled && !isBusy
+                ? AnyShapeStyle(accent) : AnyShapeStyle(Color.secondary.opacity(0.25))))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled || isBusy)
+    }
+}
+
+private extension View {
+    func alohaLoginFieldChrome() -> some View {
+        frame(minHeight: 44)
+            .padding(.horizontal, 16)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.primary.opacity(0.06), lineWidth: 1))
     }
 }
 

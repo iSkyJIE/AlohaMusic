@@ -290,7 +290,10 @@ final class AlohaScriptPlatform: ObservableObject {
     }
 
     func makeQRLogin() -> AlohaPlatformQRLogin? {
-        has("auth@1", "createQr") ? AlohaScriptQRLogin(platform: self) : nil
+        // Coda `ScriptPlatform.swift:301-303`: any offered method
+        // (qr/sms/web) makes a login; web-only plugins (YouTube)
+        // must not fall back to the bare QR page.
+        AlohaScriptQRLogin.methods(of: self).isEmpty ? nil : AlohaScriptQRLogin(platform: self)
     }
 
     func prepareSession() async {
@@ -372,6 +375,22 @@ final class AlohaScriptQRLogin: AlohaPlatformQRLogin {
     private let channelSpecs: [ChannelSpec]
     private var key: String?
     private var promptText = ""
+    private let offered: [Method]
+
+    /// Sending a text and signing in may stop at a check of the platform's own,
+    /// which the user takes their time over. (Coda `ScriptPlatform.swift:414-416`.)
+    private static let formTimeout: TimeInterval = 10 * 60
+
+    /// Coda `ScriptQRLogin.methods(of:)` (`ScriptPlatform.swift:418-429`).
+    static func methods(of platform: AlohaScriptPlatform) -> [Method] {
+        Method.allCases.filter {
+            switch $0 {
+            case .qr: return platform.has("auth@1", "createQr")
+            case .sms: return platform.has("auth@1", "sendSmsCode") && platform.has("auth@1", "smsLogin")
+            case .web: return platform.has("auth@1", "webLogin")
+            }
+        }
+    }
 
     init(platform: AlohaScriptPlatform) {
         self.platform = platform
@@ -381,8 +400,10 @@ final class AlohaScriptQRLogin: AlohaPlatformQRLogin {
             return ChannelSpec(channel: Channel(id: id, name: name), prompt: item["prompt"]?.string,
                                singleDeviceHint: item["singleDeviceHint"]?.string)
         }
+        offered = Self.methods(of: platform)
         super.init()
         channel = channelSpecs.first?.channel
+        method = offered.first ?? .qr
     }
 
     private var selectedSpec: ChannelSpec? { channelSpecs.first { $0.channel.id == channel?.id } ?? channelSpecs.first }
@@ -397,8 +418,41 @@ final class AlohaScriptQRLogin: AlohaPlatformQRLogin {
     override var hasPendingCode: Bool { key != nil }
     override func discardPendingCode() { key = nil; promptText = "" }
     override func cancel() {
-        guard let platform, let key, platform.has("auth@1", "cancelQr") else { return }
+        if let key { abandon(key) }
+        cancelForm()
+    }
+    override func cancelForm() {
+        guard let platform, platform.has("auth@1", "cancelLogin") else { return }
+        Task { _ = try? await platform.call("auth@1", "cancelLogin") }
+    }
+    private func abandon(_ key: String) {
+        guard let platform, platform.has("auth@1", "cancelQr") else { return }
         Task { _ = try? await platform.call("auth@1", "cancelQr", .string(key)) }
+    }
+
+    override var methods: [Method] { offered }
+
+    // Coda `ScriptPlatform.swift:486-506` (sms/web forms).
+    override func sendSmsCode(phone: String) async throws -> Int {
+        let result = try await form("sendSmsCode", .object(["phone": .string(phone), "countryCode": .string("86")]))
+        return Int(result["resendSeconds"]?.double ?? 60)
+    }
+    override func signIn(phone: String, smsCode: String) async throws -> Confirmed {
+        try confirmed(await form("smsLogin", .object(["phone": .string(phone), "countryCode": .string("86"), "code": .string(smsCode)])))
+    }
+    override func signInOnWeb() async throws -> Confirmed { try confirmed(await form("webLogin")) }
+
+    private func form(_ member: String, _ arguments: AlohaJSONValue...) async throws -> AlohaJSONValue {
+        guard let platform else { throw AlohaPluginError.host("script", L.string("accounts.qr.failedShort")) }
+        return try await platform.call("auth@1", member, arguments.first ?? .object([:]), timeout: Self.formTimeout)
+    }
+    private func confirmed(_ value: AlohaJSONValue) throws -> Confirmed {
+        let credentials = AlohaScriptPlatform.credentials(value["credentials"])
+        guard !credentials.isEmpty else {
+            throw AlohaPluginError.host("script", L.string("accounts.login.noCredentials"))
+        }
+        return Confirmed(credentials: credentials,
+                         nickname: value["nickname"]?.string ?? credentials["nickname"] ?? platform?.descriptor.name ?? "")
     }
 
     override func run() async throws -> Confirmed? {
@@ -453,6 +507,19 @@ final class AlohaScriptQRLogin: AlohaPlatformQRLogin {
 /// the official app resumes the same code instead of asking for a new one.
 @MainActor
 class AlohaPlatformQRLogin: ObservableObject {
+    /// A way to sign in. (Coda `PlatformQRLogin.swift:14-24`.)
+    enum Method: String, CaseIterable, Identifiable {
+        case qr, sms, web
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .qr: return L.string("accounts.login.method.qr")
+            case .sms: return L.string("accounts.login.method.sms")
+            case .web: return L.string("accounts.login.method.web")
+            }
+        }
+    }
+
     struct Channel: Identifiable, Hashable {
         let id: String
         let name: String
@@ -466,6 +533,16 @@ class AlohaPlatformQRLogin: ObservableObject {
     @Published var image: UIImage?
     @Published var status = L.string("accounts.qr.loading")
     @Published var channel: Channel?
+    @Published var method = Method.qr
+    /// What went wrong, or what to do next, on the phone form and the web page.
+    @Published var message: String?
+    @Published var codeSent = false
+    @Published var phone = ""
+    @Published var smsCode = ""
+    @Published var resendDate: Date?
+
+    /// The ways this platform offers, in the order shown.
+    var methods: [Method] { [.qr] }
 
     /// Choices of code (QQ: QQ, WeChat, QQ Music App); empty when there is one.
     var channels: [Channel] { [] }
@@ -488,6 +565,30 @@ class AlohaPlatformQRLogin: ObservableObject {
     func discardPendingCode() {}
     /// The sheet went away.
     func cancel() {}
+    func sendSmsCode(phone: String) async throws -> Int {
+        throw AlohaPluginError.host("unsupported", L.string("plugin.error.unsupportedFeature"))
+    }
+    func signIn(phone: String, smsCode: String) async throws -> Confirmed {
+        throw AlohaPluginError.host("unsupported", L.string("plugin.error.unsupportedFeature"))
+    }
+    /// Opens the platform's page and waits until the user signed in there.
+    func signInOnWeb() async throws -> Confirmed {
+        throw AlohaPluginError.host("unsupported", L.string("plugin.error.unsupportedFeature"))
+    }
+    func cancelForm() {}
+
+    // Coda `PlatformQRLogin.swift:92-106`.
+    static func mainlandPhone(_ text: String) -> String? {
+        var digits = text.filter { $0.isASCII && $0.isNumber }
+        for prefix in ["0086", "86"] where digits.count == 11 + prefix.count && digits.hasPrefix(prefix) {
+            digits.removeFirst(prefix.count)
+        }
+        return digits.count == 11 && digits.first == "1" ? digits : nil
+    }
+    static func smsCode(_ text: String) -> String? {
+        let digits = text.filter { $0.isASCII && $0.isNumber }
+        return (4...8).contains(digits.count) ? digits : nil
+    }
 
     // MARK: Shared helpers
 
