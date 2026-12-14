@@ -445,9 +445,26 @@ final class LyricsStore: ObservableObject {
     /// Display text for a line: converted to the effective script — Automatic follows the app language
     /// (Yingxia `MusicLyrics.script(preference:appLanguage:)`; Aloha's app language is English or Simplified
     /// Chinese, `AppLanguage.isCurrentlyEnglish()`).
+    /// Converted line text by effective script + source text.
+    /// The lyric views re-render on every 0.5 s player tick and
+    /// asked `displayText` for every realised line each time;
+    /// under a Chinese UI the effective script is Simplified, so
+    /// each ask ran a `Hant-Hans` `applyingTransform` over the
+    /// line again. The conversion is pure in (script, text), so
+    /// it is cached; the cap keeps a long session's songs from
+    /// accumulating (a lyric is a few hundred lines).
+    private var displayTextCache: [String: String] = [:]
+
     func displayText(_ text: String) -> String {
         let language = AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans"
-        return LyricsScript.effective(script, appLanguage: language).convert(text)
+        let effective = LyricsScript.effective(script, appLanguage: language)
+        guard effective != .automatic else { return text }
+        let key = effective.rawValue + "\u{1}" + text
+        if let cached = displayTextCache[key] { return cached }
+        let converted = effective.convert(text)
+        if displayTextCache.count >= 2048 { displayTextCache.removeAll(keepingCapacity: true) }
+        displayTextCache[key] = converted
+        return converted
     }
 
     /// The source label for the panel footer: the platform name
@@ -560,8 +577,18 @@ struct LyricsPanelView: View {
     /// scales each view's own sizes).
     private var scaledFontSize: CGFloat { fontSize * LyricsLook.shared.scale }
 
+    /// The line playing now, found once per render and handed to
+    /// each row: a row finding it itself made every realised
+    /// line run the linear `lineIndex(at:)` scan on every 0.5 s
+    /// tick (the sheet's `currentIndex` below is the pattern).
+    private var currentIndex: Int? {
+        guard let lyrics = store.lyrics, lyrics.synced else { return nil }
+        return store.lineIndex(at: player.currentTime + store.timeOffset)
+    }
+
     var body: some View {
         let look = LyricsLook.shared
+        let current = currentIndex
         VStack(spacing: 0) {
             if store.isLoading {
                 // Yingxia (`MusicNowPlayingPanels.swift:64-65`): a
@@ -573,7 +600,7 @@ struct LyricsPanelView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 24 * look.lineSpacing) {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                                lyricLine(line, index: index)
+                                lyricLine(line, index: index, currentIndex: current)
                                     .id(index)
                                     .onTapGesture {
                                         // Unsynced lines have no
@@ -598,11 +625,22 @@ struct LyricsPanelView: View {
                     .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.07),
                                                  .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
                                          startPoint: .top, endPoint: .bottom))
-                    .onChange(of: player.currentTime) { _ in
-                        // Unsynced lyrics have no current line to
-                        // follow — no highlight, no auto-scroll.
-                        guard lyrics.synced,
-                              let index = store.lineIndex(at: player.currentTime + store.timeOffset) else { return }
+                    // Follow the line, not the clock: keyed on
+                    // `currentTime` this restarted the animated
+                    // scroll to the same line every 0.5 s tick,
+                    // fighting layout (and any hand scroll) for
+                    // the whole song. The sheet below already
+                    // keys on its `currentIndex`; unsynced lyrics
+                    // have none, so they never scroll.
+                    .onAppear {
+                        // Land on the line already playing (the
+                        // Coda column's `onAppear` follow); the
+                        // clock-keyed version reached it on the
+                        // first tick after appearing.
+                        if let current { proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.3)) }
+                    }
+                    .onChange(of: current) { _, index in
+                        guard let index else { return }
                         withAnimation(.easeOut(duration: 0.4)) {
                             proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.3))
                         }
@@ -625,12 +663,12 @@ struct LyricsPanelView: View {
     /// text (Yingxia `MusicLyricRow` / `MusicLyricText`,
     /// `MusicWordLyrics.swift:45-78,119-167`).
     @ViewBuilder
-    private func lyricLine(_ line: LyricLine, index: Int) -> some View {
+    private func lyricLine(_ line: LyricLine, index: Int, currentIndex: Int?) -> some View {
         // Yingxia `MusicLyricText` (`MusicWordLyrics.swift:162-165`): a line is lit when it is the
         // current one OR the lyric is unsynced (`active || !synced`) — unsynced lyrics show every
         // line at full opacity, none dimmed. Only synced, non-current lines fade to 0.32.
         let synced = store.lyrics?.synced ?? true
-        let isCurrent = synced && store.lineIndex(at: player.currentTime + store.timeOffset) == index
+        let isCurrent = synced && currentIndex == index
         let lit = isCurrent || !synced
         // (1.0.102) The look's colours: the listener's sung colour
         // or the style's own bright white, the listener's other-lines
@@ -758,6 +796,10 @@ private struct LyricsSheetContent: View {
     }
 
     var body: some View {
+        // Found once per render, handed to each row: a row
+        // reading `currentIndex` itself re-ran the linear
+        // `lineIndex(at:)` scan per realised line per tick.
+        let current = currentIndex
         VStack(spacing: 0) {
             Group {
                 if store.isLoading {
@@ -770,7 +812,7 @@ private struct LyricsSheetContent: View {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: size * 0.8 * LyricsLook.shared.lineSpacing) {
                                 ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                                    sheetLine(line, index: index, synced: lyrics.synced)
+                                    sheetLine(line, index: index, synced: lyrics.synced, currentIndex: current)
                                         .id(index)
                                         .contentShape(Rectangle())
                                         .onTapGesture {
@@ -822,7 +864,7 @@ private struct LyricsSheetContent: View {
     /// other-lines colour for the rest, the highlight colour for
     /// the word being sung.
     @ViewBuilder
-    private func sheetLine(_ line: LyricLine, index: Int, synced: Bool) -> some View {
+    private func sheetLine(_ line: LyricLine, index: Int, synced: Bool, currentIndex: Int?) -> some View {
         let isCurrent = currentIndex == index
         let look = LyricsLook.shared
         let sung = look.sung(.primary)
@@ -830,9 +872,11 @@ private struct LyricsSheetContent: View {
         let wordLit = look.highlight ?? sung
         VStack(alignment: .leading, spacing: 4) {
             if isCurrent, !line.words.isEmpty {
+                // The sung word, found once — not once per word.
+                let currentWordIndex = line.words.lastIndex(where: { $0.time <= player.currentTime + store.timeOffset })
                 HStack(spacing: 0) {
                     ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
-                        let isWordCurrent = line.words.lastIndex(where: { $0.time <= player.currentTime + store.timeOffset }) == wordIndex
+                        let isWordCurrent = currentWordIndex == wordIndex
                         Text(store.displayText(word.text))
                             .font(look.font(size: size, weight: isWordCurrent ? .bold : .semibold))
                             .foregroundStyle(isWordCurrent ? wordLit : dimmed)

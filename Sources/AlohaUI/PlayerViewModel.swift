@@ -1032,8 +1032,17 @@ public final class PlayerViewModel {
             itemDuration: self.player.currentItem?.duration.seconds,
             trustedDuration: self.trustedDuration
         )
-        self.currentTime = reconciled.displayTime
-        self.duration = reconciled.displayDuration
+        // Assign only on change: `@Observable` notifies on every
+        // set, equal or not, and `duration` is the same on
+        // almost every tick — each needless set re-ran every
+        // view reading it (seek bars, lyric columns) twice a
+        // second for nothing. Same for a paused clock.
+        if self.currentTime != reconciled.displayTime {
+            self.currentTime = reconciled.displayTime
+        }
+        if self.duration != reconciled.displayDuration {
+            self.duration = reconciled.displayDuration
+        }
         self.listeningRecorder.sample(track: self.currentTrack, position: reconciled.displayTime, advancing: self.player.timeControlStatus == .playing)
         // (1.0.86) Real playback cancels the start watchdog:
         // the player reporting `.playing` is the sound

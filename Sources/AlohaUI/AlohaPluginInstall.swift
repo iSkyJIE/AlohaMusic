@@ -38,7 +38,7 @@ extension UTType {
 final class AlohaPluginInstallFlow: ObservableObject {
     private struct PendingFile {
         let fileName: String
-        let payload: Result<Data, Error>
+        let url: URL
     }
 
     @Published var staged: AlohaStagedPlugin?
@@ -80,17 +80,13 @@ final class AlohaPluginInstallFlow: ObservableObject {
             AlohaPluginToastCenter.shared.show(L.string("plugin.reading.wait"))
             return
         }
-        pendingFiles = urls.map { url in
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            let payload = Result<Data, Error> {
-                let values = try url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-                guard values.isDirectory != true else { throw AlohaPluginArchive.Failure.notZip }
-                guard (values.fileSize ?? 0) <= AlohaPluginArchive.sizeLimit else { throw AlohaPluginArchive.Failure.tooLarge }
-                return try Data(contentsOf: url)
-            }
-            return PendingFile(fileName: url.lastPathComponent, payload: payload)
-        }
+        // Only the addresses are kept here: reading each package
+        // (up to the archive's 32 MB limit) in this map ran on
+        // the main actor and froze the picker dismissal. Each
+        // file is read off-main in `stageNextPendingFile`, in
+        // the same order, with the same checks and the same
+        // error surfacing when its turn comes.
+        pendingFiles = urls.map { PendingFile(fileName: $0.lastPathComponent, url: $0) }
         stageNextPendingFile()
     }
 
@@ -98,7 +94,14 @@ final class AlohaPluginInstallFlow: ObservableObject {
         guard !pendingFiles.isEmpty else { return }
         let next = pendingFiles.removeFirst()
         stage {
-            let data = try next.payload.get()
+            let data = try await Task.detached(priority: .userInitiated) {
+                let accessing = next.url.startAccessingSecurityScopedResource()
+                defer { if accessing { next.url.stopAccessingSecurityScopedResource() } }
+                let values = try next.url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+                guard values.isDirectory != true else { throw AlohaPluginArchive.Failure.notZip }
+                guard (values.fileSize ?? 0) <= AlohaPluginArchive.sizeLimit else { throw AlohaPluginArchive.Failure.tooLarge }
+                return try Data(contentsOf: next.url)
+            }.value
             return try await AlohaPluginManager.shared.stage(data, origin: .file(next.fileName))
         }
     }

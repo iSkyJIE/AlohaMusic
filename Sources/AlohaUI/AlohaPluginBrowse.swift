@@ -1400,8 +1400,15 @@ struct AlohaRecommendView: View {
     var body: some View {
         ScrollView {
             // HomeLayout.sectionSpacing = discoverySection 32
-            // (HomeView.swift:5, Theme.swift:65).
-            VStack(alignment: .leading, spacing: 32) {
+            // (HomeView.swift:5, Theme.swift:65). Lazy, as
+            // Coda's page is: AggregateHomeView.swift:23-28
+            // puts its sections in a PageSectionStack, which
+            // on iOS is a LazyVStack (PageSectionStack.swift:
+            // 16) — the eager VStack built every platform's
+            // shelves (and their cover loads) before the
+            // first frame, however far down they sat (perf
+            // audit A, 2026-12-14). Spacing unchanged.
+            LazyVStack(alignment: .leading, spacing: 32) {
                 if platforms.isEmpty {
                     // AggregateHomeView.emptyPage (:65-69).
                     Text(L.string("coda.noContent"))

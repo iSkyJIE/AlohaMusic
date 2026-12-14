@@ -1786,7 +1786,15 @@ struct AlohaHomeView: View {
             }
             .buttonStyle(.plain)
             ScrollStrip {
-                HStack(alignment: .top, spacing: 14) {
+                // Lazy, like every other home shelf strip
+                // (Yingxia `App/MusicMacBrowse.swift:173`;
+                // Coda `Cards.swift:114` LazyHStack): the
+                // eager HStack built every playlist card —
+                // artwork view, context menu, cover load —
+                // in the frame the home block materialized,
+                // however many playlists were saved (perf
+                // audit A, 2026-12-14). Metrics unchanged.
+                LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(viewModel.playlists) { playlist in
                         NavigationLink {
                             TrackListView(playlist: playlist, viewModel: viewModel)

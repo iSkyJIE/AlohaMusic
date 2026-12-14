@@ -537,19 +537,44 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         /// switch, safe-area change) long after apply()'s
         /// one-shot reclaim — dev193 推荐/探索 still sat
         /// ~a sidebar-width right of the edge. A display
-        /// link re-asserts the reclaim every frame, writing
-        /// only when something actually drifted.
+        /// link re-asserts the reclaim, but the full
+        /// reclaim walks the whole controller tree and
+        /// converts coordinates: run at display rate for
+        /// as long as landscape lasts, that walk alone
+        /// competed with every animation and drag on the
+        /// main thread (Jack: 一直不流畅). Coda's probe
+        /// has no loop at all (IOSMainWindow.swift:
+        /// 1642-1678: apply on move/update only); the
+        /// loop here is Duo-sidebar insurance, so it now
+        /// ticks at 30Hz and each tick is a cheap check
+        /// against the cached controller/containers —
+        /// the tree walk runs only when something
+        /// actually drifted (mode, selection, top page,
+        /// bounds, a container frame, insets).
         private var link: CADisplayLink?
+        private weak var cachedTabs: UITabBarController?
+        private weak var cachedSelected: UIViewController?
+        private weak var cachedTop: UIViewController?
+        private var cachedBounds: CGRect = .zero
+        private var cachedContainers: [(box: WeakView, frame: CGRect)] = []
+
+        private final class WeakView {
+            weak var view: UIView?
+            init(_ view: UIView) { self.view = view }
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if window == nil { stopLink() }
+            if window == nil { stopLink(); clearCache() }
             apply()
         }
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            reclaimContainer()
+            // Layout passes can land mid-animation; only
+            // pay the tree walk when the cheap check says
+            // the reclaim stopped holding.
+            if hidesBar, !reclaimIsHolding() { reclaimContainer() }
         }
 
         override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -611,6 +636,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                 }
             } else {
                 stopLink()
+                clearCache()
                 tabs.view.setNeedsLayout()
             }
         }
@@ -618,8 +644,55 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         private func startLink() {
             guard link == nil else { return }
             let link = CADisplayLink(target: self, selector: #selector(tick))
+            // A safety net, not an animation driver: 30Hz
+            // bounds a drift correction to one extra frame
+            // or two without waking the main thread at
+            // display rate (120Hz) for all of landscape.
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 10, maximum: 30, preferred: 30)
             link.add(to: .main, forMode: .common)
             self.link = link
+        }
+
+        private func clearCache() {
+            cachedTabs = nil
+            cachedSelected = nil
+            cachedTop = nil
+            cachedBounds = .zero
+            cachedContainers = []
+        }
+
+        /// The reclaim as last asserted still holds:
+        /// same controller/selection/top page, tab-bar
+        /// form kept, no container re-inset. Anything
+        /// else (a push, a tab switch, a fold) fails
+        /// here and the full reclaim re-asserts + recaches.
+        private func reclaimIsHolding() -> Bool {
+            guard let tabs = cachedTabs, tabs.view.window === window,
+                  tabs.view.bounds == cachedBounds,
+                  tabs.selectedViewController === cachedSelected,
+                  AlohaPageSlide.navigationTop(in: tabs.selectedViewController) === cachedTop,
+                  tabs.additionalSafeAreaInsets == .zero
+            else { return false }
+            if #available(iOS 18.0, *) {
+                guard tabs.mode == .tabBar, tabs.sidebar.isHidden,
+                      tabs.isTabBarHidden else { return false }
+            }
+            for (box, frame) in cachedContainers {
+                guard let container = box.view, container.superview != nil
+                else { return false }
+                // Drift is a frame that moved from where
+                // the reclaim left it into sidebar-inset
+                // shape; a container legitimately smaller
+                // elsewhere (left alone by the reclaim)
+                // keeps holding at its cached frame.
+                if container.frame != frame, container.frame != cachedBounds,
+                   container.frame.minX > 0
+                    || container.frame.width < cachedBounds.width {
+                    return false
+                }
+            }
+            return true
         }
 
         private func stopLink() {
@@ -629,7 +702,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
 
         @objc private func tick() {
             guard hidesBar, window != nil else { stopLink(); return }
-            reclaimContainer()
+            if !reclaimIsHolding() { reclaimContainer() }
         }
 
         /// Duo's outer landscape is regular-width, so the
@@ -692,6 +765,11 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                 container.frame = bounds
                 container.setNeedsLayout()
             }
+            cachedTabs = tabs
+            cachedSelected = tabs.selectedViewController
+            cachedTop = AlohaPageSlide.navigationTop(in: tabs.selectedViewController)
+            cachedBounds = bounds
+            cachedContainers = containers.map { (WeakView($0), $0.frame) }
         }
 
         private static func zeroAdditionalInsets(in controller: UIViewController) {
@@ -1494,6 +1572,13 @@ private struct AlohaChromeCapsule: View {
     /// pill; nil at rest (GlassTabBar.swift:84-86).
     @State private var dragX: CGFloat?
     @State private var isDragging = false
+    /// Cell under the finger from touch-down, before
+    /// any drag: Coda's landscape engine lifts the pill
+    /// to the finger on touch (LiquidGlassTabBarMotion
+    /// TouchSurface), so a tap reads as motion at once;
+    /// a plain Button only fired on release and the
+    /// pill sat still until then (Jack: 点击动效没了).
+    @State private var pressedIndex: Int?
 
     private var settle: Animation {
         reduceMotion ? .easeOut(duration: 0.15)
@@ -1508,7 +1593,7 @@ private struct AlohaChromeCapsule: View {
         if isDragging, let dragX {
             return index(for: dragX)
         }
-        return shownIndex
+        return pressedIndex ?? shownIndex
     }
 
     var body: some View {
@@ -1563,8 +1648,8 @@ private struct AlohaChromeCapsule: View {
         if isDragging, let dragX {
             return min(max(dragX, cell / 2), width - cell / 2)
         }
-        guard let shownIndex else { return nil }
-        return cell * (CGFloat(shownIndex) + 0.5)
+        guard let index = pressedIndex ?? shownIndex else { return nil }
+        return cell * (CGFloat(index) + 0.5)
     }
 
     private func index(for x: CGFloat) -> Int {
@@ -1572,28 +1657,60 @@ private struct AlohaChromeCapsule: View {
     }
 
     private func dragGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 8)
+        // minimumDistance 0 so touch-down itself lifts
+        // the pill to the pressed cell (above); the
+        // Button still commits a plain tap on release.
+        DragGesture(minimumDistance: 0)
             .onChanged { value in
-                // Clear horizontal intent before lifting
-                // the pill, so a tap slides instead of
-                // teleporting (GlassTabBar.swift:139-145).
-                guard abs(value.translation.width)
-                        > abs(value.translation.height),
-                      !items.isEmpty else { return }
-                if !isDragging, abs(value.translation.width) < 8 { return }
+                guard !items.isEmpty else { return }
+                if !isDragging {
+                    // Press, not yet a drag: pill slides
+                    // to the finger's cell at once.
+                    if abs(value.translation.width) < 8,
+                       abs(value.translation.height) < 8 {
+                        let pressed = index(for: value.location.x)
+                        if pressedIndex != pressed {
+                            withAnimation(settle) { pressedIndex = pressed }
+                        }
+                        return
+                    }
+                    // Clear horizontal intent before lifting
+                    // the pill into a drag, so a tap slides
+                    // instead of teleporting
+                    // (GlassTabBar.swift:139-145). A mostly
+                    // vertical move is not ours: drop the
+                    // press highlight and stay out.
+                    guard abs(value.translation.width)
+                            > abs(value.translation.height) else {
+                        if pressedIndex != nil {
+                            withAnimation(settle) { pressedIndex = nil }
+                        }
+                        return
+                    }
+                }
                 isDragging = true
                 dragX = value.location.x
             }
             .onEnded { value in
-                guard isDragging, !items.isEmpty else { return }
-                let item = items[index(for: value.location.x)]
-                // Commit on release (TouchSurface
-                // touchesEnded); the pill then settles
-                // from the finger to the chosen cell.
-                onChoose(item)
+                let wasDragging = isDragging
+                if wasDragging, !items.isEmpty {
+                    // Commit on release (TouchSurface
+                    // touchesEnded); the pill then settles
+                    // from the finger to the chosen cell.
+                    onChoose(items[index(for: value.location.x)])
+                }
                 withAnimation(settle) {
                     dragX = nil
                     isDragging = false
+                }
+                // Clear the press a turn later: the
+                // Button's own action (plain tap) lands
+                // in this same turn and marks the cell
+                // chosen, so clearing now could slide
+                // the pill back to the old cell for a
+                // frame before it slides out again.
+                DispatchQueue.main.async {
+                    withAnimation(settle) { pressedIndex = nil }
                 }
             }
     }
@@ -1887,12 +2004,19 @@ struct AlohaCoverFlowView: View {
 /// on position; entries keyed by item id (not index), so a
 /// sliding row never reuses one cover's view for another
 /// item — that reuse cross-faded artwork into a ghost.
-/// Dimming is brightness toward the floor's pole (white in
-/// light, black in dark, CoverFlowFlip.swift:534) instead
-/// of Coda's floor-colour overlay rectangle
-/// (CoverFlowView.swift:360): Aloha's floor is the theme
-/// gradient, so a solid overlay rectangle showed as a
-/// panel trailing each cover.
+/// Dimming is Coda's overlay rectangle
+/// (CoverFlowView.swift:391: floor colour at
+/// `geometry.dimming(distance)` over the equatable cover),
+/// tinted to the floor's pole (white in light, black in
+/// dark, CoverFlowFlip.swift:534) and masked to the
+/// cover+reflection silhouette, because Aloha's floor is
+/// the theme gradient and a solid rectangle showed as a
+/// panel trailing each cover. It was `.brightness(...)`
+/// before: a colour filter over the whole cover subtree,
+/// re-rendered offscreen for every visible cover on every
+/// frame the amount changed — the row's main per-frame
+/// cost. An overlay's opacity is plain compositing, and
+/// the mask's stops are static.
 private struct AlohaCoverFlowStage: View, Animatable {
     var position: CGFloat
     let items: [AlohaCoverFlowItem]
@@ -1912,8 +2036,7 @@ private struct AlohaCoverFlowStage: View, Animatable {
                 let distance = CGFloat(entry.index) - position
                 AlohaCoverFlowCover(item: entry.item, side: geometry.side)
                     .equatable()
-                    .brightness((dimsTowardWhite ? 1 : -1)
-                                * geometry.dimming(distance))
+                    .overlay { dimmingOverlay(distance) }
                     .contentShape(Rectangle())
                     .onTapGesture { onTap(entry.index) }
                     .accessibilityElement(children: .ignore)
@@ -1940,6 +2063,36 @@ private struct AlohaCoverFlowStage: View, Animatable {
     private var entries: [(index: Int, item: AlohaCoverFlowItem)] {
         geometry.visible(around: position, count: items.count)
             .map { ($0, items[$0]) }
+    }
+
+    /// Pole-colour fade over face + reflection, masked
+    /// to their silhouette: full over the face, then
+    /// the reflection's own alpha stops (0.45/0.1/0,
+    /// see `AlohaCoverFlowCover`) so the transparent
+    /// part of the reflection takes no panel.
+    @ViewBuilder
+    private func dimmingOverlay(_ distance: CGFloat) -> some View {
+        let amount = geometry.dimming(distance)
+        if amount > 0 {
+            let ratio = AlohaCoverFlowGeometry.reflectionRatio
+            let face = 1 / (1 + ratio)
+            Rectangle()
+                .fill(dimsTowardWhite ? Color.white : Color.black)
+                .opacity(amount)
+                .frame(width: geometry.side,
+                       height: geometry.side * (1 + ratio) + 1)
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: Double(face)),
+                        .init(color: .black.opacity(0.45), location: Double(face)),
+                        .init(color: .black.opacity(0.1),
+                              location: Double(face + (1 - face) * 0.55)),
+                        .init(color: .black.opacity(0), location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
+                }
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -1992,9 +2145,36 @@ private struct AlohaCoverFlowCover: View, Equatable {
     }
 
     var body: some View {
+        // One load for face + reflection (Coda
+        // CoverFlowView.swift:419-420: "Loads its
+        // artwork once and reuses it for both face and
+        // reflection"). Two `CachedCoverImage`s here
+        // meant two tasks and two decodes of the same
+        // cover for every visible entry, landing as
+        // state updates while the row was moving.
+        Group {
+            if let url = item.coverURL {
+                CachedCoverImage(url: url) { image in
+                    stack { image.resizable().scaledToFill() }
+                } placeholder: {
+                    stack { placeholder }
+                }
+            } else {
+                stack { placeholder }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func stack<Face: View>(@ViewBuilder face: () -> Face) -> some View {
         VStack(spacing: 1) {
-            face
-            face.scaleEffect(x: 1, y: -1)
+            face()
+                .frame(width: side, height: side)
+                .clipped()
+            face()
+                .frame(width: side, height: side)
+                .clipped()
+                .scaleEffect(x: 1, y: -1)
                 .frame(width: side,
                        height: side * AlohaCoverFlowGeometry.reflectionRatio,
                        alignment: .top)
@@ -2009,20 +2189,6 @@ private struct AlohaCoverFlowCover: View, Equatable {
                 .allowsHitTesting(false)
         }
         .frame(width: side)
-    }
-
-    @ViewBuilder
-    private var face: some View {
-        Group {
-            if let url = item.coverURL {
-                CachedCoverImage(url: url) { $0.resizable().scaledToFill() }
-                    placeholder: { placeholder }
-            } else {
-                placeholder
-            }
-        }
-        .frame(width: side, height: side)
-        .clipped()
     }
 
     private var placeholder: some View {

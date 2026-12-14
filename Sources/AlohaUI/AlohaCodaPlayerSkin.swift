@@ -1707,6 +1707,10 @@ private struct AlohaCodaLyricsColumn: View {
     }
 
     var body: some View {
+        // Found once per render, handed to each row: a row
+        // reading `activeIndex` itself re-ran the linear
+        // `lineIndex(at:)` scan per realised line per tick.
+        let active = activeIndex
         GeometryReader { viewport in
             let fontSize = min(48, max(36, 36 + (viewport.size.width - 600) * 0.035)).rounded()
             ScrollViewReader { proxy in
@@ -1716,7 +1720,7 @@ private struct AlohaCodaLyricsColumn: View {
                         if let lyrics {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                                 row(line, index: index, fontSize: fontSize,
-                                    synced: lyrics.synced)
+                                    synced: lyrics.synced, activeIndex: active)
                                     .id(index)
                             }
                         }
@@ -1790,7 +1794,7 @@ private struct AlohaCodaLyricsColumn: View {
     }
 
     private func row(_ line: LyricLine, index: Int, fontSize: CGFloat,
-                     synced: Bool) -> some View {
+                     synced: Bool, activeIndex: Int?) -> some View {
         let isActive = synced && activeIndex == index
         let distance = index - (activeIndex ?? 0)
         let browsing = isBrowsing || !synced

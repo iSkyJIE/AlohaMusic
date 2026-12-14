@@ -83,12 +83,85 @@ enum CoverDecode {
         ]
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        else { return UIImage(data: data) }
+        else {
+            // Never hand back a bare `UIImage(data:)`: it defers
+            // decoding to the first draw, on the main thread,
+            // while the page is scrolling (Coda `ImageCache.decode`,
+            // Sources/Coda/Core/Storage/ImageCache.swift:280-282).
+            // The thumbnail is made here, off the main thread,
+            // at the same 512px bound.
+            return UIImage(data: data)?.preparingThumbnail(
+                of: CGSize(width: 512, height: 512))
+        }
         return UIImage(cgImage: cg)
     }
 
     static func cost(of image: UIImage) -> Int {
         Int(image.size.width * image.size.height * image.scale * image.scale) * 4
+    }
+}
+
+/// One decode per cover URL at a time, and only a few
+/// decodes at once (perf audit A, 2026-12-14). Before this,
+/// every card spawned its own detached decode: the same
+/// cover shown in a shelf, history and a plugin shelf
+/// decoded two or three times concurrently, and a home
+/// page materializing several shelf strips started dozens
+/// of unbounded 512px decodes at utility priority, which
+/// then completed in a burst and invalidated every card
+/// in the same frames the scroll needed. Coda coalesces
+/// through an actor's in-flight table (`ImageCache`,
+/// Sources/Coda/Core/Storage/ImageCache.swift:34,72-122)
+/// and decodes off that actor (`:242-252`); this is the
+/// same shape for Aloha's decode step (the byte fetch is
+/// already coalesced in `CoverImageCache.pending`). The
+/// concurrency bound itself is an Aloha choice — no Coda
+/// or Yingxia bound was found — set so completions land
+/// spread out instead of contending with scroll rendering.
+private actor CoverDecodeCoordinator {
+    static let shared = CoverDecodeCoordinator()
+
+    private var inflight: [String: (generation: Int, task: Task<UIImage?, Never>)] = [:]
+    private var generation = 0
+    private var running = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private let limit = 6
+
+    func image(for url: URL, data: Data) async -> UIImage? {
+        let key = url.absoluteString
+        if let existing = inflight[key] { return await existing.task.value }
+        generation += 1
+        let mine = generation
+        let task = Task<UIImage?, Never> { [self] in
+            await acquire()
+            let decoded = await Task.detached(priority: .utility) {
+                CoverDecode.image(from: data)
+            }.value
+            await release()
+            return decoded
+        }
+        inflight[key] = (mine, task)
+        let result = await task.value
+        if inflight[key]?.generation == mine { inflight[key] = nil }
+        return result
+    }
+
+    private func acquire() async {
+        if running < limit {
+            running += 1
+            return
+        }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    private func release() {
+        if waiters.isEmpty {
+            running -= 1
+        } else {
+            // The slot transfers to the next waiter;
+            // `running` is unchanged.
+            waiters.removeFirst().resume()
+        }
     }
 }
 
@@ -196,12 +269,11 @@ struct CachedCoverImage<Content: View, Placeholder: View>: View {
                     data = await CoverImageCache.shared.data(for: url)
                 }
                 guard let data, !Task.isCancelled else { continue }
-                // (1.0.133) Decode detached: `.task` runs on
-                // the main actor, and a shelf materializing
-                // during scroll must not decode on it.
-                let decoded = await Task.detached(priority: .utility) {
-                    CoverDecode.image(from: data)
-                }.value
+                // (1.0.133) Decode off the main actor: `.task`
+                // runs on it, and a shelf materializing during
+                // scroll must not decode on it. Coalesced and
+                // bounded by `CoverDecodeCoordinator` above.
+                let decoded = await CoverDecodeCoordinator.shared.image(for: url, data: data)
                 guard let decoded, !Task.isCancelled else { continue }
                 decodedPeeks.setObject(decoded, forKey: url.absoluteString as NSString,
                                        cost: CoverDecode.cost(of: decoded))
