@@ -849,7 +849,7 @@ struct AlohaRootView: View {
             #if ALOHA_APP
             AlohaHomeView(viewModel: viewModel, externalPath: homePath)
             #else
-            AlohaPluginMainNavigation(viewModel: viewModel)
+            AlohaHomeView(viewModel: viewModel)
             #endif
         }
             .id(language.tick)
@@ -944,122 +944,30 @@ struct AlohaRootView: View {
 
 
 #if !ALOHA_APP
-// MARK: - Plugin main navigation (Jack 2026-12-13)
+// MARK: - Plugin auxiliary navigation (Jack 2026-12-14)
 //
-// The Gnoix plugin root used to be the home page alone: no
-// main navigation bar icons, and no way into 项目设置
-// (project settings) — the home toolbar button opens 音乐
-// 设置 only, and the host settings entry is outside the
-// plugin. The plugin now carries the same main navigation
-// as the standalone app (App/AlohaApp.swift
-// AlohaMainNavigation): system TabView, AlohaMainTab order,
-// bar slots + More overflow, settings section = project
-// settings (SettingsView startsAtMusicSettings: false).
-// Home tab is AlohaHomeView directly (not AlohaRootView,
-// which would recurse into this navigation).
-private struct AlohaPluginMainNavigation: View {
+// The plugin cannot modify the Gnoix host, so a TabView
+// main navigation bar inside the plugin never shows
+// (dev193). Navigation therefore lives in the music
+// page's auxiliary navigation bar (辅导航栏): its 更多
+// toolbar button pushes this page, and every section —
+// 项目设置 included — pushes from here inside the music
+// page's own NavigationStack. No host surface is touched.
+// The standalone app keeps its TabView unchanged.
+private struct AlohaPluginNavigationPage: View {
     @ObservedObject var viewModel: AlohaViewModel
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var selection: AlohaMainTab = .home
-    @State private var paths: [AlohaMainTab: NavigationPath] = [:]
-    @AppStorage("aloha.tabLabels") private var showsTabLabels = true
-    /// Landscape + 沉浸： the chrome bar (carried per page
-    /// in the plugin) replaces this TabView's sidebar/tab
-    /// bar, same as the app root — without hiding it the
-    /// sidebar kept its leading inset and every page sat
-    /// shifted right in Duo outer landscape (dev193).
-    @ObservedObject private var orientation = AlohaLandscapeState.shared
-    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
-    private var showsChromeBar: Bool {
-        orientation.isLandscape && miniBarStyle == .coda
-    }
 
-    private var slots: Int {
-        AlohaMainTab.barSlots(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
-    }
-    private var barTabs: [AlohaMainTab] { AlohaMainTab.barTabs(slots: slots) }
-    private var moreTabs: [AlohaMainTab] { AlohaMainTab.moreTabs(slots: slots) }
-
-    private func pathBinding(_ tab: AlohaMainTab) -> Binding<NavigationPath> {
-        Binding(get: { paths[tab] ?? NavigationPath() },
-                set: { paths[tab] = $0 })
-    }
-    private var selectionBinding: Binding<AlohaMainTab> {
-        Binding(
-            get: { barTabs.contains(selection) ? selection : .more },
-            set: { tab in
-                if tab == selection { paths[tab] = NavigationPath() }
-                selection = tab
-            })
+    /// Every section except 音乐 itself (the page this is
+    /// pushed from) and More (this page), in the user's
+    /// tab order.
+    private var sections: [AlohaMainTab] {
+        AlohaMainTab.storedOrder.filter { $0 != .home && $0 != .more }
     }
 
     var body: some View {
-        TabView(selection: selectionBinding) {
-            ForEach(barTabs) { tab in
-                tabContent(tab)
-                    .tabItem {
-                        Label(showsTabLabels ? tab.title : "",
-                              systemImage: tab.symbol)
-                    }
-                    .tag(tab)
-            }
-        }
-        .background(AlohaNativeTabBarVisibility(hidesBar: showsChromeBar))
-        .tint(viewModel.settingsStore.settings.themeAccent)
-    }
-
-    /// 项目设置 (project settings), not 音乐设置.
-    private var projectSettingsPage: some View {
-        SettingsView(
-            settingsStore: viewModel.settingsStore,
-            subscription: viewModel.subscription,
-            lxSources: viewModel.lxSources,
-            extSources: viewModel.extSources,
-            healthStore: viewModel.healthStore,
-            player: viewModel.player,
-            ownModel: MusicOwnModel.shared,
-            dataDirectory: viewModel.context.dataDirectory,
-            viewModel: viewModel,
-            startsAtMusicSettings: false, embedded: true)
-    }
-
-    // AnyView, not opaque: destination -> morePage -> destination
-    // would make the opaque return type refer to itself.
-    private func destination(_ tab: AlohaMainTab) -> AnyView {
-        switch tab {
-        case .home: AnyView(AlohaHomeView(viewModel: viewModel))
-        case .playlists: AnyView(MyPlaylistsView(viewModel: viewModel))
-        case .search: AnyView(AlohaPluginSearchPage(viewModel: viewModel))
-        case .history: AnyView(HistoryAllView(viewModel: viewModel))
-        case .favorites: AnyView(LikedSongsView(viewModel: viewModel))
-        case .cache:
-            AnyView(MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                               player: viewModel.player, viewModel: viewModel))
-        case .recommend: AnyView(AlohaRecommendView(viewModel: viewModel))
-        case .explore: AnyView(AlohaExploreView(viewModel: viewModel))
-        case .report: AnyView(AlohaListeningReportView(viewModel: viewModel))
-        case .library: AnyView(AlohaLibraryView(viewModel: viewModel))
-        case .settings: AnyView(projectSettingsPage)
-        case .more: AnyView(morePage)
-        }
-    }
-
-    @ViewBuilder
-    private func tabContent(_ tab: AlohaMainTab) -> some View {
-        if tab == .home {
-            AlohaHomeView(viewModel: viewModel, externalPath: pathBinding(.home))
-        } else {
-            tabStack(path: pathBinding(tab)) { destination(tab) }
-        }
-    }
-
-    /// More overflow: every folded section, 设置 included,
-    /// pushes in this stack.
-    private var morePage: some View {
         ScrollView {
             LazyVStack(spacing: 2) {
-                ForEach(moreTabs) { tab in
+                ForEach(sections) { tab in
                     NavigationLink { destination(tab) } label: {
                         HStack(spacing: 12) {
                             GlyphTile(symbol: tab.kubai,
@@ -1090,26 +998,37 @@ private struct AlohaPluginMainNavigation: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func tabStack<Content: View>(path: Binding<NavigationPath>, @ViewBuilder content: () -> Content) -> some View {
-        NavigationStack(path: path) {
-            content()
-                .navigationDestination(for: AlohaMainTab.self) { destination($0) }
-                .navigationDestination(isPresented: Binding(
-                    get: { viewModel.albumDestination != nil },
-                    set: { if !$0 { viewModel.albumDestination = nil } }
-                )) {
-                    if let collection = viewModel.albumDestination {
-                        MusicCollectionView(collection: collection, viewModel: viewModel)
-                    }
-                }
-                .navigationDestination(isPresented: Binding(
-                    get: { viewModel.artistDestination != nil },
-                    set: { if !$0 { viewModel.artistDestination = nil } }
-                )) {
-                    if let name = viewModel.artistDestination {
-                        MusicArtistView(name: name, viewModel: viewModel)
-                    }
-                }
+    /// 项目设置 (project settings), not 音乐设置.
+    private var projectSettingsPage: some View {
+        SettingsView(
+            settingsStore: viewModel.settingsStore,
+            subscription: viewModel.subscription,
+            lxSources: viewModel.lxSources,
+            extSources: viewModel.extSources,
+            healthStore: viewModel.healthStore,
+            player: viewModel.player,
+            ownModel: MusicOwnModel.shared,
+            dataDirectory: viewModel.context.dataDirectory,
+            viewModel: viewModel,
+            startsAtMusicSettings: false, embedded: true)
+    }
+
+    @ViewBuilder
+    private func destination(_ tab: AlohaMainTab) -> some View {
+        switch tab {
+        case .home, .more: EmptyView()
+        case .playlists: MyPlaylistsView(viewModel: viewModel)
+        case .search: AlohaPluginSearchPage(viewModel: viewModel)
+        case .history: HistoryAllView(viewModel: viewModel)
+        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .cache:
+            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                               player: viewModel.player, viewModel: viewModel)
+        case .recommend: AlohaRecommendView(viewModel: viewModel)
+        case .explore: AlohaExploreView(viewModel: viewModel)
+        case .report: AlohaListeningReportView(viewModel: viewModel)
+        case .library: AlohaLibraryView(viewModel: viewModel)
+        case .settings: projectSettingsPage
         }
     }
 }
@@ -1425,6 +1344,23 @@ struct AlohaHomeView: View {
                 searchSubmitToken += 1
             }
             .toolbar {
+                #if !ALOHA_APP
+                // 辅导航栏导航 (Jack 2026-12-14): the plugin
+                // cannot show a main navigation bar inside
+                // the Gnoix host, so section navigation —
+                // 项目设置 included — starts from this
+                // auxiliary-bar button on the music page.
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        AlohaPluginNavigationPage(viewModel: viewModel)
+                    } label: {
+                        Label(L.string("nav.more"), systemImage: "square.grid.2x2")
+                            .labelStyle(.iconOnly)
+                            .glassCircleButton()
+                    }
+                    .accessibilityLabel(L.string("nav.more"))
+                }
+                #endif
                 ToolbarItem(placement: .primaryAction) {
                     styleMenu
                 }
