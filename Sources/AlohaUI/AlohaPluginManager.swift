@@ -683,7 +683,11 @@ final class AlohaPluginManager: ObservableObject {
         configuration.timeoutIntervalForRequest = 30
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(from: url)
+        // Index/package downloads must not serve a cached copy:
+        // a stale index.json hides plugin updates entirely.
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw InstallError.download("HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
         }

@@ -145,6 +145,25 @@ final class AlohaPluginInstallFlow: ObservableObject {
     }
 }
 
+/// Pushed page under 插件 (detail / 插件源）, held outside
+/// the view for the same reason as `AlohaSettingsRouteStore`:
+/// valueless `NavigationLink`s are not in the navigation
+/// path, so a hierarchy rebuild on returning from the
+/// background dropped Jack from 插件源 to the settings
+/// root (2026-12-14). Coda's links carry values into its
+/// path (PluginsView.swift:147-170 in Wow-CaiCai/Coda);
+/// here the route itself survives the rebuild.
+enum AlohaPluginRoute: Hashable {
+    case indexes
+    case detail(String)
+}
+
+@MainActor
+final class AlohaPluginRouteStore: ObservableObject {
+    static let shared = AlohaPluginRouteStore()
+    @Published var route: AlohaPluginRoute?
+}
+
 /// Settings → 来源与账号 → 插件. Aloha ships no plugin: everything
 /// here was added by the user. (Coda `PluginsView`, :131-244.)
 struct AlohaPluginsView: View {
@@ -152,6 +171,7 @@ struct AlohaPluginsView: View {
     @ObservedObject private var manager = AlohaPluginManager.shared
     @StateObject private var flow = AlohaPluginInstallFlow()
     @StateObject private var fileImporter = AlohaFilePicker()
+    @ObservedObject private var routeStore = AlohaPluginRouteStore.shared
 
     var body: some View {
         Form {
@@ -170,11 +190,19 @@ struct AlohaPluginsView: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(manager.plugins) { plugin in
-                        NavigationLink {
-                            AlohaPluginDetailView(settingsStore: settingsStore, pluginID: plugin.id, flow: flow)
+                        Button {
+                            routeStore.route = .detail(plugin.id)
                         } label: {
-                            AlohaPluginRow(plugin: plugin, settingsStore: settingsStore)
+                            HStack {
+                                AlohaPluginRow(plugin: plugin, settingsStore: settingsStore)
+                                Spacer()
+                                Image(systemName: "chevron.forward")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .settingsFormRowButton()
                     }
                 }
 
@@ -191,11 +219,19 @@ struct AlohaPluginsView: View {
                     } label: {
                         Label(L.string("plugin.install.fromURL"), systemImage: "link.badge.plus")
                     }
-                    NavigationLink {
-                        AlohaPluginIndexesView(settingsStore: settingsStore, flow: flow)
+                    Button {
+                        routeStore.route = .indexes
                     } label: {
-                        Label(L.string("plugin.sources.title"), systemImage: "tray.full")
+                        HStack {
+                            Label(L.string("plugin.sources.title"), systemImage: "tray.full")
+                            Spacer()
+                            Image(systemName: "chevron.forward")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .settingsFormRowButton()
                     if flow.isWorking { ProgressView(L.string("plugin.reading")) }
                 }
                 .disabled(flow.isWorking)
@@ -222,6 +258,14 @@ struct AlohaPluginsView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .tint(settingsStore.settings.themeAccent)
+        .navigationDestination(item: $routeStore.route) { route in
+            switch route {
+            case .indexes:
+                AlohaPluginIndexesView(settingsStore: settingsStore, flow: flow)
+            case .detail(let pluginID):
+                AlohaPluginDetailView(settingsStore: settingsStore, pluginID: pluginID, flow: flow)
+            }
+        }
         .navigationTitle(L.string("plugin.page.title"))
         .navigationBarTitleDisplayMode(.inline)
         .alohaFilePickerHost(fileImporter)
@@ -739,6 +783,21 @@ struct AlohaPluginIndexesView: View {
         .navigationTitle(L.string("plugin.sources.title"))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await manager.refreshIndexes() }
+        // Coda refetches indexes when its plugins page appears
+        // (PluginsView.swift:206); the indexes page itself only
+        // had pull-to-refresh (:721), so entering it showed the
+        // stored entries and updates never arrived. Refetch on
+        // appear the same way, plus a visible refresh button.
+        .task { await manager.refreshIndexes() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await manager.refreshIndexes() }
+                } label: {
+                    Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
+                }
+            }
+        }
         .alert(L.string("plugin.sources.add"), isPresented: $showsAdd) {
             TextField("https://…/index.json", text: $address)
                 .textInputAutocapitalization(.never)

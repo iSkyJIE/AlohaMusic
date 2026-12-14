@@ -533,7 +533,8 @@ private struct AlohaMainNavigation: View {
             player: viewModel.player,
             ownModel: MusicOwnModel.shared,
             dataDirectory: model.environment.dataDirectory,
-            viewModel: viewModel)
+            viewModel: viewModel,
+            preservesRoute: true)
         // Settings carries no `alohaPlayerInset` (Yingxia
         // settings has no mini bar); in landscape with the
         // Coda set picked it still keeps the chrome bar's

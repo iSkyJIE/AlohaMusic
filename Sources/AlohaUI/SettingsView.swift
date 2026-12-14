@@ -417,6 +417,22 @@ enum SettingsRoute: Hashable {
     case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins
 }
 
+/// The settings tab's pushed route, held outside the view:
+/// backgrounding can rebuild the tab hierarchy (size-class
+/// flip on Duo), and a `@State` route reset to nil then,
+/// dropping Jack from 插件源 back to the settings root on
+/// return (2026-12-14). In-memory only — a fresh launch
+/// still opens at the settings root. Coda carries this in
+/// its navigation path instead (value links,
+/// SettingsView.swift:101-112 in Wow-CaiCai/Coda); Aloha's
+/// settings tiles set a route, so the route itself is what
+/// must survive the rebuild.
+@MainActor
+final class AlohaSettingsRouteStore: ObservableObject {
+    static let shared = AlohaSettingsRouteStore()
+    @Published var route: SettingsRoute?
+}
+
 struct SettingsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
@@ -455,6 +471,8 @@ struct SettingsView: View {
     /// Plugin main-navigation tab: already inside a stack,
     /// so no own NavigationStack / Done (sheet keeps both).
     let embedded: Bool
+    /// App settings tab: route survives hierarchy rebuilds.
+    let preservesRoute: Bool
     /// Home empty state deep links (Jack 2026-12-12): open
     /// straight at 来源与账号 / 插件.
     let startsAtRoute: SettingsRoute?
@@ -468,10 +486,11 @@ struct SettingsView: View {
     /// enabled or removed (Jack 2026-12-12).
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
     @State private var route: SettingsRoute?
+    @ObservedObject private var routeStore = AlohaSettingsRouteStore.shared
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = false) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -483,8 +502,19 @@ struct SettingsView: View {
         self.viewModel = viewModel
         self.startsAtMusicSettings = startsAtMusicSettings
         self.embedded = embedded
+        self.preservesRoute = preservesRoute
         self.startsAtRoute = startsAtRoute
         _route = State(initialValue: startsAtRoute)
+    }
+
+    private var routeBinding: Binding<SettingsRoute?> {
+        preservesRoute
+            ? Binding(get: { routeStore.route }, set: { routeStore.route = $0 })
+            : $route
+    }
+
+    private func setRoute(_ newRoute: SettingsRoute?) {
+        if preservesRoute { routeStore.route = newRoute } else { route = newRoute }
     }
 
     private var languageCode: String {
@@ -518,7 +548,7 @@ struct SettingsView: View {
 
     private var settingsContent: some View {
             Group { if startsAtMusicSettings { musicSettingsPage } else { settingsForm } }
-            .navigationDestination(item: $route) { route in
+            .navigationDestination(item: routeBinding) { route in
                 switch route {
                 case .iCloud: AlohaICloudSyncView(settingsStore: settingsStore, dataDirectory: dataDirectory)
                 case .appearance: appearancePage
@@ -602,7 +632,7 @@ struct SettingsView: View {
                 // 登录/导出/导入 actions group, Coda
                 // MusicAccountsSection.swift:104-144); never
                 // the install-plugin popup (Jack 2026-12-12).
-                route = .accounts
+                setRoute(.accounts)
             } label: {
                 HStack(spacing: 14) {
                     AlohaAccountAvatar(accent: settingsStore.settings.themeAccent,
@@ -628,7 +658,7 @@ struct SettingsView: View {
 
     private var storageSection: some View {
         Section {
-            Button { route = .storage } label: {
+            Button { setRoute(.storage) } label: {
                 AlohaStorageCard(dataDirectory: dataDirectory,
                                  accent: settingsStore.settings.themeAccent,
                                  cyan: settingsStore.settings.themeCyan)
@@ -644,14 +674,14 @@ struct SettingsView: View {
         // no chevron. 外观 takes Trakt's slot (Jack).
         Section {
             HStack(spacing: 12) {
-                Button { route = .iCloud } label: {
+                Button { setRoute(.iCloud) } label: {
                     AlohaStatusTile(artwork: "k-cloud-blue",
                                     title: L.string("settings.iCloud.title"),
                                     status: AlohaCloudSync.statusText,
                                     dotColor: AlohaCloudSync.statusText == L.string("settings.iCloud.on")
                                         ? settingsStore.settings.themeAccent : nil)
                 }
-                Button { route = .appearance } label: {
+                Button { setRoute(.appearance) } label: {
                     AlohaStatusTile(artwork: "k-palette-purple",
                                     title: L.string("settings.appearance.card"),
                                     status: settingsStore.settings.theme.title,
@@ -670,12 +700,12 @@ struct SettingsView: View {
     private var generalSection: some View {
         Section {
             HStack(spacing: 10) {
-                Button { route = .playback } label: {
+                Button { setRoute(.playback) } label: {
                     AlohaShortcutTile(artwork: "k-sliders-indigo",
                                       title: L.string("settings.playback.title"))
                 }
                 .accessibilityIdentifier("settings.playback")
-                Button { route = .appearance } label: {
+                Button { setRoute(.appearance) } label: {
                     AlohaShortcutTile(artwork: "k-palette-purple",
                                       title: L.string("settings.appearance.card"))
                 }
@@ -690,13 +720,13 @@ struct SettingsView: View {
 
     private var librarySection: some View {
         Section {
-            Button { route = .sources } label: {
+            Button { setRoute(.sources) } label: {
                 settingsRow(symbol: "square.grid.2x2.fill", tint: .indigo,
                             title: L.string("settings.sourcesAccounts.title"),
                             value: sourcesCountText)
             }
             .settingsFormRowButton()
-            Button { route = .backup } label: {
+            Button { setRoute(.backup) } label: {
                 settingsRow(symbol: "externaldrive.badge.timemachine", tint: .indigo,
                             title: L.string("settings.backup.title"))
             }
@@ -708,7 +738,7 @@ struct SettingsView: View {
 
     private var advancedSection: some View {
         Section {
-            Button { route = .diagnostics } label: {
+            Button { setRoute(.diagnostics) } label: {
                 settingsRow(symbol: "doc.text.magnifyingglass", tint: .gray,
                             title: L.string("settings.diagnostics.title"),
                             value: "\(AlohaDiagnostics.shared.entries.count)")
