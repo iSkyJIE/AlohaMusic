@@ -878,9 +878,23 @@ final class LiquidGlassTabBarRenderer: NSObject, MTKViewDelegate {
         isDark: Bool,
         accent: Color = .red
     ) {
+        // Aloha's accent is a light/dark dynamic colour
+        // (ColorThemes.swift `Color(light:dark:)`), where
+        // Coda's is the constant #EC4949: resolve it for
+        // the scheme the glass currently reads, or the
+        // lens icon takes the light variant on dark
+        // glass. Greyscale accents (Classic/Graphite)
+        // have no RGB components to read; their white
+        // component is the colour.
+        let resolved = UIColor(accent).resolvedColor(
+            with: UITraitCollection(userInterfaceStyle: isDark ? .dark : .light))
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(accent).getRed(&r, green: &g, blue: &b, alpha: &a)
-        accentRGB = SIMD4<Float>(Float(r), Float(g), Float(b), 1)
+        if !resolved.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            var white: CGFloat = 0
+            resolved.getWhite(&white, alpha: &a)
+            (r, g, b) = (white, white, white)
+        }
+        let newAccentRGB = SIMD4<Float>(Float(r), Float(g), Float(b), 1)
         let changed = self.icons != icons
             || self.barSize != barSize
             || self.innerInset != innerInset
@@ -888,6 +902,8 @@ final class LiquidGlassTabBarRenderer: NSObject, MTKViewDelegate {
             || self.iconSize != iconSize
             || self.libraryIconSize != libraryIconSize
             || self.isDark != isDark
+            || accentRGB != newAccentRGB
+        accentRGB = newAccentRGB
         self.icons = icons
         self.barSize = barSize
         self.innerInset = innerInset

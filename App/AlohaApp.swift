@@ -1,13 +1,15 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Aloha (standalone app)
 //
 // The real app entry: the app owns its window, navigation and
 // lifecycle. Main navigation follows Yingxia (Jack 2026-12-11):
 // a system TabView (Yingxia App/RootView.swift:393-398, iOS 18+
-// Tab; :426-428 classic fallback) whose items the system renders
-// as the bottom bar on iPhone and the vertical sidebar on
-// iPhone Duo. Yingxia's phone bar is four sections plus More
+// Tab; :426-428 classic fallback) whose form the mini-bar set
+// fixes (see `AlohaTabFormModifier`): 沉浸 the bottom bar /
+// landscape chrome bar, 经典 the bottom bar and Duo's vertical
+// sidebar. Rotation never switches the form. Yingxia's phone bar is four sections plus More
 // appended last (App/MoreView.swift:18 barSlots = 4,
 // RootView.swift:105) — five visible slots, the last the
 // ellipsis More button while sections overflow (Jack
@@ -147,7 +149,8 @@ private struct AlohaMainNavigation: View {
 
     /// Re-tapping the current tab pops its stack to root. A
     /// launch/overflow section not in the bar shows as More.
-    /// Switching follows Coda (Wow-CaiCai/Coda 0.1.7): the
+    /// In 沉浸 switching follows Coda (Wow-CaiCai/Coda
+    /// 0.1.7): the
     /// bar selects through `tabSelection`, so every switch
     /// pushes left or right by bar order
     /// (IOSMainWindow.swift:1225-1232, order :1234-1236);
@@ -159,18 +162,52 @@ private struct AlohaMainNavigation: View {
     /// Theme.swift:192-196). Reduce Motion: no push
     /// (:1267,1278). The landscape chrome bar already
     /// switches this way (`applyCoverFlowShortcut`).
+    /// 经典 takes no push at all: Yingxia's is a plain
+    /// system TabView (App/RootView.swift:393-398), so
+    /// the system switch is the whole animation.
     private var selectionBinding: Binding<MainTab> {
         Binding(
             get: { barTabs.contains(selection) ? selection : .more },
             set: { tab in
                 let visible = barTabs.contains(selection) ? selection : .more
-                if tab == selection { paths[tab] = NavigationPath() }
+                // Re-tapping the slot already showing pops
+                // that slot's stack to root and goes no
+                // further (Coda `tabSelection` guard,
+                // IOSMainWindow.swift:1225-1232, reselect
+                // pops via `onReselect` :1160). The slot,
+                // not the section: with a section folded
+                // into More, tapping More is the reselect
+                // — it pops More to its list instead of
+                // clearing the folded mark under the page
+                // still showing.
+                if tab == visible {
+                    paths[visible] = NavigationPath()
+                    if visible == .more {
+                        selection = .more
+                        chromeShortcut = nil
+                        moreShortcutTarget = nil
+                    }
+                    return
+                }
                 chromeShortcut = nil
                 moreShortcutTarget = nil
+                // Direction by the sections' arranged
+                // order (bar, then More's overflow), as
+                // Coda reads its bar order
+                // (IOSMainWindow.swift:1234-1236): a
+                // folded section's place is where it sits
+                // in More, not the More slot's, so leaving
+                // it pushes the way the sections lie.
+                let order = barTabs + moreTabs
+                let forward = (order.firstIndex(of: tab) ?? 0)
+                    > (order.firstIndex(of: selection) ?? 0)
                 selection = tab
-                guard tab != visible, !reduceMotion else { return }
-                let forward = (barTabs.firstIndex(of: tab) ?? 0)
-                    > (barTabs.firstIndex(of: visible) ?? 0)
+                // The push is 沉浸's alone (Coda
+                // IOSMainWindow.swift:1225-1232); 经典
+                // switches as Yingxia does — a plain
+                // selection set, no page motion
+                // (App/RootView.swift:382-387).
+                guard miniBarStyle == .coda, !reduceMotion else { return }
                 AlohaPageSlideDirection.set(forward)
                 AlohaPageSlide.push(forward: forward)
             })
@@ -192,21 +229,35 @@ private struct AlohaMainNavigation: View {
             }
         }
         .modifier(TabBarCollapseModifier(enabled: miniBarStyle == .coda ? false : collapsesTabBar))
-        // Duo outer landscape is regular-width, so the
-        // system puts this TabView in sidebar form and
-        // insets every page beside the sidebar (leading
-        // safe area ~sidebar width): hiding the bar and
-        // forcing frames (dev194-196) never removed that
-        // safe area, so 推荐/探索 stayed a sidebar-width
-        // right of the edge, title included. While the
-        // chrome bar replaces the sidebar, take the
-        // sidebar form itself away — tab-bar-only form
-        // has no sidebar and no leading inset, and the
-        // system recomputes the safe area (Coda's phone
-        // landscape is compact and never meets a sidebar,
-        // IOSMainWindow.swift:1092-1098). Portrait/classic
-        // keep sidebar-adaptable, Duo's vertical sidebar.
-        .modifier(AlohaTabFormModifier(chromeBarUp: showsChromeBar))
+        // The tab form is fixed by the mini-bar set,
+        // never by the turn. Coda has no form switch at
+        // all — one TabView, fixed tabs, turning only
+        // hides the system bar through a probe plus
+        // content margins (IOSMainWindow.swift:
+        // 1092-1098,1110-1137) — so rotation rebuilds
+        // nothing and no page resets or flashes. Aloha
+        // cannot copy that verbatim: Duo's regular-width
+        // morphologies take sidebar form under
+        // sidebar-adaptable, and hiding the bar left
+        // every page inset beside the gone sidebar
+        // (leading safe area ~sidebar width; dev194-196
+        // 推荐/探索 a sidebar-width right of the edge,
+        // title included — Coda's phone landscape is
+        // compact and never meets a sidebar). Keying the
+        // form to the turn (the dev196 fix) removed the
+        // inset but rebuilt the whole TabView on every
+        // rotation: the white flash and the subpage/
+        // settings reset Jack reported. Keyed to the
+        // set instead: 沉浸 is tab-bar-only in every
+        // morphology — portrait the bottom bar with its
+        // accessory (inner portrait's horizontal bar),
+        // landscape the chrome bar over the hidden bar
+        // with no sidebar inset, dev196 alignment kept;
+        // 经典 is sidebar-adaptable in every morphology,
+        // Duo's vertical sidebar included. The form now
+        // changes only when the set is picked in
+        // Settings, never on rotation or fold.
+        .modifier(AlohaTabFormModifier(immersive: miniBarStyle == .coda))
         .modifier(AlohaMiniAccessoryModifier(player: viewModel.player, enabled: miniBarStyle == .coda && !landscape))
         // Turned, the tab bar/sidebar gives way to the
         // chrome bar over every main page (Coda
@@ -216,7 +267,9 @@ private struct AlohaMainNavigation: View {
         // clearance in `alohaPlayerInset`; the bar itself
         // floats 12pt off the bottom edge
         // (LandscapeChromeBar.bottomInset).
-        .background(AlohaNativeTabBarVisibility(hidesBar: showsChromeBar))
+        .background(AlohaNativeTabBarVisibility(
+            hidesBar: showsChromeBar,
+            syncsAccessoryInk: miniBarStyle == .coda))
         .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
         // Cover Flow at the window root, above the tab
         // interface and below the chrome bar (Coda
@@ -273,6 +326,36 @@ private struct AlohaMainNavigation: View {
         .onChange(of: slots) { _, _ in
             coverFlowChrome.registerHandler { applyCoverFlowShortcut($0) }
         }
+        // Fold/unfold changes how many sections the bar
+        // holds (4/7, SettingsView.swift barSlots);
+        // Coda's three tabs are fixed
+        // (IOSMainWindow.swift:1110-1137) so it never
+        // migrates. The showing page must survive the
+        // change of slots: a section the narrower bar
+        // folds into More is pushed there (as the launch
+        // page is, `openLaunchPage`) instead of dropping
+        // to the More list, and a folded section the
+        // wider bar takes back leaves More's stack so
+        // its own tab shows. Only when More's stack is
+        // exactly that folded page — a deeper stack is
+        // the user's own navigation and stays put. A
+        // subpage pushed inside the section's own tab
+        // stack cannot move with it (`NavigationPath`
+        // is opaque); the section page itself is what
+        // is preserved.
+        .onChange(of: slots) { _, _ in
+            if selection != .more, !barTabs.contains(selection),
+               (paths[.more]?.count ?? 0) == 0 {
+                moreShortcutTarget = selection
+                paths[.more] = NavigationPath([selection])
+            } else if let target = moreShortcutTarget,
+                      barTabs.contains(target),
+                      paths[.more]?.count == 1 {
+                moreShortcutTarget = nil
+                paths[.more] = NavigationPath()
+                if selection == .more { selection = target }
+            }
+        }
         // A Cover Flow page becoming the showing page
         // (More tile, push, tab) marks its shortcut, so
         // the root overlay's gate matches it; a switch
@@ -295,9 +378,45 @@ private struct AlohaMainNavigation: View {
         }
         .tint(viewModel.settingsStore.settings.themeAccent)
         // Yingxia ColorThemes.swift:425-428: custom scheme wins.
-        .preferredColorScheme(viewModel.settingsStore.settings.customScheme
-                              ?? (appearance == "light" ? .light
-                                  : appearance == "dark" ? .dark : nil))
+        .preferredColorScheme(resolvedScheme)
+        // Coda `applyWindowStyle` (IOSMainWindow.swift:
+        // 851-860,879-883): `.preferredColorScheme` alone
+        // does not reliably hand the windows the app's
+        // scheme, so containers a turn rebuilds resolved
+        // the system ground (and the painted theme
+        // ground's dynamic colour) by the system's
+        // appearance — app dark over system light is the
+        // white strip a rotation uncovers. The windows
+        // carry the same resolved scheme as the pages.
+        .onAppear { Self.applyWindowStyle(resolvedScheme) }
+        .onChange(of: resolvedScheme) { _, scheme in
+            Self.applyWindowStyle(scheme)
+        }
+    }
+
+    /// The app's intended scheme: Custom's wins
+    /// (Yingxia ColorThemes.swift:425-428), else the
+    /// appearance pick, else the system's.
+    private var resolvedScheme: ColorScheme? {
+        viewModel.settingsStore.settings.customScheme
+            ?? (appearance == "light" ? .light
+                : appearance == "dark" ? .dark : nil)
+    }
+
+    /// Coda `applyWindowStyle` (IOSMainWindow.swift:
+    /// 851-860), scheme for appearance.
+    private static func applyWindowStyle(_ scheme: ColorScheme?) {
+        let style: UIUserInterfaceStyle = switch scheme {
+        case .light: .light
+        case .dark: .dark
+        default: .unspecified
+        }
+        for scene in UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }) {
+            for window in scene.windows {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
     }
 
     /// Yingxia `openInMore` (App/RootView.swift:470-483),
@@ -314,6 +433,10 @@ private struct AlohaMainNavigation: View {
     /// list is a library-local push); 收藏 is Aloha's
     /// favorites section.
     private func applyCoverFlowShortcut(_ shortcut: AlohaCoverFlowShortcut) {
+        // Chrome-bar / Cover Flow taps only exist in
+        // 沉浸; a pending request left over from a set
+        // switch must not drive 经典 navigation.
+        guard miniBarStyle == .coda else { return }
         let target: MainTab = switch shortcut {
         case .recommend: .recommend
         case .explore: .explore
@@ -468,11 +591,18 @@ private struct AlohaMainNavigation: View {
     /// App/RootView.swift:444-447): the same pages the More
     /// tiles push (`AppMorePage.destination`).
     @ViewBuilder
-    private func moreDestination(_ tab: MainTab) -> some View {
+    private func moreDestination(_ tab: MainTab, path: Binding<NavigationPath>) -> some View {
         switch tab {
         case .home:
             AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
-        case .playlists: MyPlaylistsView(viewModel: viewModel)
+        // The hosting stack's path, so a playlist row
+        // appends its value route (`AlohaHomeRoute`,
+        // Coda DestinationsModifier, Navigation.swift:
+        // 195-203) instead of the anonymous presentation
+        // a pathless page falls back to — rotation /
+        // background return then restore the open
+        // playlist in More's stack too.
+        case .playlists: MyPlaylistsView(viewModel: viewModel, path: path)
         case .search: AppSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
         case .favorites: LikedSongsView(viewModel: viewModel)
@@ -494,7 +624,9 @@ private struct AlohaMainNavigation: View {
         case .home:
             AlohaRootView(viewModel: viewModel, homePath: pathBinding(.home))
         case .playlists:
-            tabStack(path: pathBinding(.playlists)) { MyPlaylistsView(viewModel: viewModel) }
+            tabStack(path: pathBinding(.playlists)) {
+                MyPlaylistsView(viewModel: viewModel, path: pathBinding(.playlists))
+            }
         case .search:
             tabStack(path: pathBinding(.search)) { AppSearchPage(viewModel: viewModel) }
         case .history:
@@ -518,7 +650,8 @@ private struct AlohaMainNavigation: View {
             tabStack(path: pathBinding(.settings)) { settingsPage }
         case .more:
             tabStack(path: pathBinding(.more)) {
-                AppMorePage(viewModel: viewModel, model: model, entries: moreTabs)
+                AppMorePage(viewModel: viewModel, model: model, entries: moreTabs,
+                            path: pathBinding(.more))
             }
         }
     }
@@ -540,7 +673,9 @@ private struct AlohaMainNavigation: View {
         // Coda set picked it still keeps the chrome bar's
         // clearance.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsChromeBar { Color.clear.frame(height: 52 + 12) }
+            // Height alone: Coda's ordinary-page
+            // clearance (IOSMainWindow.swift:1104,1355).
+            if showsChromeBar { Color.clear.frame(height: 52) }
         }
     }
 
@@ -555,7 +690,7 @@ private struct AlohaMainNavigation: View {
                 // can be pushed there (Yingxia RootView.swift:
                 // 444-447) — the launch page folded into More
                 // opens this way.
-                .navigationDestination(for: MainTab.self) { moreDestination($0) }
+                .navigationDestination(for: MainTab.self) { moreDestination($0, path: path) }
                 // Recommend/explore subpages as path values
                 // (Coda DestinationsModifier, Navigation.swift:
                 // 195-203), so rotation rebuilding this stack
@@ -632,11 +767,17 @@ private struct AppMorePage: View {
     @ObservedObject var downloadsStore: DownloadsStore
     let model: AppModel
     let entries: [MainTab]
+    /// More's own stack path, handed to My Playlists so
+    /// its rows push value routes in this stack
+    /// (`AlohaHomeRoute`, Navigation.swift:195-203).
+    let path: Binding<NavigationPath>
     @State private var historyCount: Int?
 
-    init(viewModel: AlohaViewModel, model: AppModel, entries: [MainTab]) {
+    init(viewModel: AlohaViewModel, model: AppModel, entries: [MainTab],
+         path: Binding<NavigationPath>) {
         self.viewModel = viewModel
         self.entries = entries
+        self.path = path
         self.downloadsStore = viewModel.downloadsStore
         self.model = model
     }
@@ -648,15 +789,14 @@ private struct AppMorePage: View {
     /// and list never drift (same titles/icons/tints/counts/
     /// actions).
     private func tint(_ entry: MainTab) -> Color {
-        // Yingxia glyphTint (MoreView.swift:100-121).
-        switch entry {
-        case .search: settings.themeAccent
-        case .history: settings.themeAmber
-        case .favorites: settings.themeAccent
-        case .cache: settings.themeTeal
-        case .playlists: settings.themeAccent
-        default: Color(white: 0.56)
-        }
+        // One definition for every section, More's
+        // Coda sections included （推荐/探索/报告/音乐库/
+        // 设置）: the theme glyphTint (SettingsView.swift
+        // `AlohaMainTab.glyphTint`, Yingxia MoreView.swift:
+        // 100-121 made theme-derived). A local switch
+        // here left those five grey and playlists on the
+        // accent instead of its cyan.
+        entry.glyphTint(settings)
     }
 
     private func count(_ entry: MainTab) -> Int? {
@@ -685,7 +825,7 @@ private struct AppMorePage: View {
         // home/playlists). Yingxia More pushes the
         // section's own page (App/MoreView.swift:183-248).
         case .home: AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
-        case .playlists: MyPlaylistsView(viewModel: viewModel)
+        case .playlists: MyPlaylistsView(viewModel: viewModel, path: path)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)
@@ -900,16 +1040,20 @@ private struct AppSearchPage: View {
 
 /// iOS 26 tab-bar minimize on scroll (Yingxia GlassKit.swift:
 /// 307-310); a no-op before iOS 26.
-/// Sidebar form off while the landscape chrome bar is
-/// up (see the call site): `.tabBarOnly` (iOS 18) lays
-/// pages out full-width with no sidebar safe area;
-/// otherwise `.sidebarAdaptable` keeps Duo's sidebar.
-/// Below iOS 18 there is no sidebar form to remove.
+/// The tab form, fixed by the mini-bar set (see the
+/// call site): 沉浸 `.tabBarOnly` (iOS 18) in every
+/// morphology — pages full-width with no sidebar safe
+/// area, the chrome bar replacing the hidden bar in
+/// landscape; 经典 `.sidebarAdaptable`, Duo's sidebar.
+/// Rotation and fold never switch it, so the TabView
+/// is never rebuilt by a turn (Coda has no form switch,
+/// IOSMainWindow.swift:1092-1137). Below iOS 18 there
+/// is no sidebar form to remove.
 private struct AlohaTabFormModifier: ViewModifier {
-    let chromeBarUp: Bool
+    let immersive: Bool
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
-            if chromeBarUp {
+            if immersive {
                 content.tabViewStyle(.tabBarOnly)
             } else {
                 content.tabViewStyle(.sidebarAdaptable)
@@ -955,9 +1099,16 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
 @available(iOS 26.0, *)
 private struct AlohaMiniAccessoryContent: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    /// Coda `IOSMiniPlayerAccessory` (IOSMainWindow.swift:
+    /// 1872-1889): content ink follows the tab bar titles
+    /// (`AlohaTabBarInk`, synced by the visibility probe);
+    /// placement nil counts as inline
+    /// (NowPlayingPresentation.swift:45-51).
+    @ObservedObject private var ink = AlohaTabBarInk.shared
     let player: PlayerViewModel
     var body: some View {
         AlohaCoverFlowMiniPlayer(player: player,
-            presentation: (placement.map { $0 == .inline } ?? true) ? .inlineAccessory : .bottomAccessory)
+            presentation: (placement.map { $0 == .inline } ?? true) ? .inlineAccessory : .bottomAccessory,
+            ink: ink.color)
     }
 }

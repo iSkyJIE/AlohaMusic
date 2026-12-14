@@ -7,45 +7,45 @@
 // the source, in Coda's white-on-dark: transport / panel /
 // seek / volume / favorite are white (active transport glyph
 // white over white 0.14, panel selected white, seek fill
-// white, volume row white 0.6); only the fluid backdrop's
-// fallback accent follows Aloha's colour theme.
+// white, volume row white 0.6); the fluid backdrop's fallback
+// gradient is the artwork palette (ArtworkPalette.swift).
 //
 // Source map:
 // - Portrait when width < 600 or taller than wide
-//   (NowPlayingView.swift:341-347 `usesPortraitLayout`).
+//   (NowPlayingView.swift:350-356 `usesPortraitLayout`).
 // - Portrait insets: narrow 24, wide min(72, 6% width), content
 //   capped 960; phone controls width min(available-16, 420);
-//   top 34 phone / 64 pad, bottom 8 (:385-390, :495-497, :626-629).
+//   top 34 phone / 64 pad, bottom 8 (:431-436, :564-565, :688-691).
 // - Header: 72pt artwork radius 12, spacing 12, title
 //   .title3 semibold, artist .title3 white 0.62, spacing 2,
 //   favorite 22pt in 44, more .title3 semibold in 40/44
-//   (:356-372, :1429-1535, NowPlayingPortraitArtwork.swift:14-38).
+//   (:358-379, :1479-1577, NowPlayingPortraitArtwork.swift:8-43).
 // - Large artwork page: cover = min(width, height - controls
 //   - metadata 56 - 32), metadata padding top 20 bottom 12,
 //   paused inset to 0.74 scale, shadow black .34/.18 r26/14
-//   y15/8 (:538-600, NowPlayingPortraitArtwork.swift:40-43).
+//   y15/8 (:594-636, NowPlayingPortraitArtwork.swift:45-48).
 // - Controls metrics: scale clamp(width/356, .95, 1.15);
 //   progress 52, gap 24, transport 82, gap 36, volume 32,
 //   utility gap 4, utility 50, track 7*scale, total 280
-//   (:246-275). Layers offset 180/165/148/128, show delays
+//   (:281-294). Layers offset 180/165/148/128, show delays
 //   0.025/0.05/0.075/0.10 top-to-bottom, hide reversed
-//   0.075/0.05/0.025/0, collapsed opacity 0 (:256-270,
-//   :664-673); controls auto-hide after 3s over lyrics while
-//   playing, tap blank space toggles even paused (:347-384,
-//   :643-721), interaction in the controls holds them.
-// - Scrubber: NowPlayingScrubber (:1840-2007) + PlayerSlider /
+//   0.075/0.05/0.025/0, collapsed opacity 0 (:296-335,
+//   :714-723); controls auto-hide after 3s over lyrics while
+//   playing, tap blank space toggles even paused (:394-429,
+//   :693-771), interaction in the controls holds them.
+// - Scrubber: NowPlayingScrubber (:1890-2061) + PlayerSlider /
 //   rail (DesignSystem/Components.swift:252-402): VStack
 //   spacing 5, slider row 24, capsule white fill / white 0.25
 //   track at 7*scale, drag thumb 13 white with shadow,
 //   absolute-position drag with cancel handling, footnote
 //   monospacedDigit white 0.55 labels, remaining with U+2212,
 //   quality badge spatial-tap fallback in the named row space
-//   (:1881-1913, NowPlayingQualityControl.swift:57-64,84-117).
-// - Volume row (:1144-1162): speaker.fill 13, slider track
+//   (:1935-1967, NowPlayingQualityControl.swift:57-64,84-122).
+// - Volume row (:1194-1212): speaker.fill 13, slider track
 //   7*scale white, dynamic speaker.slash/wave.1/2/3.fill 15
 //   in width 22 (PlayerBar.swift:848-868), row white 0.6,
 //   height 32*scale, spacing 12, over Aloha's hidden
-//   MPVolumeView plumbing (NowPlayingView.swift:1323-1425).
+//   MPVolumeView plumbing (IOSSystemVolumeSlider.swift).
 // - Transport press style scale 0.9 + white 0.1 circle
 //   min(w,h,size+16) scale 0.94, easeOut 0.1/0.24, Reduce
 //   Motion gated; symbol replace speed 1.6 easeInOut 0.22;
@@ -56,15 +56,15 @@
 // - Transport: five equal columns; shuffle/repeat 17, prev/next
 //   28, play/pause 40, glyph scale min(1, width/280); active
 //   rounded-8 white 0.14 behind size+16 x size+12
-//   (PlayerBar.swift:978-1090).
+//   (PlayerBar.swift:978-1107).
 // - Utility bar: device (AirPlay) left, panel buttons right,
 //   spacing 8; button glyph 20 medium in 44, selected white /
 //   unselected white 0.65, selected bg white 0.16 radius 10
-//   inset 3 (:723-775, :1069-1097). Spacing tokens small 8 /
+//   inset 3 (:773-832, :1121-1148). Spacing tokens small 8 /
 //   control 12 / component 16 (DesignSystem/Theme.swift:47-63).
-// - Landscape idiom split (:292-300): phone ->
-//   phoneRegularLayout (:866-926), pad -> iPadRegularLayout +
-//   playbackControlColumn (:825-860, :1100-1142). Phone:
+// - Landscape idiom split (:338-348): phone ->
+//   phoneRegularLayout (:916-976), pad -> iPadRegularLayout +
+//   playbackControlColumn (:875-913, :1150-1192). Phone:
 //   handle 60, halfWidth (w-60)/2, top 29, content h-37,
 //   preferred inset 20 (dynamic), cover min(playerWidth,
 //   content-rowHeight), metadata row centred on the utility
@@ -94,7 +94,7 @@
 //   the lyrics carry a translation (romaji: no Aloha data,
 //   omitted); it toggles Coda's settings.showLyricsTranslation.
 // - No-lyrics empty state: quote.bubble 32 light + 暂无歌词
-//   subheadline, white 0.5, spacing 12 (:813-823) — Aloha's
+//   subheadline, white 0.5, spacing 12 (:862-872) — Aloha's
 //   localized string instead of the literal.
 //
 // - Fluid Metal backdrop: NowPlayingFluidBackground.swift
@@ -107,51 +107,46 @@
 //   SongCommentSources.swift) over the plugin
 //   `coda.comments@1` capability
 //   (ScriptPlatform+Capabilities.swift:378-419); utility order
-//   comments / queue / lyrics (NowPlayingView.swift:729-758).
+//   comments / queue / lyrics (NowPlayingView.swift:773-832).
 // - Page motion: PortraitPageMotion (:8-33), artwork offset
-//   -300 / header offset 40 / panel scale 0.90 (:415-463),
-//   panel crossfade easeInOut 0.24 (:789-806); non-lyrics
-//   panels keep only the utility bar (:462-469, :956-963).
+//   -300 / header offset 40 / panel scale 0.90 (:449-496),
+//   panel crossfade easeInOut 0.24 (:834-860); non-lyrics
+//   panels keep only the utility bar (:497-508, :1006-1017).
 //   One shared artwork overlay travels between the large page
 //   frame and the 72pt header at top-leading (Jack 2026-12-13:
 //   cover shrinks to top-left, lyrics expand from bottom-
 //   right), smooth 0.30, paused inset 0.74 when expanded and
 //   not playing, bounce on play (portraitSharedArtwork
-//   :590-607 + NowPlayingPortraitArtwork.swift); lyrics
+//   :638-658 + NowPlayingPortraitArtwork.swift); lyrics
 //   entrance is delayed 0.07 prepared / 0.35 otherwise, task
 //   keyed by artwork + track + prepared, and reverses an
-//   unfinished (<0.18s) exit immediately (:400-401,
-//   :505-543). Panel scale anchors centre (:459-463); the
+//   unfinished (<0.18s) exit immediately (:442-444,
+//   :543-592). Panel scale anchors centre (:492-496); the
 //   annotation buttons overlay the panel bottom-trailing
-//   (:440-453); portrait artwork tap opens the album only,
-//   never swipes/toggles (:610-630); blank lyric space alone
+//   (:473-486); portrait artwork tap opens the album only,
+//   never swipes/toggles (:660-682); blank lyric space alone
 //   toggles the controls (AppleMusicLyricsColumn.swift
-//   :182-188); panel crossfade only when neither artwork nor
-//   just-was-artwork (:412-415); metadata height is
+//   :178-188); panel crossfade only when neither artwork nor
+//   just-was-artwork (:456-462); metadata height is
 //   ScaledMetric 56 (:54);
 //   measured controls height (initial 320) pads the panel
-//   (:66, :351-353, :427, :443, :471-477). No close chevron:
+//   (:67, :396-398, :472, :510-515). No close chevron:
 //   Coda's own handle only, system drag indicator hidden,
 //   preferredColorScheme nil on iPad / dark on phone, keyboard
-//   safe area ignored at the bottom (:118-128,
-//   NowPlayingPresentation.swift:112-114).
-// - Pull-down dismiss: Coda's zoom presentation drags by
-//   system (NowPlayingPresentation.swift:117-122, metrics
-//   :8-12: dismiss past 110pt, or predicted past 190pt).
-//   Aloha's cover only zooms on iOS 26 phones, so the skin
-//   carries the drag itself: a window pan that begins on a
-//   mostly-downward pull outside the controls (a scrolled
-//   list keeps its pull until it is back at its top), the
-//   page following the finger with scale + corner radius,
-//   release past Coda's thresholds closing to the mini bar,
-//   otherwise springing back.
+//   safe area ignored at the bottom (:120-132,
+//   NowPlayingPresentation.swift:84-114).
+// - Pull-down dismiss: the host's system zoom presentation
+//   owns it (NowPlayingPresentation.swift:117-122, metrics
+//   :8-12: dismiss past 110pt, or predicted past 190pt);
+//   the skin carries no drag of its own (layering one over
+//   the zoom deformed the page, Jack 2026-12-14).
 // - Utility device button: PlaybackDeviceButton.swift
 //   CurrentPlaybackDeviceButton (icon + name following the
 //   audio route, route picker over the whole label). Built-in
 //   output names the device: iPhone Duo only for built-in
-//   output on Duo hardware (iPhone19,4 - the identifier in
-//   this file; no other source in either tree names it;
-//   folded-phone glyph drawn locally - portrait outline with
+//   output on Duo hardware (detected from live window/scene
+//   geometry, never hardcoded; folded-phone glyph drawn
+//   locally - portrait outline with
 //   the home line, per Jack's screenshot; no SF name is
 //   known for it), other iPhones the iphone slab glyph +
 //   "iPhone", iPad the ipad glyph + "iPad" (UIDevice model);
@@ -163,7 +158,7 @@
 //   AVRoutePickerView covers the label instead.
 //
 // - Favorite star + add-to-playlist panel (PlayerBar.swift:
-//   733-823, NowPlayingAddToPlaylistColumn.swift): Coda's
+//   733-825, NowPlayingAddToPlaylistColumn.swift): Coda's
 //   per-platform sections, cross-platform matching and
 //   platform creation over the plugins' library@1 /
 //   mutations@1, with Aloha's local playlists / favorites
@@ -172,25 +167,28 @@
 //   player.onViewArtist; queue panel
 //   (IOSPlaybackQueueView.swift, no PlaybackHandoffList —
 //   Aloha has no handoff); portraitPageBehindArtwork
-//   (NowPlayingView.swift:72,398,506-533).
+//   (NowPlayingView.swift:70-73,447,543-570).
 //
 // Gaps (stated, not invented): no motion cover (0.1.7
 // experimental, default off; NowPlayingView.swift:243-251,
 // NowPlayingMotionCover.swift — Aloha has no Apple Music
 // motion-cover source); no simulator in-app volume gain
-// (NowPlayingView.swift:1194-1212 — Aloha exposes no
+// (NowPlayingView.swift:1199-1208 — Aloha exposes no
 // player.volume, so the native MPVolumeView stands); no
 // offline / metered-download alerts on the player
 // (NowPlayingView.swift:128-132 — no Aloha data source in
 // this skin); landscape cover arrival has no easeIn 0.25
-// fade (NowPlayingView.swift:1313-1334 — host cached
+// fade (NowPlayingView.swift:1313-1335 — host cached
 // SavedCoverImage instead of the loaded artwork image);
 // the "…" menu's tint / dark scheme / immersiveMoreMenu id
-// (NowPlayingView.swift:1641-1655) live in
+// (NowPlayingView.swift:1633-1643) live in
 // NowPlayingMoreMenu (NowPlayingView.swift, Aloha tree),
 // outside this file. No audio-reactive spectrum
 // bands/onsets in the fluid backdrop (flow + cover crossfade
-// only); no handoff / FM / AutoMix (Aloha has no
+// only); LyricsRomaji / LyricsTiming* assets are not in
+// Aloha (SF glyphs at the same sizes; romaji button
+// omitted with its data); no
+// handoff / FM / AutoMix (Aloha has no
 // beat-matched hand-over or transition status; its crossfade
 // is the sound setting); lyrics use
 // Coda's column (AppleMusicLyricsColumn.swift, audited
@@ -583,9 +581,17 @@ struct CodaPlayerSkinView: View {
     // MARK: Backdrop (Coda fluid Metal field)
 
     private var backdrop: some View {
-        AlohaFluidBackground(artwork: artworkImage,
+        // Fallback gradient is the artwork palette, fallback
+        // colours without artwork (NowPlayingView.swift:
+        // 201-217,257-275; ArtworkPalette.swift:6-13) — not
+        // the theme accent.
+        let colors = artworkImage.map {
+            AlohaReportArtworkPalette.extract(
+                from: $0, cacheKey: player.currentCoverURL?.absoluteString ?? "")
+        } ?? .fallback
+        return AlohaFluidBackground(artwork: artworkImage,
                              artworkKey: player.currentCoverURL?.absoluteString,
-                             accent: accent, playing: player.isPlaying)
+                             colors: colors, playing: player.isPlaying)
             .ignoresSafeArea()
             .task(id: player.currentCoverURL) { await loadArtwork() }
     }
@@ -1559,7 +1565,7 @@ struct CodaPlayerSkinView: View {
                 player.nextTrack()
             }
             transportButton(icon: player.queue?.repeatMode == .one ? "repeat.1" : "repeat",
-                            label: L.string("nowplaying.menu.repeat"),
+                            label: L.string("coda.player.repeatMode"),
                             size: 17 * glyph, width: width / 5, height: height,
                             active: player.queue?.repeatMode != .off) {
                 player.cycleRepeatMode()
@@ -1970,7 +1976,12 @@ private struct AlohaCodaLyricsColumn: View {
                         // buttons only seek (:182-188).
                         Color.clear
                             .contentShape(Rectangle())
-                            .onTapGesture { onBlankTap() }
+                            // No lyrics interface in the iPad split:
+                            // blank space there toggles nothing
+                            // (AppleMusicLyricsColumn.swift:178-188).
+                            .onTapGesture {
+                                if onControlsVisibilityChange != nil { onBlankTap() }
+                            }
                             .accessibilityHidden(true)
                     }
                     .background {
@@ -2306,7 +2317,10 @@ private struct AlohaCodaLyricsColumn: View {
 
     /// `lyricsViewportMask` (:347-361).
     private func viewportMask(height: CGFloat) -> some View {
-        let overlay = controlsVisible ? controlsHeight : 0
+        // No interface (iPad split) means no bottom overlay to
+        // fade above (AppleMusicLyricsColumn.swift:347-361).
+        let overlay = onControlsVisibilityChange == nil
+            ? 0 : (controlsVisible ? controlsHeight : 0)
         let bottom = min(1, max(0.12, (height - overlay) / max(height, 1)))
         return LinearGradient(stops: [
             .init(color: .clear, location: 0),
@@ -4759,8 +4773,10 @@ private enum CodaPageMotion {
 // MARK: - Control styles (ButtonStyles.swift:62-179,241-249,324-396)
 
 /// Shared symbol changes (ButtonStyles.swift:324-341); Aloha's
-/// iOS 17 floor needs no opacity fallback.
-private struct AlohaCodaSymbolTransition: ViewModifier {
+/// iOS 17 floor needs no opacity fallback. Internal: the
+/// 沉浸 mini bar's transport buttons share it
+/// (GlassTabBar.swift:275-289 via PlayerBar.swift:1045-1103).
+struct AlohaCodaSymbolTransition: ViewModifier {
     let symbol: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -4774,9 +4790,13 @@ private struct AlohaCodaSymbolTransition: ViewModifier {
 }
 
 /// Feedback lives inside the existing hit area, so controls do
-/// not move or resize (ButtonStyles.swift:378-396).
-private struct AlohaCodaTransportButtonStyle: ButtonStyle {
+/// not move or resize (ButtonStyles.swift:378-396). Internal
+/// with Coda's `tint` (PlayerBar.swift:1049,1068): the
+/// player's disc is white on its dark ground (the default,
+/// unchanged), the 沉浸 mini bar passes its ink.
+struct AlohaCodaTransportButtonStyle: ButtonStyle {
     var diameter: CGFloat = 44
+    var tint: Color = .white
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
@@ -4784,7 +4804,7 @@ private struct AlohaCodaTransportButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.9 : 1)
             .background {
                 Circle()
-                    .fill(.white.opacity(configuration.isPressed ? 0.1 : 0))
+                    .fill(tint.opacity(configuration.isPressed ? 0.1 : 0))
                     .frame(width: diameter, height: diameter)
                     .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
             }
@@ -5567,7 +5587,8 @@ private struct AlohaPlaybackDeviceButton: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(
-                "\(L.string("nowplaying.airPlay")): \(deviceName)")
+                String(format: L.string("coda.player.airPlayCurrentDevice"),
+                       deviceName))
             .accessibilityIdentifier("iPadAirPlayButton")
             .alert("播放设备", isPresented: $showsSimulatorRouteNotice) {
                 Button(L.string("coda.comments.ok"), role: .cancel) {}
@@ -5577,7 +5598,8 @@ private struct AlohaPlaybackDeviceButton: View {
             #else
             AlohaRoutePicker()
                 .accessibilityLabel(
-                    "\(L.string("nowplaying.airPlay")): \(deviceName)")
+                    String(format: L.string("coda.player.airPlayCurrentDevice"),
+                           deviceName))
                 .accessibilityIdentifier("iPadAirPlayButton")
             #endif
         }
@@ -5804,9 +5826,15 @@ final class AlohaSongCommentsStore: ObservableObject {
         provider?.has("coda.comments@1", "postComment") == true && providerSong != nil
     }
     var isProviderLoggedIn: Bool { provider?.isSignedIn == true }
-    /// The platform can post at all (song resolution aside):
-    /// gates the login affordance in the composer.
-    var canPost: Bool { provider?.has("coda.comments@1", "postComment") == true }
+    /// `descriptor.commentsNeedLogin`: the plugin's declared
+    /// `needsLogin` value, defaulting to NetEase only
+    /// (ScriptPlatform.swift:220); gates the error state's
+    /// login button (SongCommentsColumn.swift:156-158).
+    var commentsNeedLogin: Bool {
+        guard let provider else { return false }
+        return provider.registration.value("coda.comments@1", "needsLogin")?.bool
+            ?? (provider.provider == "aloha-netease" || provider.provider == "netease")
+    }
     var providerAccountID: Int? {
         provider.flatMap { Int($0.activeUserID) }
     }
@@ -5919,8 +5947,10 @@ final class AlohaSongCommentsStore: ObservableObject {
         }
         let keyword = [track.title, track.displayArtist].compactMap { $0 }.joined(separator: " ")
         let hits = try await platform.searchSongs(keyword: keyword, limit: 20)
-        let wanted = track.title.lowercased()
-        guard let best = hits.first(where: { $0.title.lowercased() == wanted }) ?? hits.first else {
+        // Ranked same-recording pick, never the first hit
+        // (SongCommentSources.swift search: identity, then
+        // ranked hits; Aloha's bestMatch is that ranking).
+        guard let best = AlohaPluginStreamProvider.bestMatch(hits, track: track) else {
             missing.insert(platform.provider)
             throw notFound(platform)
         }
@@ -6070,12 +6100,13 @@ struct AlohaSongCommentsColumn: View {
             }
             if model.providers.count > 1 { platformBar }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if model.acceptsChanges || (model.canPost && !model.isProviderLoggedIn) {
+            if model.acceptsChanges {
                 composer
             }
         }
         .foregroundStyle(.white)
-        .padding(.bottom, 8)
+        // Flush panel edges: no own padding
+        // (SongCommentsColumn.swift:100-110).
     }
 
     private var platformBar: some View {
@@ -6126,7 +6157,7 @@ struct AlohaSongCommentsColumn: View {
                                 }
                                 .buttonStyle(.bordered)
                             }
-                            if model.canPost, !model.isProviderLoggedIn,
+                            if model.commentsNeedLogin, !model.isProviderLoggedIn,
                                let provider = model.provider {
                                 Button(String(format: L.string("accounts.loginPlatform"),
                                               provider.descriptor.name)) {
@@ -6565,8 +6596,9 @@ private struct AlohaCodaAddToPlaylistColumn: View {
     }
 
     private func showsLikedRow(on platform: AlohaScriptPlatform) -> Bool {
+        // Shown at once, before membership loads
+        // (NowPlayingAddToPlaylistColumn.swift:63-66).
         platform.descriptor.supports("favoriteChanges")
-            && platformLoaded.contains(platform.provider)
             && (query.isEmpty
                 || (likedPlaylist(on: platform)?.title ?? likedName)
                     .localizedStandardContains(query))
@@ -6583,8 +6615,13 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                     isNameFocused = false
                     onClose()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .semibold))
+                    // Coda's PlaylistClose asset at 22pt
+                    // (NowPlayingAddToPlaylistColumn.swift:97-107).
+                    IconStyle.image("PlaylistClose")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 22, height: 22)
                         .foregroundStyle(.white)
                         .frame(width: 36, height: 36)
                         .background(.white.opacity(0.08), in: Circle())
@@ -6640,7 +6677,8 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
-        .padding(.bottom, 8)
+        // Flush panel edges: no own padding
+        // (NowPlayingAddToPlaylistColumn.swift:145-152).
         .modifier(AlohaPlayerPanelKeyboardInset())
         .disabled(isSaving)
         .overlay { if isSaving { ProgressView().tint(.white) } }
@@ -6761,16 +6799,26 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                     createPlatform = nil
                     newName = ""
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 20, weight: .semibold))
+                    // PlaylistClose asset at 24pt
+                    // (NowPlayingAddToPlaylistColumn.swift:281-287).
+                    IconStyle.image("PlaylistClose")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 24, height: 24)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .foregroundStyle(accent)
                 .accessibilityLabel(L.string("coda.playlist.cancelCreate"))
                 Button { create() } label: {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 20, weight: .semibold))
+                    // PlaylistConfirm asset at 24pt
+                    // (NowPlayingAddToPlaylistColumn.swift:288-294).
+                    IconStyle.image("PlaylistConfirm")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 24, height: 24)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -6983,9 +7031,12 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         }
         let keyword = [track.title, track.displayArtist]
             .compactMap { $0 }.joined(separator: " ")
-        let hits = (try? await platform.searchSongs(keyword: keyword, limit: 20)) ?? []
-        let wanted = track.title.lowercased()
-        guard let best = hits.first(where: { $0.title.lowercased() == wanted }) else {
+        // candidateLimit 10 + strict same-recording pick
+        // (NowPlayingAddToPlaylistColumn.swift:380-395,
+        // AudioSourceTrackMatcher.swift:9-17; Aloha's
+        // bestMatch is that ranking).
+        let hits = (try? await platform.searchSongs(keyword: keyword, limit: 10)) ?? []
+        guard let best = AlohaPluginStreamProvider.bestMatch(hits, track: track) else {
             unmatched.insert(platform.provider)
             return nil
         }
@@ -7297,11 +7348,11 @@ private struct AlohaCodaQueueView: View {
                     Text(item.track.title)
                         .font(.body.weight(.medium))
                         .foregroundStyle(.white.opacity(0.95))
-                    if let artist = item.track.displayArtist {
-                        Text(artist)
-                            .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
+                    // Artist line always present, even empty
+                    // (IOSPlaybackQueueView.swift:100-107).
+                    Text(item.track.displayArtist ?? "")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.55))
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -7349,14 +7400,14 @@ private struct AlohaCodaQueueItem: Identifiable {
 struct AlohaFluidBackground: View {
     let artwork: UIImage?
     let artworkKey: String?
-    let accent: Color
+    let colors: AlohaReportArtworkColors
     let playing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        AlohaFluidSurface(artwork: artwork, artworkKey: artworkKey, accent: accent,
+        AlohaFluidSurface(artwork: artwork, artworkKey: artworkKey, colors: colors,
                           running: playing && !reduceMotion,
                           dark: colorScheme == .dark,
                           increasedContrast: contrast == .increased,
@@ -7370,7 +7421,7 @@ struct AlohaFluidBackground: View {
 private struct AlohaFluidSurface: UIViewRepresentable {
     let artwork: UIImage?
     let artworkKey: String?
-    let accent: Color
+    let colors: AlohaReportArtworkColors
     let running: Bool
     let dark: Bool
     let increasedContrast: Bool
@@ -7383,7 +7434,7 @@ private struct AlohaFluidSurface: UIViewRepresentable {
     }
     func updateUIView(_ view: AlohaFluidNativeView, context: Context) { update(view) }
     private func update(_ view: AlohaFluidNativeView) {
-        view.update(artwork: artwork, artworkKey: artworkKey, accent: accent,
+        view.update(artwork: artwork, artworkKey: artworkKey, colors: colors,
                     running: running, dark: dark,
                     increasedContrast: increasedContrast,
                     reduceMotion: reduceMotion)
@@ -7935,7 +7986,7 @@ final class AlohaFluidNativeView: UIView {
         lastTime = nil; updateLink(); drawFrame()
     }
 
-    func update(artwork: UIImage?, artworkKey: String?, accent: Color, running: Bool,
+    func update(artwork: UIImage?, artworkKey: String?, colors: AlohaReportArtworkColors, running: Bool,
                 dark: Bool, increasedContrast: Bool, reduceMotion: Bool) {
         let redraw = self.running != running || self.increasedContrast != increasedContrast
             || self.reducedMotion != reduceMotion
@@ -7947,7 +7998,9 @@ final class AlohaFluidNativeView: UIView {
         if reduceMotion || window == nil { self.dark = targetDark }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fallback.colors = [UIColor(accent).cgColor, UIColor.black.cgColor]
+        // NowPlayingFluidBackground.swift:670-673.
+        fallback.colors = [UIColor(colors.primary).cgColor,
+                           UIColor(colors.secondary).cgColor]
         fallback.startPoint = .zero
         fallback.endPoint = CGPoint(x: 1, y: 1)
         fallback.opacity = dark ? 0.73 : 0.98
@@ -8096,9 +8149,12 @@ private struct AlohaQualityWaveMark: Shape {
 ///
 /// Aloha mapping (stated gaps, nothing invented): Aloha has
 /// no PlaybackSourceMode setting, so the 音源 mode section
-/// (shown in Coda only with custom sources, :86-88) is
-/// omitted; no downloaded/cached copy list reaches this
-/// sheet, so the 本地 section (:148-172) is omitted; a
+/// (shown in Coda only with custom sources, :86-88) and the
+/// 查询其余 custom-source query (:119-127) are omitted; the
+/// player exposes no switch-to-downloaded/cached-copy
+/// action, so the 本地 section (:148-172) is omitted rather
+/// than shown dead; no measured-bitrate warning line
+/// (:520-534 currentWarning); a
 /// channel answers one stream, so a platform section's rows
 /// are the resolver's attempts for that platform titled by
 /// the tier they claimed (channel name when no tier is

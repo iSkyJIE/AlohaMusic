@@ -2,9 +2,10 @@ import Charts
 import SwiftUI
 import UIKit
 
-// MARK: - 听歌报告 (Coda 0.1.6 port, Jack 2026-12-12)
+// MARK: - 听歌报告 (Coda 0.1.7 port, Jack 2026-12-12;
+// rechecked element by element 2026-12-14)
 //
-// Ported from iSkyJIE/Coda 0.1.6 (575e364):
+// Ported from Wow-CaiCai/Coda 0.1.7:
 // - model/period/buckets/listenerType/durationText:
 //   Core/Models/ListeningReport.swift:1-259
 // - page (header/period picker/stepper/hero/trend/hours/
@@ -592,7 +593,11 @@ struct AlohaListeningReportView: View {
                     hoursCard(report)
                     topSongs(report)
                     topArtists(report)
-                    if !report.providers.isEmpty { providersCard(report) }
+                    // ListeningReportView:54: platform
+                    // distribution only with more than one
+                    // platform (a single 100% share is not
+                    // shown).
+                    if report.providers.count > 1 { providersCard(report) }
                     Text("仅统计在本机播放的歌曲。播放满 30 秒（短歌曲为一半）计为一次播放。")
                         .font(.caption).foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -647,7 +652,7 @@ struct AlohaListeningReportView: View {
                     .disabled(log.events.isEmpty)
                 } label: { iconLabel("ellipsis") }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("更多操作")
+                    .accessibilityLabel(L.string("coda.moreActions"))
             }
             .foregroundStyle(.primary)
             Picker("时间范围", selection: $period) {
@@ -725,7 +730,9 @@ struct AlohaListeningReportView: View {
                 Rectangle().fill(panel.opacity(0.5))
                 Image(systemName: "music.note")
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(.quaternary)
+                    // Theme panel replaces Coda .quaternary
+                    // (ImageCache:473-482), as in the library.
+                    .foregroundStyle(panel)
             }
         }
         .frame(width: size, height: size)

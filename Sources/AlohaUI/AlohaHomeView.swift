@@ -943,6 +943,106 @@ struct AlohaRootView: View {
 }
 
 
+// MARK: - Home stack routes
+//
+// Every push from the home page and its More surfaces is a
+// value in the stack path, never an anonymous
+// `NavigationLink { destination }`: Coda registers all
+// destinations by value on the stack (Navigation.swift:
+// 195-203, cases carry ids not objects :148-174) and holds
+// the paths at the window root (IOSMainWindow.swift:
+// 844-846), so rotation, a Duo fold and a background return
+// restore the pushed page instead of dropping back to the
+// home/More root (Jack 2026-12-14). Anonymous pushes are
+// not in any path and were lost on every stack rebuild.
+enum AlohaHomeRoute: Hashable {
+    case more
+    case importPlaylist
+    case musicSettings
+    case settings(SettingsRoute)
+    case likedSongs
+    case likedCollections
+    case likedArtists
+    case cache
+    case myPlaylists
+    case historyAll
+    case playlist(SavedPlaylist)
+    case collection(MusicCollection)
+}
+
+extension View {
+    /// The one registration for `AlohaHomeRoute`, mounted
+    /// once per stack root (Coda `DestinationsModifier`,
+    /// Navigation.swift:195-203). Pages that can also be
+    /// pushed from another stack (My Playlists, History
+    /// All) mount it on themselves too, so their own value
+    /// links resolve in any stack; the registration nearest
+    /// the link wins.
+    func alohaHomeDestinations(viewModel: AlohaViewModel,
+                               path: Binding<NavigationPath>? = nil) -> some View {
+        navigationDestination(for: AlohaHomeRoute.self) { route in
+            AlohaHomeRouteDestination(route: route, viewModel: viewModel, path: path)
+        }
+    }
+}
+
+private struct AlohaHomeRouteDestination: View {
+    let route: AlohaHomeRoute
+    @ObservedObject var viewModel: AlohaViewModel
+    var path: Binding<NavigationPath>? = nil
+
+    @ViewBuilder
+    var body: some View {
+        switch route {
+        case .more:
+            #if ALOHA_APP
+            EmptyView()
+            #else
+            AlohaPluginNavigationPage(viewModel: viewModel)
+            #endif
+        case .importPlaylist:
+            MusicPlaylistImportView(viewModel: viewModel)
+        case .musicSettings:
+            settingsPage(route: nil)
+        case .settings(let route):
+            settingsPage(route: route)
+        case .likedSongs:
+            LikedSongsView(viewModel: viewModel)
+        case .likedCollections:
+            LikedCollectionsView(viewModel: viewModel)
+        case .likedArtists:
+            MusicLikedArtistsView(viewModel: viewModel)
+        case .cache:
+            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                               player: viewModel.player, viewModel: viewModel)
+        case .myPlaylists:
+            MyPlaylistsView(viewModel: viewModel, path: path)
+        case .historyAll:
+            HistoryAllView(viewModel: viewModel)
+        case .playlist(let playlist):
+            TrackListView(playlist: playlist, viewModel: viewModel)
+        case .collection(let collection):
+            MusicCollectionView(collection: collection, viewModel: viewModel)
+        }
+    }
+
+    private func settingsPage(route: SettingsRoute?) -> some View {
+        SettingsView(
+            settingsStore: viewModel.settingsStore,
+            subscription: viewModel.subscription,
+            lxSources: viewModel.lxSources,
+            extSources: viewModel.extSources,
+            healthStore: viewModel.healthStore,
+            player: viewModel.player,
+            ownModel: MusicOwnModel.shared,
+            dataDirectory: viewModel.context.dataDirectory,
+            viewModel: viewModel,
+            startsAtMusicSettings: route == nil,
+            startsAtRoute: route
+        )
+    }
+}
+
 #if !ALOHA_APP
 // MARK: - Plugin auxiliary navigation (Jack 2026-12-14)
 //
@@ -956,34 +1056,71 @@ struct AlohaRootView: View {
 // The standalone app keeps its TabView unchanged.
 private struct AlohaPluginNavigationPage: View {
     @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var downloadsStore: DownloadsStore
+    @AppStorage("aloha.moreLayout") private var layout = "tiles"
+    @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
+    @State private var historyCount: Int?
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
+    }
 
     /// Every section except 音乐 itself (the page this is
     /// pushed from) and More (this page), in the user's
-    /// tab order.
+    /// tab order. The plugin has no tab bar to fold
+    /// sections into, so all of them list here; the app
+    /// More page shows only its overflow (AppMorePage).
     private var sections: [AlohaMainTab] {
         AlohaMainTab.storedOrder.filter { $0 != .home && $0 != .more }
     }
 
+    /// Same counts as the app More page (App/AlohaApp.swift
+    /// AppMorePage.count): history / favorites / cache /
+    /// playlists; the Coda sections and settings carry
+    /// none. No settings version here: in the plugin
+    /// `Bundle.main` is the Gnoix host, not Aloha.
+    private func count(_ tab: AlohaMainTab) -> Int? {
+        switch tab {
+        case .history: historyCount
+        case .favorites: viewModel.favorites.tracks.count
+            + viewModel.favorites.collections.count
+            + viewModel.favorites.artists.count
+        case .cache: downloadsStore.tracks.count
+        case .playlists: viewModel.playlists.count
+        default: nil
+        }
+    }
+
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 2) {
-                ForEach(sections) { tab in
-                    NavigationLink(value: tab) {
-                        HStack(spacing: 12) {
-                            GlyphTile(symbol: tab.kubai,
-                                      tint: tab.glyphTint(viewModel.settingsStore.settings),
-                                      size: 30)
-                            Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.forward")
-                                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            // Tiles or list, the app More page's two forms
+            // (AppMorePage body; Yingxia MoreView.swift:
+            // 199-218): pairs per row, an odd last tile
+            // spans the row; list rows 52pt, 14pt radius,
+            // primary 6% fill (MoreRow :248-289).
+            Group {
+                if layout == "list" {
+                    LazyVStack(spacing: 2) {
+                        ForEach(sections) { tab in
+                            NavigationLink(value: tab) { row(tab) }
+                                .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 14).frame(height: 52)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.primary.opacity(0.06)) }
-                        .contentShape(.rect(cornerRadius: 14))
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 2)
+                } else {
+                    VStack(spacing: 12) {
+                        ForEach(Array(stride(from: 0, to: sections.count, by: 2)), id: \.self) { start in
+                            let pair = sections[start..<min(start + 2, sections.count)]
+                            HStack(spacing: 12) {
+                                ForEach(pair) { tab in
+                                    NavigationLink(value: tab) { tile(tab) }
+                                        .buttonStyle(.plain)
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
             .padding(16)
@@ -996,10 +1133,98 @@ private struct AlohaPluginNavigationPage: View {
         .alohaPlayerInset(player: viewModel.player)
         .navigationTitle(L.string("nav.more"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker(L.string("more.layout"), selection: $layout) {
+                        Text(L.string("more.layout.tiles")).tag("tiles")
+                        Text(L.string("more.layout.list")).tag("list")
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(L.string("more.layout"),
+                          systemImage: layout == "tiles" ? "list.bullet" : "square.grid.2x2")
+                }
+                .accessibilityIdentifier("more.layout")
+            }
+        }
+        .task { historyCount = await viewModel.loadAllHistory().count }
+        .onAppear { Task { historyCount = await viewModel.loadAllHistory().count } }
         // Value destinations (Coda Navigation.swift:203):
         // anonymous pushes are not in the path and rotation
         // dropped recommend/explore back to this page.
         .navigationDestination(for: AlohaMainTab.self) { destination($0) }
+    }
+
+    /// Yingxia `MoreRow` (App/MoreView.swift:248-289) as
+    /// the app More page draws it: glyph 30, name, count,
+    /// chevron. Title stays primary, count secondary —
+    /// theme colour only on the glyph tile.
+    private func row(_ tab: AlohaMainTab) -> some View {
+        HStack(spacing: 12) {
+            glyph(tab, size: 30, symbolSize: 26)
+            Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            if let count = count(tab) {
+                Text(count, format: .number).font(.subheadline).monospacedDigit()
+                    .foregroundStyle(.secondary).lineLimit(1)
+            }
+            Image(systemName: "chevron.forward")
+                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 14).frame(height: 52)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.primary.opacity(0.06)) }
+        .contentShape(.rect(cornerRadius: 14))
+    }
+
+    /// Yingxia `MoreTile` (App/MoreView.swift:337-385) as
+    /// the app More page draws it: glyph 42 and count on
+    /// top, name below, washed in the section's theme
+    /// colour; count and name stay primary.
+    private func tile(_ tab: AlohaMainTab) -> some View {
+        let tint = tab.glyphTint(viewModel.settingsStore.settings)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 8) {
+                glyph(tab, size: 42, symbolSize: 38, alignment: .topLeading)
+                Spacer(minLength: 0)
+                if let count = count(tab) {
+                    Text(count, format: .number)
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .monospacedDigit().lineLimit(1)
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+                }
+            }
+            Spacer(minLength: 0)
+            Text(tab.title)
+                .font(.body.weight(.semibold)).foregroundStyle(.primary)
+                .lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 104, maxHeight: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(LinearGradient(colors: [tint.opacity(0.24), tint.opacity(0.03)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        .contentPanel(cornerRadius: 22)
+        .contentShape(.rect(cornerRadius: 22))
+    }
+
+    /// Kubai artwork or system symbol, per Icon Style
+    /// (app MoreRowGlyph/MoreTile: kubai GlyphTile at the
+    /// full size, system SectionGlyph inside it).
+    @ViewBuilder
+    private func glyph(_ tab: AlohaMainTab, size: CGFloat, symbolSize: CGFloat,
+                       alignment: Alignment = .center) -> some View {
+        let tint = tab.glyphTint(viewModel.settingsStore.settings)
+        if iconStyle == .kubai {
+            GlyphTile(symbol: tab.kubai, tint: tint, size: size)
+        } else {
+            SectionGlyph(icon: tab.symbol, tint: tint, size: symbolSize)
+                .frame(width: size, height: size, alignment: alignment)
+        }
     }
 
     /// 项目设置 (project settings), not 音乐设置.
@@ -1021,7 +1246,9 @@ private struct AlohaPluginNavigationPage: View {
     private func destination(_ tab: AlohaMainTab) -> some View {
         switch tab {
         case .home, .more: EmptyView()
-        case .playlists: MyPlaylistsView(viewModel: viewModel)
+        case .playlists: MyPlaylistsView(viewModel: viewModel, path: Binding(
+                get: { AlohaPluginNavPathStore.shared.path },
+                set: { AlohaPluginNavPathStore.shared.path = $0 }))
         case .search: AlohaPluginSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
         case .favorites: LikedSongsView(viewModel: viewModel)
@@ -1061,6 +1288,17 @@ private struct AlohaPluginSearchPage: View {
 final class AlohaPluginNavPathStore: ObservableObject {
     static let shared = AlohaPluginNavPathStore()
     @Published var path = NavigationPath()
+    /// Home search and the plugin settings sheet live here
+    /// too, not in page @State: the host rebuilds the root
+    /// view on rotation / background return, and page-owned
+    /// state reset the search and closed the sheet back to
+    /// the home root. Coda likewise holds its navigation
+    /// state at the window root, not in pages
+    /// (IOSMainWindow.swift:837-846).
+    @Published var searchQuery = ""
+    @Published var searchSubmitToken = 0
+    @Published var showSettings = false
+    @Published var settingsRoute: SettingsRoute?
 }
 
 struct AlohaHomeView: View {
@@ -1087,14 +1325,28 @@ struct AlohaHomeView: View {
         externalPath ?? Binding(get: { navPathStore.path },
                                 set: { navPathStore.path = $0 })
     }
-    @State private var searchQuery = ""
+    private var searchQuery: String {
+        get { navPathStore.searchQuery }
+        nonmutating set { navPathStore.searchQuery = newValue }
+    }
+    private var searchQueryBinding: Binding<String> {
+        Binding(get: { navPathStore.searchQuery },
+                set: { navPathStore.searchQuery = $0 })
+    }
     /// Bumped when Return is pressed in the search field: the
     /// embedded search view runs its submit search (remember,
     /// immediate run, direct-hit autoplay — Yingxia
     /// `.onSearchSubmit`, `MusicView.swift:98-101`). The field
     /// lives on this page, so the submit travels down as a token
     /// instead of a push.
-    @State private var searchSubmitToken = 0
+    private var searchSubmitToken: Int {
+        get { navPathStore.searchSubmitToken }
+        nonmutating set { navPathStore.searchSubmitToken = newValue }
+    }
+    private var searchSubmitTokenBinding: Binding<Int> {
+        Binding(get: { navPathStore.searchSubmitToken },
+                set: { navPathStore.searchSubmitToken = $0 })
+    }
     /// The tap-to-play jump, and the blank page after it (Jack
     /// 2026-12-09 04:14 HST: tapping a song in the home bottom
     /// Recently Played pushed the content up ~115pt into blank
@@ -1147,8 +1399,18 @@ struct AlohaHomeView: View {
     /// the failed-catalog re-fetch on every appearance, the
     /// cover re-downloads, and the pointless history
     /// republication every 5 s of playback.
-    @State private var showSettings = false
-    @State private var settingsRoute: SettingsRoute?
+    private var showSettings: Bool {
+        get { navPathStore.showSettings }
+        nonmutating set { navPathStore.showSettings = newValue }
+    }
+    private var showSettingsBinding: Binding<Bool> {
+        Binding(get: { navPathStore.showSettings },
+                set: { navPathStore.showSettings = $0 })
+    }
+    private var settingsRoute: SettingsRoute? {
+        get { navPathStore.settingsRoute }
+        nonmutating set { navPathStore.settingsRoute = newValue }
+    }
 
     /// The settings page: pushed in the app, sheet in the
     /// plugin (host presentation). Pass the own model
@@ -1332,7 +1594,7 @@ struct AlohaHomeView: View {
                 } else {
                     // Searching: the search view, embedded — its
                     // own List carries the theme canvas.
-                    MusicSearchView(viewModel: viewModel, query: $searchQuery, submitToken: $searchSubmitToken)
+                    MusicSearchView(viewModel: viewModel, query: searchQueryBinding, submitToken: searchSubmitTokenBinding)
                 }
             }
             // Recommend/explore subpages as path values (Coda
@@ -1340,6 +1602,7 @@ struct AlohaHomeView: View {
             // the plugin reaches them through this stack, and
             // rotation must restore the subpage, not the home.
             .alohaBrowseDestinationsInPlugin(viewModel: viewModel)
+            .alohaHomeDestinations(viewModel: viewModel, path: pathBinding)
             .navigationTitle(L.string("plugin.title"))
             // The search field floats as a glass capsule under
             // the navigation bar while the page scrolls (Yingxia
@@ -1348,7 +1611,7 @@ struct AlohaHomeView: View {
             // default placement scrolls away with the page. It
             // sits above the branch, so typing swaps the content
             // below it without moving the field or the keyboard.
-            .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
+            .searchable(text: searchQueryBinding, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
             // (1.0.87) The browse shelves load here, on the whole
             // page — Yingxia `App/MusicView.swift:266`:
             // `.task(id: search.query.isEmpty) { if
@@ -1377,9 +1640,7 @@ struct AlohaHomeView: View {
                 // 项目设置 included — starts from this
                 // auxiliary-bar button on the music page.
                 ToolbarItem(placement: .primaryAction) {
-                    NavigationLink {
-                        AlohaPluginNavigationPage(viewModel: viewModel)
-                    } label: {
+                    NavigationLink(value: AlohaHomeRoute.more) {
                         Label(L.string("nav.more"), systemImage: "square.grid.2x2")
                             .labelStyle(.iconOnly)
                             .glassCircleButton()
@@ -1405,9 +1666,7 @@ struct AlohaHomeView: View {
                 // import row: the own-import block lives inside
                 // the import page.
                 ToolbarItem(placement: .primaryAction) {
-                    NavigationLink {
-                        MusicPlaylistImportView(viewModel: viewModel)
-                    } label: {
+                    NavigationLink(value: AlohaHomeRoute.importPlaylist) {
                         Label(L.string("music.import.title"), systemImage: "square.and.arrow.down")
                             .labelStyle(.iconOnly)
                             .glassCircleButton()
@@ -1419,9 +1678,7 @@ struct AlohaHomeView: View {
                     #if ALOHA_APP
                     // App: pushed page, no floating sheet
                     // (Jack 2026-12-11 19:11 HST).
-                    NavigationLink {
-                        settingsPage
-                    } label: {
+                    NavigationLink(value: AlohaHomeRoute.musicSettings) {
                         Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
                             .labelStyle(.iconOnly)
                             .glassCircleButton()
@@ -1441,7 +1698,7 @@ struct AlohaHomeView: View {
                 }
             }
             #if !ALOHA_APP
-            .sheet(isPresented: $showSettings) {
+            .sheet(isPresented: showSettingsBinding) {
                 settingsPage(route: settingsRoute)
             }
             #endif
@@ -1676,9 +1933,7 @@ struct AlohaHomeView: View {
             }
         case .likedSongs:
             if !viewModel.favorites.tracks.isEmpty {
-                NavigationLink {
-                    LikedSongsView(viewModel: viewModel)
-                } label: {
+                NavigationLink(value: AlohaHomeRoute.likedSongs) {
                     homeLinkRow(
                         glyph: SectionGlyph(icon: "heart.fill", tint: viewModel.settingsStore.settings.themeAccent),
                         title: L.string("home.likedSongs"),
@@ -1689,9 +1944,7 @@ struct AlohaHomeView: View {
             }
         case .likedCollections:
             if !viewModel.favorites.collections.isEmpty {
-                NavigationLink {
-                    LikedCollectionsView(viewModel: viewModel)
-                } label: {
+                NavigationLink(value: AlohaHomeRoute.likedCollections) {
                     homeLinkRow(
                         glyph: likedCollectionsGlyph,
                         title: L.string("home.likedCollections"),
@@ -1709,9 +1962,7 @@ struct AlohaHomeView: View {
             // (`Sources/TVCore/Localization.swift:65-67`), singular
             // included.
             if !viewModel.favorites.artists.isEmpty {
-                NavigationLink {
-                    MusicLikedArtistsView(viewModel: viewModel)
-                } label: {
+                NavigationLink(value: AlohaHomeRoute.likedArtists) {
                     homeLinkRow(
                         glyph: likedArtistsGlyph,
                         title: L.string("home.likedArtists"),
@@ -1739,9 +1990,7 @@ struct AlohaHomeView: View {
             // gating (`App/MusicDownloadsView.swift:442-483`), and
             // the empty subtitle reads "0 songs" per `details`
             // (`:474-475`).
-            NavigationLink {
-                MusicDownloadsView(downloadsStore: viewModel.downloadsStore, player: viewModel.player, viewModel: viewModel)
-            } label: {
+            NavigationLink(value: AlohaHomeRoute.cache) {
                 homeLinkRow(
                     glyph: SectionGlyph(icon: "arrow.down.circle.fill", tint: viewModel.settingsStore.settings.themeTeal),
                     title: L.string("home.downloads"),
@@ -1799,9 +2048,7 @@ struct AlohaHomeView: View {
             // Button + `.navigationDestination(isPresented:)` is
             // the same mixed-mechanism pattern that sent the
             // history See All to the wrong page (Bug 1).
-            NavigationLink {
-                MyPlaylistsView(viewModel: viewModel)
-            } label: {
+            NavigationLink(value: AlohaHomeRoute.myPlaylists) {
                 HStack(spacing: 4) {
                     Text(L.string("home.myPlaylists"))
                         .font(.title3.bold())
@@ -1822,9 +2069,7 @@ struct AlohaHomeView: View {
                 // audit A, 2026-12-14). Metrics unchanged.
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(viewModel.playlists) { playlist in
-                        NavigationLink {
-                            TrackListView(playlist: playlist, viewModel: viewModel)
-                        } label: {
+                        NavigationLink(value: AlohaHomeRoute.playlist(playlist)) {
                             PlaylistShelfCard(playlist: playlist, directory: viewModel.context.dataDirectory, revision: viewModel.artworkRevision)
                         }
                         .buttonStyle(.plain)
@@ -2053,9 +2298,7 @@ struct AlohaHomeView: View {
         // (collection id, else track key): keying by the
         // track would collide on nil for collection entries.
         if let collection = entry.collection {
-            NavigationLink {
-                MusicCollectionView(collection: collection, viewModel: viewModel)
-            } label: {
+            NavigationLink(value: AlohaHomeRoute.collection(collection)) {
                 HistoryCollectionRow(collection: collection)
             }
             .buttonStyle(.plain)
@@ -2080,9 +2323,7 @@ struct AlohaHomeView: View {
             // (`TrackListView`), never the catalog
             // collection page. A deleted list resolves to
             // nothing and renders no row.
-            NavigationLink {
-                TrackListView(playlist: playlist, viewModel: viewModel)
-            } label: {
+            NavigationLink(value: AlohaHomeRoute.playlist(playlist)) {
                 HistorySavedPlaylistRow(playlist: playlist, directory: viewModel.context.dataDirectory, revision: viewModel.artworkRevision)
             }
             .buttonStyle(.plain)
@@ -2160,9 +2401,7 @@ struct AlohaHomeView: View {
         // underneath the current page, and the visible
         // page is whatever was already on top. The
         // sibling NavigationLink rows always landed right.
-        NavigationLink {
-            HistoryAllView(viewModel: viewModel)
-        } label: {
+        NavigationLink(value: AlohaHomeRoute.historyAll) {
             HStack(spacing: 14) {
                 Text(L.string("home.viewAll"))
                     .font(.headline)
@@ -2214,9 +2453,7 @@ struct AlohaHomeView: View {
             if hasContentSource {
                 Group {
                 #if ALOHA_APP
-                NavigationLink {
-                    settingsPage
-                } label: {
+                NavigationLink(value: AlohaHomeRoute.musicSettings) {
                     Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
                         .padding(.horizontal, 8)
                 }
@@ -2254,9 +2491,7 @@ struct AlohaHomeView: View {
                                   symbol: String, prominent: Bool) -> some View {
         Group {
         #if ALOHA_APP
-        NavigationLink {
-            settingsPage(route: route)
-        } label: {
+        NavigationLink(value: AlohaHomeRoute.settings(route)) {
             Label(title, systemImage: symbol).padding(.horizontal, 8)
         }
         #else
@@ -2372,6 +2607,13 @@ private struct PlaylistShelfCard: View {
 /// TrackListView the shelf cards open.
 struct MyPlaylistsView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// The hosting stack's path, when the caller owns one
+    /// (home / plugin More): a row tap appends the playlist
+    /// as a value route (Coda Navigation.swift:195-203),
+    /// so rotation / background return restore it. Callers
+    /// without a path (app More stack) keep the
+    /// `selectedPlaylist` presentation below.
+    var path: Binding<NavigationPath>? = nil
     /// The playlist whose track list is open (1.0.47): a Button +
     /// `.navigationDestination`, NOT a NavigationLink — a List draws
     /// its own disclosure chevron beside every NavigationLink row,
@@ -2465,7 +2707,11 @@ struct MyPlaylistsView: View {
             } else {
                 ForEach(viewModel.playlists) { playlist in
                     Button {
-                        selectedPlaylist = playlist
+                        if let path {
+                            path.wrappedValue.append(AlohaHomeRoute.playlist(playlist))
+                        } else {
+                            selectedPlaylist = playlist
+                        }
                     } label: {
                         // Yingxia `MusicPlaylistsView` row
                         // (App/MusicPlaylistViews.swift:180-191):
@@ -2609,6 +2855,7 @@ struct MyPlaylistsView: View {
                 TrackListView(playlist: playlist, viewModel: viewModel)
             }
         }
+        .alohaHomeDestinations(viewModel: viewModel, path: path)
     }
 }
 
@@ -2814,9 +3061,7 @@ struct HistoryAllView: View {
                 // Entries are keyed by `\.id`, not `\.track`:
                 // collection entries have no track.
                 if let collection = entry.collection {
-                    NavigationLink {
-                        MusicCollectionView(collection: collection, viewModel: viewModel)
-                    } label: {
+                    NavigationLink(value: AlohaHomeRoute.collection(collection)) {
                         HistoryCollectionRow(collection: collection)
                     }
                     .buttonStyle(.plain)
@@ -2841,9 +3086,7 @@ struct HistoryAllView: View {
                           let playlist = viewModel.playlists.first(where: { $0.playlistId == savedPlaylistID }) {
                     // (1.0.54, Task H) Same as the home list: opens
                     // the saved list's own page.
-                    NavigationLink {
-                        TrackListView(playlist: playlist, viewModel: viewModel)
-                    } label: {
+                    NavigationLink(value: AlohaHomeRoute.playlist(playlist)) {
                         HistorySavedPlaylistRow(playlist: playlist, directory: viewModel.context.dataDirectory, revision: viewModel.artworkRevision)
                     }
                     .buttonStyle(.plain)
@@ -2955,6 +3198,7 @@ struct HistoryAllView: View {
         // row is now 8 + 2 + 6 = 16pt, exactly Yingxia's (the List's 1pt row insets
         // had made it 17pt).
         .alohaPlayerInset(player: viewModel.player)
+        .alohaHomeDestinations(viewModel: viewModel)
         .task {
             entries = await viewModel.loadAllHistory()
         }
@@ -3760,9 +4004,14 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if miniBarStyle == .coda, landscape {
                     if chromeAtRoot {
-                        // The root bar floats here; keep the
-                        // same clearance (52 + 12) under it.
-                        Color.clear.frame(height: 52 + 12)
+                        // Coda's ordinary-page clearance is
+                        // the bar's height alone
+                        // (IOSMainWindow.swift:1104
+                        // contentMargins, :1355 safe-area
+                        // inset), not height + bottomInset —
+                        // that 64 is Cover Flow's row inset
+                        // (PhoneCoverFlow.swift:211).
+                        Color.clear.frame(height: 52)
                     } else {
                         AlohaLandscapeChromeBar(
                             player: player, accent: player.themeAccent,
@@ -3772,7 +4021,11 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                                     AlohaCoverFlowChrome.shared.request(shortcut)
                                 }
                             })
-                            .padding(.horizontal, 52)
+                            // LandscapeChromeBar.sideInset
+                            // (GlassTabBar.swift:416-426): 52
+                            // with a home indicator, else 16 —
+                            // the plugin bar was fixed at 52.
+                            .padding(.horizontal, AlohaLandscapeChromeBar.sideInset)
                             .padding(.bottom, 12)
                     }
                 } else if miniBarStyle == .coda, chromeAtRoot,

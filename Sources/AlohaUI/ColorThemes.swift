@@ -610,28 +610,32 @@ struct ThemeBackdrop: View {
 /// (IOSMainWindow.swift:1099-1107) — no tab-form
 /// switch, no container rebuild, and whatever strip a
 /// turn uncovers is already the page colour. Aloha's
-/// canvas is a theme colour, not the system ground,
-/// and a turn rebuilds containers: the tab form
-/// switches sidebar-adaptable/tab-bar-only with the
-/// chrome bar (AlohaApp.swift AlohaTabFormModifier)
-/// and the bar's tab count changes with the size
-/// classes (SettingsView.swift barSlots 4/7). The
-/// rebuilt tab/navigation/hosting container views
-/// carry the system background and sit ABOVE the
-/// window, so painting only `window.backgroundColor`
-/// (the first fix) changed a layer nothing shows.
-/// Paint every opaque container layer a turn can
-/// expose — the window, this probe's ancestors, and
-/// every view-controller view in the window (tab,
-/// navigation, hosting, presented) — the theme ground
-/// (canvas first colour, light/dark dynamic). Clear
-/// layers are left clear, as Coda clears its player
+/// canvas is a theme colour, not the system ground.
+/// The tab form no longer switches on a turn (fixed by
+/// the mini-bar set, AlohaApp.swift
+/// AlohaTabFormModifier) and the app syncs the window
+/// style as Coda does, but a fold still changes the
+/// bar's tab count (SettingsView.swift barSlots 4/7)
+/// and a set pick still rebuilds the tab view, and
+/// their container views carry the system background
+/// ABOVE the window, so painting only
+/// `window.backgroundColor` (the first fix) changed a
+/// layer nothing shows. Paint every opaque container
+/// layer a turn can expose — the window (even clear:
+/// an unpainted window is the system white itself),
+/// this probe's ancestors, and every view-controller
+/// view in the window (tab, navigation, hosting,
+/// presented) — the theme ground (canvas first colour,
+/// light/dark dynamic; the window style sync makes it
+/// resolve as the pages do). Clear layers above the
+/// window are left clear, as Coda clears its player
 /// hosting (IOSMainWindow.swift:256,311) and its
 /// presentation background (:944): they show the
 /// painted layer under them. Containers mounted by
 /// the turn itself are caught by re-painting on the
-/// next runloop turn and on the probe's own resize,
-/// the way Coda's bar probe applies on
+/// next runloop turn, after the turn would have
+/// finished, on the probe's own resize and on trait
+/// changes, the way Coda's bar probe applies on
 /// `didMoveToWindow` and keeps looking for its tab
 /// controller (IOSMainWindow.swift:1647-1657). The
 /// plugin restores every painted layer's own colour
@@ -672,11 +676,23 @@ struct AlohaWindowGround: ViewModifier {
             private var ground: UIColor?
             private var painted: [Painted] = []
             private var lastSize: CGSize = .zero
-            private var repaintScheduled = false
+            private var repaintGeneration = 0
 
             override func didMoveToWindow() {
                 super.didMoveToWindow()
                 if window == nil { restore() } else { paint(); scheduleRepaint() }
+            }
+
+            override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+                super.traitCollectionDidChange(previousTraitCollection)
+                // A turn/fold re-traits the window (size
+                // classes, interface style): containers
+                // mounted by it are painted in the same
+                // pass, before a further resize can
+                // uncover them.
+                guard window != nil else { return }
+                paint()
+                scheduleRepaint()
             }
 
             override func layoutSubviews() {
@@ -700,18 +716,23 @@ struct AlohaWindowGround: ViewModifier {
                 scheduleRepaint()
             }
 
-            /// Containers mounted after this update (the
-            /// tab-form switch lands with the turn, after
-            /// the probe's own update) are painted on the
-            /// next runloop turn, before they can be
-            /// uncovered by a further resize.
+            /// Containers mounted after this update (a
+            /// fold's tab-count change lands with the
+            /// turn, after the probe's own update) are
+            /// painted on the next runloop turn and again
+            /// after the turn would have finished, before
+            /// they can be uncovered by a further resize.
+            /// A newer schedule supersedes the pending
+            /// one, so frequent updates never stack.
             private func scheduleRepaint() {
-                guard !repaintScheduled, window != nil else { return }
-                repaintScheduled = true
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.repaintScheduled = false
-                    self.paint()
+                guard window != nil else { return }
+                repaintGeneration += 1
+                let generation = repaintGeneration
+                for delay in [0.0, 0.45] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard let self, self.repaintGeneration == generation else { return }
+                        self.paint()
+                    }
                 }
             }
 
@@ -729,8 +750,12 @@ struct AlohaWindowGround: ViewModifier {
                 for view in targets where view !== self {
                     // Clear/nil layers show the painted
                     // layer under them; leave them clear.
-                    guard let current = view.backgroundColor,
-                          current.cgColor.alpha > 0,
+                    // The window itself is always painted:
+                    // clear there is the system white a
+                    // turn uncovers, with nothing under it.
+                    let current = view.backgroundColor
+                    guard view === window
+                        || (current != nil && current!.cgColor.alpha > 0),
                           current !== ground else { continue }
                     if !painted.contains(where: { $0.view === view }) {
                         painted.append(Painted(view: view, previous: current))
