@@ -595,6 +595,89 @@ struct ThemeBackdrop: View {
     }
 }
 
+/// Rotation white flash (Jack video 2026-12-14): during
+/// the turn the window resizes before SwiftUI relayouts,
+/// and the uncovered strip shows the WINDOW's background
+/// — system white by default, whatever the theme canvas
+/// inside the stacks paints. Paint the window itself the
+/// theme ground (the canvas's first colour, light/dark
+/// dynamic so an appearance flip needs no re-apply), so
+/// the strip the rotation exposes is already the theme.
+/// Applied at the app root and the plugin root; the
+/// plugin restores the host window's own colour when its
+/// root leaves the window, so the host is never left
+/// recoloured. Coda clears its hosting views instead
+/// (IOSMainWindow.swift:256,311) because its root paints
+/// the full window; Aloha's pages paint inside stacks,
+/// so the window ground is the equivalent cover.
+struct AlohaWindowGround: ViewModifier {
+    // Observed, so a theme picked in Settings repaints
+    // the window ground at once, not on next launch.
+    @ObservedObject var settingsStore: PluginSettingsStore
+    func body(content: Content) -> some View {
+        content
+            .background { ThemeBackdrop(settings: settingsStore.settings) }
+            .background(WindowGroundProbe(palette: settingsStore.settings.themePalette))
+    }
+
+    private struct WindowGroundProbe: UIViewRepresentable {
+        let palette: ThemePalette
+        func makeUIView(context: Context) -> ProbeView {
+            let view = ProbeView()
+            view.isUserInteractionEnabled = false
+            view.backgroundColor = .clear
+            return view
+        }
+        func updateUIView(_ view: ProbeView, context: Context) { view.apply(palette) }
+        static func dismantleUIView(_ view: ProbeView, coordinator: ()) { view.restore() }
+
+        final class ProbeView: UIView {
+            private weak var paintedWindow: UIWindow?
+            private var previous: UIColor?
+            private var ours: UIColor?
+
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                if window == nil { restore() }
+            }
+
+            func apply(_ palette: ThemePalette) {
+                // updateUIView runs before the probe is in
+                // a window on first layout; retry on the
+                // next runloop turn, by then it is mounted.
+                guard let window else {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.window != nil else { return }
+                        self.apply(palette)
+                    }
+                    return
+                }
+                if paintedWindow !== window {
+                    restore()
+                    paintedWindow = window
+                    previous = window.backgroundColor
+                }
+                let light = UIColor(palette.backdropLight)
+                let dark = UIColor(palette.backdropDark)
+                let ground = UIColor { traits in
+                    traits.userInterfaceStyle == .dark ? dark : light
+                }
+                ours = ground
+                window.backgroundColor = ground
+            }
+
+            func restore() {
+                if let paintedWindow, paintedWindow.backgroundColor === ours {
+                    paintedWindow.backgroundColor = previous
+                }
+                paintedWindow = nil
+                previous = nil
+                ours = nil
+            }
+        }
+    }
+}
+
 /// Settings rows in the theme's row fill (Yingxia
 /// `settingsRows`, `SettingsView.swift:988-999`: rows in the
 /// app's fill on iPhone and iPad), every theme including

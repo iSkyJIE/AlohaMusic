@@ -365,6 +365,11 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         Task { @MainActor in await AlohaPluginManager.shared.bootstrap() }
         return AnyView(
             AlohaRootView(viewModel: sharedViewModel(context: context))
+                // Window ground = theme canvas while Aloha
+                // is up, so rotation never exposes the host
+                // window's white; restored on leave
+                // (AlohaWindowGround).
+                .modifier(AlohaWindowGround(settingsStore: settingsStore))
                 .alohaDisclaimerGate(accent: settingsStore.settings.themeAccent))
     }
 

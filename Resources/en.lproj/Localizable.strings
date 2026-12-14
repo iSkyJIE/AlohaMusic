@@ -1478,6 +1478,10 @@
 "coda.player.openArtist" = "Open artist: %@";
 "coda.player.noLyrics" = "No lyrics yet";
 "coda.player.lyricsRetry" = "Reload lyrics";
+"coda.player.dismissIndicator" = "Swipe down to close player";
+"coda.player.closePlayer" = "Close player";
+"coda.player.queueSplit" = "Playback queue";
+"coda.player.lyricsTranslationHint" = "Toggle lyrics translation";
 "coda.playlist.title" = "Save to Playlist";
 "coda.playlist.close" = "Close Save to Playlist";
 "coda.playlist.search" = "Search playlists";

@@ -1451,6 +1451,10 @@
 "coda.player.openArtist" = "打開歌手：%@";
 "coda.player.noLyrics" = "暫無歌詞";
 "coda.player.lyricsRetry" = "重新載入歌詞";
+"coda.player.dismissIndicator" = "下拉關閉播放頁";
+"coda.player.closePlayer" = "關閉播放頁";
+"coda.player.queueSplit" = "播放隊列";
+"coda.player.lyricsTranslationHint" = "切換歌詞翻譯的顯示";
 "coda.playlist.title" = "收藏到歌單";
 "coda.playlist.close" = "關閉收藏到歌單";
 "coda.playlist.search" = "搜尋歌單";

@@ -31,6 +31,9 @@ struct AlohaApp: App {
                 AlohaMainNavigation(viewModel: model.viewModel, model: model)
                 NowPlayingPresenter(player: model.viewModel.player, viewModel: model.viewModel)
             }
+            // Window ground = theme canvas, so rotation
+            // never exposes system white (AlohaWindowGround).
+            .modifier(AlohaWindowGround(settingsStore: model.settingsStore))
             // First-open disclaimer gate (Coda
             // FirstLaunchOnboarding; AlohaDisclaimer.swift).
             .alohaDisclaimerGate(accent: model.settingsStore.settings.themeAccent)
@@ -208,19 +211,24 @@ private struct AlohaMainNavigation: View {
         }
         .overlay(alignment: .bottom) {
             if showsChromeBar {
-                // The bar pads itself (sideInset +
-                // bottomInset, GlassTabBar.swift:416-426,
-                // 524-526); no padding here. Coda mounts
-                // it the same way (IOSMainWindow.swift:
-                // 1034-1036, frame bottom, ignoresSafeArea).
-                AlohaLandscapeChromeBar(
-                    player: viewModel.player,
-                    accent: viewModel.settingsStore.settings.themeAccent,
-                    current: landscapeShortcut,
-                    onSelect: applyCoverFlowShortcut)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: .bottom)
-                    .ignoresSafeArea()
+                GeometryReader { proxy in
+                    // LandscapeChromeBar.sideInset
+                    // (GlassTabBar.swift:416-426): 52 with
+                    // a home indicator, else 16.
+                    let sideInset: CGFloat =
+                        (proxy.safeAreaInsets.bottom > 0
+                         || proxy.safeAreaInsets.leading > 0) ? 52 : 16
+                    AlohaLandscapeChromeBar(
+                        player: viewModel.player,
+                        accent: viewModel.settingsStore.settings.themeAccent,
+                        current: landscapeShortcut,
+                        onSelect: applyCoverFlowShortcut)
+                        .padding(.horizontal, sideInset)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity,
+                               alignment: .bottom)
+                }
+                .ignoresSafeArea()
             }
         }
         // Geometry only refreshes the shared window

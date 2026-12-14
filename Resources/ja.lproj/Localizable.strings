@@ -1451,6 +1451,10 @@
 "coda.player.openArtist" = "アーティストを開く：%@";
 "coda.player.noLyrics" = "歌詞はまだありません";
 "coda.player.lyricsRetry" = "歌詞を再読み込み";
+"coda.player.dismissIndicator" = "下にスワイプしてプレーヤーを閉じる";
+"coda.player.closePlayer" = "プレーヤーを閉じる";
+"coda.player.queueSplit" = "再生キュー";
+"coda.player.lyricsTranslationHint" = "歌詞の翻訳表示を切り替え";
 "coda.playlist.title" = "プレイリストに保存";
 "coda.playlist.close" = "プレイリストに保存を閉じる";
 "coda.playlist.search" = "プレイリストを検索";

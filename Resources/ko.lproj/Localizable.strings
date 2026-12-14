@@ -1451,6 +1451,10 @@
 "coda.player.openArtist" = "아티스트 열기: %@";
 "coda.player.noLyrics" = "아직 가사가 없습니다";
 "coda.player.lyricsRetry" = "가사 다시 불러오기";
+"coda.player.dismissIndicator" = "아래로 쓸어 플레이어 닫기";
+"coda.player.closePlayer" = "플레이어 닫기";
+"coda.player.queueSplit" = "재생 대기열";
+"coda.player.lyricsTranslationHint" = "가사 번역 표시 전환";
 "coda.playlist.title" = "플레이리스트에 저장";
 "coda.playlist.close" = "플레이리스트에 저장 닫기";
 "coda.playlist.search" = "플레이리스트 검색";

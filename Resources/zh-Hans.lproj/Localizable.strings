@@ -1478,6 +1478,10 @@
 "coda.player.openArtist" = "打开歌手：%@";
 "coda.player.noLyrics" = "暂无歌词";
 "coda.player.lyricsRetry" = "重新加载歌词";
+"coda.player.dismissIndicator" = "下拉关闭播放页";
+"coda.player.closePlayer" = "关闭播放页";
+"coda.player.queueSplit" = "播放队列";
+"coda.player.lyricsTranslationHint" = "切换歌词翻译的显示";
 "coda.playlist.title" = "收藏到歌单";
 "coda.playlist.close" = "关闭收藏到歌单";
 "coda.playlist.search" = "搜索歌单";
