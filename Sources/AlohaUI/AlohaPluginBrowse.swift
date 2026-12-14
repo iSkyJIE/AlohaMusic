@@ -1170,6 +1170,9 @@ struct AlohaPluginPlaylistCard: View {
     /// :338-362). Explore keeps badgePlatform.
     var codaCover = false
     var reservesTitleSpace = true
+    /// Colour-theme accent for the cover placeholder while
+    /// artwork loads / is missing (Jack 2026-12-14).
+    var placeholderAccent: Color?
 
     private var radius: CGFloat {
         badgePlatform != nil || codaCover ? 22 : width.map { max(4, $0 * 0.12) } ?? 12
@@ -1188,12 +1191,15 @@ struct AlohaPluginPlaylistCard: View {
                     CachedCoverImage(url: cover) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        Color.secondary.opacity(0.5)
+                        (placeholderAccent ?? Color.secondary)
+                            .opacity(placeholderAccent == nil ? 0.5 : 0.18)
                     }
                 } else {
                     ZStack {
-                        Color.secondary.opacity(0.5)
-                        Image(systemName: "music.note").font(.title).foregroundStyle(.secondary)
+                        (placeholderAccent ?? Color.secondary)
+                            .opacity(placeholderAccent == nil ? 0.5 : 0.18)
+                        Image(systemName: "music.note").font(.title)
+                            .foregroundStyle(placeholderAccent ?? Color.secondary)
                     }
                 }
             }
@@ -1353,11 +1359,11 @@ struct AlohaPluginSongRow: View {
             Group {
                 if let cover = song.coverURL {
                     CachedCoverImage(url: cover) { image in image.resizable().scaledToFill() }
-                        placeholder: { Color.secondary.opacity(0.5) }
+                        placeholder: { accent.opacity(0.18) }
                 } else {
                     ZStack {
-                        Color.secondary.opacity(0.5)
-                        Image(systemName: "music.note").foregroundStyle(.secondary)
+                        accent.opacity(0.18)
+                        Image(systemName: "music.note").foregroundStyle(accent)
                     }
                 }
             }
@@ -1813,12 +1819,12 @@ struct AlohaRecommendView: View {
     /// Observed directly so a colour-theme change recolours
     /// this page at once (Jack 2026-12-13), like 音乐库.
     @ObservedObject private var settingsStore: PluginSettingsStore
-    /// 沉浸 (Coda mini bar) detail pages use Coda's own
-    /// elements + artwork backdrop; 经典 keeps Aloha's
-    /// theme canvas + accent (Jack 2026-12-13).
-    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
-    private var immersive: Bool { miniBarStyle == .coda }
-    private var accent: Color { immersive ? .primary : settingsStore.settings.themeAccent }
+    /// 推荐 follows the colour theme in both mini-bar sets
+    /// (Jack 2026-12-14: 推荐/探索 adapt the colour theme;
+    /// immersive .primary left the chevrons black against
+    /// the theme canvas). Detail pages keep their own
+    /// artwork rule (AlohaPluginSongListPage).
+    private var accent: Color { settingsStore.settings.themeAccent }
 
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
@@ -1984,10 +1990,12 @@ struct AlohaRecommendView: View {
                     LazyHStack(alignment: .top, spacing: 12) {
                         if features.isEmpty {
                             ForEach(0..<5, id: \.self) { _ in
-                                // SkeletonView Radius.cover=22,
-                                // quaternary 0.5 (Components:20-34).
+                                // SkeletonView Radius.cover=22
+                                // (Components:20-34), filled with
+                                // the colour theme (Jack
+                                // 2026-12-14), not system grey.
                                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                    .fill(.quaternary.opacity(0.5))
+                                    .fill(accent.opacity(0.16))
                                     .frame(width: 250, height: 334)
                             }
                         }
@@ -2300,7 +2308,7 @@ struct AlohaRecommendView: View {
                                 ? playlist.data[AlohaPluginModels.copywriterKey]?.string
                                     ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string
                                 : nil,
-                            width: 178, showsPlayCount: true, codaCover: true)
+                            width: 178, showsPlayCount: true, codaCover: true, placeholderAccent: accent)
                     }
                     .buttonStyle(.plain)
                 }
@@ -2318,7 +2326,7 @@ struct AlohaRecommendView: View {
                                 id: album.id, title: album.title, coverURL: album.coverURL,
                                 trackCount: album.trackCount ?? 0, ownerID: nil,
                                 isOwned: nil, isSubscribed: nil, data: [:], provider: album.provider),
-                            subtitle: album.artistName, width: 178, codaCover: true)
+                            subtitle: album.artistName, width: 178, codaCover: true, placeholderAccent: accent)
                     }
                     .buttonStyle(.plain)
                 }
@@ -2453,16 +2461,16 @@ struct AlohaRecommendView: View {
                     ForEach(0..<12, id: \.self) { _ in
                         HStack(spacing: 12) {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(.quaternary.opacity(0.5))
+                                .fill(accent.opacity(0.16))
                                 .frame(width: 44, height: 44)
                             VStack(alignment: .leading, spacing: 4) {
-                                RoundedRectangle(cornerRadius: 4).fill(.quaternary.opacity(0.5))
+                                RoundedRectangle(cornerRadius: 4).fill(accent.opacity(0.16))
                                     .frame(height: 20)
-                                RoundedRectangle(cornerRadius: 4).fill(.quaternary.opacity(0.5))
+                                RoundedRectangle(cornerRadius: 4).fill(accent.opacity(0.16))
                                     .frame(maxWidth: 140).frame(height: 16)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            RoundedRectangle(cornerRadius: 3).fill(.quaternary.opacity(0.5))
+                            RoundedRectangle(cornerRadius: 3).fill(accent.opacity(0.16))
                                 .frame(width: 30, height: 10)
                         }
                         .padding(.horizontal, 12)
@@ -2761,16 +2769,17 @@ private struct AlohaExploreHeader: View {
 private struct AlohaExploreSkeletonColumn: View {
     var rows = 2
     var width: CGFloat = 178
+    var accent: Color = .secondary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             ForEach(0..<rows, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 8) {
-                    AlohaExploreSkeletonShape(cornerRadius: 22)
+                    AlohaExploreSkeletonShape(cornerRadius: 22, accent: accent)
                         .frame(width: width, height: width)
-                    AlohaExploreSkeletonShape()
+                    AlohaExploreSkeletonShape(accent: accent)
                         .frame(width: width * 0.8, height: 16)
-                    AlohaExploreSkeletonShape()
+                    AlohaExploreSkeletonShape(accent: accent)
                         .frame(width: width * 0.6, height: 12)
                 }
             }
@@ -2790,7 +2799,7 @@ private struct AlohaExploreErrorState: View {
         VStack(spacing: 16) {
             Image(systemName: "wifi.exclamationmark")
                 .font(.system(size: 40))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(accent.opacity(0.6))
             VStack(spacing: 8) {
                 Text(L.string("coda.loadFailed")).font(.headline)
                 Text(message)
@@ -2960,21 +2969,54 @@ private struct AlohaExplorePressReader: ButtonStyle {
     }
 }
 
+/// Page loading on 推荐/探索： Aloha's loading animation
+/// (Jack 2026-12-14), not the system spinner — the
+/// breathing dots (Yingxia `BreathingDots`, HeroDots.swift)
+/// in the colour theme's accent, Classic style keeping a
+/// spinner tinted the same way (`LoadingStyle.isClassic`,
+/// as the player skins do, MusicPlayerSkins.swift:745-750).
+/// Observes the style key so a Settings change applies at
+/// once.
+private struct AlohaBrowseLoading: View {
+    let accent: Color
+    var label: String?
+    var minHeight: CGFloat = 120
+    var small = false
+    @AppStorage(LoadingStyle.key) private var loadingStyle = LoadingStyle.dots.rawValue
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if LoadingStyle.isClassic {
+                ProgressView().tint(accent)
+            } else {
+                BreathingDots(size: small ? 28 : 44, color: accent)
+            }
+            if let label {
+                Text(label).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label ?? L.string("lyrics.loadingShort"))
+    }
+}
+
 /// SkeletonView + SkeletonShimmer (Components.swift:19-66):
-/// quaternary 0.5 fill, primary 0.08 gradient sweeping 1.5s,
-/// off under Reduce Motion.
+/// shape and 1.5s sweep in the colour theme's accent
+/// (Jack 2026-12-14), off under Reduce Motion.
 private struct AlohaExploreSkeletonShape: View {
     var cornerRadius: CGFloat = 4
+    var accent: Color = .secondary
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sweeping = false
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(.quaternary.opacity(0.5))
+            .fill(accent.opacity(0.16))
             .overlay {
                 if !reduceMotion {
                     GeometryReader { geo in
-                        LinearGradient(colors: [.clear, .primary.opacity(0.08), .clear],
+                        LinearGradient(colors: [.clear, accent.opacity(0.22), .clear],
                                        startPoint: .leading, endPoint: .trailing)
                             .frame(width: geo.size.width * 0.6)
                             .offset(x: sweeping ? geo.size.width : -geo.size.width * 0.6)
@@ -3002,6 +3044,7 @@ private struct AlohaExploreSkeletonShape: View {
 private struct AlohaExploreSongSkeletonRows: View {
     let rows: Int
     let horizontalPadding: CGFloat
+    var accent: Color = .secondary
 
     var body: some View {
         GeometryReader { geometry in
@@ -3026,16 +3069,16 @@ private struct AlohaExploreSongSkeletonRows: View {
         VStack(spacing: 1) {
             ForEach(0..<rows, id: \.self) { _ in
                 HStack(spacing: 12) {
-                    AlohaExploreSkeletonShape(cornerRadius: 6)
+                    AlohaExploreSkeletonShape(cornerRadius: 6, accent: accent)
                         .frame(width: 44, height: 44)
                     VStack(alignment: .leading, spacing: 4) {
-                        AlohaExploreSkeletonShape()
+                        AlohaExploreSkeletonShape(accent: accent)
                             .frame(maxWidth: .infinity).frame(height: 20)
-                        AlohaExploreSkeletonShape()
+                        AlohaExploreSkeletonShape(accent: accent)
                             .frame(maxWidth: 140).frame(height: 16)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    AlohaExploreSkeletonShape(cornerRadius: 3).frame(width: 30, height: 10)
+                    AlohaExploreSkeletonShape(cornerRadius: 3, accent: accent).frame(width: 30, height: 10)
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 56)
@@ -3470,7 +3513,7 @@ struct AlohaExploreView: View {
         .padding(.leading, 16)
         .padding(.trailing, searchText.isEmpty ? 16 : 4)
         .frame(minHeight: 48)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("iPadSearchBar")
         .zIndex(1)
@@ -3551,6 +3594,7 @@ struct AlohaExploreView: View {
             }
         }
         .pickerStyle(.segmented)
+        .tint(accent)
         .labelsHidden()
         .padding(.horizontal, inset)
         .accessibilityIdentifier("searchScopePicker")
@@ -3586,7 +3630,7 @@ struct AlohaExploreView: View {
                 if searching, resultsEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         searchHeader(L.string("coda.search.songs"), kind: "songs", minHeight: 36)
-                        AlohaExploreSongSkeletonRows(rows: 5, horizontalPadding: trackInset)
+                        AlohaExploreSongSkeletonRows(rows: 5, horizontalPadding: trackInset, accent: accent)
                     }
                 } else if resultsEmpty, hasSearched {
                     AlohaExploreEmptyState(icon: "magnifyingglass",
@@ -3608,7 +3652,7 @@ struct AlohaExploreView: View {
                                         NavigationLink(value: AlohaBrowseRoute.artist(
                                             hit.artist, provider: hit.platform.provider)) {
                                             AlohaExploreArtistCard(artist: hit.artist,
-                                                                   side: 128)
+                                                                   side: 128, accent: accent)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
                                     }
@@ -3635,7 +3679,7 @@ struct AlohaExploreView: View {
                                                     provider: hit.album.provider),
                                                 subtitle: hit.album.artistName,
                                                 width: 178, codaCover: true,
-                                                reservesTitleSpace: false)
+                                                reservesTitleSpace: false, placeholderAccent: accent)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
                                     }
@@ -3655,7 +3699,7 @@ struct AlohaExploreView: View {
                                             AlohaPluginPlaylistCard(
                                                 playlist: hit.playlist, width: 178,
                                                 badgePlatform: scopeProvider.isEmpty ? hit.platform : nil,
-                                                showsPlayCount: true, codaCover: scopeProvider.isEmpty ? false : true)
+                                                showsPlayCount: true, codaCover: scopeProvider.isEmpty ? false : true, placeholderAccent: accent)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
                                     }
@@ -3863,6 +3907,7 @@ struct AlohaExploreView: View {
 private struct AlohaExploreArtistCard: View {
     let artist: AlohaPluginArtist
     let side: CGFloat
+    var accent: Color = .secondary
 
     var body: some View {
         VStack(spacing: 8) {
@@ -3871,14 +3916,14 @@ private struct AlohaExploreArtistCard: View {
                     CachedCoverImage(url: cover) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        Color.secondary.opacity(0.5)
+                        accent.opacity(0.18)
                     }
                 } else {
                     ZStack {
-                        Color.secondary.opacity(0.5)
+                        accent.opacity(0.18)
                         Image(systemName: "music.note")
                             .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(.quaternary)
+                            .foregroundStyle(accent)
                     }
                 }
             }
@@ -3920,7 +3965,7 @@ private struct AlohaExploreToplists: View {
             if model.isLoading, model.charts.isEmpty {
                 // First load: skeleton rows, not a spinner
                 // (HomeView.swift:423-426).
-                AlohaExploreSongSkeletonRows(rows: 10, horizontalPadding: inset - 12)
+                AlohaExploreSongSkeletonRows(rows: 10, horizontalPadding: inset - 12, accent: accent)
             } else if model.charts.isEmpty {
                 // ExploreShelves.swift:38-46.
                 HStack(spacing: 12) {
@@ -3971,11 +4016,11 @@ private struct AlohaExploreToplists: View {
                     Group {
                         if let cover = chart.coverURL {
                             CachedCoverImage(url: cover) { image in image.resizable().scaledToFill() }
-                                placeholder: { Color.secondary.opacity(0.5) }
+                                placeholder: { accent.opacity(0.18) }
                         } else {
                             ZStack {
-                                Color.secondary.opacity(0.5)
-                                Image(systemName: "music.note").foregroundStyle(.secondary)
+                                accent.opacity(0.18)
+                                Image(systemName: "music.note").foregroundStyle(accent)
                             }
                         }
                     }
@@ -4039,8 +4084,9 @@ private struct AlohaExploreToplists: View {
                 Text(L.string("coda.noChartSongs")).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: contentMinHeight)
             } else {
-                ProgressView(L.string("coda.search.loadingChart"))
-                    .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+                AlohaBrowseLoading(accent: accent,
+                                   label: L.string("coda.search.loadingChart"),
+                                   minHeight: contentMinHeight)
             }
         }
         .frame(maxWidth: .infinity, minHeight: toplistHeight, alignment: .topLeading)
@@ -4099,7 +4145,7 @@ private struct AlohaExploreCategoryShelf: View {
                             // 101-107) is only for a column
                             // appended after content, which the
                             // stack spacing already gives.
-                            AlohaExploreSkeletonColumn(rows: 2, width: 178)
+                            AlohaExploreSkeletonColumn(rows: 2, width: 178, accent: accent)
                         }
                         ForEach(0..<((model.items.count + 1) / 2), id: \.self) { column in
                             VStack(alignment: .leading, spacing: 24) {
@@ -4110,7 +4156,7 @@ private struct AlohaExploreCategoryShelf: View {
                                         item.playlist, provider: item.platform.provider, current: .explore)) {
                                         AlohaPluginPlaylistCard(playlist: item.playlist,
                                                                 width: 178,
-                                                                badgePlatform: item.platform)
+                                                                badgePlatform: item.platform, placeholderAccent: accent)
                                     }
                                     .buttonStyle(AlohaExplorePressStyle())
                                 }
@@ -4124,7 +4170,7 @@ private struct AlohaExploreCategoryShelf: View {
                             }
                         }
                         if model.isLoading, !model.items.isEmpty {
-                            AlohaExploreSkeletonColumn(rows: 2, width: 178)
+                            AlohaExploreSkeletonColumn(rows: 2, width: 178, accent: accent)
                         } else if model.errorMessage != nil, !model.items.isEmpty {
                             Button(L.string("coda.loadMoreFailed")) {
                                 Task { await model.loadMore(category) }
@@ -4172,7 +4218,7 @@ struct AlohaExploreCategoryView: View {
                         NavigationLink(value: AlohaBrowseRoute.playlist(
                             item.playlist, provider: item.platform.provider, current: .explore)) {
                             AlohaPluginPlaylistCard(playlist: item.playlist,
-                                                    width: nil, badgePlatform: item.platform)
+                                                    width: nil, badgePlatform: item.platform, placeholderAccent: accent)
                         }
                         .buttonStyle(AlohaExplorePressStyle())
                         .alohaExploreStaggered(index: index % 10,
@@ -4183,8 +4229,7 @@ struct AlohaExploreCategoryView: View {
                 .padding(.top, 8)
 
                 if model.isLoading {
-                    ProgressView().controlSize(.small)
-                        .frame(maxWidth: .infinity)
+                    AlohaBrowseLoading(accent: accent, minHeight: 28, small: true)
                         .padding(.vertical, 20)
                 } else if let error = model.errorMessage {
                     AlohaExploreErrorState(message: error, accent: accent) {
@@ -4278,7 +4323,7 @@ struct AlohaToplistsView: View {
                                                     // by plugin playlists), no badge.
                                                     AlohaPluginPlaylistCard(playlist: charts[index],
                                                                             width: 178,
-                                                                            codaCover: true)
+                                                                            codaCover: true, placeholderAccent: accent)
                                                 }
                                                 .buttonStyle(AlohaExplorePressStyle())
                                             }
@@ -4294,7 +4339,7 @@ struct AlohaToplistsView: View {
                             }
                             .padding(.horizontal, inset)
                         } else if model.isLoading || model.chartsByProvider[platform.provider] == nil {
-                            ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+                            AlohaBrowseLoading(accent: accent, minHeight: 120)
                         } else {
                             Text(L.string("coda.noContentShort")).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, minHeight: 120)
@@ -4360,7 +4405,7 @@ private struct AlohaProviderToplistsView: View {
                         ForEach(charts) { chart in
                             NavigationLink(value: AlohaBrowseRoute.playlist(
                                 chart, provider: platform.provider, current: .explore)) {
-                                AlohaPluginPlaylistCard(playlist: chart, width: nil, codaCover: true)
+                                AlohaPluginPlaylistCard(playlist: chart, width: nil, codaCover: true, placeholderAccent: accent)
                             }
                             .buttonStyle(AlohaExplorePressStyle())
                         }
@@ -4371,7 +4416,7 @@ private struct AlohaProviderToplistsView: View {
                         Task { await model.load(platforms: platforms, force: true) }
                     }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+                    AlohaBrowseLoading(accent: accent, minHeight: 120)
                 }
                 Color.clear.frame(height: 8)
             }
@@ -4449,7 +4494,7 @@ private struct AlohaAggregateGridView: View {
                         playlist: playlist,
                         subtitle: playlist.data[AlohaPluginModels.copywriterKey]?.string
                             ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string,
-                        width: nil, showsPlayCount: true, codaCover: true)
+                        width: nil, showsPlayCount: true, codaCover: true, placeholderAccent: accent)
                 }
                 .buttonStyle(AlohaExplorePressStyle())
             }
@@ -4464,7 +4509,7 @@ private struct AlohaAggregateGridView: View {
                             isOwned: nil, isSubscribed: nil, data: [:],
                             provider: album.provider),
                         subtitle: album.artistName, width: nil, codaCover: true,
-                        reservesTitleSpace: false)
+                        reservesTitleSpace: false, placeholderAccent: accent)
                 }
                 .buttonStyle(AlohaExplorePressStyle())
             }
@@ -4479,13 +4524,13 @@ private struct AlohaAggregateGridView: View {
                             if let cover = artist.coverURL {
                                 CachedCoverImage(url: cover) { image in
                                     image.resizable().scaledToFill()
-                                } placeholder: { Color.secondary.opacity(0.5) }
+                                } placeholder: { accent.opacity(0.18) }
                             } else {
                                 ZStack {
-                                    Color.secondary.opacity(0.5)
+                                    accent.opacity(0.18)
                                     Image(systemName: "music.note")
                                         .font(.system(size: 20, weight: .medium))
-                                        .foregroundStyle(.quaternary)
+                                        .foregroundStyle(accent)
                                 }
                             }
                         }
@@ -4551,7 +4596,7 @@ struct AlohaSearchKindView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if loading, isEmpty {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 300)
+                    AlohaBrowseLoading(accent: accent, minHeight: 300)
                 } else if let error, isEmpty {
                     AlohaExploreErrorState(message: error, accent: accent) {
                         Task { await load(reset: true) }
@@ -4593,7 +4638,7 @@ struct AlohaSearchKindView: View {
                 ForEach(artists) { hit in
                     NavigationLink(value: AlohaBrowseRoute.artist(
                         hit.artist, provider: hit.platform.provider)) {
-                        AlohaExploreArtistCard(artist: hit.artist, side: 128)
+                        AlohaExploreArtistCard(artist: hit.artist, side: 128, accent: accent)
                     }
                     .buttonStyle(AlohaExplorePressStyle())
                 }
@@ -4612,7 +4657,7 @@ struct AlohaSearchKindView: View {
                                 ownerID: nil, isOwned: nil, isSubscribed: nil,
                                 data: [:], provider: hit.album.provider),
                             subtitle: hit.album.artistName, width: nil,
-                            codaCover: true, reservesTitleSpace: false)
+                            codaCover: true, reservesTitleSpace: false, placeholderAccent: accent)
                     }
                     .buttonStyle(AlohaExplorePressStyle())
                 }
@@ -4627,7 +4672,7 @@ struct AlohaSearchKindView: View {
                             playlist: hit.playlist, width: nil,
                             badgePlatform: scope.isEmpty ? hit.platform : nil,
                             showsPlayCount: true,
-                            codaCover: scope.isEmpty ? false : true)
+                            codaCover: scope.isEmpty ? false : true, placeholderAccent: accent)
                     }
                     .buttonStyle(AlohaExplorePressStyle())
                 }
@@ -5528,14 +5573,14 @@ private struct AlohaPluginSongListPage: View {
                 ForEach(0..<6, id: \.self) { _ in
                     HStack(spacing: 12) {
                         RoundedRectangle(cornerRadius: 6)
-                            .fill(Color.secondary.opacity(0.18))
+                            .fill(accent.opacity(0.16))
                             .frame(width: 48, height: 48)
                         VStack(alignment: .leading, spacing: 6) {
                             RoundedRectangle(cornerRadius: 4)
-                                .fill(Color.secondary.opacity(0.18))
+                                .fill(accent.opacity(0.16))
                                 .frame(width: 160, height: 14)
                             RoundedRectangle(cornerRadius: 4)
-                                .fill(Color.secondary.opacity(0.12))
+                                .fill(accent.opacity(0.10))
                                 .frame(width: 100, height: 12)
                         }
                         Spacer()
@@ -5624,7 +5669,7 @@ private struct AlohaPluginSongListPage: View {
                                             dateStyle: .medium, timeStyle: .none)
                                     },
                                     width: 178, codaCover: true,
-                                    reservesTitleSpace: false)
+                                    reservesTitleSpace: false, placeholderAccent: accent)
                             }
                             .buttonStyle(.plain)
                         }
@@ -5805,7 +5850,7 @@ private struct AlohaPluginSongListPage: View {
                                                         Double($0) / 1000)))
                                     },
                                     width: 178, codaCover: true,
-                                    reservesTitleSpace: false)
+                                    reservesTitleSpace: false, placeholderAccent: accent)
                             }
                             .buttonStyle(AlohaExplorePressStyle())
                         }
@@ -5895,7 +5940,9 @@ struct AlohaPluginHomeShelves: View {
                 }
             }
             if loading && feeds.isEmpty {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+                AlohaBrowseLoading(
+                    accent: viewModel.settingsStore.settings.themeAccent,
+                    minHeight: 120)
             }
         }
         .task(id: platforms.map(\.provider).joined(separator: "|")) { await load() }
@@ -5922,7 +5969,8 @@ struct AlohaPluginHomeShelves: View {
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(playlists) { playlist in
                                 NavigationLink(value: route(platform: platform, playlist: playlist)) {
-                                    AlohaPluginPlaylistCard(playlist: playlist, subtitle: platform.descriptor.name)
+                                    AlohaPluginPlaylistCard(playlist: playlist, subtitle: platform.descriptor.name,
+                                                           placeholderAccent: viewModel.settingsStore.settings.themeAccent)
                                 }
                                 .buttonStyle(.plain)
                             }
