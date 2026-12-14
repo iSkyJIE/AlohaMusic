@@ -142,46 +142,6 @@ final class OwnLibrariesTests: XCTestCase {
         XCTAssertFalse(entries.contains { $0.isFolder })
     }
 
-    // MARK: Kuwo / Migu playlist parsing
-
-    func testKuwoPlaylistSongsAndCover() {
-        let root: [String: Any] = ["musiclist": [
-            ["id": "123", "name": "晴天", "artist": "周杰伦 & 费玉清", "album": "叶惠美",
-             "duration": 269.0, "albumpic": "https://img.kuwo.cn/star/albumcover/120/abc.jpg"],
-            ["id": "", "name": "No ID"],
-            ["id": "124", "name": "  ", "artist": "X"],
-        ]]
-        let songs = KuwoMusicCatalog.playlistSongs(root)
-        XCTAssertEqual(songs.count, 1)
-        XCTAssertEqual(songs[0].videoId, "123")
-        XCTAssertEqual(songs[0].artist, "周杰伦")
-        XCTAssertEqual(songs[0].durationSeconds, 269)
-        XCTAssertEqual(songs[0].catalogIDs?[.kuwo], "123")
-        XCTAssertEqual(songs[0].coverURLString, "https://img.kuwo.cn/star/albumcover/500/abc.jpg")
-        XCTAssertEqual(KuwoMusicCatalog.kuwoCover("http://img.kuwo.cn/star/albumcover/150/a_150.jpg"),
-                       "https://img.kuwo.cn/star/albumcover/500/a_700.jpg")
-    }
-
-    func testMiguPlaylistSongsAndSeconds() {
-        XCTAssertEqual(MiguMusicCatalog.seconds("3:52"), 232)
-        XCTAssertEqual(MiguMusicCatalog.seconds("1:02:03"), 3723)
-        XCTAssertNil(MiguMusicCatalog.seconds("nope"))
-        XCTAssertNil(MiguMusicCatalog.seconds(nil))
-        let root: [String: Any] = ["list": [
-            ["contentId": "c1", "copyrightId": "r1", "songName": "晴天",
-             "artists": [["name": "周杰伦"]], "album": "叶惠美", "length": "4:29",
-             "albumImgs": [["img": "https://small.jpg"], ["img": "https://big.jpg"]]],
-            ["contentId": "c2", "copyrightId": "r2", "songName": "夜曲",
-             "singer": "周杰伦&方文山", "length": "3:30"],
-        ]]
-        let songs = MiguMusicCatalog.playlistSongs(root)
-        XCTAssertEqual(songs.count, 2)
-        XCTAssertEqual(songs[0].videoId, "c1_r1")
-        XCTAssertEqual(songs[0].durationSeconds, 269)
-        XCTAssertEqual(songs[0].coverURLString, "https://big.jpg")
-        XCTAssertEqual(songs[1].artist, "周杰伦")
-    }
-
 #if !canImport(Security)
     // MARK: Keychain (Linux: no Security framework)
 

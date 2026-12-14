@@ -166,15 +166,6 @@ final class ExtLibraryStore: ObservableObject {
         return try await importScript(text)
     }
 
-    /// Import the bundled iTunes preview example (no download).
-    /// A no-op when it is already imported (matched by name).
-    func importExample() async throws -> MusicExtension {
-        if let existing = extensions.first(where: { $0.name == ExtHeader.parse(ExtExample.itunesPreview).name }) {
-            return existing
-        }
-        return try await importScript(ExtExample.itunesPreview)
-    }
-
     // MARK: Management
 
     func setEnabled(_ ext: MusicExtension, enabled: Bool) async {

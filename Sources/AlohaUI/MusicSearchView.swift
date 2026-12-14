@@ -324,7 +324,7 @@ struct MusicSearchView: View {
     private var allCatalogsFailed: Bool {
         guard hasSearched, !isSearching else { return false }
         let asked = [MusicPlatform.qq, .netease, .migu, .kuwo].filter {
-            viewModel.subscription.hasOfficialSource || AlohaChannelPlugin.isAvailable($0)
+            AlohaChannelPlugin.isAvailable($0)
         }
         guard !asked.isEmpty, asked.allSatisfy({ failures.contains($0) }) else { return false }
         let extCatalogs = viewModel.extSources.catalogs()
@@ -1188,7 +1188,7 @@ struct MusicSearchView: View {
 
     private var globalAskedCount: Int {
         let catalogs = [MusicPlatform.qq, .netease, .migu, .kuwo].filter {
-            viewModel.subscription.hasOfficialSource || AlohaChannelPlugin.isAvailable($0)
+            AlohaChannelPlugin.isAvailable($0)
         }.count
         return catalogs + (viewModel.extSources.catalogs().isEmpty ? 0 : 1)
             + AlohaGlobalPlugin.platforms.count
@@ -1314,7 +1314,7 @@ struct MusicSearchView: View {
                                         setPlatformFilter(nil)
                                     }
                                     ForEach([MusicPlatform.qq, .netease, .migu, .kuwo].filter {
-                                        viewModel.subscription.hasOfficialSource || AlohaChannelPlugin.isAvailable($0)
+                                        AlohaChannelPlugin.isAvailable($0)
                                     }, id: \.self) { platform in
                                         filterCheckedItem(L.platformName(platform), on: platformFilter == .catalog(platform)) {
                                             setPlatformFilter(.catalog(platform))
@@ -1330,7 +1330,7 @@ struct MusicSearchView: View {
                                             setPlatformFilter(.youtube)
                                         }
                                     }
-                                    if viewModel.subscription.hasOfficialSource || AlohaChannelPlugin.isAvailable("apple") {
+                                    if AlohaChannelPlugin.isAvailable("apple") {
                                         filterCheckedItem(SearchPlatformFilter.apple.title(), on: platformFilter == .apple) {
                                             setPlatformFilter(.apple)
                                         }
@@ -1770,6 +1770,24 @@ struct MusicSearchView: View {
         }
     }
 
+    /// A channel plugin's album search (`search@1.searchAlbums`)
+    /// as collections; no plugin, no albums (Jack 2026-12-14:
+    /// no host QQ/NetEase album catalog).
+    @MainActor
+    private static func pluginAlbums(_ id: String, query: String) async -> [MusicCollection] {
+        guard let plugin = AlohaChannelPlugin.platform(id),
+              let platform = MusicPlatform(rawValue: id) else { return [] }
+        let albums = (try? await plugin.searchAlbums(keyword: query, limit: 30)) ?? []
+        return albums.map { album in
+            MusicCollection(
+                kind: .album, platform: platform, collectionID: album.id,
+                title: album.title,
+                subtitle: album.artistName.isEmpty ? nil : album.artistName,
+                artworkURLString: album.coverURL?.absoluteString,
+                trackCount: album.trackCount)
+        }
+    }
+
     private func runSearch() async {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -1797,10 +1815,11 @@ struct MusicSearchView: View {
         // page 1 away. `merge` dedups across the two pages. The
         // artists kind is always deep in Yingxia (same lines):
         // an artist's songs fill more than one page.
-        // Nothing built in (Jack 2026-12-12): catalogs,
-        // YouTube search and Apple metadata exist only with
-        // the official source added; user extensions always.
-        let official = viewModel.subscription.hasOfficialSource
+        // Nothing built in (Jack 2026-12-12, 2026-12-14):
+        // catalogs, YouTube search and Apple metadata exist
+        // only through their plugins; an added official-source
+        // address alone unlocks no host catalog. User
+        // extensions always.
         let extCatalogs = viewModel.extSources.catalogs()
         // YouTube runs alongside the catalogs (1.0.138) and is
         // best-effort like Apple: a failure (bot-check included)
@@ -1812,23 +1831,15 @@ struct MusicSearchView: View {
         let deep = hasActiveFilters || selectedKind == .artists
         let perPlatform = await withTaskGroup(of: (MusicPlatform, Result<[PlaylistTrack], Error>).self) { group in
             // Channel plugin present → it answers that channel;
-            // else the official source's catalog (Jack 2026-12-12).
-            for platform in [MusicPlatform.qq, .netease, .migu, .kuwo] {
-                if AlohaChannelPlugin.isAvailable(platform) {
-                    group.addTask { @MainActor in
-                        do {
-                            return (platform, .success(try await AlohaChannelPlugin.searchTracks(
-                                platform, query: text, limit: deep ? 50 : 30)))
-                        } catch { return (platform, .failure(error)) }
-                    }
-                } else if official {
-                    switch platform {
-                    case .qq: group.addTask { (.qq, await Self.searchDeep(QQMusicCatalog(), text, deep: deep)) }
-                    case .netease: group.addTask { (.netease, await Self.searchDeep(NeteaseMusicCatalog(), text, deep: deep)) }
-                    case .migu: group.addTask { (.migu, await Self.searchDeep(MiguMusicCatalog(), text, deep: deep)) }
-                    case .kuwo: group.addTask { (.kuwo, await Self.searchDeep(KuwoMusicCatalog(), text, deep: deep)) }
-                    default: break
-                    }
+            // absent → that channel is not searched at all
+            // (Jack 2026-12-14: no host catalog fallback).
+            for platform in [MusicPlatform.qq, .netease, .migu, .kuwo]
+            where AlohaChannelPlugin.isAvailable(platform) {
+                group.addTask { @MainActor in
+                    do {
+                        return (platform, .success(try await AlohaChannelPlugin.searchTracks(
+                            platform, query: text, limit: deep ? 50 : 30)))
+                    } catch { return (platform, .failure(error)) }
                 }
             }
             for catalog in extCatalogs {
@@ -1850,7 +1861,7 @@ struct MusicSearchView: View {
                     failed.append(platform)
                     details[platform] = error.localizedDescription
                 }
-            } else if official || AlohaChannelPlugin.isAvailable(platform) {
+            } else if AlohaChannelPlugin.isAvailable(platform) {
                 failed.append(platform)
             }
         }
@@ -1903,8 +1914,10 @@ struct MusicSearchView: View {
         // (`MusicMacBrowse.swift:30,44,54`), so there is no cap
         // here.
         async let albumLists = withTaskGroup(of: [MusicCollection].self) { group in
-            for source in (official ? [QQMusicCatalog(), NeteaseMusicCatalog()] : []) as [any MusicCollectionSource] {
-                group.addTask { (try? await source.searchCollections(text, kind: .album, page: 1)) ?? [] }
+            for id in ["qq", "netease"] where AlohaChannelPlugin.isAvailable(id) {
+                group.addTask { @MainActor in
+                    await Self.pluginAlbums(id, query: text)
+                }
             }
             var collected: [[MusicCollection]] = []
             for await items in group { collected.append(items) }
@@ -1916,21 +1929,16 @@ struct MusicSearchView: View {
                     (try? await AlohaChannelPlugin.searchCollections(id, query: text, kind: .playlist)) ?? []
                 }
             }
-            for source in (official ? [QQMusicCatalog(), NeteaseMusicCatalog()] : []) as [any MusicCollectionSource]
-            where !AlohaChannelPlugin.isAvailable(source.platform) {
-                group.addTask { (try? await source.searchCollections(text, kind: .playlist, page: 1)) ?? [] }
-            }
             var collected: [[MusicCollection]] = []
             for await items in group { collected.append(items) }
             return collected
         }
-        let apple = AppleMusicCatalog()
         async let appleSongs: [AppleMusicMetadata] = AlohaChannelPlugin.isAvailable("apple")
             ? ((try? await AlohaChannelPlugin.appleSongs(query: text)) ?? [])
-            : (official ? ((try? await apple.searchSongs(text)) ?? []) : [])
+            : []
         async let appleAlbums: [AppleMusicMetadata] = AlohaChannelPlugin.isAvailable("apple")
             ? ((try? await AlohaChannelPlugin.appleAlbums(query: text)) ?? [])
-            : (official ? ((try? await apple.searchAlbums(text)) ?? []) : [])
+            : []
         let ranked = MusicCollections.rank(
             (await albumLists).flatMap { $0 } + (await playlistLists).flatMap { $0 }, query: text)
         collections = ranked

@@ -121,7 +121,11 @@ public enum MusicBrowse {
     }
 
     public nonisolated static func defaultSources() -> [any MusicBrowseSource] {
-        [QQMusicCatalog(), NeteaseMusicCatalog()]
+        // No built-in catalogs (Jack 2026-12-14: platform
+        // parsing lives in plugins): the home supplies the
+        // channel-plugin browse sources; without them the
+        // shelves stay empty.
+        []
     }
 
     /// Fetches what is missing or stale; `refresh` fetches everything again. Shelves already shown stay

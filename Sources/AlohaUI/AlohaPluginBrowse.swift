@@ -659,20 +659,26 @@ enum AlohaYouTubePlugin {
     }
 }
 
-// MARK: - Channel plugins qq/netease/kuwo/migu/apple (Jack 2026-12-12)
+// MARK: - Channel plugins qq/netease/kuwo/migu/apple/spotify/kugou/qishui
+// (Jack 2026-12-12; spotify/kugou/qishui + lyrics/import 2026-12-14)
 //
 // Original catalog content is not built in either: each channel
 // works through its installed+enabled+used AlohaPlugin
-// (search@1 / catalog@1, catalog only — playback still resolves
-// through LX sources unchanged). Where a channel plugin is
-// present it replaces the official-source gate for that channel;
-// without it the official source's catalogs answer as before.
+// (search@1 / catalog@1 / lyrics@1, catalog only — playback
+// still resolves through LX sources unchanged). All platform
+// parsing lives in the plugin (the 官方源 plugin's aloha-qq /
+// aloha-netease / aloha-kuwo / aloha-migu / aloha-apple /
+// aloha-spotify / aloha-kugou / aloha-qishui sources): playlist
+// import reads and QQ/NetEase/Kuwo lyrics go through here, and
+// without the plugin they fail with the clear no-source copy —
+// the host has no platform reader or lyric endpoint to fall
+// back to.
 @MainActor
 enum AlohaChannelPlugin {
     /// Channel ids (MusicPlatform raw values). Plugin/source
     /// ids are "aloha-<channel>" so they never overwrite Coda
     /// platform plugins (qq/netease/…).
-    static let ids = ["qq", "netease", "migu", "kuwo", "apple"]
+    static let ids = ["qq", "netease", "migu", "kuwo", "apple", "spotify", "kugou", "qishui"]
     static func providerID(_ id: String) -> String { "aloha-" + id }
     static func platform(_ id: String) -> AlohaScriptPlatform? {
         AlohaPluginManager.shared.browsingPlatforms.first { $0.provider == providerID(id) }
@@ -740,6 +746,138 @@ enum AlohaChannelPlugin {
         let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: providerID(id))
         AlohaPluginSongRegistry.shared.remember(songs)
         return (value["title"]?.string, songs.map { track($0, id: id) })
+    }
+
+    /// catalog@1.getPlaylistDetail for a pasted playlist link
+    /// (Jack 2026-12-14): every platform — qq/netease/kuwo/migu/
+    /// apple/spotify/kugou/qishui — is read by its aloha- plugin
+    /// source, never by a host reader. The host only classified
+    /// the link (service + id, or a short link's URL, which the
+    /// plugin resolves itself); both ride in the playlist's
+    /// data. QQ/NetEase/Kuwo/Migu songs keep their catalog track
+    /// (they play as they are); the other platforms' songs are
+    /// name-only and get matched, as before. No plugin: the
+    /// clear existing copy, no host fallback.
+    static func importPlaylist(_ link: MusicPlaylistLink) async throws -> MusicImportedPlaylist {
+        guard let id = link.service.channelID else {
+            throw MusicPlaylistImportError.unrecognized
+        }
+        guard let plugin = platform(id) else {
+            throw MusicPlaylistImportError.failed(
+                "\(link.service.name) playlists are read by the \(link.service.name) plugin.")
+        }
+        var data: AlohaPluginData = [
+            "playlistId": .string(link.id),
+            "url": .string(link.url.absoluteString),
+        ]
+        if let storefront = link.storefront { data["storefront"] = .string(storefront) }
+        let playlist = AlohaPluginPlaylist(
+            id: link.id.isEmpty ? link.url.absoluteString : link.id,
+            title: link.id, coverURL: nil, trackCount: 0,
+            ownerID: nil, isOwned: nil, isSubscribed: nil,
+            data: data, provider: providerID(id))
+        let value = try await plugin.call("catalog@1", "getPlaylistDetail",
+                                          AlohaPluginModels.json(playlist))
+        let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: providerID(id))
+        AlohaPluginSongRegistry.shared.remember(songs)
+        let imported: [MusicImportSong] = songs.map { song in
+            if link.service.catalog != nil {
+                return MusicImportSong(track(song, id: id))
+            }
+            return MusicImportSong(
+                title: song.title,
+                artists: song.artists.components(separatedBy: " / ").filter { !$0.isEmpty },
+                album: song.album.isEmpty ? nil : song.album,
+                duration: song.duration > 0 ? song.duration : nil)
+        }
+        let total = value["trackCount"]?.int ?? value["total"]?.int ?? value["count"]?.int
+        return MusicImportedPlaylist(
+            service: link.service,
+            name: value["title"]?.string ?? value["name"]?.string ?? "",
+            cover: (value["coverUrl"]?.string ?? value["cover"]?.string).flatMap(URL.init(string:)),
+            owner: value["owner"]?.string ?? value["creatorName"]?.string
+                ?? value["ownerName"]?.string,
+            songs: imported,
+            total: total ?? imported.count)
+    }
+
+    /// A saved Spotify list read through the aloha-spotify
+    /// plugin's catalog@1.getPlaylistDetail (Jack 2026-12-14;
+    /// import and refresh alike — no host Spotify reader).
+    /// Tracks keep the Spotify id as `videoId` and play by
+    /// YouTube matching, as the host reader's did. No plugin:
+    /// `SourceError.noChannels` (the caller shows the existing
+    /// no-source copy).
+    static func fetchSpotifyPlaylist(playlistId: String, sourceInput: String) async throws
+        -> SavedPlaylist
+    {
+        guard let plugin = platform("spotify") else { throw SourceError.noChannels }
+        let playlist = AlohaPluginPlaylist(
+            id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
+            ownerID: nil, isOwned: nil, isSubscribed: nil,
+            data: ["playlistId": .string(playlistId)], provider: providerID("spotify"))
+        let value = try await plugin.call("catalog@1", "getPlaylistDetail",
+                                          AlohaPluginModels.json(playlist))
+        let songs = AlohaPluginModels.songs(value["songs"] ?? value,
+                                            provider: providerID("spotify"))
+        AlohaPluginSongRegistry.shared.remember(songs)
+        guard !songs.isEmpty else { throw PlaylistError.noTracks }
+        let total = value["trackCount"]?.int ?? value["total"]?.int ?? value["count"]?.int
+        return SavedPlaylist(
+            playlistId: playlistId,
+            title: value["title"]?.string ?? value["name"]?.string ?? playlistId,
+            sourceInput: sourceInput,
+            declaredTotalCount: total ?? songs.count,
+            isComplete: total.map { $0 <= songs.count } ?? true,
+            tracks: songs.map { song in
+                PlaylistTrack(
+                    videoId: song.id, title: song.title,
+                    artist: song.artists.isEmpty ? nil : song.artists,
+                    durationSeconds: song.duration > 0 ? song.duration : nil,
+                    coverURLString: song.coverURL?.absoluteString,
+                    source: .spotify,
+                    album: song.album.isEmpty ? nil : song.album)
+            },
+            source: .spotify)
+    }
+
+    /// lyrics@1.getLyrics for one platform song id (Jack
+    /// 2026-12-14): QQ / NetEase / Kuwo lyrics come only from
+    /// their aloha- plugin source — the host has no lyric
+    /// endpoint. A song the plugin itself listed is handed back
+    /// with its own data; a bare id (a catalog id the track
+    /// carries, a picker candidate) goes as a minimal song.
+    /// Throws `SourceError.noResource` when no plugin serves
+    /// the platform or it has no lyric for the song.
+    static func lyrics(_ platform: MusicPlatform, songID: String) async throws -> Lyrics {
+        let provider = providerID(platform.rawValue)
+        let manager = AlohaPluginManager.shared
+        guard manager.canFetchLyrics(provider: provider) else {
+            throw SourceError.noResource
+        }
+        let song = AlohaPluginSongRegistry.shared.song(provider: provider, id: songID)
+            ?? AlohaPluginSong(
+                id: songID, title: "", artists: "", album: "", coverURL: nil,
+                duration: 0, fee: 0,
+                data: [AlohaPluginData.handleKey: .string(songID)], provider: provider)
+        guard let plugin = try await manager.lyrics(provider: provider, song: song) else {
+            throw SourceError.noResource
+        }
+        var lines: [LyricLine] = []
+        var synced = true
+        if let yrc = plugin.yrc, let parsed = LyricParser.parseYRC(yrc) {
+            lines = parsed
+        } else if let lrc = plugin.lrc {
+            let parsed = LyricParser.parseLRCWithSync(lrc)
+            lines = parsed.lines
+            synced = parsed.synced
+        }
+        guard !lines.isEmpty else { throw SourceError.noResource }
+        if let translation = plugin.translation, !translation.isEmpty {
+            lines = LyricParser.addingTranslation(lines, translation: translation)
+        }
+        let name = AlohaPluginSourceDirectory.names[provider] ?? provider
+        return Lyrics(lines: lines, sourceLabel: name, synced: synced)
     }
 
     // Apple metadata shapes for the search page / album page.

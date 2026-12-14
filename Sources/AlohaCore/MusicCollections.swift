@@ -91,6 +91,98 @@ public struct MusicArtist: Identifiable, Hashable, Sendable {
     }
 }
 
+/// One Apple Music metadata record, as the aloha-apple
+/// plugin lists it (metadata only — nothing here plays;
+/// Jack 2026-12-14: parsing lives in plugins).
+public struct AppleMusicMetadata: Identifiable, Hashable, Sendable {
+    public enum Kind: String, Sendable {
+        case song
+        case album
+        case artist
+    }
+
+    public var kind: Kind
+    public var trackID: String?
+    public var collectionID: String?
+    public var artistID: String?
+    public var title: String
+    public var artist: String?
+    public var album: String?
+    public var artworkURLString: String?
+    public var releaseDate: String?
+    public var genre: String?
+    public var trackCount: Int?
+    public var trackNumber: Int?
+    public var durationSeconds: Double?
+    public var isrc: String?
+
+    public init(
+        kind: Kind,
+        trackID: String? = nil,
+        collectionID: String? = nil,
+        artistID: String? = nil,
+        title: String,
+        artist: String? = nil,
+        album: String? = nil,
+        artworkURLString: String? = nil,
+        releaseDate: String? = nil,
+        genre: String? = nil,
+        trackCount: Int? = nil,
+        trackNumber: Int? = nil,
+        durationSeconds: Double? = nil,
+        isrc: String? = nil
+    ) {
+        self.kind = kind
+        self.trackID = trackID
+        self.collectionID = collectionID
+        self.artistID = artistID
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.artworkURLString = artworkURLString
+        self.releaseDate = releaseDate
+        self.genre = genre
+        self.trackCount = trackCount
+        self.trackNumber = trackNumber
+        self.durationSeconds = durationSeconds
+        self.isrc = isrc
+    }
+
+    public var id: String {
+        kind.rawValue + ":" + (trackID ?? collectionID ?? artistID ?? title)
+    }
+
+    public var artworkURL: URL? {
+        guard let artworkURLString else { return nil }
+        return URL(string: artworkURLString)
+    }
+
+    /// Display artist: nil when the artist is missing or blank —
+    /// same rule as `PlaylistTrack.displayArtist`, so rows render
+    /// no subtitle instead of an empty line.
+    public var displayArtist: String? {
+        guard let artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return artist
+    }
+
+    /// "2014" from an ISO release date.
+    public var year: String? {
+        releaseDate.map { String($0.prefix(4)) }
+    }
+}
+
+/// A catalog's song search, as a plugin / LX / extension
+/// source serves it: a catalog only FINDS songs — turning
+/// the ID into a playable address is a stream provider's
+/// job (`MusicStreamProvider`). No catalog is built in
+/// (Jack 2026-12-14).
+/// A catalog's song search.
+public protocol MusicCatalogSource: Sendable {
+    var platform: MusicPlatform { get }
+    /// One page of results, 1-based, in the catalog's own order.
+    func search(_ query: String, page: Int) async throws -> [PlaylistTrack]
+}
+
 /// Albums and playlists in a catalog: search, and their tracks.
 public protocol MusicCollectionSource: Sendable {
     var platform: MusicPlatform { get }

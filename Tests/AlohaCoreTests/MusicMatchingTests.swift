@@ -215,4 +215,44 @@ final class MusicMatchingTests: XCTestCase {
         let merged = MusicMatching.merge([[live], [exact]], query: "晴天")
         XCTAssertEqual(merged.first?.videoId, "b")
     }
+
+    // MARK: - SourcedSearch merge (moved from the deleted
+    // host catalog parsing tests; merge is host logic)
+
+    func testMergeDedupesAcrossPlatforms() {
+        let qq = PlaylistTrack(
+            videoId: "001", title: "Same Song", artist: "Artist",
+            durationSeconds: 180, source: .qq, catalogIDs: [.qq: "001"])
+        let netease = PlaylistTrack(
+            videoId: "123", title: "Same Song", artist: "Artist",
+            durationSeconds: 180, source: .netease, catalogIDs: [.netease: "123"])
+        let other = PlaylistTrack(
+            videoId: "002", title: "Other Song", artist: "Artist",
+            durationSeconds: 200, source: .qq, catalogIDs: [.qq: "002"])
+        // QQ first: its entry wins the dedupe.
+        let merged = SourcedSearch.merge([[qq, other], [netease]])
+        XCTAssertEqual(merged.count, 2)
+        XCTAssertEqual(merged[0].videoId, "001")
+        XCTAssertEqual(merged[1].videoId, "002")
+    }
+
+    func testMergeKeepsDifferentLengthsApart() {
+        // Duration-aware matching (MusicMatching, Phase 4): the
+        // same title + artist at 180 s vs 240 s is a different
+        // cut, not the same recording, so both entries stay. The
+        // Phase 1 merge keyed on title + artist only and deduped
+        // these; the Phase 3 test that asserted that is replaced
+        // by this one.
+        let a = PlaylistTrack(
+            videoId: "001", title: "Song", artist: "Artist",
+            durationSeconds: 180, source: .qq, catalogIDs: [.qq: "001"])
+        let b = PlaylistTrack(
+            videoId: "123", title: "Song", artist: "Artist",
+            durationSeconds: 240, source: .netease, catalogIDs: [.netease: "123"])
+        let merged = SourcedSearch.merge([[a], [b]])
+        XCTAssertEqual(merged.count, 2)
+        XCTAssertEqual(merged[0].videoId, "001")
+        XCTAssertEqual(merged[1].videoId, "123")
+    }
+
 }

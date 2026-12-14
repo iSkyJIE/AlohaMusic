@@ -153,22 +153,25 @@ struct MusicPlaylistImportView: View {
             Task { await addOwn() }
             return
         }
-        // Matching catalogs come only from added sources: the
-        // official source's catalogs when it is added, plus
-        // user music extensions. No source = no matches.
+        // Jack 2026-12-14: all platform parsing is in plugins.
+        // The link is read by its aloha-<platform> plugin source
+        // (catalog@1.getPlaylistDetail — qq/netease/kuwo/migu/
+        // apple/spotify/kugou/qishui alike); no plugin, the
+        // clear plugin copy, never a host reader. Matching
+        // catalogs likewise come only from plugins (channel
+        // plugins, user music extensions, global platforms).
+        // No source = no matches.
         let channelCatalogs: [any MusicCatalogSource] =
-            [MusicPlatform.qq, .netease, .migu, .kuwo].compactMap { platform in
-                if AlohaChannelPlugin.isAvailable(platform) {
-                    return AlohaChannelCatalog(platform: platform)
-                }
-                return viewModel.subscription.hasOfficialSource
-                    ? MusicPlaylistMatcher.defaultCatalogs().first { $0.platform == platform }
-                    : nil
-            }
+            [MusicPlatform.qq, .netease, .migu, .kuwo]
+            .filter { AlohaChannelPlugin.isAvailable($0) }
+            .map { AlohaChannelCatalog(platform: $0) }
         let catalogs: [any MusicCatalogSource] =
             channelCatalogs + viewModel.extSources.catalogs()
             + AlohaGlobalPlugin.catalogs
         session = MusicPlaylistImportSession(
+            reader: MusicPlaylistReader(pluginReader: { link in
+                try await AlohaChannelPlugin.importPlaylist(link)
+            }),
             matcher: MusicPlaylistMatcher(catalogs: catalogs))
         session.start(input)
     }

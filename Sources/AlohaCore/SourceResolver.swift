@@ -1,5 +1,74 @@
 import Foundation
 
+// MARK: - Stream providers (plugin / LX / extension seam)
+//
+// No channel is built in (Jack 2026-12-14): turning a catalog
+// song ID into a temporary audio address is the installed
+// plugins', LX sources' and extensions' job. What stays in
+// the host is this seam — the provider protocol the resolver
+// asks, and the answer shape it asks for.
+
+/// A temporary address from a provider. Its URL and headers stay in
+/// resolution and playback: they often carry signatures, so logs only
+/// ever name the host.
+public struct ResolvedSourceStream: Hashable, Sendable {
+    public var url: URL
+    public var headers: [String: String]
+    /// What the provider said the quality is; shown nowhere, since
+    /// the player decides from the track itself.
+    public var claimedQuality: String?
+    /// The service the provider says it used, when it says.
+    public var upstream: String?
+    /// When the address stops working, when the provider says
+    /// (Yingxia `MusicStreamCache` keys by the address + quality
+    /// and expires 30 s early; nil means the lifetime is unknown
+    /// and the stream is not cached — no provider sets this yet,
+    /// 1.0.103).
+    public var expiresAt: Date?
+
+    public init(url: URL, headers: [String: String] = [:], claimedQuality: String? = nil, upstream: String? = nil, expiresAt: Date? = nil) {
+        self.url = url
+        self.headers = headers
+        self.claimedQuality = claimedQuality
+        self.upstream = upstream
+        self.expiresAt = expiresAt
+    }
+}
+
+/// Turns a catalog song ID into a temporary audio address.
+public protocol MusicStreamProvider: Sendable {
+    var id: String { get }
+    var platforms: Set<MusicPlatform> { get }
+    /// Asks for `quality`: lossless, or 320 or 128 kbps lossy audio.
+    /// `key` is the user-entered key for a keyed channel;
+    /// other providers ignore it.
+    func resolve(_ songID: String, platform: MusicPlatform, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream
+    /// The same, for providers that also want the song's title and
+    /// artist (LX Music sources). Providers that resolve by ID
+    /// only use the default, which forwards to the base method.
+    func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream
+}
+
+extension MusicStreamProvider {
+    public func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+        try await resolve(songID, platform: platform, quality: quality, key: key)
+    }
+}
+
+// MARK: - Shared HTTP
+
+/// An http(s) URL string with a host, or nil. A provider's
+/// answer only counts when its address passes this.
+public func playableURL(_ value: Any?) -> URL? {
+    guard let text = value as? String,
+          let url = URL(string: text),
+          let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+          url.host != nil else { return nil }
+    return url
+}
+
+/// Fetch JSON. Maps HTTP status the way the public resolver script
+
 // MARK: - Source budgets (Yingxia `MusicHealth.budgets`)
 //
 // Per-service request budgets inside a rolling window, counted

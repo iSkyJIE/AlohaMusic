@@ -224,4 +224,23 @@ final class MusicBrowseModelTests: XCTestCase {
         XCTAssertEqual(slowCallsAfterRetry, 2)
         XCTAssertEqual(model.sections.map(\.id), ["charts", "playlists"])
     }
+
+    // MARK: - Shelf merge (moved from the deleted host
+    // browse parsing tests; merge is host logic)
+
+    func testMergeInterleavesCatalogs() {
+        let qqCharts = MusicBrowseSection(id: "charts", title: "Top Charts", collections: [
+            MusicCollection(kind: .playlist, platform: .qq, collectionID: "toplist:4", title: "QQ Chart A"),
+            MusicCollection(kind: .playlist, platform: .qq, collectionID: "toplist:5", title: "QQ Chart B"),
+        ])
+        let neCharts = MusicBrowseSection(id: "charts", title: "Top Charts", collections: [
+            MusicCollection(kind: .playlist, platform: .netease, collectionID: "19723756", title: "NE Chart"),
+            // Same chart under both platforms dedupes by collection id.
+            MusicCollection(kind: .playlist, platform: .qq, collectionID: "toplist:4", title: "QQ Chart A"),
+        ])
+        let merged = MusicBrowse.merge([[qqCharts], [neCharts]])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].collections.map(\.collectionID), ["toplist:4", "19723756", "toplist:5"])
+    }
+
 }

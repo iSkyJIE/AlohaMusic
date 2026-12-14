@@ -17,7 +17,7 @@ import Foundation
 // tracks (see `PlaylistSource.qq` etc.) are a separate, explicit
 // playback path: they carry cross-platform song IDs in
 // `PlaylistTrack.catalogIDs` and resolve through the music-source
-// channels at play time (see ChannelProviders / SourceResolver).
+// channels at play time (see SourceResolver).
 // Spotify tracks match to YouTube, never to a music source.
 
 // MARK: - Track

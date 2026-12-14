@@ -31,14 +31,17 @@ import Foundation
 // deleted in 1.0.42 — it had no call sites; see the note
 // above `LyricsTimeAdjustRow`.)
 //
-// TTML: the loader's TTML source (model layer,
-// `TTMLLyricsSource`) does the whole online-TTML path — mirror
-// template first (QQ before NetEase, IDs percent-encoded,
-// `%p` = ncm-lyrics / qq-lyrics, word-timed acceptance gate),
-// then the official AMLL service (ID lookup, then title
-// search). Any TTML failure falls back to LRC silently, and
-// mirrored lyrics always win. The old mirror-only fetch that
-// lived here was replaced by that tested path (1.0.9).
+// Jack 2026-12-14: platform lyrics are plugin-only. The loader
+// is injected with the aloha-qq / aloha-netease / aloha-kuwo
+// plugin catalogs (keyword search) and a `lyrics@1` fetch; the
+// host has no QQ / NetEase / Kuwo lyric or search endpoint.
+// The other sources are the listener's own lyrics server, a
+// local/server song's own (saved) lyric, a mirrored lyric, an
+// imported TTML file, and AMLL TTML only when the user enabled
+// it in settings (the loader's `TTMLLyricsSource` — mirror
+// template first, then the official AMLL service; any failure
+// falls back to the plugin lyric silently, and mirrored
+// lyrics always win).
 // Translation lines: the lyric model carries no translation
 // field, so no translation row is shown (see the report).
 
@@ -178,10 +181,14 @@ final class LyricsStore: ObservableObject {
     /// The loader for one load, built from the current settings
     /// so toggling the TTML switch or mirror URL takes effect
     /// without a restart. The TTML source is nil-safe: with the
-    /// switch off it never fetches, and the LRC path runs
-    /// exactly as before. (1.0.102) The listener's own lyrics
-    /// server is built the same way: only when it is switched on
-    /// with a valid address does the loader ask it.
+    /// switch off it never fetches (AMLL TTML is user-enabled
+    /// only, Jack 2026-12-14). (1.0.102) The listener's own
+    /// lyrics server is built the same way: only when it is
+    /// switched on with a valid address does the loader ask it.
+    /// Platform lyrics/search are injected from the aloha-qq /
+    /// aloha-netease / aloha-kuwo plugins (`search@1` catalogs +
+    /// `lyrics@1` fetch); no plugin, no platform lyric — the
+    /// host has no endpoint of its own.
     private func loader() -> LyricsLoader {
         let settings = settingsStore?.settings
         let ttml = TTMLLyricsSource(
@@ -194,13 +201,22 @@ final class LyricsStore: ObservableObject {
             address: settings?.lyricsAPIAddress ?? ""
         )
         let api = apiSettings.isActive ? MusicLyricsAPISource(settings: apiSettings, session: session) : nil
-        return LyricsLoader(mirror: mirror, session: session, ttml: ttml, api: api)
+        let catalogs: [any MusicCatalogSource] = [MusicPlatform.qq, .netease, .kuwo]
+            .filter { AlohaChannelPlugin.isAvailable($0) }
+            .map { AlohaChannelCatalog(platform: $0) }
+        return LyricsLoader(
+            mirror: mirror, session: session, ttml: ttml, api: api,
+            catalogs: catalogs,
+            lyricFetch: { platform, songID in
+                try await AlohaChannelPlugin.lyrics(platform, songID: songID)
+            })
     }
 
     /// Fetch the lyric for a track without touching the loaded
     /// state (1.0.81): the download finisher saves it beside the
-    /// song. Same loader as playback (mirror, then TTML, then
-    /// the catalog IDs, then keyword search), but the panel
+    /// song. Same loader as playback (mirror, then user-enabled
+    /// TTML, then the user's lyrics server, then plugin lyrics
+    /// by catalog ID, then plugin keyword search), but the panel
     /// keeps whatever it is showing.
     func fetchLyrics(for track: PlaylistTrack) async -> Lyrics? {
         if let loaded = await loader().load(track: track) { return loaded }

@@ -7,10 +7,15 @@ import UniformTypeIdentifiers
 // Per-song alternatives: platform lyrics, a manually searched
 // TTML entry, or a local file. The pick is kept for this song
 // (Yingxia `MusicLyricsChoice`); Automatic goes back to the
-// lyrics found by themselves. Adaptations: Yingxia's TTML search
-// goes through `MusicTTMLSearchService`; Aloha's goes through
-// the existing `TTMLLyricsSource.searchResults` (same
-// `/search` endpoint, same item shape). Yingxia's import parses
+// lyrics found by themselves. Jack 2026-12-14: platform
+// candidates and their lyrics come only from the aloha-qq /
+// aloha-netease / aloha-kuwo plugins (`search@1` + `lyrics@1`);
+// the host searches no platform itself. AMLL TTML appears only
+// when the user enabled it in settings — the picker never
+// forces it on. Adaptations: Yingxia's TTML search goes
+// through `MusicTTMLSearchService`; Aloha's goes through the
+// existing `TTMLLyricsSource.searchResults` (same `/search`
+// endpoint, same item shape). Yingxia's import parses
 // on a detached task and stores via `MusicImportedLyricsStore`;
 // Aloha's parses with the same acceptance gate
 // (`TTMLLyricsSource.lyricsFromTTML`) and stores via
@@ -51,6 +56,12 @@ struct LyricsPickerView: View {
     @State private var choosingFile = false
     @State private var importSongKey: String?
     @State private var importFailed = false
+
+    /// AMLL TTML only when the user enabled it in settings
+    /// (Jack 2026-12-14): no TTML source, no TTML search.
+    private var ttmlEnabled: Bool {
+        store.settingsStore?.settings.onlineTTMLLyrics ?? false
+    }
 
     var body: some View {
         NavigationStack {
@@ -170,15 +181,17 @@ struct LyricsPickerView: View {
 
     private var searchControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker(L.string("lyrics.choose.source"), selection: $source) {
-                Text(L.string("lyrics.choose.platforms")).tag(Source.platforms)
-                    .accessibilityIdentifier("music.lyricsPicker.source.platforms")
-                Text(L.string("lyrics.choose.ttml")).tag(Source.ttml)
-                    .accessibilityIdentifier("music.lyricsPicker.source.ttml")
+            if ttmlEnabled {
+                Picker(L.string("lyrics.choose.source"), selection: $source) {
+                    Text(L.string("lyrics.choose.platforms")).tag(Source.platforms)
+                        .accessibilityIdentifier("music.lyricsPicker.source.platforms")
+                    Text(L.string("lyrics.choose.ttml")).tag(Source.ttml)
+                        .accessibilityIdentifier("music.lyricsPicker.source.ttml")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityIdentifier("music.lyricsPicker.source")
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityIdentifier("music.lyricsPicker.source")
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(L.string(source == .ttml ? "lyrics.choose.searchHintTTML" : "lyrics.choose.searchHint"), text: queryText)
@@ -320,11 +333,18 @@ struct LyricsPickerView: View {
             do {
                 switch requestedSource {
                 case .platforms:
-                    let found = await MusicLyricsSearch().candidates(text, near: track)
+                    let catalogs: [any MusicCatalogSource] = [MusicPlatform.qq, .netease, .kuwo]
+                        .filter { AlohaChannelPlugin.isAvailable($0) }
+                        .map { AlohaChannelCatalog(platform: $0) }
+                    let found = await MusicLyricsSearch(
+                        catalogs: catalogs,
+                        lyricFetch: { platform, songID in
+                            try await AlohaChannelPlugin.lyrics(platform, songID: songID)
+                        }).candidates(text, near: track)
                     guard searchIsCurrent(mine, source: requestedSource) else { return }
                     results = found
                 case .ttml:
-                    let found = try await TTMLLyricsSource(enabled: true).searchResults(query: text)
+                    let found = try await TTMLLyricsSource(enabled: ttmlEnabled).searchResults(query: text)
                     guard searchIsCurrent(mine, source: requestedSource) else { return }
                     ttmlResults = found
                 }
@@ -359,7 +379,7 @@ struct LyricsPickerView: View {
         loading = entryID; failed = nil
         selectionTask = Task {
             defer { if mine == selectionRun { loading = nil; selectionTask = nil } }
-            guard let lyrics = await TTMLLyricsSource(enabled: true).lyricsForRecord(id: candidate.id) else {
+            guard let lyrics = await TTMLLyricsSource(enabled: ttmlEnabled).lyricsForRecord(id: candidate.id) else {
                 guard selectionIsCurrent(mine) else { return }
                 failed = entryID
                 return

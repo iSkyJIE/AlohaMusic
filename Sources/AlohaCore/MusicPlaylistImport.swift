@@ -17,24 +17,25 @@ import Foundation
 // c7e2eba): Aloha's equivalent takes the session's `tracksToSave`
 // (`[PlaylistTrack]`, playlist order) as the new playlist's tracks.
 //
-// Adaptations from Yingxia (Aloha has no `MusicHTTP` / `JSONValue` /
-// `MusicTransport`, plan §5.4): the reader runs on `URLSession` +
-// `JSONSerialization` (`[String: Any]` + the `jsonString` / `jsonInt` /
-// `jsonDouble` / `jsonDict` / `jsonArray` helpers in
-// MusicSourceErrors.swift), with `SourceError` in place of Yingxia's
-// `MusicProviderError`. `URLRequest.timeoutInterval` (15 s) stands in
-// for Yingxia's `MusicHTTP.withTimeout`; there is no separate
-// transport abstraction beyond what the port needs. Yingxia's
-// `L10n.text` user-facing strings are plain English here — the core
-// carries no localization (as with `SourceError.errorDescription`);
-// the plugin UI localizes them (Wave 3/4). The one app-name mention
-// reads "Aloha" instead of "Yingxia".
+// Jack 2026-12-14: all platform parsing lives in plugins. The
+// host keeps only link classification (`MusicPlaylistLinks`:
+// host/id parse, incl. short links naming no id yet) and the
+// pasted-text list parser. Reading a platform playlist is
+// injected by the UI layer (`MusicPlaylistReader.pluginReader`,
+// the aloha-<platform> source's `catalog@1.getPlaylistDetail`);
+// with no plugin reader — or no plugin for that platform — the
+// import fails with the clear plugin copy and never falls back
+// to a host reader. There is no host short-link opener either:
+// a short link's URL rides to the plugin, which resolves it.
+// `MusicPlaylistReaders.swift` holds only the service →
+// channel-id mapping now.
 //
-// The Apple Music Worker path (`MusicPlaylistReadersGlobal.swift:30-41`,
-// c7e2eba) is NOT ported: Aloha has no `yingxia-music` Worker or
-// MusicKit key, so Apple Music reads from the web page only (first
-// 100 songs). No QA code and no `yingxia://music/import` deep link
-// are ported (plan §7).
+// Yingxia's `L10n.text` user-facing strings are plain English
+// here — the core carries no localization (as with
+// `SourceError.errorDescription`); the plugin UI localizes
+// them. The one app-name mention reads "Aloha" instead of
+// "Yingxia". No QA code and no `yingxia://music/import` deep
+// link are ported (plan §7).
 
 // MARK: - Plain text
 
@@ -275,7 +276,7 @@ public struct MusicPlaylistLink: Hashable, Sendable {
         self.storefront = storefront
     }
 
-    /// A short link (`163cn.tv/…`, `c6.y.qq.com/…`, `qishui.douyin.com/s/…`): it has to be opened to find the playlist.
+    /// A short link (`163cn.tv/…`, `c6.y.qq.com/…`, `qishui.douyin.com/s/…`): it names the playlist only once opened — by the plugin, which receives the URL (the host never opens it).
     public var isShort: Bool { id.isEmpty }
 }
 
@@ -517,68 +518,32 @@ extension CharacterSet {
 
 // MARK: - Reader
 
-/// One HTTP answer the reader works with (Yingxia `MusicHTTPResponse`:
-/// status, body, final URL, truncation flag, retry-after).
-struct MusicPlaylistHTTPResponse: Sendable {
-    let status: Int
-    let body: Data
-    let url: URL?
-    let truncated: Bool
-    let retryAfter: Date?
-
-    /// The `Retry-After` header, as a date: seconds from now, or an HTTP date.
-    static func retryDate(from response: HTTPURLResponse) -> Date? {
-        for (key, value) in response.allHeaderFields {
-            guard let name = key as? String, name.lowercased() == "retry-after",
-                let text = value as? String
-            else { continue }
-            if let seconds = Double(text.trimmingCharacters(in: .whitespaces)) {
-                return Date(timeIntervalSinceNow: seconds)
-            }
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-            if let date = formatter.date(from: text) { return date }
-            return nil
-        }
-        return nil
-    }
-}
-
-/// Reads a playlist from a link or a pasted list. The services' own formats are in MusicPlaylistReaders.swift.
-/// (Yingxia `MusicPlaylistReader`, `MusicPlaylistImport.swift:79-220`, c7e2eba.)
+/// Reads a playlist from a link or a pasted list (Yingxia
+/// `MusicPlaylistReader`, `MusicPlaylistImport.swift:79-220`,
+/// c7e2eba, dispatch only). Jack 2026-12-14: a platform link is
+/// read by its plugin (`pluginReader`, injected by the UI
+/// layer — `catalog@1.getPlaylistDetail` on the aloha-<platform>
+/// source); the host classifies the link and parses pasted text
+/// lists, nothing more. No plugin reader: the clear plugin
+/// copy, never a host reader.
 public struct MusicPlaylistReader: Sendable {
 
     /// The most songs one import keeps. Playlists live in user defaults beside the favorites, which Apple TV keeps small.
     /// The plugin is iOS-only, so the iOS value (3000) applies; there is no tvOS branch.
     public static let songLimit = 3000
 
-    static let timeout: TimeInterval = 15
-
-    static let pageLimit = 6_000_000
-
-    static let phoneAgent =
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-
-    /// The desktop Safari agent the global readers send (Yingxia
-    /// `MusicPlaylistReadersGlobal.safariAgent`,
-    /// `MusicPlaylistReadersGlobal.swift:42`, c7e2eba).
-    static let safariAgent =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-
-    /// The default desktop agent for plain JSON requests. Aloha has no
-    /// `MusicHTTP.userAgent`; this is the Chrome desktop agent the
-    /// channel providers send (`channelUserAgent`,
-    /// `ChannelProviders.swift:70`).
-    static let defaultAgent = channelUserAgent
-
-    let session: URLSession
-
     let limit: Int
 
-    public init(session: URLSession = .shared, limit: Int = MusicPlaylistReader.songLimit) {
-        self.session = session
+    /// The plugin read for one classified link, injected by the
+    /// UI layer. Nil (the core default) reads no platform link.
+    let pluginReader: (@Sendable (MusicPlaylistLink) async throws -> MusicImportedPlaylist)?
+
+    public init(
+        limit: Int = MusicPlaylistReader.songLimit,
+        pluginReader: (@Sendable (MusicPlaylistLink) async throws -> MusicImportedPlaylist)? = nil
+    ) {
         self.limit = max(1, limit)
+        self.pluginReader = pluginReader
     }
 
     /// A playlist from what was pasted: a link (or share text holding one), else a list of songs.
@@ -592,19 +557,8 @@ public struct MusicPlaylistReader: Sendable {
 
     public func read(_ link: MusicPlaylistLink) async throws -> MusicImportedPlaylist {
         do {
-            let link = link.isShort ? try await open(link) : link
             var playlist: MusicImportedPlaylist
             switch link.service {
-            case .netease: playlist = try await readNetease(link.id)
-            case .qq: playlist = try await readQQ(link.id)
-            case .kugou: playlist = try await readKugou(link.id)
-            case .kuwo: playlist = try await readKuwo(link.id)
-            case .migu: playlist = try await readMigu(link.id)
-            case .qishui: playlist = try await readQishui(link.id)
-            case .appleMusic:
-                playlist = try await readAppleMusic(
-                    link.id, storefront: link.storefront ?? "us", page: link.url)
-            case .spotify: playlist = try await readSpotify(link.id)
             case .youtube:
                 // YouTube is a platform plugin, not built in
                 // (Jack 2026-12-12): the UI routes these links
@@ -612,6 +566,12 @@ public struct MusicPlaylistReader: Sendable {
                 throw MusicPlaylistImportError.failed(
                     "YouTube playlists are read by the YouTube plugin.")
             case .text: throw MusicPlaylistImportError.unrecognized
+            default:
+                guard let pluginReader else {
+                    throw MusicPlaylistImportError.failed(
+                        "\(link.service.name) playlists are read by the \(link.service.name) plugin.")
+                }
+                playlist = try await pluginReader(link)
             }
             playlist.songs = Array(playlist.songs.prefix(limit)).enumerated().map { index, song in
                 var song = song
@@ -631,112 +591,8 @@ public struct MusicPlaylistReader: Sendable {
         }
     }
 
-    /// A short link opened: where it leads, or the playlist link its page names.
-    func open(_ link: MusicPlaylistLink) async throws -> MusicPlaylistLink {
-        let response = try await get(link.url, agent: Self.phoneAgent, limit: 1_500_000)
-        if let final = response.url, let found = MusicPlaylistLinks.parse(final), !found.isShort,
-            found.service == link.service
-        {
-            return found
-        }
-        let page = String(decoding: response.body, as: UTF8.self)
-        if link.service == .kugou, let id = Self.kugouID(inPage: page) {
-            return MusicPlaylistLink(service: .kugou, id: id, url: response.url ?? link.url)
-        }
-        // A page that sends the browser on with script, or names the playlist's address in it.
-        let unescaped = page.replacingOccurrences(of: "\\/", with: "/").replacingOccurrences(
-            of: "\\u0026", with: "&"
-        ).replacingOccurrences(of: "&amp;", with: "&")
-        for url in MusicPlaylistLinks.urls(in: unescaped) {
-            if let found = MusicPlaylistLinks.parse(url), !found.isShort,
-                found.service == link.service
-            {
-                return found
-            }
-        }
-        throw MusicPlaylistImportError.notFound
-    }
-
-    // MARK: - Requests
-
-    func json(_ url: URL, agent: String = Self.defaultAgent, headers: [String: String] = [:])
-        async throws -> [String: Any]
-    {
-        try Self.decode(try await get(url, agent: agent, headers: headers))
-    }
-
-    func postJSON(
-        _ url: URL, body: Data, agent: String = Self.defaultAgent, headers: [String: String] = [:]
-    ) async throws -> [String: Any] {
-        var request = URLRequest(url: url, timeoutInterval: Self.timeout)
-        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(agent, forHTTPHeaderField: "User-Agent")
-        request.httpMethod = "POST"
-        request.httpBody = body
-        return try Self.decode(try await send(request))
-    }
-
-    /// A long playlist's page may be several megabytes, more than the catalogs' JSON limit; a missing playlist is a
-    /// 404, not a broken answer.
-    func get(
-        _ url: URL, agent: String = Self.defaultAgent, headers: [String: String] = [:],
-        limit: Int = pageLimit
-    ) async throws -> MusicPlaylistHTTPResponse {
-        var request = URLRequest(url: url, timeoutInterval: Self.timeout)
-        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        request.setValue(agent, forHTTPHeaderField: "User-Agent")
-        return try await send(request, limit: limit)
-    }
-
-    private func send(_ request: URLRequest, limit: Int = pageLimit) async throws
-        -> MusicPlaylistHTTPResponse
-    {
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.fetchData(for: request)
-        } catch let error as URLError {
-            switch error.code {
-            case .cancelled: throw CancellationError()
-            case .timedOut: throw SourceError.timeout
-            default: throw SourceError.network(error.localizedDescription)
-            }
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw SourceError.invalidResponse("no HTTP response")
-        }
-        // URLSession has no byte cap of its own: the answer is read whole, then judged too large.
-        let truncated = data.count > limit
-        let result = MusicPlaylistHTTPResponse(
-            status: http.statusCode, body: data, url: http.url,
-            truncated: truncated, retryAfter: MusicPlaylistHTTPResponse.retryDate(from: http))
-        switch result.status {
-        case 200..<300:
-            if result.truncated { throw SourceError.invalidResponse("answer too large") }
-            return result
-        case 404, 410: throw MusicPlaylistImportError.notFound
-        case 429: throw SourceError.rateLimited(until: result.retryAfter)
-        default: throw SourceError.invalidResponse("HTTP \(result.status)")
-        }
-    }
-
-    private static func decode(_ response: MusicPlaylistHTTPResponse) throws -> [String: Any] {
-        guard let value = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any]
-        else {
-            throw SourceError.invalidResponse("not JSON")
-        }
-        return value
-    }
-
-    /// A URL with query items, as Yingxia's `MusicHTTP.url` builds one.
-    static func url(_ base: String, _ query: [(String, String)]) -> URL {
-        var components = URLComponents(string: base)!
-        components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }
-        return components.url!
-    }
-
-    /// "3:52", "1:02:03" or "00:04:30" in seconds.
+    /// "3:52", "1:02:03" or "00:04:30" in seconds (pasted-text
+    /// list parsing; Yingxia `MusicPlaylistReader.seconds`).
     static func seconds(_ text: String?) -> Double? {
         guard let text, !text.isEmpty else { return nil }
         let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":").map {
@@ -745,49 +601,6 @@ public struct MusicPlaylistReader: Sendable {
         guard (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil }) else { return nil }
         let value = parts.compactMap { $0 }.reduce(0) { $0 * 60 + $1 }
         return value > 0 ? value : nil
-    }
-
-    /// The JSON value a page's script assigns or embeds, from the first brace after `marker`, read as JSON to its
-    /// matching brace (never evaluated). Returns the decoded object, or nil when there is none.
-    /// Braces are compared by scalar value (as `MusicBrackets` does): a literal brace in code
-    /// trips the repo's raw-character balance check (`check-project.py` §5).
-    static func embeddedJSON(in page: String, after marker: String) -> [String: Any]? {
-        guard let found = page.range(of: marker),
-            let start = page[found.upperBound...].firstIndex(where: {
-                $0.unicodeScalars.first?.value == 0x7B
-            })
-        else { return nil }
-        var depth = 0
-        var inString = false
-        var escaped = false
-        var end: String.Index?
-        for index in page[start...].indices {
-            let character = page[index]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if character == "\\" {
-                    escaped = true
-                } else if character == "\"" {
-                    inString = false
-                }
-                continue
-            }
-            if character == "\"" {
-                inString = true
-            } else if character.unicodeScalars.first?.value == 0x7B {
-                depth += 1
-            } else if character.unicodeScalars.first?.value == 0x7D {
-                depth -= 1
-                if depth == 0 {
-                    end = index
-                    break
-                }
-            }
-        }
-        guard let end else { return nil }
-        return try? JSONSerialization.jsonObject(with: Data(page[start...end].utf8))
-            as? [String: Any]
     }
 }
 

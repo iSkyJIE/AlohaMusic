@@ -16,10 +16,135 @@ import Combine
 // All user-visible strings go through `L.string(_:)` (plugin
 // bundle, zh-Hans + en); no hardcoded Chinese-only UI.
 
+
+/// One channel (QQ / NetEase) as browse shelves + album lookup,
+/// served only by its channel plugin (Jack 2026-12-14: platform
+/// parsing lives in plugins, none built in — the host
+/// QQ/NetEase catalogs no longer feed the shelves or
+/// "Go to Album", and an added official-source address alone
+/// unlocks neither). Shelves keep the host shelves' ids/titles
+/// (charts / playlists / albums) from the plugin's
+/// `coda.charts@1.getToplists`, `recommendations@1.
+/// getRecommendedCollections` and `coda.browse@1.getNewAlbums`;
+/// a capability the plugin lacks simply leaves that shelf out,
+/// and no plugin leaves the shelves empty.
+struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
+    let platform: MusicPlatform
+    var mayBeEmpty: Bool { true }
+
+    private func plugin() async -> AlohaScriptPlatform? {
+        await MainActor.run { AlohaChannelPlugin.platform(platform.rawValue) }
+    }
+
+    func browseSections() async throws -> [MusicBrowseSection] {
+        guard let plugin = await plugin() else { return [] }
+        var sections: [MusicBrowseSection] = []
+        var attempted = false
+        var answered = false
+        if await plugin.has("coda.charts@1", "getToplists") {
+            attempted = true
+            if let charts = try? await plugin.toplists() {
+                answered = true
+                sections.append(MusicBrowseSection(
+                    id: MusicBrowse.charts, title: L.string("browse.shelf.charts"),
+                    collections: charts.prefix(30).map { playlistCollection($0) }))
+            }
+        }
+        if await plugin.has("recommendations@1", "getRecommendedCollections") {
+            attempted = true
+            if let playlists = try? await plugin.recommendedPlaylists(limit: 30) {
+                answered = true
+                sections.append(MusicBrowseSection(
+                    id: MusicBrowse.playlists, title: L.string("browse.shelf.playlists"),
+                    collections: playlists.prefix(30).map { playlistCollection($0) }))
+            }
+        }
+        if await plugin.has("coda.browse@1", "getNewAlbums") {
+            attempted = true
+            if let albums = try? await plugin.newAlbums(limit: 30) {
+                answered = true
+                sections.append(MusicBrowseSection(
+                    id: MusicBrowse.albums, title: L.string("browse.shelf.albums"),
+                    collections: albums.prefix(30).map { albumCollection($0) }))
+            }
+        }
+        // Every shelf the plugin offers failed: that is the
+        // incomplete-shelves state, as a failed host catalog was.
+        if attempted, !answered { throw SourceError.noResource }
+        return sections.filter { !$0.collections.isEmpty }
+    }
+
+    func searchCollections(_ query: String, kind: MusicCollection.Kind, page: Int) async throws -> [MusicCollection] {
+        guard page == 1, let plugin = await plugin() else { return [] }
+        switch kind {
+        case .album:
+            return try await plugin.searchAlbums(keyword: query, limit: 30)
+                .map { albumCollection($0) }
+        case .playlist:
+            return try await MainActor.run {
+                try await AlohaChannelPlugin.searchCollections(
+                    platform.rawValue, query: query, kind: .playlist)
+            }
+        }
+    }
+
+    func tracks(of collection: MusicCollection) async throws -> [PlaylistTrack] {
+        guard let plugin = await plugin() else { throw SourceError.noChannels }
+        if collection.kind == .playlist {
+            return try await MainActor.run {
+                try await AlohaChannelPlugin.playlistTracks(
+                    platform.rawValue, playlistId: collection.collectionID).tracks
+            }
+        }
+        let album = AlohaPluginAlbum(
+            id: collection.collectionID, title: collection.title,
+            artistName: collection.subtitle ?? "",
+            coverURL: collection.artworkURL,
+            trackCount: collection.trackCount, releaseType: nil,
+            releaseDateMS: nil,
+            provider: AlohaChannelPlugin.providerID(platform.rawValue))
+        let songs = try await plugin.albumSongs(album)
+        await MainActor.run { AlohaPluginSongRegistry.shared.remember(songs) }
+        return songs.map { song in
+            var albumIDs: [MusicPlatform: String]?
+            if let albumID = song.data["albumMid"]?.string
+                ?? song.data["albumId"]?.string, !albumID.isEmpty {
+                albumIDs = [platform: albumID]
+            }
+            return PlaylistTrack(
+                videoId: song.id, title: song.title,
+                artist: song.artists.isEmpty ? nil : song.artists,
+                durationSeconds: song.duration > 0 ? song.duration : nil,
+                coverURLString: song.coverURL?.absoluteString,
+                source: PlaylistSource(rawValue: platform.rawValue),
+                catalogIDs: [platform: song.id],
+                album: song.album.isEmpty ? nil : song.album,
+                albumIDs: albumIDs)
+        }
+    }
+
+    private func playlistCollection(_ playlist: AlohaPluginPlaylist) -> MusicCollection {
+        MusicCollection(
+            kind: .playlist, platform: platform, collectionID: playlist.id,
+            title: playlist.title,
+            subtitle: playlist.data[AlohaPluginModels.creatorNameKey]?.string,
+            artworkURLString: playlist.coverURL?.absoluteString,
+            trackCount: playlist.trackCount > 0 ? playlist.trackCount : nil)
+    }
+
+    private func albumCollection(_ album: AlohaPluginAlbum) -> MusicCollection {
+        MusicCollection(
+            kind: .album, platform: platform, collectionID: album.id,
+            title: album.title,
+            subtitle: album.artistName.isEmpty ? nil : album.artistName,
+            artworkURLString: album.coverURL?.absoluteString,
+            trackCount: album.trackCount)
+    }
+}
+
 @MainActor
 final class AlohaViewModel: ObservableObject {
     let context: any AlohaContext
-    private let spotifyClient = SpotifyClient()
     private let store: PlaylistStore
     /// Liked songs and collections (favorites.json, same directory
     /// as the playlists file). The same store is handed to the
@@ -60,7 +185,10 @@ final class AlohaViewModel: ObservableObject {
     /// switch, a scroll-away or a search-and-clear no longer drops
     /// them and re-fetches. The home page and the full browse page
     /// share this one model.
-    let browseModel = MusicBrowseModel()
+    let browseModel = MusicBrowseModel(sources: [
+        AlohaChannelBrowseSource(platform: .qq),
+        AlohaChannelBrowseSource(platform: .netease),
+    ])
     /// Recent searches (1.0.9): home chips + search page share it.
     let recentSearches = RecentSearches()
     let player: PlayerViewModel
@@ -494,8 +622,13 @@ final class AlohaViewModel: ObservableObject {
     /// lists it. Sets the navigation destination; a no-op when
     /// there is nothing to look for.
     func openAlbum(for track: PlaylistTrack) async {
-        guard subscription.hasOfficialSource else { return }
-        let sources: [any MusicCollectionSource] = [QQMusicCatalog(), NeteaseMusicCatalog()]
+        // Album lookup only through the QQ/NetEase channel
+        // plugins in use (Jack 2026-12-14); no plugin, no
+        // album page — an added address alone unlocks none.
+        let sources: [any MusicCollectionSource] = [MusicPlatform.qq, .netease]
+            .filter { AlohaChannelPlugin.isAvailable($0) }
+            .map { AlohaChannelBrowseSource(platform: $0) }
+        guard !sources.isEmpty else { return }
         if let album = await MusicAlbumLookup.find(track, in: sources) {
             albumDestination = album
         }
@@ -639,9 +772,10 @@ final class AlohaViewModel: ObservableObject {
     }
 
     /// Parse the pasted link, fetch the whole playlist and save it.
-    /// YouTube lists are read through InnerTube; Spotify lists
-    /// through the embed-token path (their tracks play by YouTube
-    /// matching — see SpotifyClient).
+    /// YouTube lists are read through the YouTube plugin; Spotify
+    /// lists through the aloha-spotify plugin's
+    /// catalog@1.getPlaylistDetail (Jack 2026-12-14 — no host
+    /// Spotify reader; their tracks play by YouTube matching).
     func addPlaylist() async {
         let input = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else {
@@ -665,7 +799,11 @@ final class AlohaViewModel: ObservableObject {
             // is exhaustive by construction.
             let playlist: SavedPlaylist
             if parsed.source == .spotify {
-                playlist = try await spotifyClient.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
+                guard AlohaChannelPlugin.isAvailable("spotify") else {
+                    errorKey = "source.error.noChannels"
+                    return
+                }
+                playlist = try await AlohaChannelPlugin.fetchSpotifyPlaylist(playlistId: parsed.id, sourceInput: input)
             } else {
                 playlist = try await AlohaYouTubePlugin.fetchPlaylist(playlistId: parsed.id, sourceInput: input)
             }
@@ -740,7 +878,11 @@ final class AlohaViewModel: ObservableObject {
             // construction.
             let fresh: SavedPlaylist
             if playlist.effectiveSource == .spotify {
-                fresh = try await spotifyClient.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
+                guard AlohaChannelPlugin.isAvailable("spotify") else {
+                    if manual { errorKey = "source.error.noChannels" }
+                    return
+                }
+                fresh = try await AlohaChannelPlugin.fetchSpotifyPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
             } else {
                 fresh = try await AlohaYouTubePlugin.fetchPlaylist(playlistId: playlist.playlistId, sourceInput: playlist.sourceInput)
             }
@@ -1447,10 +1589,18 @@ struct AlohaHomeView: View {
         pluginManager.browsingPlatforms.contains { !$0.homeBlocks.isEmpty }
     }
 
-    /// Any source actually in use: official source (added
-    /// address or 官方源 card on), a platform plugin switched
+    /// The browse shelves exist only with a QQ/NetEase channel
+    /// plugin in use (Jack 2026-12-14); an added official-source
+    /// address alone shows no shelves.
+    private var hasChannelBrowse: Bool {
+        AlohaChannelPlugin.isAvailable("qq") || AlohaChannelPlugin.isAvailable("netease")
+    }
+
+    /// Any source actually in use: the 官方源 plugin with its
+    /// card on (an added address alone is not a source any
+    /// more, Jack 2026-12-14), a platform plugin switched
     /// on in 账号管理 (browsingPlatforms), or the listener's
-    /// own server/local library. Card off / nothing added =
+    /// own server/local library. Card off / no plugin =
     /// no active source: the page shows Coda's centred
     /// 「无内容」 (AggregateHomeView.swift:66-70 emptyPage)
     /// and hides residual local sections （继续播放/最近播放/
@@ -1496,18 +1646,18 @@ struct AlohaHomeView: View {
             likedArtistCount: likedArtistCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
-            browseLoaded: viewModel.subscription.hasOfficialSource || hasPluginHome,
+            browseLoaded: hasChannelBrowse || hasPluginHome,
             hasOwnServers: !own.servers.isEmpty,
             showsLocal: own.showsLocal,
             // (1.0.98 G5) The empty decision's real browse and
             // downloads state — Yingxia `MusicView.swift:437`:
             // the downloads *library* and the browse shelves'
             // settled state, not the always-rendered sections.
-            // Without the official source there is no
-            // `.browse` section at all.
+            // Without a channel plugin (or a plugin home)
+            // there is no `.browse` section at all.
             hasDownloads: !viewModel.downloadsStore.tracks.isEmpty,
-            browseHasShelves: (viewModel.subscription.hasOfficialSource && !viewModel.browseModel.sections.isEmpty) || hasPluginHome,
-            browseLoading: viewModel.subscription.hasOfficialSource && viewModel.browseModel.loading
+            browseHasShelves: (hasChannelBrowse && !viewModel.browseModel.sections.isEmpty) || hasPluginHome,
+            browseLoading: hasChannelBrowse && viewModel.browseModel.loading
         )
     }
 
@@ -1623,9 +1773,9 @@ struct AlohaHomeView: View {
             // The old `.task` hung on the shelf view itself, so
             // every scroll-away, tab switch and search-and-clear
             // rebuilt it and re-asked the failed catalogs.
-            .task(id: "\(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)-\(viewModel.subscription.hasOfficialSource)") {
+            .task(id: "\(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)-\(hasChannelBrowse)") {
                 if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   viewModel.subscription.hasOfficialSource {
+                   hasChannelBrowse {
                     await viewModel.browseModel.load()
                 }
             }
@@ -2008,11 +2158,11 @@ struct AlohaHomeView: View {
             MusicOwnLinks(viewModel: viewModel)
         case .browse:
             VStack(alignment: .leading, spacing: 28) {
-            if viewModel.subscription.hasOfficialSource {
+            if hasChannelBrowse {
             MusicBrowseShelves(
-                sections: viewModel.subscription.hasOfficialSource ? viewModel.browseModel.sections : [],
-                loading: viewModel.subscription.hasOfficialSource && viewModel.browseModel.loading,
-                incomplete: viewModel.subscription.hasOfficialSource && viewModel.browseModel.incomplete,
+                sections: viewModel.browseModel.sections,
+                loading: viewModel.browseModel.loading,
+                incomplete: viewModel.browseModel.incomplete,
                 likedCollectionIDs: Set(viewModel.favorites.collections.map(\.id)),
                 viewModel: viewModel,
                 onRetry: { Task { await viewModel.browseModel.load(bypassBackoff: true) } },

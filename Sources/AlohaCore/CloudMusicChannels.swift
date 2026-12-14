@@ -3,26 +3,22 @@ import Foundation
 // MARK: - CloudMusic subscription channels (Yingxia `CloudMusic`)
 //
 // The music channels: the services that turn a catalog song ID into
-// a temporary audio address. None of them is part of the app. The
-// public subscription (`CloudSources`) lists them under
-// `yingxiaMusic`, with what each is called, the catalogs it plays,
-// the order to ask them in, and the script that asks them.
-//
-// This plugin does NOT run that script: the resolvers in
-// ChannelProviders.swift are native Swift reimplementations of the
-// channels' public HTTP behaviour (same endpoints, same request
-// shapes, same response parsing — the endpoints are facts, the code
-// is fresh). What this file does is the subscription half: parse the
-// listing and hold the channel list + order + notes. Nothing is
-// bundled: without a subscription the listener added, the listing
-// is empty (Jack 2026-12-12, Yingxia model).
+// a temporary audio address. None of them is part of the app, and
+// no host code asks them (Jack 2026-12-14: parsing/playback live
+// in plugins — the installed 官方源 plugin asks its own channels).
+// What this file does is the subscription half, for display only:
+// parse the `yingxiaMusic` listing the listener added (or the
+// cached copy of the plugin's) and hold the channel list + order
+// + notes for the 来源与账号 detail page and its toggles.
+// Nothing is bundled: without a subscription the listener added,
+// the listing is empty (Jack 2026-12-12, Yingxia model).
 
 /// One channel, as the subscription describes it.
 public struct CloudChannel: Hashable, Sendable {
     public let id: String
     public let platforms: Set<MusicPlatform>
-    /// Requests the channel allows every five minutes, when it sets
-    /// a limit (GD 50, Xinghai 30).
+    /// Requests the channel allows every five minutes, when the
+    /// listing sets a limit for it.
     public let budget: Int?
     public let names: [String: String]
     public let details: [String: String]

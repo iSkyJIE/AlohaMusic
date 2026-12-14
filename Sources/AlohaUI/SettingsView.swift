@@ -5787,11 +5787,14 @@ struct AlohaOfficialSourcePage<Content: View>: View {
         aggregate.isUsingGuest("aloha-original", noAuth: true)
     }
 
-    /// Added address, else the 官方源 plugin's own source
-    /// document (index.js `TVBOX`).
+    /// The address the listener added; with none added, the
+    /// installed 官方源 plugin's name — its source document
+    /// address is the plugin's own, never hardcoded here
+    /// (Jack 2026-12-14: nothing built in).
     private var address: String {
         subscription.officialSourceURL?.absoluteString
-            ?? "https://bright-harbor.pages.dev/v1/tvbox.json"
+            ?? pluginManager.plugin("aloha-channels")?.manifest.name.localized
+            ?? L.string("sources.official")
     }
 
     /// LX detail line (`AlohaLXSourcePage.detail`):

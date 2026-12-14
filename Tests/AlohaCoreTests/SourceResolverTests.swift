@@ -1429,4 +1429,29 @@ final class SourceResolverTests: XCTestCase {
             candidate: candidate, track: nil, preference: .high, key: "")
         XCTAssertFalse(lossyLoose.degraded, "a lossy preference never marks degraded")
     }
+
+    // MARK: - Provider answer shape (moved from the deleted
+    // host channel provider tests)
+
+    func testResolvedStreamExpiresAt() {
+        // (1.0.103, G3) A resolved stream may carry the address's
+        // expiry, for the stream cache's 30 s margin; unknown
+        // when the channel said nothing.
+        let plain = ResolvedSourceStream(url: URL(string: "https://example.com/a.mp3")!, upstream: "plugin:test")
+        XCTAssertNil(plain.expiresAt)
+        let until = Date().addingTimeInterval(300)
+        let expiring = ResolvedSourceStream(
+            url: URL(string: "https://example.com/a.mp3")!, upstream: "plugin:test", expiresAt: until)
+        XCTAssertEqual(expiring.expiresAt, until)
+    }
+
+    func testPlayableURL() {
+        XCTAssertNotNil(playableURL("https://example.com/a.mp3"))
+        XCTAssertNotNil(playableURL("http://example.com/a.mp3"))
+        XCTAssertNil(playableURL("file:///tmp/a.mp3"))
+        XCTAssertNil(playableURL("not a url"))
+        XCTAssertNil(playableURL(nil))
+        XCTAssertNil(playableURL(42))
+    }
+
 }

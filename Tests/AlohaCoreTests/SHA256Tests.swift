@@ -42,4 +42,20 @@ final class SHA256Tests: XCTestCase {
         XCTAssertEqual(SHA256.hex("hello").count, 64)
         XCTAssertTrue(SHA256.hex("hello").allSatisfy { $0.isHexDigit })
     }
+
+    // MARK: - MD5 (moved from the deleted host catalog
+    // parsing tests; MD5 still serves server login)
+
+    func testMD5Vectors() {
+        XCTAssertEqual(MD5.hex(""), "d41d8cd98f00b204e9800998ecf8427e")
+        XCTAssertEqual(MD5.hex("abc"), "900150983cd24fb0d6963f7d28e17f72")
+        XCTAssertEqual(
+            MD5.hex("The quick brown fox jumps over the lazy dog"),
+            "9e107d9d372bb6826bd81d3542a419d6")
+        // A multi-block input (56+ bytes) exercises the padding.
+        XCTAssertEqual(
+            MD5.hex(String(repeating: "a", count: 100)),
+            "36a92cc94a9e0fa21f625f8bfb007adf")
+    }
+
 }

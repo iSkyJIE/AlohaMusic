@@ -11,13 +11,18 @@ import Combine
 // (`MusicCloudChannels.swift:102-103`, `Store.swift:1443`).
 // The listener adds the official source in 来源与账号
 // (AddSourceSheet recognises a subscription document with
-// `yingxiaMusic`); only then do channels, catalog search and
-// browse shelves exist. The added address + last good copy
-// are cached in the data directory; removing the source
-// clears both and the listing goes empty again. User-added
-// LX sources, extensions, platform plugins, local/server
-// libraries and pasted playlist links are separate and keep
-// working without it.
+// `yingxiaMusic`). Jack 2026-12-14: all source/platform
+// parsing lives in plugins, none built in — the added
+// address by itself unlocks no host channels, catalogs or
+// browse shelves; that content exists only through the
+// installed 官方源 plugin (its aloha-qq/netease/kuwo/migu/
+// apple sources) and other platform plugins. The added
+// address + last good copy are cached in the data
+// directory for the 来源与账号 row/detail only; removing
+// the source clears both and the listing goes empty again.
+// User-added LX sources, extensions, platform plugins,
+// local/server libraries and pasted playlist links are
+// separate and keep working without it.
 
 @MainActor
 final class CloudMusicSubscription: ObservableObject {
@@ -29,12 +34,14 @@ final class CloudMusicSubscription: ObservableObject {
     /// built-in channels/catalogs at all.
     @Published private(set) var officialSourceURL: URL?
     var hasOfficialSource: Bool {
-        // 使用此音源 toggle / account card (aloha-original
-        // aggregate state) gates both arrivals: switched
-        // off, no content and no host channels either.
+        // Plugin only (Jack 2026-12-14): an added address
+        // alone unlocks nothing — no host catalogs, channels
+        // or shelves behind it. The 官方源 plugin must be
+        // installed+enabled with its account card （使用此音源，
+        // aloha-original aggregate state) switched on;
+        // switched off, no content either.
         AlohaAggregateMode.shared.isUsingGuest("aloha-original", noAuth: true)
-            && (officialSourceURL != nil
-                || AlohaPluginManager.shared.officialSourcePluginActive)
+            && AlohaPluginManager.shared.officialSourcePluginActive
     }
     /// 音乐类 listing: the 官方源 row follows the same
     /// gate as its content — added address, or plugin
@@ -52,12 +59,14 @@ final class CloudMusicSubscription: ObservableObject {
 
     /// Channel listing for the 官方源 detail page
     /// (播放渠道) when the source came from the 官方源
-    /// plugin instead of an added address: the same
-    /// Yingxia tvbox document the plugin itself reads at
-    /// runtime (`TVBOX` in its index.js), fetched only
-    /// because the listener installed that plugin — no
-    /// address added and no plugin installed, nothing is
-    /// fetched and this stays empty. Display/toggles only:
+    /// plugin instead of an added address: the last good
+    /// cached copy only. The host no longer fetches the
+    /// plugin's source document itself — its address is
+    /// the plugin's own, never hardcoded here (Jack
+    /// 2026-12-14: nothing built in); a fresh plugin-only
+    /// install has no cached copy and this stays empty
+    /// until the plugin exposes its listing or the
+    /// listener adds the address. Display/toggles only:
     /// playback still goes through the plugin, so this
     /// never feeds `makeResolver` (no duplicate host
     /// channels beside the plugin's).
@@ -152,38 +161,25 @@ final class CloudMusicSubscription: ObservableObject {
     }
 
     /// Load the 官方源 plugin's channel list for the
-    /// detail page toggles (Jack 2026-12-12: plugin-only
-    /// 播放渠道 was empty except the HYW field). Same
-    /// document the plugin reads; last good copy cached
-    /// beside the added-source cache so the page is not
-    /// empty offline. No-op when an address was added
-    /// (its listing already has the channels) or the
-    /// plugin is not installed.
+    /// detail page toggles, from the last good cached
+    /// copy beside the added-source cache (so the page
+    /// is not empty offline, and an install from before
+    /// the host stopped fetching the plugin's document
+    /// keeps its toggles). No-op when an address was
+    /// added (its listing already has the channels) or
+    /// the plugin is not installed. Nothing is fetched:
+    /// the document address belongs to the plugin.
     func loadPluginChannels() async {
         guard officialSourceURL == nil,
               AlohaPluginManager.shared.officialSourcePluginInstalled,
               !pluginChannelsLoading else { return }
+        pluginChannelsLoading = true
+        defer { pluginChannelsLoading = false }
         if pluginListing.channels.isEmpty,
            let data = try? Data(contentsOf: pluginCacheURL),
            let cached = try? CloudMusicListing.parse(data) {
             pluginListing = cached
         }
-        pluginChannelsLoading = true
-        defer { pluginChannelsLoading = false }
-        // The 官方源 plugin's own source document
-        // (index.js `TVBOX`); only reached with that
-        // plugin installed.
-        guard let url = URL(string: "https://bright-harbor.pages.dev/v1/tvbox.json") else { return }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode),
-              let fetched = try? CloudMusicListing.parse(data),
-              !fetched.channels.isEmpty else { return }
-        pluginListing = fetched
-        try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
-        try? data.write(to: pluginCacheURL, options: .atomic)
     }
 
     private var pluginCacheURL: URL {
@@ -214,18 +210,16 @@ final class CloudMusicSubscription: ObservableObject {
 
     // MARK: Build
 
-    /// The resolver for the current listing + settings: providers
-    /// built from the listing, the subscription order, and the
-    /// per-channel budgets. Called when the listing or the settings
-    /// change; the player keeps the resolver it was given until
-    /// then (cheap to rebuild, but rebuilding mid-track would
-    /// reset the budget counters).
-    ///
-    /// `extraProviders` / `extraOrder` append fallback routes
-    /// after the subscription order — LX sources (Phase 2) and
-    /// extensions (Phase 4) are asked only when the channels fail.
+    /// The resolver for the current settings. No host channel
+    /// providers are built from the added address's listing
+    /// (Jack 2026-12-14: parsing/playback live in plugins,
+    /// none built in). The only providers are the caller's
+    /// `extraProviders` / `extraOrder`: LX sources,
+    /// extensions and platform plugins (incl. the 官方源
+    /// plugin's channels), asked in that order.
     /// `catalogs` feeds the resolver's cross-platform companion
-    /// lookup; `verifyStreams` turns on the Range prober (Phase 4).
+    /// lookup (plugin catalogs only, supplied by the caller);
+    /// `verifyStreams` turns on the Range prober (Phase 4).
     func makeResolver(
         settings: PluginSettings,
         extraProviders: [any MusicStreamProvider] = [],
@@ -234,15 +228,8 @@ final class CloudMusicSubscription: ObservableObject {
         verifyStreams: Bool = true,
         health: SourceHealthStore? = nil
     ) -> SourceResolver {
-        // 使用此音源 off: host channels leave the chain
-        // too (the plugin side is gated by its card).
-        let active = AlohaAggregateMode.shared
-            .isUsingGuest("aloha-original", noAuth: true) ? listing : .empty
-        let providers = ChannelProviders.build(listing: active, session: session) + extraProviders
+        let providers = extraProviders
         var budgets: [String: Int] = [:]
-        for channel in active.channels {
-            if let budget = channel.budget { budgets[channel.id] = budget }
-        }
         // LX sources share ONE `lx` budget: 60 lookups per 5
         // minutes across all of them (Yingxia
         // `MusicSourceHealth.budgets["lx"] = 60`, admitted as
@@ -282,12 +269,15 @@ final class CloudMusicSubscription: ObservableObject {
         let prober: MusicStreamProbe? = verifyStreams ? probeClosure : nil
         return SourceResolver(
             providers: providers,
-            order: active.routes.order + extraOrder,
+            order: extraOrder,
             budgets: budgets,
             catalogs: catalogs,
             verifier: verifier,
             health: health,
-            routes: active.routes,
+            // No host primaries: LX runs its parallel wave,
+            // ext/plugin routes stay serial fallbacks in
+            // order, as they were behind the host channels.
+            routes: MusicRoutes(order: extraOrder, primaries: 0),
             prober: prober
         )
     }

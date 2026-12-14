@@ -351,42 +351,63 @@ struct MusicArtistView: View {
 
     private func load() async {
         guard !loaded, !isLoading else { return }
-        // Nothing built in: catalog artist discovery only
-        // with the official source added.
-        guard viewModel.subscription.hasOfficialSource else { loaded = true; return }
+        // Nothing built in (Jack 2026-12-14): artist discovery
+        // only through the channel/global plugins in use; an
+        // added official-source address alone unlocks no host
+        // catalog, and with no plugin the page stays empty.
+        let channels = [MusicPlatform.qq, .netease, .migu, .kuwo]
+            .filter { AlohaChannelPlugin.isAvailable($0) }
+        guard !channels.isEmpty || !AlohaGlobalPlugin.platforms.isEmpty
+                || AlohaChannelPlugin.isAvailable("apple") else {
+            loaded = true; return
+        }
         isLoading = true
         loadFailed = false
         defer { isLoading = false; loaded = true }
         let query = name
-        // Songs: four catalogs in parallel, filtered to tracks
-        // whose artist names this artist. When every catalog
-        // throws, the search failed (Yingxia `search.failed`,
+        // Songs: the channel plugins in parallel (plus the
+        // global platform plugins), filtered to tracks whose
+        // artist names this artist. When every channel throws,
+        // the search failed (Yingxia `search.failed`,
         // `MusicView.swift:788`) — an empty result from a
-        // catalog that answered is not a failure.
-        let catalogs: [any MusicCatalogSource] = [
-            QQMusicCatalog(), NeteaseMusicCatalog(), MiguMusicCatalog(), KuwoMusicCatalog(),
-        ]
+        // channel that answered is not a failure.
         let perCatalog = await withTaskGroup(of: [PlaylistTrack]?.self) { group in
-            for catalog in catalogs {
-                group.addTask { try? await catalog.search(query, page: 1) }
+            for platform in channels {
+                group.addTask { @MainActor in
+                    try? await AlohaChannelPlugin.searchTracks(platform, query: query, limit: 30)
+                }
             }
             var collected: [[PlaylistTrack]?] = []
             for await result in group { collected.append(result) }
             return collected
         }
-        loadFailed = perCatalog.allSatisfy { $0 == nil }
+        let globalLists = await AlohaGlobalPlugin.searchTracks(query: query)
+        loadFailed = !channels.isEmpty && perCatalog.allSatisfy { $0 == nil }
+            && globalLists.isEmpty
         let wanted = SourcedSearch.normalize(query)
-        songs = SourcedSearch.merge(perCatalog.compactMap { $0 }).filter { track in
+        songs = SourcedSearch.merge(perCatalog.compactMap { $0 } + globalLists).filter { track in
             guard let artist = track.artist else { return false }
             let normalized = SourcedSearch.normalize(artist)
             return normalized.contains(wanted) || wanted.contains(normalized)
         }
-        // Albums: QQ + NetEase album search, same filter on the
+        // Albums: QQ + NetEase channel-plugin album search
+        // (`search@1.searchAlbums`), same filter on the
         // subtitle (the album's artist).
-        let albumSources: [any MusicCollectionSource] = [QQMusicCatalog(), NeteaseMusicCatalog()]
         let perSource = await withTaskGroup(of: [MusicCollection].self) { group in
-            for source in albumSources {
-                group.addTask { (try? await source.searchCollections(query, kind: .album, page: 1)) ?? [] }
+            for id in ["qq", "netease"] where AlohaChannelPlugin.isAvailable(id) {
+                group.addTask { @MainActor in
+                    guard let plugin = AlohaChannelPlugin.platform(id),
+                          let platform = MusicPlatform(rawValue: id) else { return [] }
+                    let found = (try? await plugin.searchAlbums(keyword: query, limit: 30)) ?? []
+                    return found.map { album in
+                        MusicCollection(
+                            kind: .album, platform: platform, collectionID: album.id,
+                            title: album.title,
+                            subtitle: album.artistName.isEmpty ? nil : album.artistName,
+                            artworkURLString: album.coverURL?.absoluteString,
+                            trackCount: album.trackCount)
+                    }
+                }
             }
             var collected: [[MusicCollection]] = []
             for await collections in group { collected.append(collections) }
@@ -398,14 +419,31 @@ struct MusicArtistView: View {
             return normalized.contains(wanted) || wanted.contains(normalized)
         }
         // The NetEase artist record (photo fallback when Apple
-        // lacks the artist) and Apple's albums for the artist.
-        if record == nil {
-            record = try? await NeteaseMusicCatalog().searchArtists(query, page: 1)
-                .first { SourcedSearch.normalize($0.name) == wanted }
+        // lacks the artist) and Apple's albums for the artist,
+        // both through their channel plugins (`search@1.
+        // searchArtists` / `catalog@1.getArtistAlbums`).
+        if record == nil, let plugin = AlohaChannelPlugin.platform("netease") {
+            let found = (try? await plugin.searchArtists(keyword: query, limit: 10)) ?? []
+            record = found.first { SourcedSearch.normalize($0.name) == wanted }
+                .map { MusicArtist(artistID: $0.id, name: $0.name, platform: .netease,
+                                   artworkURLString: $0.coverURL?.absoluteString) }
         }
         if let appleArtist = await appleArtist() {
             appleRecord = appleArtist
-            appleAlbums = (try? await AppleMusicCatalog().artistAlbums(artistID: appleArtist.artistID)) ?? []
+            if let plugin = AlohaChannelPlugin.platform("apple") {
+                let artist = AlohaPluginArtist(
+                    id: appleArtist.artistID, name: appleArtist.name,
+                    coverURL: appleArtist.artworkURL, provider: "aloha-apple")
+                let found = (try? await plugin.artistAlbums(artist, limit: 30)) ?? []
+                appleAlbums = found.map { album in
+                    AppleMusicMetadata(
+                        kind: .album, collectionID: album.id,
+                        artistID: appleArtist.artistID, title: album.title,
+                        artist: album.artistName.isEmpty ? nil : album.artistName,
+                        artworkURLString: album.coverURL?.absoluteString,
+                        trackCount: album.trackCount)
+                }
+            }
         }
         // A liked artist keeps the picture found here for Liked
         // Artists (1.0.107, Yingxia `App/MusicView.swift:993-994`).
@@ -420,9 +458,16 @@ struct MusicArtistView: View {
     /// picture is Apple's).
     private func appleArtist() async -> MusicArtist? {
         if let artist, artist.platform == nil { return artist }
-        let matches = try? await AppleMusicCatalog().searchArtists(name)
-        return matches?.first { SourcedSearch.normalize($0.name) == SourcedSearch.normalize(name) }
-            ?? matches?.first
+        // Apple only through its channel plugin
+        // (`search@1.searchArtists`); no plugin, no record.
+        guard let plugin = AlohaChannelPlugin.platform("apple") else { return nil }
+        let found = (try? await plugin.searchArtists(keyword: name, limit: 10)) ?? []
+        let matches = found.map {
+            MusicArtist(artistID: $0.id, name: $0.name,
+                        artworkURLString: $0.coverURL?.absoluteString)
+        }
+        return matches.first { SourcedSearch.normalize($0.name) == SourcedSearch.normalize(name) }
+            ?? matches.first
     }
 
     // MARK: Play

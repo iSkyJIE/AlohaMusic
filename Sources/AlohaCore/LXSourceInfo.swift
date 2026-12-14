@@ -271,7 +271,7 @@ public enum LXMusicInfo {
         case .kuwo:
             info["rid"] = songID
         case .migu:
-            if let ids = MiguProvider.splitID(songID) {
+            if let ids = splitMiguID(songID) {
                 info["songmid"] = ids.copyright
                 info["copyrightId"] = ids.copyright
                 info["contentId"] = ids.content
@@ -280,6 +280,15 @@ public enum LXMusicInfo {
             break
         }
         return info
+    }
+
+    /// Migu's `"contentId_copyrightId"` song ID, split for the
+    /// LX `musicInfo` fields above; nil when either part is
+    /// missing. Pure ID shape, no endpoint.
+    static func splitMiguID(_ songID: String) -> (content: String, copyright: String)? {
+        guard let at = songID.firstIndex(of: "_"),
+              at != songID.startIndex, songID.index(after: at) != songID.endIndex else { return nil }
+        return (String(songID[..<at]), String(songID[songID.index(after: at)...]))
     }
 
     /// `"MM:SS"` always (Yingxia `lx.js` L98-101: `%02d:%02d`

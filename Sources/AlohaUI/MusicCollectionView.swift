@@ -457,26 +457,62 @@ struct MusicCollectionView: View {
     /// come from the chart endpoint (see
     /// QQMusicCatalog.tracks(of:)).
     private var source: (any MusicCollectionSource)? {
+        // Only the listener's own libraries are host-served;
+        // QQ/NetEase collections come from their channel
+        // plugins in `loadTracks` (Jack 2026-12-14: no host
+        // catalog fallback behind an added address).
         switch collection.platform {
-        case .qq: return viewModel.subscription.hasOfficialSource ? QQMusicCatalog() : nil
-        case .netease: return viewModel.subscription.hasOfficialSource ? NeteaseMusicCatalog() : nil
         case .server: return MusicServerCatalog()
         case .local: return MusicLocalCatalog()
-        case .kuwo, .migu, .ext: return nil
+        case .qq, .netease, .kuwo, .migu, .ext: return nil
         }
     }
 
     private func loadTracks() async {
-        // Channel plugin present → it reads the playlist
-        // (catalog@1), replacing the official-source gate.
-        if collection.kind == .playlist,
-           AlohaChannelPlugin.isAvailable(collection.platform) {
+        // Channel plugin present → it reads the collection
+        // (catalog@1.getPlaylistDetail / getAlbumDetail);
+        // absent → the error state below, never a host catalog
+        // (Jack 2026-12-14).
+        if AlohaChannelPlugin.isAvailable(collection.platform),
+           let plugin = AlohaChannelPlugin.platform(collection.platform.rawValue) {
             guard !isLoading else { return }
             isLoading = true; loadError = nil
             defer { isLoading = false }
             do {
-                tracks = try await AlohaChannelPlugin.playlistTracks(
-                    collection.platform.rawValue, playlistId: collection.collectionID).tracks
+                if collection.kind == .playlist {
+                    tracks = try await AlohaChannelPlugin.playlistTracks(
+                        collection.platform.rawValue, playlistId: collection.collectionID).tracks
+                } else {
+                    let album = AlohaPluginAlbum(
+                        id: collection.collectionID, title: collection.title,
+                        artistName: collection.subtitle ?? "",
+                        coverURL: collection.artworkURLString.flatMap(URL.init(string:)),
+                        trackCount: collection.trackCount, releaseType: nil,
+                        releaseDateMS: nil,
+                        provider: AlohaChannelPlugin.providerID(collection.platform.rawValue))
+                    let songs = try await plugin.albumSongs(album)
+                    AlohaPluginSongRegistry.shared.remember(songs)
+                    // Same track shape the channel plugin's
+                    // playlist path returns (AlohaChannelPlugin
+                    // .track): the channel's own source/id, so
+                    // playback and labels stay the channel's.
+                    tracks = songs.map { song in
+                        var albumIDs: [MusicPlatform: String]?
+                        if let albumID = song.data["albumMid"]?.string
+                            ?? song.data["albumId"]?.string, !albumID.isEmpty {
+                            albumIDs = [collection.platform: albumID]
+                        }
+                        return PlaylistTrack(
+                            videoId: song.id, title: song.title,
+                            artist: song.artists.isEmpty ? nil : song.artists,
+                            durationSeconds: song.duration > 0 ? song.duration : nil,
+                            coverURLString: song.coverURL?.absoluteString,
+                            source: PlaylistSource(rawValue: collection.platform.rawValue),
+                            catalogIDs: [collection.platform: song.id],
+                            album: song.album.isEmpty ? nil : song.album,
+                            albumIDs: albumIDs)
+                    }
+                }
                 loadFailed = tracks.isEmpty
             } catch {
                 loadFailed = true
@@ -612,14 +648,13 @@ struct MusicCollectionView: View {
     /// album, so the title has to match after normalizing (the
     /// search already ranks by title).
     private func loadAppleEnrichment() async {
-        guard viewModel.subscription.hasOfficialSource
-                || AlohaChannelPlugin.isAvailable("apple"),
+        // Apple metadata only through its channel plugin
+        // (Jack 2026-12-14); no plugin, header stays as is.
+        guard AlohaChannelPlugin.isAvailable("apple"),
               collection.kind == .album else { return }
         let query = ([collection.title] + [collection.subtitle].compactMap { $0 }).joined(separator: " ")
         guard !query.isEmpty else { return }
-        let matches = AlohaChannelPlugin.isAvailable("apple")
-            ? ((try? await AlohaChannelPlugin.appleAlbums(query: query)) ?? [])
-            : ((try? await AppleMusicCatalog().searchAlbums(query)) ?? [])
+        let matches = (try? await AlohaChannelPlugin.appleAlbums(query: query)) ?? []
         let wanted = SourcedSearch.normalize(collection.title)
         if let match = matches.first(where: { SourcedSearch.normalize($0.title) == wanted }) {
             apple = match

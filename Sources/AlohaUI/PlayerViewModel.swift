@@ -22,8 +22,10 @@ import UIKit
 // Kuwo / Migu, from search or a saved sourced playlist) resolve
 // through the music-source channel chain at play time
 // (`SourceResolver`), with the channel's upstream shown as the audio
-// source label. The chain is the subscription channels first, then
-// the user's imported LX sources as the fallback (Phase 2).
+// source label. The chain is the user's imported LX sources,
+// extensions and platform plugins (incl. the 官方源 plugin's
+// channels) — no host channels from an added address
+// (Jack 2026-12-14).
 // Sourced tracks have no video: `showsVideoAction` is
 // false for them and the video player never opens.
 
@@ -3637,9 +3639,13 @@ public final class PlayerViewModel {
         let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes(
             disabledChannels: settings.disabledChannels)
         let fingerprint = [
-            subscription.listing.channels.map(\.id).joined(separator: ","),
-            subscription.listing.api,
-            subscription.listing.routes.order.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
+            // No host channels from the added listing (Jack
+            // 2026-12-14); the companion catalogs below are
+            // the channel/global plugins, so their presence
+            // is part of the fingerprint.
+            AlohaChannelPlugin.ids.filter { AlohaChannelPlugin.isAvailable($0) }
+                .joined(separator: ","),
+            AlohaGlobalPlugin.platforms.map(\.provider).joined(separator: ","),
             lx.0.map(\.id).joined(separator: ","),
             lx.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             ext.0.map(\.id).joined(separator: ","),
@@ -3654,10 +3660,14 @@ public final class PlayerViewModel {
             cachedResolver = subscription.makeResolver(
                 settings: settings, extraProviders: lx.0 + ext.0 + plugin.0,
                 extraOrder: lx.1 + ext.1 + plugin.1,
-                // Catalog companion lookup only with the
-                // official source added (nothing built in).
-                catalogs: (subscription.hasOfficialSource
-                    ? [QQMusicCatalog(), NeteaseMusicCatalog(), KuwoMusicCatalog(), MiguMusicCatalog()] : [])
+                // Catalog companion lookup through plugin
+                // catalogs only (Jack 2026-12-14: no host
+                // QQ/NetEase/Kuwo/Migu catalogs): the channel
+                // plugins that are in use, plus the global
+                // platform plugins.
+                catalogs: [MusicPlatform.qq, .netease, .kuwo, .migu]
+                    .filter { AlohaChannelPlugin.isAvailable($0) }
+                    .map { AlohaChannelCatalog(platform: $0) as any MusicCatalogSource }
                     + AlohaGlobalPlugin.catalogs,
                 health: healthStore)
             cachedResolverFingerprint = fingerprint
@@ -3676,8 +3686,9 @@ public final class PlayerViewModel {
     /// (`NoSourceCouldPlay`), without them it means there is
     /// nothing to ask at all.
     private var resolverHasProviders: Bool {
-        guard let subscription else { return false }
-        if !subscription.listing.channels.isEmpty { return true }
+        guard subscription != nil else { return false }
+        // The added listing builds no host providers any more
+        // (Jack 2026-12-14); only LX/ext/plugin routes count.
         if let lx = lxSources, !lx.providersAndRoutes().0.isEmpty { return true }
         if let ext = extSources, !ext.providersAndRoutes().0.isEmpty { return true }
         if !AlohaPluginManager.shared.streamProvidersAndRoutes().0.isEmpty { return true }
