@@ -312,7 +312,23 @@ private struct AlohaMainNavigation: View {
         // `NativeTabPush`). The visible tab is the
         // section itself, or More when it folds there.
         let visible = barTabs.contains(target) ? target : .more
-        let prepared = reduceMotion ? nil : AlohaPageSlide.prepare()
+        // Coda `slide` hidesOld/hidesNew (IOSMainWindow.swift:
+        // 1270-1283): a page under a Cover Flow row, before or
+        // after, is never shown in landscape — its picture and
+        // live rendering stay out of the push, which is the
+        // snapshot transition's whole point. Rendering page +
+        // picture + live row together made switching laggier
+        // than before the root row (Jack 2026-12-13).
+        let rowBefore = landscape && coverFlowCenter.top != nil
+            && (coverFlowCenter.top?.current == landscapeShortcut
+                || (landscapeShortcut == .cloud
+                    && coverFlowCenter.top?.current == .library))
+        let rowAfter: Bool = switch shortcut {
+        case .library, .cloud, .recents, .collections: true
+        case .recommend, .explore, .downloaded: false
+        }
+        let prepared = reduceMotion ? nil
+            : AlohaPageSlide.prepare(snapshot: !rowBefore)
         // The push supplies the motion, so the switch
         // itself (selection, More path, pop-to-root)
         // must not also animate under it: a still
@@ -330,7 +346,7 @@ private struct AlohaMainNavigation: View {
             openSection(target)
         }
         if let prepared, let index = barTabs.firstIndex(of: visible) {
-            prepared.run(forward: forward, tab: index)
+            prepared.run(forward: forward, tab: index, hidesOld: rowBefore, hidesNew: rowAfter)
         } else {
             prepared?.cancel()
             // No picture could be prepared: Coda's

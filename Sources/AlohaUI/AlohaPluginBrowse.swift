@@ -2807,6 +2807,12 @@ struct AlohaExploreView: View {
             // ExploreCatalog.load (AggregateExplore.swift:64-77):
             // dynamic shelves arrive per platform; categories
             // recompute from browsingPlatforms, no page rebuild.
+            // Deferred past the page push: cached shelves show
+            // at once, the refresh must not compete with the
+            // switch animation (Jack 2026-12-13: switching
+            // laggier than before).
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
             for platform in platforms {
                 _ = await platform.refreshExploreShelves()
             }

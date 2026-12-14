@@ -344,7 +344,8 @@ enum AlohaPageSlide {
         /// the stack's top page to change as well —
         /// the same "target page is in" fact Coda's
         /// check reads off the tab swap.
-        func run(forward: Bool, tab index: Int) {
+        func run(forward: Bool, tab index: Int, hidesOld: Bool = false, hidesNew: Bool = false) {
+            if hidesOld { picture?.isHidden = true }
             var waited = 0
             func check() {
                 let tabShown = controller.selectedIndex == index
@@ -352,17 +353,28 @@ enum AlohaPageSlide {
                 let pageSwapped = index != initialIndex
                     || AlohaPageSlide.navigationTop(in: controller.selectedViewController)
                         .map(ObjectIdentifier.init) != initialTop
-                if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward) }
+                if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward, hidesNew: hidesNew) }
                 waited += 1
-                DispatchQueue.main.async(execute: check)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0, execute: check)
             }
             check()
         }
 
-        private func start(forward: Bool) {
+        private func start(forward: Bool, hidesNew: Bool = false) {
             let width = container.bounds.width
             let side: CGFloat = forward ? 1 : -1
             CATransaction.begin()
+            if hidesNew {
+                // Coda `hidesNew` (IOSMainWindow.swift:1444-1452):
+                // the page under the incoming Cover Flow row is
+                // never shown, so it does not render/move under
+                // the row push at all.
+                let hide = CABasicAnimation(keyPath: "opacity")
+                hide.fromValue = 0
+                hide.toValue = 0
+                hide.duration = AlohaPageSlide.duration + 0.3
+                container.layer.add(hide, forKey: "aloha.tabHide")
+            }
             CATransaction.setCompletionBlock { [picture] in picture?.removeFromSuperview() }
             let incoming = CABasicAnimation(keyPath: "transform.translation.x")
             incoming.fromValue = side * width
@@ -389,7 +401,6 @@ enum AlohaPageSlide {
             let container = container
             DispatchQueue.main.async {
                 AlohaPageSlide.dropFades(in: container, depth: 4)
-                DispatchQueue.main.async { AlohaPageSlide.dropFades(in: container, depth: 4) }
             }
         }
     }
@@ -422,10 +433,10 @@ enum AlohaPageSlide {
         return nil
     }
 
-    static func prepare() -> Prepared? {
+    static func prepare(snapshot: Bool = true) -> Prepared? {
         guard let (controller, container) = pages(),
               let host = container.superview else { return nil }
-        let picture = container.snapshotView(afterScreenUpdates: false)
+        let picture = snapshot ? container.snapshotView(afterScreenUpdates: false) : nil
         if let picture {
             picture.frame = container.frame
             picture.isUserInteractionEnabled = false
@@ -540,6 +551,11 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
             apply()
         }
 
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            reclaimContainer()
+        }
+
         override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
             super.traitCollectionDidChange(previousTraitCollection)
             // A turn/fold re-traits the window: re-assert
@@ -571,6 +587,40 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
             } else {
                 tabs.tabBar.isHidden = hidesBar
             }
+            reclaimContainer()
+            if hidesBar {
+                // The turn's layout can land after this apply
+                // and re-inset the page beside the hidden
+                // sidebar (Duo outer landscape, Jack
+                // 2026-12-13: whole page shifted right).
+                DispatchQueue.main.async { [weak self] in self?.reclaimContainer() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                    self?.reclaimContainer()
+                }
+            }
+        }
+
+        /// Duo's outer landscape is regular-width, so the
+        /// tab view takes sidebar form (Coda's phone
+        /// landscape is compact, bottom-bar form, and never
+        /// meets this): hiding the bar left the page
+        /// container inset beside the gone sidebar, the
+        /// whole page shifted right and clipped, and the
+        /// explore shelves added the same leading safe area
+        /// again. While the chrome bar replaces the
+        /// sidebar, the page container is the full tab view.
+        private func reclaimContainer() {
+            guard hidesBar, window != nil,
+                  let root = window?.rootViewController,
+                  let tabs = Self.tabBarController(in: root) else { return }
+            let container = tabs.view.subviews
+                .filter { view in
+                    !view.isHidden && view.bounds.width > 0 && view.bounds.height > 0
+                        && !tabs.tabBar.isDescendant(of: view)
+                }
+                .max { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }
+            guard let container, container.frame != tabs.view.bounds else { return }
+            container.frame = tabs.view.bounds
         }
 
         private static func tabBarController(in controller: UIViewController) -> UITabBarController? {
