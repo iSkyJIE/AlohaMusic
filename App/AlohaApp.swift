@@ -147,14 +147,32 @@ private struct AlohaMainNavigation: View {
 
     /// Re-tapping the current tab pops its stack to root. A
     /// launch/overflow section not in the bar shows as More.
+    /// Switching follows Coda (Wow-CaiCai/Coda 0.1.7): the
+    /// bar selects through `tabSelection`, so every switch
+    /// pushes left or right by bar order
+    /// (IOSMainWindow.swift:1225-1232, order :1234-1236);
+    /// a native-bar tap has already swapped the pages, and
+    /// `NativeTabPush.push` runs a system push transition
+    /// on the page container over the same time and curve
+    /// (:1248-1289 slide tapped, :1381-1389 push;
+    /// PageSlide 0.38s timingCurve 0.32/0.72/0/1,
+    /// Theme.swift:192-196). Reduce Motion: no push
+    /// (:1267,1278). The landscape chrome bar already
+    /// switches this way (`applyCoverFlowShortcut`).
     private var selectionBinding: Binding<MainTab> {
         Binding(
             get: { barTabs.contains(selection) ? selection : .more },
             set: { tab in
+                let visible = barTabs.contains(selection) ? selection : .more
                 if tab == selection { paths[tab] = NavigationPath() }
                 chromeShortcut = nil
                 moreShortcutTarget = nil
                 selection = tab
+                guard tab != visible, !reduceMotion else { return }
+                let forward = (barTabs.firstIndex(of: tab) ?? 0)
+                    > (barTabs.firstIndex(of: visible) ?? 0)
+                AlohaPageSlideDirection.set(forward)
+                AlohaPageSlide.push(forward: forward)
             })
     }
 
