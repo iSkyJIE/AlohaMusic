@@ -857,7 +857,7 @@ struct AlohaRootView: View {
             // Plugin root-layer Cover Flow (the app mounts
             // its own above the TabView): pages publish,
             // this overlay draws while landscape.
-            .overlay { AlohaCoverFlowRootOverlay() }
+            .overlay { AlohaCoverFlowRootOverlay(settings: viewModel.settingsStore.settings) }
             #endif
             // The colour theme (1.0.31, Yingxia ColorThemes):
             // the accent tints the home's controls and the mini
@@ -2902,6 +2902,13 @@ struct HistoryAllView: View {
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: .recents,
+            // Empty/loading history is still the
+            // landscape row page (empty state), like
+            // 音乐库: without this the portrait page
+            // showed until entries loaded, then the
+            // row replaced it — the flash (Jack
+            // 2026-12-14).
+            allowsEmpty: true,
             onPlay: { index in
                 let trackEntries = entries.filter { $0.track != nil }
                 if trackEntries.indices.contains(index) {
@@ -3782,7 +3789,7 @@ struct NowPlayingZoomSourceModifier: ViewModifier {
 private struct NowPlayingZoomDestinationModifier: ViewModifier {
     let zoom: Namespace.ID?
     func body(content: Content) -> some View {
-        if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone, let zoom {
+        if #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
             content.navigationTransition(.zoom(sourceID: "music.nowPlaying", in: zoom))
         } else {
             content
@@ -3907,7 +3914,15 @@ struct NowPlayingPresenter: View {
                     // the default black the zoom collapse
                     // exposed (Jack 2026-12-13).
                     .presentationBackground {
-                        ThemeBackdrop(settings: viewModel.settingsStore.settings)
+                        // Coda IOSMainWindow.swift:943-950:
+                        // clear; the player's own backdrop is
+                        // the ground. Theme ground only for
+                        // the other skins (black-collapse fix).
+                        if player.presentedStyle == .coda {
+                            Color.clear
+                        } else {
+                            ThemeBackdrop(settings: viewModel.settingsStore.settings)
+                        }
                     }
             }
             .fullScreenCover(isPresented: $player.videoPresented) {

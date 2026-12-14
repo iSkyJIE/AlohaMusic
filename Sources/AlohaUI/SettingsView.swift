@@ -193,10 +193,11 @@ extension View {
             .background { AlohaUnclippedListCell() }
     }
 
-    /// Yingxia `formRowButton()` (SettingsView.swift:954-960):
-    /// on iOS a no-op — the row button keeps the form's tint,
-    /// title colour follows the Aloha colour theme (Jack 2026-12-11 19:14 HST).
-    func settingsFormRowButton() -> some View { self }
+    /// Row button: plain, so the page accent tint (switches /
+    /// selected values only) does not paint normal row text
+    /// accent — Jack 2026-12-14 plugin settings screenshot:
+    /// account / library titles and values all pink.
+    func settingsFormRowButton() -> some View { buttonStyle(.plain) }
 }
 
 /// Yingxia `SettingsIcon` (App/SettingsView.swift:823-854) +
@@ -234,8 +235,8 @@ struct SettingsFormLabel: View {
     var tint: Color = .gray
     let title: String
     var subtitle: String? = nil
-    /// Title colour follows the Aloha colour theme (Jack
-    /// 2026-12-11 19:14 HST), not Yingxia's black.
+    /// Normal text stays primary; theme accent is only for
+    /// selected/highlight (Jack, whole-app theme rule).
     var titleColor: Color = .primary
     var body: some View {
         Label {
@@ -340,7 +341,6 @@ private struct SettingsGlassPageContent<Content: View>: View {
         let theme = store.settings
         content
             .formStyle(.grouped)
-            .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
             .scrollContentBackground(.hidden)
             .listSectionSpacing(20)
@@ -699,7 +699,7 @@ struct SettingsView: View {
     private func settingsRow(symbol: String, tint: Color, title: String, value: String? = nil) -> some View {
         HStack(spacing: 8) {
             SettingsFormLabel(symbol: symbol, tint: tint, title: title,
-                              titleColor: settingsStore.settings.themeAccent)
+                              titleColor: .primary)
                 .lineLimit(1).layoutPriority(1)
             Spacer(minLength: 0)
             if let value {
@@ -1002,7 +1002,7 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     SettingsFormLabel(symbol: "slider.vertical.3", tint: .purple,
                                       title: L.string("sound.title"),
-                                      titleColor: settingsStore.settings.themeAccent)
+                                      titleColor: .primary)
                         .lineLimit(1).layoutPriority(1)
                     Spacer(minLength: 0)
                     Text(MusicSoundController.shared.summary)
@@ -1028,7 +1028,7 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     SettingsFormLabel(symbol: "textformat", tint: .orange,
                                       title: L.string("lyrics.appearance"),
-                                      titleColor: settingsStore.settings.themeAccent)
+                                      titleColor: .primary)
                         .lineLimit(1).layoutPriority(1)
                     Spacer(minLength: 0)
                     Text(lookValue).foregroundStyle(.secondary).lineLimit(1)
@@ -2821,7 +2821,7 @@ struct AlohaBackupView: View {
                     } label: {
                         SettingsActionLabel(symbol: "square.and.arrow.up", tint: .blue,
                                             title: L.string("settings.backup.export"),
-                                            titleColor: settingsStore.settings.themeAccent)
+                                            titleColor: .primary)
                     }
                     .settingsFormRowButton()
                     Button {
@@ -2829,7 +2829,7 @@ struct AlohaBackupView: View {
                     } label: {
                         SettingsActionLabel(symbol: "square.and.arrow.down", tint: .green,
                                             title: L.string("settings.backup.import"),
-                                            titleColor: settingsStore.settings.themeAccent)
+                                            titleColor: .primary)
                     }
                     .settingsFormRowButton()
                 } header: {
@@ -2846,7 +2846,7 @@ struct AlohaBackupView: View {
                     } label: {
                         SettingsFormLabel(symbol: "list.bullet.rectangle.fill", tint: .indigo,
                                           title: L.string("settings.backup.subscriptions.export"),
-                                          titleColor: settingsStore.settings.themeAccent)
+                                          titleColor: .primary)
                     }
                     NavigationLink {
                         AlohaSubscriptionImportView(settingsStore: settingsStore, subscription: subscription,
@@ -2854,7 +2854,7 @@ struct AlohaBackupView: View {
                     } label: {
                         SettingsFormLabel(symbol: "text.badge.plus", tint: .teal,
                                           title: L.string("settings.backup.subscriptions.import"),
-                                          titleColor: settingsStore.settings.themeAccent)
+                                          titleColor: .primary)
                     }
                 } header: {
                     Text(L.string("settings.backup.subscriptions"))
@@ -2869,7 +2869,7 @@ struct AlohaBackupView: View {
                             SettingsFormLabel(symbol: "server.rack", tint: .blue,
                                               title: L.string("settings.backup.webdav.server"),
                                               subtitle: webdav.serverSummary,
-                                              titleColor: settingsStore.settings.themeAccent)
+                                              titleColor: .primary)
                         }
                         Button {
                             Task {
@@ -2884,7 +2884,7 @@ struct AlohaBackupView: View {
                                                     RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: Date())
                                                 },
                                                 busy: webdav.busy,
-                                                titleColor: settingsStore.settings.themeAccent)
+                                                titleColor: .primary)
                         }
                         .settingsFormRowButton()
                         .disabled(webdav.busy)
@@ -2895,13 +2895,13 @@ struct AlohaBackupView: View {
                         } label: {
                             SettingsFormLabel(symbol: "clock.arrow.circlepath", tint: .orange,
                                               title: L.string("settings.backup.webdav.restore"),
-                                              titleColor: settingsStore.settings.themeAccent)
+                                              titleColor: .primary)
                         }
                         Toggle(isOn: $webdav.autoBackup) {
                             SettingsFormLabel(symbol: "calendar.badge.clock", tint: .purple,
                                               title: L.string("settings.backup.webdav.auto"),
                                               subtitle: L.string("settings.backup.webdav.daily"),
-                                              titleColor: settingsStore.settings.themeAccent)
+                                              titleColor: .primary)
                         }
                     } else {
                         NavigationLink {
@@ -2910,7 +2910,7 @@ struct AlohaBackupView: View {
                             SettingsFormLabel(symbol: "server.rack", tint: .blue,
                                               title: L.string("settings.backup.webdav.setup"),
                                               subtitle: L.string("settings.backup.webdav.setupNote"),
-                                              titleColor: settingsStore.settings.themeAccent)
+                                              titleColor: .primary)
                         }
                     }
                 } header: {
@@ -3185,7 +3185,7 @@ struct AlohaWebDAVServerView: View {
                 } label: {
                     SettingsActionLabel(symbol: "cloud.fill", tint: .blue,
                                         title: L.string("settings.backup.webdav.jianguoyun"),
-                                        titleColor: settingsStore.settings.themeAccent)
+                                        titleColor: .primary)
                 }
                 .settingsFormRowButton()
             } footer: {
@@ -3199,7 +3199,7 @@ struct AlohaWebDAVServerView: View {
                     SettingsActionLabel(symbol: "checkmark.circle.fill", tint: .green,
                                         title: L.string("settings.backup.webdav.save"),
                                         busy: webdav.busy,
-                                        titleColor: settingsStore.settings.themeAccent)
+                                        titleColor: .primary)
                 }
                 .settingsFormRowButton()
                 .disabled(webdav.serverURL.isEmpty || webdav.busy)
@@ -3259,7 +3259,7 @@ struct AlohaWebDAVRestoreView: View {
                     }
                 } label: {
                     SettingsActionLabel(symbol: "doc.zipper", tint: .orange, title: name,
-                                        titleColor: settingsStore.settings.themeAccent)
+                                        titleColor: .primary)
                 }
                 .settingsFormRowButton()
             }
@@ -3353,14 +3353,14 @@ struct AlohaSubscriptionExportView: View {
                             SettingsActionLabel(symbol: "doc.on.doc", tint: .blue,
                                                 title: L.string("settings.backup.subscriptions.copy"),
                                                 value: copied ? L.string("settings.backup.subscriptions.copied") : nil,
-                                                titleColor: settingsStore.settings.themeAccent)
+                                                titleColor: .primary)
                         }
                         .settingsFormRowButton()
                         ShareLink(item: text,
                                   preview: SharePreview(L.string("settings.backup.subscriptions.export"))) {
                             SettingsActionLabel(symbol: "square.and.arrow.up", tint: .green,
                                                 title: L.string("settings.backup.subscriptions.share"),
-                                                titleColor: settingsStore.settings.themeAccent)
+                                                titleColor: .primary)
                         }
                     }
                 }
@@ -3403,7 +3403,7 @@ struct AlohaSubscriptionImportView: View {
                     Button { choosesFile = true } label: {
                         SettingsActionLabel(symbol: "doc.text", tint: .blue,
                                             title: L.string("settings.backup.subscriptions.chooseFile"),
-                                            titleColor: settingsStore.settings.themeAccent)
+                                            titleColor: .primary)
                     }
                     .settingsFormRowButton()
                 } footer: {
@@ -3417,7 +3417,7 @@ struct AlohaSubscriptionImportView: View {
                                 title: items.isEmpty
                                     ? L.string("settings.backup.subscriptions.add")
                                     : String(format: L.string("settings.backup.subscriptions.addCount"), items.count),
-                                titleColor: settingsStore.settings.themeAccent)
+                                titleColor: .primary)
                             Spacer(minLength: 0)
                             if let progress {
                                 Text("\(progress + 1) / \(items.count)").foregroundStyle(.secondary)
@@ -5646,7 +5646,7 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                     SettingsFormLabel(symbol: "music.note",
                                       tint: isOn ? settingsStore.settings.themeAccent : .gray,
                                       title: L.string("lx.useThisSource"),
-                                      titleColor: settingsStore.settings.themeAccent)
+                                      titleColor: .primary)
                 }
                 .accessibilityIdentifier("sources.official.use")
             } footer: {
@@ -5663,7 +5663,7 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                 } label: {
                     SettingsFormLabel(symbol: "link", tint: settingsStore.settings.themeAccent,
                                       title: L.string("lx.address"),
-                                      titleColor: settingsStore.settings.themeAccent)
+                                      titleColor: .primary)
                 }
                 Button {
                     Task { await update() }
@@ -5671,7 +5671,7 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                     SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
                                         title: L.string("lx.updateSource"),
                                         busy: updating,
-                                        titleColor: settingsStore.settings.themeAccent)
+                                        titleColor: .primary)
                 }
                 .disabled(updating)
                 .accessibilityIdentifier("sources.official.update")

@@ -895,6 +895,10 @@ final class AlohaCoverFlowCenter: ObservableObject {
 struct AlohaCoverFlowRootOverlay: View {
     var expected: AlohaCoverFlowShortcut? = nil
     var gated = false
+    /// Theme for the opaque cover drawn while a row
+    /// page is expected but its publisher has not
+    /// landed yet (below).
+    var settings: PluginSettings? = nil
     @ObservedObject private var center = AlohaCoverFlowCenter.shared
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
@@ -972,6 +976,25 @@ struct AlohaCoverFlowRootOverlay: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
+                if shown == nil, orientation.isLandscape,
+                   entry != nil || (gated && expectsRow),
+                   let settings {
+                    // A row page （音乐库/最近播放） is the
+                    // showing section but its publisher
+                    // has not landed (tab just swapped,
+                    // history still loading): cover the
+                    // portrait page under us with the
+                    // opaque theme canvas at once, so it
+                    // never flashes before the row
+                    // (Jack 2026-12-14). Coda derives its
+                    // row synchronously from tab+path and
+                    // hides the page under it
+                    // (IOSMainWindow.swift:1008-1026,
+                    // 1270-1283 hidesOld/hidesNew); this
+                    // cover is that hidden page.
+                    ThemeBackdrop(settings: settings)
+                        .ignoresSafeArea()
+                }
                 if let shown {
                     // Static opaque floor: the strip the
                     // screen has not reached (or has left)
@@ -1021,14 +1044,21 @@ struct AlohaCoverFlowRootOverlay: View {
                 return
             }
             if displayed == nil || reduceMotion {
-                // In over an ordinary page (or first
-                // mount): start fully out on the side
-                // the page comes from, slide in once.
+                // Direct row screen, no slide-in: the
+                // tab underneath has already swapped
+                // to this section's portrait page, so
+                // sliding in over it (backdrop riding
+                // along) uncovered that portrait page
+                // for the whole slide — the flash Jack
+                // reported on 音乐库/最近播放
+                // (2026-12-14). Coda's row is the root
+                // layer itself with the page under it
+                // hidden (IOSMainWindow.swift:
+                // 1008-1026, 1270-1283); here the row
+                // simply is there, backdrop static.
                 displayed = entry
-                backdropMoves = true
-                guard !reduceMotion else { offset = 0; return }
-                offset = AlohaPageSlideDirection.forward ? 1 : -1
-                settle(token)
+                backdropMoves = false
+                offset = 0
             } else {
                 // Row to row: out, swap while fully out
                 // behind the static backdrop, back in

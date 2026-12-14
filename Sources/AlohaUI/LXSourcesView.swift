@@ -315,7 +315,7 @@ struct AlohaLXSourcePage: View {
                     SettingsFormLabel(symbol: "music.note",
                                       tint: current.enabled ? settingsStore.settings.themeAccent : .gray,
                                       title: L.string("lx.useThisSource"),
-                                      titleColor: settingsStore.settings.themeAccent)
+                                      titleColor: .primary)
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -338,7 +338,7 @@ struct AlohaLXSourcePage: View {
                     } label: {
                         SettingsFormLabel(symbol: "link", tint: settingsStore.settings.themeAccent,
                                           title: L.string("lx.address"),
-                                          titleColor: settingsStore.settings.themeAccent)
+                                          titleColor: .primary)
                     }
                     Button {
                         Task { await update() }
@@ -346,7 +346,7 @@ struct AlohaLXSourcePage: View {
                         SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
                                             title: L.string("lx.updateSource"),
                                             busy: updating,
-                                            titleColor: settingsStore.settings.themeAccent)
+                                            titleColor: .primary)
                     }
                     .disabled(updating)
                 } footer: {

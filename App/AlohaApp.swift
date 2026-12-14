@@ -107,6 +107,13 @@ private struct AlohaMainNavigation: View {
     /// over the page just switched to — duplicated
     /// cached page, Jack video 2026-12-13 dev182).
     @State private var shortcutAppliedAt = Date.distantPast
+    /// The section last pushed into More by a shortcut
+    /// (or the launch page): `NavigationPath` cannot be
+    /// inspected, so this plus the path count is how a
+    /// folded page already showing is recognised.
+    /// Cleared when More's stack empties or a bar tab
+    /// is tapped, so a More-tile page never matches it.
+    @State private var moreShortcutTarget: MainTab?
 
     private var landscapeShortcut: AlohaCoverFlowShortcut? {
         switch selection {
@@ -143,6 +150,7 @@ private struct AlohaMainNavigation: View {
             set: { tab in
                 if tab == selection { paths[tab] = NavigationPath() }
                 chromeShortcut = nil
+                moreShortcutTarget = nil
                 selection = tab
             })
     }
@@ -195,7 +203,8 @@ private struct AlohaMainNavigation: View {
         // landscape + the showing page's published row,
         // so shortcut switches stay in landscape.
         .overlay {
-            AlohaCoverFlowRootOverlay(expected: landscapeShortcut, gated: true)
+            AlohaCoverFlowRootOverlay(expected: landscapeShortcut, gated: true,
+                                      settings: viewModel.settingsStore.settings)
         }
         .overlay(alignment: .bottom) {
             if showsChromeBar {
@@ -257,6 +266,12 @@ private struct AlohaMainNavigation: View {
         .onChange(of: coverFlowChrome.pendingToken) { _, _ in
             if let shortcut = coverFlowChrome.pending { applyCoverFlowShortcut(shortcut) }
         }
+        // Back out of a folded shortcut page to the
+        // More list: the recorded target is gone, so
+        // the next capsule tap opens it afresh.
+        .onChange(of: paths[.more]?.count) { _, count in
+            if count == 0 { moreShortcutTarget = nil }
+        }
         .tint(viewModel.settingsStore.settings.themeAccent)
         // Yingxia ColorThemes.swift:425-428: custom scheme wins.
         .preferredColorScheme(viewModel.settingsStore.settings.customScheme
@@ -295,16 +310,31 @@ private struct AlohaMainNavigation: View {
         // `selection == .more`, so comparing sections
         // re-pushed the page already showing, and
         // 云盘/音乐库 share the library section.
-        // The already-there guard only holds when the
-        // target section itself is the shown tab. A
-        // More-folded target can match a stale
-        // `chromeShortcut` while another page (recents,
-        // entered from a More tile) is actually showing
-        // — guarding on the mark alone made that
-        // capsule dead (Jack 2026-12-13). Re-opening a
-        // folded section just resets More's path to it.
-        if shortcut == landscapeShortcut, target == selection {
+        // The already-there guard must not rest on the
+        // mark alone: a More-folded target can match a
+        // stale `chromeShortcut` while another page
+        // (recents, entered from a More tile) is
+        // actually showing — guarding on the mark alone
+        // made that capsule dead (Jack 2026-12-13). But
+        // requiring `target == selection` left every
+        // folded section （已缓存 on the phone bar)
+        // outside the guard, so each tap reset More's
+        // path and re-switched/reloaded the page
+        // already showing (Jack 2026-12-14). Proof is
+        // the recorded More target with More's stack
+        // exactly one deep — that page is up.
+        // Coda's `slide` likewise cancels when the tab
+        // does not change (IOSMainWindow.swift:
+        // 1269-1276, guard `selectedTab != from`).
+        let foldedShowing = selection == .more
+            && !barTabs.contains(target)
+            && moreShortcutTarget == target
+            && paths[.more]?.count == 1
+        if shortcut == landscapeShortcut, target == selection || foldedShowing {
             chromeShortcut = shortcut
+            // Folded page already up: a true no-op —
+            // resetting More's path is the reload.
+            if foldedShowing { return }
             if shortcut == .library || shortcut == .cloud {
                 paths[.library] = NavigationPath()
             } else if barTabs.contains(target) {
@@ -398,6 +428,7 @@ private struct AlohaMainNavigation: View {
             selection = tab
         } else {
             selection = .more
+            moreShortcutTarget = tab
             paths[.more] = NavigationPath([tab])
         }
     }
@@ -407,6 +438,7 @@ private struct AlohaMainNavigation: View {
         openedLaunchPage = true
         guard selection != .more, !barTabs.contains(selection),
               moreTabs.contains(selection) else { return }
+        moreShortcutTarget = selection
         paths[.more] = NavigationPath([selection])
     }
 

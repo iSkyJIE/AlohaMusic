@@ -309,11 +309,6 @@ struct CodaPlayerSkinView: View {
                     // inside geo (safe area). Coda backdrop
                     // ignoresSafeArea (NowPlayingView.swift:89,921)
                     // but our container clip below cropped it.
-                    backdrop
-                        .frame(width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
-                               height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
-                        .offset(x: (geo.safeAreaInsets.trailing - geo.safeAreaInsets.leading) / 2,
-                                y: (geo.safeAreaInsets.bottom - geo.safeAreaInsets.top) / 2)
                     if portraitLayout {
                         portrait(size: geo.size)
                     } else if splitLayout {
@@ -369,21 +364,13 @@ struct CodaPlayerSkinView: View {
             // Clip only while pulling down: a resting clip
             // cropped the full-window backdrop to the safe
             // area, leaving Duo side/bottom strips bare.
-            .modifier(AlohaCodaDismissClip(active: dismissDragOffset > 0,
-                                          radius: min(32, max(0, dismissDragOffset) / 4)))
-            .scaleEffect(dismissDragScale, anchor: .center)
-            .offset(y: dismissDragOffset)
-            .background {
-                AlohaCodaDismissPanObserver(
-                    isEnabled: !showsSourcePicker && loginRequest == nil,
-                    // Portrait only: sideways the controls
-                    // float over one column, and a full-width
-                    // exclusion would eat most of the pull.
-                    excludedBottomHeight: portraitLayout && !controlsCollapsed
-                        ? controlsHeight + 16 : 0,
-                    onChanged: dismissDragChanged,
-                    onEnded: dismissDragEnded)
-            }
+            // Coda: system zoom presentation owns pull-down
+            // dismiss (IOSMainWindow.swift:925-938 zoom,
+            // NowPlayingPresentation.swift:117-122). No custom
+            // drag/scale/clip: layering ours over the system
+            // zoom deformed the page into a double layer
+            // (Jack 2026-12-14 screenshots).
+            .background { backdrop.ignoresSafeArea() }
         }
         .foregroundStyle(.white)
         .tint(.white)

@@ -874,8 +874,13 @@ struct NowPlayingOpening: View {
             // and any transparent area showed the cover's
             // default black as a black rectangle while
             // collapsing (Jack 2026-12-13 video).
-            ThemeBackdrop(settings: viewModel.settingsStore.settings)
-                .ignoresSafeArea()
+            // 简约 ground is its fluid backdrop full-window;
+            // theme layer under it showed as the purple
+            // right/bottom strip (Jack 2026-12-14).
+            if player.presentedStyle != .coda {
+                ThemeBackdrop(settings: viewModel.settingsStore.settings)
+                    .ignoresSafeArea()
+            }
             if phaseStore.phase != .open {
                 NowPlayingWait(player: player, tint: averageColor.color)
             }
