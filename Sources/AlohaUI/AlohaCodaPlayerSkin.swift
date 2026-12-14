@@ -643,7 +643,8 @@ struct CodaPlayerSkinView: View {
                 // place before the panel appears (:412-415).
                 panelContent(page: displayedPage,
                              animated: !showsArtwork && !artworkWasShown,
-                             lyricsPresented: !showsArtwork)
+                             lyricsPresented: !showsArtwork,
+                             onLyricsControlsVisibilityChange: setControlsVisible)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.bottom, lyricsInterface ? 0 : controlsHeight)
                     // Annotation buttons over the panel's
@@ -929,7 +930,8 @@ struct CodaPlayerSkinView: View {
     private func landscapePanelColumn(width: CGFloat,
                                       metrics: Metrics) -> some View {
         ZStack(alignment: .bottom) {
-            panelContent(page: panel, animated: true)
+            panelContent(page: panel, animated: true,
+                         onLyricsControlsVisibilityChange: setControlsVisible)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.bottom, lyricsInterface ? 0 : controlsHeight)
                 .overlay(alignment: .bottomTrailing) {
@@ -1243,10 +1245,22 @@ struct CodaPlayerSkinView: View {
 
     // MARK: Panels
 
+    /// `onLyricsControlsVisibilityChange` is
+    /// `NowPlayingLyricsInterface.onVisibilityChange`
+    /// (AppleMusicLyricsColumn.swift:18-23), injected only by
+    /// the portrait (:466-471) and phone-landscape (:985-990)
+    /// layouts; the iPad split injects nil, so its lyrics
+    /// scroll never hides or reveals the always-visible
+    /// controls. Coda also gates the injection on
+    /// `usesPortraitLyricsInterface` (lyrics panel with
+    /// non-empty lyrics, NowPlayingView.swift:684-686); here
+    /// `lyricsPage` only builds the column in that state.
     private func panelContent(page: Panel, animated: Bool,
-                              lyricsPresented: Bool = true) -> some View {
+                              lyricsPresented: Bool = true,
+                              onLyricsControlsVisibilityChange: ((Bool) -> Void)? = nil) -> some View {
         ZStack {
-            panelPage(page, lyricsPresented: lyricsPresented)
+            panelPage(page, lyricsPresented: lyricsPresented,
+                      onLyricsControlsVisibilityChange: onLyricsControlsVisibilityChange)
                 .transition(.opacity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1256,7 +1270,8 @@ struct CodaPlayerSkinView: View {
 
     @ViewBuilder
     private func panelPage(_ page: Panel,
-                           lyricsPresented: Bool) -> some View {
+                           lyricsPresented: Bool,
+                           onLyricsControlsVisibilityChange: ((Bool) -> Void)?) -> some View {
         switch page {
         case .playlist:
             if let track = player.currentTrack {
@@ -1279,7 +1294,8 @@ struct CodaPlayerSkinView: View {
             AlohaCodaQueueView(player: player)
                 .transition(.opacity)
         case .lyrics:
-            lyricsPage(presented: lyricsPresented)
+            lyricsPage(presented: lyricsPresented,
+                       onControlsVisibilityChange: onLyricsControlsVisibilityChange)
                 .transition(.opacity)
         }
     }
@@ -1295,7 +1311,8 @@ struct CodaPlayerSkinView: View {
     /// 纯音乐，请欣赏 (:1343-1352) have no data source here;
     /// both fall through to the empty state.
     @ViewBuilder
-    private func lyricsPage(presented: Bool) -> some View {
+    private func lyricsPage(presented: Bool,
+                            onControlsVisibilityChange: ((Bool) -> Void)?) -> some View {
         if let track = player.currentTrack, let store = player.lyricsStore {
             let key = AlohaSongCommentsStore.key(for: track)
             if store.lyrics?.lines.isEmpty == false {
@@ -1305,7 +1322,8 @@ struct CodaPlayerSkinView: View {
                     controlsHeight: controlsHeight,
                     controlsVisible: !controlsCollapsed,
                     isPresented: presented,
-                    onBlankTap: toggleControlsFromTap)
+                    onBlankTap: toggleControlsFromTap,
+                    onControlsVisibilityChange: onControlsVisibilityChange)
                     .id(key)
             } else if store.isLoading {
                 ProgressView().controlSize(.small).tint(.white)
@@ -1726,6 +1744,24 @@ struct CodaPlayerSkinView: View {
             controlsCollapsed = true
         }
     }
+
+    /// Lyrics-scroll visibility (`setPortraitControlsVisible`,
+    /// NowPlayingView.swift:760-771): scrolling back down
+    /// reveals collapsed controls and restarts the idle timer;
+    /// scrolling up past the tracker's threshold hides them,
+    /// only while playing over the lyrics interface.
+    private func setControlsVisible(_ visible: Bool) {
+        if visible {
+            registerActivity()
+        } else {
+            guard player.isPlaying, lyricsInterface, !voiceOver,
+                  !controlsCollapsed, !controlsInteractionActive else { return }
+            controlsGeneration &+= 1
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) {
+                controlsCollapsed = true
+            }
+        }
+    }
 }
 
 // MARK: - Lyrics column (AppleMusicLyricsColumn.swift)
@@ -1737,7 +1773,10 @@ struct CodaPlayerSkinView: View {
 /// spacers at the 0.36 anchor (:122,165), flush horizontal
 /// edges (every iOS call site sets flushPanelEdges, so the
 /// :167 padding is 0), blank-space tap toggles the controls
-/// (:178-188), viewport mask fading above the floating
+/// (:178-188), lyrics scroll hides/reveals them through the
+/// interface observer (:189-193, :645-755) and visibility
+/// tracker (LyricsScrollInterfaceVisibilityTracker.swift:
+/// 5-33), viewport mask fading above the floating
 /// controls (:347-361), tap a line to seek by the timing
 /// offset (:132-139), MeloX cascade follow (:364-421,
 /// :481-516) with the timed-word spring (:519-530) when both
@@ -1775,6 +1814,10 @@ private struct AlohaCodaLyricsColumn: View {
     /// artwork page covers the panel (:461 in NowPlayingView).
     let isPresented: Bool
     let onBlankTap: () -> Void
+    /// `NowPlayingLyricsInterface.onVisibilityChange`
+    /// (AppleMusicLyricsColumn.swift:21); nil in the iPad
+    /// split, where Coda injects no lyrics interface.
+    let onControlsVisibilityChange: ((Bool) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -1918,6 +1961,17 @@ private struct AlohaCodaLyricsColumn: View {
                             .contentShape(Rectangle())
                             .onTapGesture { onBlankTap() }
                             .accessibilityHidden(true)
+                    }
+                    .background {
+                        // Scrolling the lyrics hides/reveals the
+                        // floating controls (:189-193); mounted
+                        // only while presented, so the page behind
+                        // the artwork cannot drive them.
+                        if let onControlsVisibilityChange, isPresented {
+                            AlohaLyricsInterfaceScrollObserver(
+                                isVisible: controlsVisible,
+                                onVisibilityChange: onControlsVisibilityChange)
+                        }
                     }
                 }
                 .coordinateSpace(name: "appleMusicLyricViewport")
@@ -4223,6 +4277,158 @@ private struct AlohaLyricsScrollOffset: PreferenceKey {
 
     static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
         value = nextValue() ?? value
+    }
+}
+
+/// LyricsScrollInterfaceVisibilityTracker
+/// (Core/Player/Lyrics/LyricsScrollInterfaceVisibilityTracker
+/// .swift:5-33): any scroll back toward the top (negative
+/// offset delta, finger swiping down) reveals hidden controls
+/// at once; scrolling up hides them only after the cumulative
+/// downward offset passes the threshold.
+private struct AlohaLyricsScrollInterfaceVisibilityTracker {
+    private var downwardDistance: CGFloat = 0
+    private var isInterfaceVisible = true
+
+    mutating func begin(isInterfaceVisible: Bool) {
+        downwardDistance = 0
+        self.isInterfaceVisible = isInterfaceVisible
+    }
+
+    mutating func update(offsetDelta: CGFloat, hideThreshold: CGFloat) -> Bool? {
+        guard offsetDelta.isFinite, hideThreshold.isFinite else { return nil }
+        if offsetDelta < 0 {
+            downwardDistance = 0
+            guard !isInterfaceVisible else { return nil }
+            isInterfaceVisible = true
+            return true
+        }
+        guard offsetDelta > 0, isInterfaceVisible else { return nil }
+        downwardDistance += offsetDelta
+        guard downwardDistance >= max(hideThreshold, 1) else { return nil }
+        downwardDistance = 0
+        isInterfaceVisible = false
+        return false
+    }
+
+    mutating func end() {
+        downwardDistance = 0
+    }
+}
+
+/// LyricsInterfaceScrollObserver (AppleMusicLyricsColumn
+/// .swift:645-755): bridges normalized scroll-offset tracking
+/// to iOS 16. Observing the existing scroll view avoids an
+/// extra recognizer competing with lyric taps. The interface's
+/// `isVisible` / `onVisibilityChange` arrive as plain
+/// properties, matching how this column already receives
+/// `controlsVisible` / `onBlankTap` for the interface's
+/// `isVisible` / `onInteraction` (:18-23).
+private struct AlohaLyricsInterfaceScrollObserver: UIViewRepresentable {
+    let isVisible: Bool
+    let onVisibilityChange: (Bool) -> Void
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        view.isVisible = isVisible
+        view.onVisibilityChange = onVisibilityChange
+        return view
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        if view.isVisible != isVisible {
+            view.tracker.begin(isInterfaceVisible: isVisible)
+        }
+        view.isVisible = isVisible
+        view.onVisibilityChange = onVisibilityChange
+        view.connect()
+    }
+
+    static func dismantleUIView(_ view: Probe, coordinator: ()) {
+        view.disconnect()
+    }
+
+    final class Probe: UIView {
+        var isVisible = true
+        var onVisibilityChange: ((Bool) -> Void)?
+        private var lastViewportSize = CGSize.zero
+        var tracker = AlohaLyricsScrollInterfaceVisibilityTracker()
+        private weak var scrollView: UIScrollView?
+        private var observation: NSKeyValueObservation?
+        private var lastOffset: CGFloat = 0
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { disconnect() } else { connect() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            connect()
+        }
+
+        func connect() {
+            guard window != nil else { return }
+            var ancestor = superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView {
+                    guard scrollView !== scroll else { return }
+                    disconnect()
+                    scrollView = scroll
+                    lastOffset = normalizedOffset(scroll)
+                    lastViewportSize = scroll.bounds.size
+                    scroll.panGestureRecognizer.addTarget(self, action: #selector(didPan(_:)))
+                    observation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
+                        self?.didScroll(scroll)
+                    }
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
+
+        func disconnect() {
+            scrollView?.panGestureRecognizer.removeTarget(self, action: #selector(didPan(_:)))
+            observation = nil
+            scrollView = nil
+            tracker.end()
+        }
+
+        private func normalizedOffset(_ scroll: UIScrollView) -> CGFloat {
+            let insets = scroll.adjustedContentInset
+            let maximum = max(scroll.contentSize.height + insets.top + insets.bottom - scroll.bounds.height, 0)
+            return min(max(scroll.contentOffset.y + insets.top, 0), maximum)
+        }
+
+        @objc private func didPan(_ gesture: UIPanGestureRecognizer) {
+            if gesture.state == .began, let scrollView {
+                lastOffset = normalizedOffset(scrollView)
+                tracker.begin(isInterfaceVisible: isVisible)
+            } else if gesture.state == .cancelled || gesture.state == .failed {
+                tracker.end()
+            }
+        }
+
+        private func didScroll(_ scroll: UIScrollView) {
+            let offset = normalizedOffset(scroll)
+            guard lastViewportSize == scroll.bounds.size else {
+                lastViewportSize = scroll.bounds.size
+                lastOffset = offset
+                return
+            }
+            let delta = offset - lastOffset
+            lastOffset = offset
+            // Retain manual browsing through inertia. Automatic
+            // following and edge rubber-banding cannot hide or reveal controls.
+            guard scroll.isDragging || scroll.isDecelerating else {
+                tracker.end()
+                return
+            }
+            if let visible = tracker.update(offsetDelta: delta, hideThreshold: 200) {
+                onVisibilityChange?(visible)
+            }
+        }
     }
 }
 

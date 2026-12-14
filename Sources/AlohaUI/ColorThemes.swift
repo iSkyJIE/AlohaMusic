@@ -595,24 +595,52 @@ struct ThemeBackdrop: View {
     }
 }
 
-/// Rotation white flash (Jack video 2026-12-14): during
-/// the turn the window resizes before SwiftUI relayouts,
-/// and the uncovered strip shows the WINDOW's background
-/// — system white by default, whatever the theme canvas
-/// inside the stacks paints. Paint the window itself the
-/// theme ground (the canvas's first colour, light/dark
-/// dynamic so an appearance flip needs no re-apply), so
-/// the strip the rotation exposes is already the theme.
-/// Applied at the app root and the plugin root; the
-/// plugin restores the host window's own colour when its
-/// root leaves the window, so the host is never left
-/// recoloured. Coda clears its hosting views instead
-/// (IOSMainWindow.swift:256,311) because its root paints
-/// the full window; Aloha's pages paint inside stacks,
-/// so the window ground is the equivalent cover.
+/// Rotation white flash (Jack video 2026-12-14, still
+/// flashing after the window-only paint): Coda never
+/// flashes because its page ground IS the system ground
+/// — `Platform.windowBackgroundColor` is
+/// `.systemBackground` (PlatformCompatibility.swift:
+/// 113-115, Theme.swift:14-16), its root is a plain
+/// `WindowGroup { IOSMainWindow() }`
+/// (CodaIOSApp.swift:7-11) with the window style synced
+/// to the appearance (IOSMainWindow.swift:851-860,
+/// 879-883), its three tabs are fixed
+/// (IOSMainWindow.swift:1110-1137) and turning only
+/// hides the bar through a probe plus content margins
+/// (IOSMainWindow.swift:1099-1107) — no tab-form
+/// switch, no container rebuild, and whatever strip a
+/// turn uncovers is already the page colour. Aloha's
+/// canvas is a theme colour, not the system ground,
+/// and a turn rebuilds containers: the tab form
+/// switches sidebar-adaptable/tab-bar-only with the
+/// chrome bar (AlohaApp.swift AlohaTabFormModifier)
+/// and the bar's tab count changes with the size
+/// classes (SettingsView.swift barSlots 4/7). The
+/// rebuilt tab/navigation/hosting container views
+/// carry the system background and sit ABOVE the
+/// window, so painting only `window.backgroundColor`
+/// (the first fix) changed a layer nothing shows.
+/// Paint every opaque container layer a turn can
+/// expose — the window, this probe's ancestors, and
+/// every view-controller view in the window (tab,
+/// navigation, hosting, presented) — the theme ground
+/// (canvas first colour, light/dark dynamic). Clear
+/// layers are left clear, as Coda clears its player
+/// hosting (IOSMainWindow.swift:256,311) and its
+/// presentation background (:944): they show the
+/// painted layer under them. Containers mounted by
+/// the turn itself are caught by re-painting on the
+/// next runloop turn and on the probe's own resize,
+/// the way Coda's bar probe applies on
+/// `didMoveToWindow` and keeps looking for its tab
+/// controller (IOSMainWindow.swift:1647-1657). The
+/// plugin restores every painted layer's own colour
+/// when its root leaves the window, so the host is
+/// never left recoloured. Applied at the app root and
+/// the plugin root.
 struct AlohaWindowGround: ViewModifier {
     // Observed, so a theme picked in Settings repaints
-    // the window ground at once, not on next launch.
+    // the ground at once, not on next launch.
     @ObservedObject var settingsStore: PluginSettingsStore
     func body(content: Content) -> some View {
         content
@@ -632,47 +660,101 @@ struct AlohaWindowGround: ViewModifier {
         static func dismantleUIView(_ view: ProbeView, coordinator: ()) { view.restore() }
 
         final class ProbeView: UIView {
-            private weak var paintedWindow: UIWindow?
-            private var previous: UIColor?
-            private var ours: UIColor?
+            private final class Painted {
+                weak var view: UIView?
+                let previous: UIColor?
+                init(view: UIView, previous: UIColor?) {
+                    self.view = view
+                    self.previous = previous
+                }
+            }
+
+            private var ground: UIColor?
+            private var painted: [Painted] = []
+            private var lastSize: CGSize = .zero
+            private var repaintScheduled = false
 
             override func didMoveToWindow() {
                 super.didMoveToWindow()
-                if window == nil { restore() }
+                if window == nil { restore() } else { paint(); scheduleRepaint() }
+            }
+
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                // A turn resizes the probe and rebuilds
+                // the tab containers in the same pass;
+                // paint whatever the rebuild mounted.
+                guard bounds.size != lastSize else { return }
+                lastSize = bounds.size
+                paint()
+                scheduleRepaint()
             }
 
             func apply(_ palette: ThemePalette) {
-                // updateUIView runs before the probe is in
-                // a window on first layout; retry on the
-                // next runloop turn, by then it is mounted.
-                guard let window else {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.window != nil else { return }
-                        self.apply(palette)
-                    }
-                    return
-                }
-                if paintedWindow !== window {
-                    restore()
-                    paintedWindow = window
-                    previous = window.backgroundColor
-                }
                 let light = UIColor(palette.backdropLight)
                 let dark = UIColor(palette.backdropDark)
-                let ground = UIColor { traits in
+                ground = UIColor { traits in
                     traits.userInterfaceStyle == .dark ? dark : light
                 }
-                ours = ground
-                window.backgroundColor = ground
+                paint()
+                scheduleRepaint()
+            }
+
+            /// Containers mounted after this update (the
+            /// tab-form switch lands with the turn, after
+            /// the probe's own update) are painted on the
+            /// next runloop turn, before they can be
+            /// uncovered by a further resize.
+            private func scheduleRepaint() {
+                guard !repaintScheduled, window != nil else { return }
+                repaintScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.repaintScheduled = false
+                    self.paint()
+                }
+            }
+
+            private func paint() {
+                guard let window, let ground else { return }
+                var targets: [UIView] = [window]
+                var ancestor = superview
+                while let view = ancestor {
+                    targets.append(view)
+                    ancestor = view.superview
+                }
+                if let root = window.rootViewController {
+                    collect(root, into: &targets)
+                }
+                for view in targets where view !== self {
+                    // Clear/nil layers show the painted
+                    // layer under them; leave them clear.
+                    guard let current = view.backgroundColor,
+                          current.cgColor.alpha > 0,
+                          current !== ground else { continue }
+                    if !painted.contains(where: { $0.view === view }) {
+                        painted.append(Painted(view: view, previous: current))
+                    }
+                    view.backgroundColor = ground
+                }
+                painted.removeAll { $0.view == nil }
+            }
+
+            private func collect(_ controller: UIViewController, into targets: inout [UIView]) {
+                if let view = controller.viewIfLoaded { targets.append(view) }
+                for child in controller.children { collect(child, into: &targets) }
+                if let presented = controller.presentedViewController {
+                    collect(presented, into: &targets)
+                }
             }
 
             func restore() {
-                if let paintedWindow, paintedWindow.backgroundColor === ours {
-                    paintedWindow.backgroundColor = previous
+                for entry in painted {
+                    if let view = entry.view, view.backgroundColor === ground {
+                        view.backgroundColor = entry.previous
+                    }
                 }
-                paintedWindow = nil
-                previous = nil
-                ours = nil
+                painted = []
             }
         }
     }
