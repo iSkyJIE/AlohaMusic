@@ -81,20 +81,19 @@ struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
             return try await plugin.searchAlbums(keyword: query, limit: 30)
                 .map { albumCollection($0) }
         case .playlist:
-            return try await MainActor.run {
-                try await AlohaChannelPlugin.searchCollections(
-                    platform.rawValue, query: query, kind: .playlist)
-            }
+            return try await AlohaChannelPlugin.searchCollections(
+                platform.rawValue, query: query, kind: .playlist)
         }
     }
 
     func tracks(of collection: MusicCollection) async throws -> [PlaylistTrack] {
         guard let plugin = await plugin() else { throw SourceError.noChannels }
         if collection.kind == .playlist {
-            return try await MainActor.run {
-                try await AlohaChannelPlugin.playlistTracks(
-                    platform.rawValue, playlistId: collection.collectionID).tracks
-            }
+            return try await AlohaChannelPlugin.playlistTracks(
+                platform.rawValue, playlistId: collection.collectionID).tracks
+        }
+        let provider = await MainActor.run {
+            AlohaChannelPlugin.providerID(platform.rawValue)
         }
         let album = AlohaPluginAlbum(
             id: collection.collectionID, title: collection.title,
@@ -102,7 +101,7 @@ struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
             coverURL: collection.artworkURL,
             trackCount: collection.trackCount, releaseType: nil,
             releaseDateMS: nil,
-            provider: AlohaChannelPlugin.providerID(platform.rawValue))
+            provider: provider)
         let songs = try await plugin.albumSongs(album)
         await MainActor.run { AlohaPluginSongRegistry.shared.remember(songs) }
         return songs.map { song in
@@ -1791,9 +1790,11 @@ struct AlohaHomeView: View {
                     case .downloaded: .cache
                     case .collections: .favorites
                     }
-                    AlohaPluginNavPathStore.shared.path = shortcut == .cloud
-                        ? NavigationPath([AlohaHomeRoute.more, tab, AlohaLibraryRoute.cloud])
-                        : NavigationPath([AlohaHomeRoute.more, tab])
+                    var path = NavigationPath()
+                    path.append(AlohaHomeRoute.more)
+                    path.append(tab)
+                    if shortcut == .cloud { path.append(AlohaLibraryRoute.cloud) }
+                    AlohaPluginNavPathStore.shared.path = path
                 }
             }
             #endif
