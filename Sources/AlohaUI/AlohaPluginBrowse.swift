@@ -4388,6 +4388,12 @@ private struct AlohaPluginSongListPage: View {
 
             moreMenu
         }
+        // Coda PlaylistPrimaryActions puts .buttonStyle(.plain)
+        // on the whole row (PlaylistDetailHero.swift:512); without
+        // it the … Menu keeps the default style and its pressed
+        // highlight is a square over the glass circle.
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
         .frame(maxWidth: 328)
         .padding(.horizontal, 20)
     }
@@ -4476,6 +4482,7 @@ private struct AlohaPluginSongListPage: View {
                 .font(.title2.weight(.semibold))
                 .frame(width: 56, height: 56)
                 .glassSurface(.regular.interactive(), in: Circle())
+                .clipShape(Circle())
                 .contentShape(Circle())
         }
         .accessibilityLabel(L.string("coda.moreActions"))
