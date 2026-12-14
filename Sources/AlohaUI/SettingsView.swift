@@ -567,6 +567,7 @@ struct SettingsView: View {
                 .settingsGlassRows(store: settingsStore, glow: true)
             storageSection
             syncAppearanceTiles
+            generalSection
             Group {
                 librarySection
                 advancedSection
@@ -659,6 +660,31 @@ struct SettingsView: View {
             }
             .buttonStyle(AlohaSettingsCardButtonStyle())
             .settingsCardRow()
+        }
+    }
+
+    /// Yingxia General shortcut tiles (SettingsView.swift:
+    /// 1789-1800): Playback (k-sliders-indigo) and Appearance
+    /// (k-palette-purple) are Aloha's; Watch Now / Assistant
+    /// are Yingxia film/AI pages Aloha does not have.
+    private var generalSection: some View {
+        Section {
+            HStack(spacing: 10) {
+                Button { route = .playback } label: {
+                    AlohaShortcutTile(artwork: "k-sliders-indigo",
+                                      title: L.string("settings.playback.title"))
+                }
+                .accessibilityIdentifier("settings.playback")
+                Button { route = .appearance } label: {
+                    AlohaShortcutTile(artwork: "k-palette-purple",
+                                      title: L.string("settings.appearance.card"))
+                }
+                .accessibilityIdentifier("settings.appearance")
+            }
+            .buttonStyle(AlohaSettingsCardButtonStyle())
+            .settingsCardRow()
+        } header: {
+            Text(L.string("settings.general"))
         }
     }
 
@@ -907,20 +933,50 @@ struct SettingsView: View {
             }
         }
 
+    /// Yingxia Playback page (SettingsView.swift:2629-2630),
+    /// Jack 2026-12-14: of Yingxia's playback rows only
+    /// Controls Style + Loading Animation (the group at
+    /// :2870-2885, footer verbatim), then 歌词外观 / 锁屏显示
+    /// 歌词 / TTML 歌词 moved in from the lyrics page. Audio
+    /// quality / sound / player style / auto-sync stay in
+    /// music settings (1.0.140 page), not duplicated here.
     private var playbackPage: some View {
         Form {
             Group {
-                audioQualitySection
-                soundSection
-                playerStyleSection
-                autoSyncSection
+                controlsStyleSection
+                lyricsAppearanceSection
                 lyricsInNowPlayingSection
+                ttmlSection
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.playback.title"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @AppStorage(PlayerControlsStyle.key) private var controlsStyle = PlayerControlsStyle.glass.rawValue
+
+    /// Yingxia SettingsView.swift:2870-2885.
+    private var controlsStyleSection: some View {
+        Section {
+            Picker(selection: $controlsStyle) {
+                ForEach(PlayerControlsStyle.allCases) { Text($0.title).tag($0.rawValue) }
+            } label: {
+                SettingsFormLabel(symbol: "circle.circle", tint: .indigo,
+                                  title: L.string("settings.controlsStyle.title"))
+            }
+            .accessibilityIdentifier("settings.controlsStyle")
+            NavigationLink {
+                AlohaLoadingAnimationView(settingsStore: settingsStore)
+            } label: {
+                SettingsFormLabel(symbol: "circle.dotted", tint: .indigo,
+                                  title: L.string("settings.loadingAnimation.title"))
+            }
+            .accessibilityIdentifier("settings.loadingAnimation")
+        } footer: {
+            Text(L.string("settings.controlsStyle.note"))
+        }
     }
 
     private var appearancePage: some View {
@@ -938,9 +994,8 @@ struct SettingsView: View {
     private var lyricsPage: some View {
         Form {
             Group {
-                lyricsAppearanceSection
-                lyricsInNowPlayingSection
-                ttmlSection
+                // 歌词外观 / 锁屏显示歌词 / TTML 歌词 moved to
+                // the Playback page (Jack 2026-12-14).
                 lyricsServerSection
             }
             .settingsGlassRows(store: settingsStore, glow: true)
@@ -5743,5 +5798,123 @@ struct AlohaOfficialSourcePage<Content: View>: View {
         let changed = subscription.displayListing.channels != before
         updateMessage = String(format: L.string(changed ? "lx.update.done" : "lx.update.unchanged"),
                                L.string("sources.official"))
+    }
+}
+
+/// Yingxia `LoadingAnimationSettingsView`
+/// (App/DotPatterns.swift:530-670), iOS form: Style picker,
+/// the nine patterns as live previews (tile 100x66, shrink
+/// 0.4, grid adaptive spacing 12/14), tuning sliders per
+/// pattern with Reset. Reveal picker omitted: Aloha's wait
+/// field has no video reveal to choose (HeroDots header) —
+/// stated gap, no dead row. Pattern choice/tuning/style are
+/// live: `NowPlayingWait` reads `DotPattern.current`,
+/// `DotTuning.current` and `LoadingStyle.isClassic`.
+struct AlohaLoadingAnimationView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @AppStorage(DotPattern.key) private var pattern = DotPattern.standard.rawValue
+    @AppStorage(DotTuning.key) private var tunings = ""
+    @AppStorage(LoadingStyle.key) private var style = LoadingStyle.dots.rawValue
+
+    private static let tile = CGSize(width: 100, height: 66)
+    private static let shrink: CGFloat = 0.4
+    private var chosen: DotPattern { DotPattern(rawValue: pattern) ?? .standard }
+
+    var body: some View {
+        Form {
+            Group {
+                Section {
+                    Picker(selection: $style) {
+                        ForEach(LoadingStyle.allCases) { Text($0.title).tag($0.rawValue) }
+                    } label: {
+                        SettingsFormLabel(symbol: "circle.dotted", tint: .indigo,
+                                          title: L.string("settings.loading.style"))
+                    }
+                    .accessibilityIdentifier("settings.loadingStyle")
+                } footer: {
+                    Text(L.string("settings.loading.styleNote"))
+                }
+                if style != LoadingStyle.classic.rawValue {
+                    Section {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tile.width), spacing: 12)], spacing: 14) {
+                            ForEach(DotPattern.allCases) { item in
+                                Button { pattern = item.rawValue } label: { tile(item) }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(item.title)
+                                    .accessibilityAddTraits(item == chosen ? .isSelected : [])
+                                    .accessibilityIdentifier("settings.loadingPattern.\(item.rawValue)")
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    } header: {
+                        Text(L.string("settings.loading.pattern"))
+                    } footer: {
+                        Text(L.string("settings.loading.patternNote"))
+                    }
+                    Section {
+                        ForEach(DotTuning.Knob.allCases) { knob in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(knob.title)
+                                    Spacer()
+                                    Text(knob.format(value(knob).wrappedValue))
+                                        .foregroundStyle(.secondary).monospacedDigit()
+                                }
+                                Slider(value: value(knob), in: knob.range, step: knob.step)
+                                    .accessibilityIdentifier("settings.loadingTuning.\(knob.rawValue)")
+                            }
+                        }
+                        if DotTuning.saved(chosen, in: tunings) != DotTuning.standard(chosen) {
+                            Button(L.string("settings.loading.reset")) {
+                                tunings = DotTuning.storing(nil, for: chosen, in: tunings)
+                            }
+                            .accessibilityIdentifier("settings.loadingTuning.reset")
+                        }
+                    } header: {
+                        Text(chosen.title)
+                    } footer: {
+                        Text(L.string("settings.loading.tuningNote"))
+                    }
+                }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("settings.loadingAnimation.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func value(_ knob: DotTuning.Knob) -> Binding<Double> {
+        Binding(get: { DotTuning.saved(chosen, in: tunings)[knob] }, set: { value in
+            var tuning = DotTuning.saved(chosen, in: tunings)
+            tuning[knob] = value
+            tunings = DotTuning.storing(tuning, for: chosen, in: tunings)
+        })
+    }
+
+    private func tile(_ item: DotPattern) -> some View {
+        let selected = item == chosen
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                shape.fill(Color(red: 0.055, green: 0.055, blue: 0.06))
+                BreathingField(pattern: item, tuning: DotTuning.saved(item, in: tunings),
+                               shrink: Self.shrink, rate: 30).padding(5)
+            }
+            .frame(height: Self.tile.height)
+            .overlay {
+                shape.strokeBorder(selected ? Color.white.opacity(0.9) : Color.white.opacity(0.08),
+                                   lineWidth: selected ? 2 : 1)
+            }
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
+                        .foregroundStyle(.black, .white).padding(6)
+                }
+            }
+            Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
+        }
+        .frame(minWidth: Self.tile.width)
+        .contentShape(Rectangle())
     }
 }

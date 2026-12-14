@@ -3917,6 +3917,7 @@ struct NowPlayingPresenter: View {
             .onAppear { player.zoomNamespace = zoom }
             .fullScreenCover(isPresented: $player.nowPlayingPresented) {
                 NowPlayingOpening(player: player, viewModel: viewModel)
+                    .playerControlsStyle()
                     .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace))
                     // Cover ground is the theme canvas, not
                     // the default black the zoom collapse
