@@ -613,9 +613,21 @@ enum AlohaYouTubePlugin {
         }
         let hlsMaster = value["hlsUrl"]?.string.flatMap(URL.init(string:))
         let progressive = value["progressiveUrl"]?.string.flatMap(URL.init(string:))
+        // HLS-first, as the built-in was (InnerTubeClient
+        // resolveMediaAttempt: master -> default audio
+        // rendition, progressive fallback; 1.0.67 instant
+        // play). The plugin's primary url stays progressive
+        // for Coda, whose player cannot take an HLS
+        // rendition; Aloha plays the rendition extra --
+        // a progressive direct file is slow to first
+        // byte in AVPlayer, which is why public-playlist
+        // songs stopped being instant after the split
+        // (Jack 2026-12-14). Progressive stays for download.
+        let hlsAudio = value["hlsAudioUrl"]?.string.flatMap(URL.init(string:))
         let isHLS = value["format"]?.string == "hls" || address.contains(".m3u8")
         return ResolvedMedia(
-            audio: isHLS ? .hls(url) : .progressive(url, itag: 140),
+            audio: hlsAudio.map { AudioSource.hls($0) }
+                ?? (isHLS ? .hls(url) : .progressive(url, itag: 140)),
             progressiveAudioURL: progressive,
             hlsMasterURL: hlsMaster,
             trueDurationSeconds: value["durationMs"]?.double.map { $0 / 1000 })
