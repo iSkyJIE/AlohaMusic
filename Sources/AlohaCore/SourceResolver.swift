@@ -1043,7 +1043,7 @@ public actor SourceResolver {
             probe = MusicProbeResult(format: MusicAudioFormat(codec: .unknown), duration: nil, completeness: .unknown, evidence: [])
         }
         if probe.completeness == .preview { throw SourceError.preview(probe.duration ?? 0) }
-        if let expected = track?.durationSeconds, let duration = probe.duration, duration > expected + MusicMatching.durationTolerance(expected) {
+        if let expected = track?.durationSeconds, expected > 0, let duration = probe.duration, duration > expected + MusicMatching.durationTolerance(expected) {
             throw SourceError.differentRecording(duration)
         }
         // A stream of unknown length is passed over only when the
