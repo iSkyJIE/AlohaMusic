@@ -378,7 +378,10 @@ struct CodaPlayerSkinView: View {
         .ignoresSafeArea()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: player.nowPlayingPresented) { presented in
-            if !presented { dismissDragOffset = 0 }
+            // Reset on the way in, not out: zeroing as the
+            // zoom dismissal starts snapped the page back
+            // full-size before it shrank to the mini bar.
+            if presented { dismissDragOffset = 0 }
         }
         .onChange(of: player.currentCoverURL) { _ in
             // No stale cover on a track change; the backdrop

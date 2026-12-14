@@ -1377,6 +1377,11 @@ struct AlohaCoverFlowMiniPlayer: View {
         .padding(.vertical, presentation.isInline ? 3 : 6)
         .frame(maxWidth: .infinity)
         .modifier(AlohaMiniGlass(draws: presentation.drawsBackground))
+        // Shrink-to-mini target (Yingxia NowPlayingZoomSource):
+        // every 沉浸 form — portrait capsule, landscape
+        // chrome centre, tab accessory — is the source the
+        // full player zooms back into on pull-down.
+        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
         .simultaneousGesture(
             DragGesture(minimumDistance: 8).onEnded { value in
                 guard value.translation.height < -24

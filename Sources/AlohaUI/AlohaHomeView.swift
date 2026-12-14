@@ -3635,7 +3635,7 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
 
 /// Marks the mini player as the place Now Playing zooms from, where it is shown full screen
 /// (Yingxia `NowPlayingZoomSource`, `App/MusicNowPlayingScreen.swift:828-834`).
-private struct NowPlayingZoomSourceModifier: ViewModifier {
+struct NowPlayingZoomSourceModifier: ViewModifier {
     let zoom: Namespace.ID?
     func body(content: Content) -> some View {
         if #available(iOS 18, *), let zoom {
@@ -3708,9 +3708,6 @@ struct PlayerStrip: View {
     /// portrait (626/669pt, regular) panel, inner landscape
     /// left/right (951pt, regular) panel.
     @State private var liveHorizontal: UserInterfaceSizeClass?
-    /// The zoom namespace for Now Playing (Yingxia `nowPlayingZoom`, `App/RootView.swift:82`): owned here,
-    /// shared through the view model because the presenter lives in a separate host mount point.
-    @Namespace private var zoom
 
     private var showsPanel: Bool {
         if let liveHorizontal { return liveHorizontal == .regular }
@@ -3734,7 +3731,6 @@ struct PlayerStrip: View {
                 liveHorizontal = horizontal
             }
         }
-        .onAppear { player.zoomNamespace = zoom }
     }
 }
 
@@ -3758,6 +3754,13 @@ struct NowPlayingPresenter: View {
     /// (`fullScreenCover`), which needs a bindable
     /// player now that it is `@Observable`.
     @Bindable var player: PlayerViewModel
+    /// Zoom namespace owned here (always mounted at root):
+    /// the classic strip used to own it, so in 沉浸 mini
+    /// mode it never appeared, the namespace stayed nil,
+    /// and pull-down lost the shrink-to-mini zoom
+    /// (Jack 2026-12-13). Yingxia `nowPlayingZoom`
+    /// (App/RootView.swift:82) likewise lives at root.
+    @Namespace private var zoom
     /// The home view model (1.0.114): Now Playing's menu holds
     /// the Add to Playlist submenu, which reads the playlists
     /// and asks the new-playlist prompt through it, as every
@@ -3766,6 +3769,7 @@ struct NowPlayingPresenter: View {
 
     var body: some View {
         Color.clear
+            .onAppear { player.zoomNamespace = zoom }
             .fullScreenCover(isPresented: $player.nowPlayingPresented) {
                 NowPlayingOpening(player: player, viewModel: viewModel)
                     .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace))
