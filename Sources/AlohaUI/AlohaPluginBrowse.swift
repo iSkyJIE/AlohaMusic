@@ -1067,6 +1067,16 @@ extension AlohaPluginManager {
 
 // MARK: - Shared page pieces (Aloha frame / theme)
 
+/// Source-content text on every plugin surface below (section
+/// titles, playlist/album/artist names, song rows, detail hero)
+/// goes through `AlohaContentText.display` — Yingxia
+/// `ContentText.display` (Sources/TVCore/Localization.swift:
+/// 36-55; model display accessors MusicModels.swift:88-90) —
+/// so it follows the interface script when Settings › Show
+/// Source Text in the App's Script is on (off by default,
+/// Localization.swift:37-39 there). Display only: raw titles
+/// still drive search, matching and playback identity.
+///
 /// Section header: platform mark + title + chevron
 /// (Coda `AggregateSectionHeader`, AggregateHomeView.swift:
 /// 406-419; Aloha shelf title rhythm, MusicBrowseView).
@@ -1104,7 +1114,7 @@ struct AlohaPluginSectionHeader: View {
             if let route {
                 NavigationLink(value: route) {
                     HStack(spacing: codaStyle ? 4 : 5) {
-                        Text(title).font(titleFont).foregroundStyle(.primary).lineLimit(1)
+                        Text(AlohaContentText.display(title)).font(titleFont).foregroundStyle(.primary).lineLimit(1)
                         Image(systemName: "chevron.right")
                             .font(codaStyle ? .system(size: 13, weight: .semibold)
                                             : .subheadline.weight(.bold))
@@ -1118,7 +1128,7 @@ struct AlohaPluginSectionHeader: View {
             } else if let action {
                 Button(action: action) {
                     HStack(spacing: codaStyle ? 4 : 5) {
-                        Text(title).font(titleFont).foregroundStyle(.primary).lineLimit(1)
+                        Text(AlohaContentText.display(title)).font(titleFont).foregroundStyle(.primary).lineLimit(1)
                         // DisclosureChevron (Components.swift:8-15):
                         // 13 semibold, accent (theme here).
                         Image(systemName: "chevron.right")
@@ -1132,7 +1142,7 @@ struct AlohaPluginSectionHeader: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isHeader)
             } else {
-                Text(title).font(titleFont).foregroundStyle(.primary).lineLimit(1)
+                Text(AlohaContentText.display(title)).font(titleFont).foregroundStyle(.primary).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 0)
@@ -1260,21 +1270,21 @@ struct AlohaPluginPlaylistCard: View {
             if badgePlatform != nil || codaCover {
                 // CoverCardBody:333-338: body medium, 2 lines
                 // reserving space so double rows align.
-                Text(playlist.title).font(.body.weight(.medium))
+                Text(AlohaContentText.display(playlist.title)).font(.body.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(2, reservesSpace: reservesTitleSpace)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
                 // CoverCardBody:339-346 caption subtitle.
                 if codaCover, let subtitle, !subtitle.isEmpty {
-                    Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    Text(AlohaContentText.display(subtitle)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(playlist.title).font(.subheadline.weight(.medium))
+                    Text(AlohaContentText.display(playlist.title)).font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary).lineLimit(1)
-                    Text(subtitle ?? playlist.data[AlohaPluginModels.copywriterKey]?.string
-                         ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string ?? "")
+                    Text(AlohaContentText.display(subtitle ?? playlist.data[AlohaPluginModels.copywriterKey]?.string
+                         ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string ?? ""))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -1379,10 +1389,10 @@ struct AlohaPluginSongRow: View {
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: detail ? 4 : 2) {
-                Text(song.title).font(.body.weight(.medium))
+                Text(AlohaContentText.display(song.title)).font(.body.weight(.medium))
                     .foregroundStyle(isCurrent ? accent : Color.primary).lineLimit(1)
-                Text([song.artists, song.album].filter { !$0.isEmpty }
-                        .joined(separator: (dense || detail) ? " - " : " · "))
+                Text(AlohaContentText.display([song.artists, song.album].filter { !$0.isEmpty }
+                        .joined(separator: (dense || detail) ? " - " : " · ")))
                     .font((dense || detail) ? .subheadline : .caption)
                     .foregroundStyle(.secondary).lineLimit(1)
             }
@@ -2107,8 +2117,8 @@ struct AlohaRecommendView: View {
                            startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 2) {
                 Text(feature.caption).font(.system(size: 13)).opacity(0.9).lineLimit(1)
-                Text(feature.headline).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                Text(feature.detail).font(.system(size: 14)).opacity(0.95).lineLimit(1)
+                Text(AlohaContentText.display(feature.headline)).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                Text(AlohaContentText.display(feature.detail)).font(.system(size: 14)).opacity(0.95).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.bottom, 16)
@@ -2122,7 +2132,7 @@ struct AlohaRecommendView: View {
         }
         .shadow(color: .black.opacity(0.14), radius: 10, y: 5)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(feature.platform.descriptor.name)，\(feature.headline)，\(feature.detail)")
+        .accessibilityLabel("\(feature.platform.descriptor.name)，\(AlohaContentText.display(feature.headline))，\(AlohaContentText.display(feature.detail))")
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 6) {
                 AlohaPlatformMark(provider: feature.platform.provider,
@@ -2427,7 +2437,7 @@ struct AlohaRecommendView: View {
                             .frame(width: side, height: side)
                             .clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            Text(artist.name).font(.headline)
+                            Text(AlohaContentText.display(artist.name)).font(.headline)
                                 .foregroundStyle(.primary).lineLimit(1)
                         }
                         .frame(width: side)
@@ -2775,7 +2785,7 @@ private struct AlohaExploreHeader: View {
 
     var body: some View {
         HStack(alignment: bold ? .center : .firstTextBaseline, spacing: bold ? 8 : 4) {
-            Text(title)
+            Text(AlohaContentText.display(title))
                 .font(.title2.weight(bold ? .bold : .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -3959,7 +3969,7 @@ private struct AlohaExploreArtistCard: View {
             .frame(width: side, height: side)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text(artist.name).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+            Text(AlohaContentText.display(artist.name)).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
         }
         .frame(width: side)
         .contentShape(.rect)
@@ -4061,7 +4071,7 @@ private struct AlohaExploreToplists: View {
                             AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
                                               shortName: platform.descriptor.shortName,
                                               name: platform.descriptor.name, size: 16)
-                            Text(chart.title).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                            Text(AlohaContentText.display(chart.title)).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                         }
                         // Coda subtitle is provider · updateFrequency
                         // (HomeView.swift:486-488); plugin playlists
@@ -4096,7 +4106,7 @@ private struct AlohaExploreToplists: View {
                         }
                         .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
                         .accessibilityLabel(String(format: L.string("coda.search.chartRankLabel"),
-                                                   index + 1, row.song.title, row.song.artists))
+                                                   index + 1, AlohaContentText.display(row.song.title), AlohaContentText.display(row.song.artists)))
                     }
                 }
             } else if model.failedPreviews.contains(key) {
@@ -4278,7 +4288,7 @@ struct AlohaExploreCategoryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
-        .navigationTitle(category.title)
+        .navigationTitle(AlohaContentText.display(category.title))
         .alohaPlayerInset(player: viewModel.player)
         .task(id: category.sources.map { $0.platform.provider + ":" + $0.feed + ":" + $0.platform.activeUserID }.joined(separator: "|")) {
             await model.refresh(category)
@@ -4494,7 +4504,7 @@ private struct AlohaAggregateGridView: View {
                                       glyph: platform.descriptor.glyph,
                                       shortName: platform.descriptor.shortName,
                                       name: platform.descriptor.name, size: 32)
-                    Text(grid.title).font(.title2.bold())
+                    Text(AlohaContentText.display(grid.title)).font(.title2.bold())
                         .foregroundStyle(.primary).lineLimit(1)
                 }
                 .accessibilityAddTraits(.isHeader)
@@ -4508,7 +4518,7 @@ private struct AlohaAggregateGridView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
-        .navigationTitle(grid.title)
+        .navigationTitle(AlohaContentText.display(grid.title))
         .alohaPlayerInset(player: viewModel.player)
     }
 
@@ -4566,7 +4576,7 @@ private struct AlohaAggregateGridView: View {
                         .aspectRatio(1, contentMode: .fit)
                         .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        Text(artist.name).font(.headline)
+                        Text(AlohaContentText.display(artist.name)).font(.headline)
                             .foregroundStyle(.primary).lineLimit(1)
                     }
                     .contentShape(.rect)
@@ -5132,7 +5142,7 @@ private struct AlohaPluginSongListPage: View {
         }
         .modifier(AlohaDetailArtworkBackground(artworkURL: coverURL, enabled: immersive))
         .tint(highlight)
-        .navigationTitle(title)
+        .navigationTitle(AlohaContentText.display(title))
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .alohaPhoneCoverFlow(
@@ -5227,7 +5237,7 @@ private struct AlohaPluginSongListPage: View {
                 .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
                 .accessibilityHidden(true)
 
-                Text(title)
+                Text(AlohaContentText.display(title))
                     .font(.title2.bold())
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
@@ -5249,7 +5259,7 @@ private struct AlohaPluginSongListPage: View {
                     .clipShape(Circle())
                     .accessibilityHidden(true)
                     }
-                    Text(subtitle)
+                    Text(AlohaContentText.display(subtitle))
                         .font(.subheadline)
                         .lineLimit(1)
                 }
@@ -5570,7 +5580,7 @@ private struct AlohaPluginSongListPage: View {
     private var descriptionSheet: some View {
         NavigationStack {
             ScrollView {
-                Text(descriptionText ?? "")
+                Text(AlohaContentText.display(descriptionText ?? ""))
                     .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -5828,7 +5838,7 @@ private struct AlohaPluginSongListPage: View {
                                     .clipped()
                                     .clipShape(RoundedRectangle(cornerRadius: 12,
                                                                 style: .continuous))
-                                    Text(similar.name).font(.headline)
+                                    Text(AlohaContentText.display(similar.name)).font(.headline)
                                         .foregroundStyle(.primary).lineLimit(1)
                                 }
                                 .frame(width: side)

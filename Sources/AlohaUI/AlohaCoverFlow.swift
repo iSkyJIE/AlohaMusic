@@ -2458,7 +2458,7 @@ private struct AlohaCoverFlowStage: View, Animatable {
                     .contentShape(Rectangle())
                     .onTapGesture { onTap(entry.index) }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: "\(entry.item.title), \(entry.item.subtitle)"))
+                    .accessibilityLabel(Text(verbatim: "\(AlohaContentText.display(entry.item.title)), \(AlohaContentText.display(entry.item.subtitle))"))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { onTap(entry.index) }
                     .overlay(alignment: .topTrailing) {
@@ -2531,9 +2531,9 @@ private struct AlohaCoverFlowCaption: View, Animatable {
         if !items.isEmpty {
             let item = items[min(items.count - 1, max(0, Int(position.rounded())))]
             VStack(spacing: 3) {
-                Text(item.title).font(.system(size: 17, weight: .semibold))
+                Text(AlohaContentText.display(item.title)).font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.primary)
-                Text(item.subtitle).font(.system(size: 13))
+                Text(AlohaContentText.display(item.subtitle)).font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
             .lineLimit(1)

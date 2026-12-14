@@ -489,6 +489,15 @@ private struct AlohaLibraryPressStyle: PrimitiveButtonStyle {
     }
 }
 
+/// Coda `Destination.cloud` (Navigation.swift:167,291-292):
+/// the landscape bar's 云盘 shortcut pushes this on the
+/// library stack (IOSMainWindow.swift:1293-1303
+/// `applyShortcut`: library tab, path = [.cloud]) — it
+/// does not land on the library root.
+enum AlohaLibraryRoute: Hashable {
+    case cloud
+}
+
 private enum AlohaLibraryDestination: Hashable {
     case recents, downloads, collections, ranking, report
     case platform(String), playlist(String), album(String)
@@ -662,6 +671,12 @@ struct AlohaLibraryView: View {
         }
         .navigationDestination(item: $cloudPage) { request in
             AlohaPluginSongsView(request: request, viewModel: viewModel)
+        }
+        .navigationDestination(for: AlohaLibraryRoute.self) { route in
+            switch route {
+            case .cloud:
+                AlohaCloudSongsView(viewModel: viewModel)
+            }
         }
         .navigationDestination(item: $destination) { destination in
             libraryDestination(destination)
@@ -1086,7 +1101,8 @@ struct AlohaLibraryView: View {
                 let songs = try await platform.cloudSongs()
                 AlohaPluginSongRegistry.shared.remember(songs)
                 cloudPage = AlohaSongsPageRequest(
-                    title: L.string("coda.library.cloud"), platform: platform, songs: songs)
+                    title: L.string("coda.library.cloud"), platform: platform, songs: songs,
+                    current: .cloud)
             } catch { actionError = error.localizedDescription }
         }
     }
@@ -1135,7 +1151,7 @@ struct AlohaLibraryView: View {
         } message: { entry in
             Text(String(format: L.string(entry.isOwn ? "coda.library.deleteMessage"
                                          : "coda.library.unsubscribeMessage"),
-                        entry.playlist.title, entry.platform.descriptor.name))
+                        AlohaContentText.display(entry.playlist.title), entry.platform.descriptor.name))
         }
         .alert(L.string("coda.library.create"), isPresented: Binding(
             get: { creatingFor != nil }, set: { if !$0 { creatingFor = nil } })) {
@@ -1748,7 +1764,7 @@ private struct AlohaLibraryCoverCard: View {
                         platformMarkDisc(badgePlatforms)
                     }
                 }
-            Text(title)
+            Text(AlohaContentText.display(title))
                 .font(.body.weight(.medium))
                 .lineLimit(2, reservesSpace: reservesTitleSpace)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1756,7 +1772,7 @@ private struct AlohaLibraryCoverCard: View {
                 .foregroundStyle(.primary)
                 .frame(maxWidth: width ?? .infinity, alignment: .leading)
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
+                Text(AlohaContentText.display(subtitle))
                     .font(.footnote)
                     .lineLimit(1)
                     .foregroundStyle(.secondary)
@@ -1907,7 +1923,7 @@ private struct AlohaLibraryReorderSheet: View {
             .frame(width: 44, height: 44).clipped()
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.playlist.title).font(.headline).lineLimit(1)
+                Text(AlohaContentText.display(entry.playlist.title)).font(.headline).lineLimit(1)
                 Text(showsPlatform
                      ? "\(entry.platform.descriptor.name) · \(String(format: L.string("coda.songCount"), entry.playlist.trackCount))"
                      : String(format: L.string("coda.songCount"), entry.playlist.trackCount))
@@ -2279,7 +2295,7 @@ private struct AlohaCollectionsPage: View {
             .frame(width: side, height: side)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text(artist.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+            Text(AlohaContentText.display(artist.name)).font(.headline).foregroundStyle(.primary).lineLimit(1)
         }
         .frame(width: side)
         .contentShape(Rectangle())
@@ -2508,9 +2524,9 @@ private struct AlohaPlayRankingPage: View {
                             .frame(width: 48, height: 48).clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(record.song.title).font(.body.weight(.medium)).lineLimit(1)
-                                Text([record.song.artists, record.song.album]
-                                        .filter { !$0.isEmpty }.joined(separator: " - "))
+                                Text(AlohaContentText.display(record.song.title)).font(.body.weight(.medium)).lineLimit(1)
+                                Text(AlohaContentText.display([record.song.artists, record.song.album]
+                                        .filter { !$0.isEmpty }.joined(separator: " - ")))
                                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 8)
@@ -2571,6 +2587,98 @@ private struct AlohaPlayRankingPage: View {
             guard week == requestedWeek, rankPeriod == period else { return }
             self.error = L.string("coda.library.rankingFailed")
             isLoading = false
+        }
+    }
+}
+
+/// Coda `CloudView` (Navigation.swift:291-292), reached
+/// by the landscape bar's 云盘 shortcut
+/// (IOSMainWindow.swift:1293-1303): the signed-in cloud
+/// platform's cloud songs. No such platform: Coda pops
+/// login instead of navigating (:1299-1301
+/// `showLogin = true`); here the page pops the same
+/// login sheet on arrival and stays behind it.
+struct AlohaCloudSongsView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var accounts = AlohaAccountStore.shared
+    @State private var songs: [AlohaPluginSong] = []
+    @State private var platform: AlohaScriptPlatform?
+    @State private var loading = true
+    @State private var error: String?
+    @State private var showLogin = false
+    @StateObject private var loginSession = AlohaPlatformLoginSession()
+
+    private var cloudPlatform: AlohaScriptPlatform? {
+        manager.browsingPlatforms.first { $0.isSignedIn && $0.descriptor.supports("cloud") }
+    }
+
+    var body: some View {
+        Group {
+            if let platform {
+                AlohaPluginSongsView(
+                    request: AlohaSongsPageRequest(
+                        title: L.string("coda.library.cloud"),
+                        platform: platform, songs: songs, current: .cloud),
+                    viewModel: viewModel)
+            } else if loading {
+                ProgressView().controlSize(.large)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+                    .navigationTitle(L.string("coda.library.cloud"))
+                    .alohaPlayerInset(player: viewModel.player)
+            } else {
+                // No signed-in cloud platform (or the fetch
+                // failed): login, as Coda pops it
+                // (IOSMainWindow.swift:1299-1301).
+                VStack(spacing: 12) {
+                    Image(systemName: "icloud")
+                        .font(.system(size: 40, weight: .regular))
+                        .foregroundStyle(.secondary)
+                    if let error {
+                        Text(error).font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    Button(L.string("coda.library.login")) { showLogin = true }
+                        .buttonStyle(.borderedProminent)
+                        .tint(viewModel.settingsStore.settings.themeAccent)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+                .navigationTitle(L.string("coda.library.cloud"))
+                .alohaPlayerInset(player: viewModel.player)
+            }
+        }
+        .task(id: cloudPlatform?.provider ?? "") { await load() }
+        .sheet(isPresented: $showLogin, onDismiss: { loginSession.end() }) {
+            AlohaLoginSheet(settingsStore: viewModel.settingsStore,
+                            initialSource: manager.enabledSources.first?.source.id ?? "",
+                            addsAccount: false, session: loginSession)
+        }
+        .onChange(of: loginSession.isFinished) { if $0 { showLogin = false } }
+    }
+
+    private func load() async {
+        guard let found = cloudPlatform else {
+            loading = false
+            platform = nil
+            // Coda pops login for 云盘 with no auth
+            // (IOSMainWindow.swift:1299-1301).
+            showLogin = true
+            return
+        }
+        loading = true
+        defer { loading = false }
+        do {
+            let fetched = try await found.cloudSongs()
+            AlohaPluginSongRegistry.shared.remember(fetched)
+            songs = fetched
+            platform = found
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+            platform = nil
         }
     }
 }

@@ -342,7 +342,14 @@ final class AlohaPluginRuntime: @unchecked Sendable {
     private func setupObject(in context: JSContext) -> JSValue {
         var sources: [String: Any] = [:]
         for source in manifest.sources { sources[source.id] = ["requires": source.requires] }
-        let language = Locale.preferredLanguages.first ?? "zh-Hans"
+        // Plugins get the interface language the user picked
+        // (Settings `aloha.language` override, else system match;
+        // AppLanguage.resolvedLanguage(), Localization.swift:39-51),
+        // not the raw system list: on a phone whose system is
+        // en-US but whose interface is Chinese, source content
+        // came back English (Jack 2026-12-14). Both setup.language
+        // and setup.device.language below carry this value.
+        let language = AppLanguage.resolvedLanguage()
         var locales: [String: Any] = [:]
         if let folder = manifest.locales {
             let url = directory.appendingPathComponent(folder, isDirectory: true)

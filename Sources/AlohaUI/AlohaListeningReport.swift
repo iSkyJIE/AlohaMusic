@@ -786,8 +786,8 @@ struct AlohaListeningReportView: View {
                 if featured {
                     Text("最爱单曲").font(.caption2.weight(.bold)).foregroundStyle(accent)
                 }
-                Text(song.track.title).font(featured ? .headline : .body.weight(.medium)).lineLimit(1)
-                Text(song.track.artist ?? "").font(.footnote)
+                Text(AlohaContentText.display(song.track.title)).font(featured ? .headline : .body.weight(.medium)).lineLimit(1)
+                Text(AlohaContentText.display(song.track.artist ?? "")).font(.footnote)
                     .foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -819,7 +819,7 @@ struct AlohaListeningReportView: View {
                                         .background(Circle().fill(index < 3 ? accent : Color.gray))
                                         .overlay(Circle().stroke(panel, lineWidth: 2))
                                 }
-                            Text(artist.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(AlohaContentText.display(artist.name)).font(.subheadline.weight(.semibold)).lineLimit(1)
                             Text("\(artist.plays) 次 · \(AlohaListeningReport.durationText(artist.seconds))")
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }.frame(maxWidth: .infinity)
@@ -1242,8 +1242,8 @@ struct AlohaReportShareCard: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("最爱单曲").font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white.opacity(0.7))
-                        Text(top.track.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
-                        Text(top.track.artist ?? "").font(.system(size: 13))
+                        Text(AlohaContentText.display(top.track.title)).font(.system(size: 19, weight: .bold)).lineLimit(2)
+                        Text(AlohaContentText.display(top.track.artist ?? "")).font(.system(size: 13))
                             .foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                         Text("听了 \(top.plays) 次").font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.9))
@@ -1260,8 +1260,8 @@ struct AlohaReportShareCard: View {
                             .frame(width: 18).foregroundStyle(.white.opacity(0.7))
                         cover(song.track.coverURLString, size: 34, radius: 7)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(song.track.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Text(song.track.artist ?? "").font(.system(size: 11))
+                            Text(AlohaContentText.display(song.track.title)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(AlohaContentText.display(song.track.artist ?? "")).font(.system(size: 11))
                                 .foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                         }
                         Spacer(minLength: 4)
@@ -1278,7 +1278,7 @@ struct AlohaReportShareCard: View {
                         ForEach(report.artists.prefix(3)) { artist in
                             HStack(spacing: 6) {
                                 cover(artist.coverURL, size: 26, radius: 13)
-                                Text(artist.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                                Text(AlohaContentText.display(artist.name)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                             }
                         }
                     }

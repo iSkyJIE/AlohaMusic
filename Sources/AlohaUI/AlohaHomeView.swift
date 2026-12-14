@@ -2435,10 +2435,10 @@ struct AlohaHomeView: View {
                             .font(.caption)
                             .fontWeight(.semibold)
                             .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                        Text(track.title)
+                        Text(AlohaContentText.display(track.title))
                             .font(.headline)
                             .lineLimit(1)
-                        Text("\(track.displayArtist ?? L.string("player.unknownArtist")) · \(point.source ?? sourceName(for: track)) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(point.position)))")
+                        Text("\(AlohaContentText.display(track.displayArtist ?? L.string("player.unknownArtist"))) · \(AlohaContentText.display(point.source ?? sourceName(for: track))) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(point.position)))")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -2779,7 +2779,7 @@ private struct PlaylistShelfCard: View {
             // .black.opacity(0.12), radius: 6, y: 3)`).
             .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             VStack(alignment: .leading, spacing: 2) {
-                Text(playlist.displayTitle)
+                Text(AlohaContentText.display(playlist.displayTitle))
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                 Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
@@ -2935,7 +2935,7 @@ struct MyPlaylistsView: View {
                                 }
                             }
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(playlist.displayTitle)
+                                Text(AlohaContentText.display(playlist.displayTitle))
                                     .font(.headline)
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
@@ -3087,7 +3087,7 @@ private struct HistoryCollectionRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(collection.title)
+                Text(AlohaContentText.display(collection.title))
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -3112,7 +3112,7 @@ private struct HistoryCollectionRow: View {
     static func detailsText(_ collection: MusicCollection) -> String {
         var parts: [String] = []
         if let subtitle = collection.subtitle, !subtitle.isEmpty {
-            parts.append(subtitle)
+            parts.append(AlohaContentText.display(subtitle))
         }
         if let count = collection.trackCount {
             parts.append(String(format: L.string("home.tracksCount"), count))
@@ -3160,7 +3160,7 @@ private struct HistorySavedPlaylistRow: View {
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(playlist.displayTitle)
+                Text(AlohaContentText.display(playlist.displayTitle))
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -3689,7 +3689,7 @@ struct TrackListView: View {
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(currentPlaylist.displayTitle)
+        .navigationTitle(AlohaContentText.display(currentPlaylist.displayTitle))
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
@@ -4520,10 +4520,10 @@ struct NowPlayingPanel: View {
                     HStack(spacing: 14) {
                         cover
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(player.currentTrack?.title ?? "")
+                            Text(AlohaContentText.display(player.currentTrack?.title ?? ""))
                                 .font(.headline)
                                 .lineLimit(1)
-                            Text(artistLine)
+                            Text(AlohaContentText.display(artistLine))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -4908,7 +4908,7 @@ struct PlayerBar: View {
                         .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(player.currentTrack?.title ?? "")
+                    Text(AlohaContentText.display(player.currentTrack?.title ?? ""))
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     if let errorKey = player.errorKey {
@@ -4926,7 +4926,7 @@ struct PlayerBar: View {
                     } else if !inline {
                         // Inline drops the artist line
                         // (App/MusicMiniPlayer.swift:60-62).
-                        Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
+                        Text(AlohaContentText.display(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist")))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
