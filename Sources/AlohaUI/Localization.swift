@@ -88,6 +88,25 @@ public enum L {
         return key
     }
 
+    /// Localised text for a source error, following the app
+    /// language (never the core's English `errorDescription`).
+    /// The upstream detail (often already Chinese, e.g. a
+    /// membership notice) is appended when present.
+    public static func sourceErrorText(_ error: SourceError) -> String {
+        let base = string(error.localizationKey)
+        let detail: String?
+        switch error {
+        case .network(let text), .invalidResponse(let text),
+             .unsupportedFormat(let text):
+            detail = text
+        default:
+            detail = nil
+        }
+        guard let detail, !detail.isEmpty, !base.contains(detail)
+        else { return base }
+        return base + "（" + detail + "）"
+    }
+
     /// Localised display name for a music platform (QQ / NetEase /
     /// Kuwo / Migu). The key is picked from the enum, never built
     /// from a free string, so every possible key is a literal here

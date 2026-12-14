@@ -113,7 +113,7 @@ public enum SourceError: Error, LocalizedError, Equatable, Sendable {
 
 // MARK: - JSON helpers (shared by the catalog and channel parsers)
 //
-// The core parses API JSON with JSONSerialization (as InnerTubeClient
+// The core parses API JSON with JSONSerialization (as the catalog clients
 // does), so these small accessors keep the parsers readable. Values
 // arrive as either strings or numbers depending on the service, so
 // `string` accepts both.

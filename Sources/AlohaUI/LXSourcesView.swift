@@ -79,13 +79,13 @@ struct LXSourcesSection: View {
                     // Yingxia `Brand.amber`: the standard amber
                     // (1.0/0.76/0.30, `ThemeRegions.standardDecor[3]`)
                     // for a failed message.
-                    .foregroundStyle(statusFailed ? Color(red: 1.0, green: 0.76, blue: 0.30) : .secondary)
+                    .foregroundStyle(statusFailed ? settingsStore.settings.themeAmber : .secondary)
             } else if let summary = store.lastCheckResult, summary.failed > 0 {
                 // The background startup check found failures: keep
                 // them visible here until the user runs an update.
                 Text(String(format: L.string("lx.updateAll.someFailed"), summary.updated, summary.failed))
                     .font(.caption)
-                    .foregroundStyle(Color(red: 1.0, green: 0.76, blue: 0.30))
+                    .foregroundStyle(settingsStore.settings.themeAmber)
             }
         } header: {
             Text(L.string("lx.title109"))
@@ -126,7 +126,7 @@ struct LXSourcesSection: View {
                     if store.loadFailedIDs.contains(source.id) {
                         Text(L.string("lx.loadFailed"))
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(settingsStore.settings.themeAmber)
                     }
                 }
                 Spacer(minLength: 8)
@@ -313,9 +313,9 @@ struct AlohaLXSourcePage: View {
                     set: { enabled in Task { await store.setEnabled(current, enabled: enabled) } }
                 )) {
                     SettingsFormLabel(symbol: "music.note",
-                                      tint: current.enabled ? .pink : .gray,
+                                      tint: current.enabled ? settingsStore.settings.themeAccent : .gray,
                                       title: L.string("lx.useThisSource"),
-                                      titleColor: settingsStore.settings.themeAccent)
+                                      titleColor: .primary)
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -336,17 +336,17 @@ struct AlohaLXSourcePage: View {
                             .multilineTextAlignment(.trailing)
                             .textSelection(.enabled)
                     } label: {
-                        SettingsFormLabel(symbol: "link", tint: .blue,
+                        SettingsFormLabel(symbol: "link", tint: settingsStore.settings.themeAccent,
                                           title: L.string("lx.address"),
-                                          titleColor: settingsStore.settings.themeAccent)
+                                          titleColor: .primary)
                     }
                     Button {
                         Task { await update() }
                     } label: {
-                        SettingsActionLabel(symbol: "arrow.clockwise", tint: .blue,
+                        SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
                                             title: L.string("lx.updateSource"),
                                             busy: updating,
-                                            titleColor: settingsStore.settings.themeAccent)
+                                            titleColor: .primary)
                     }
                     .disabled(updating)
                 } footer: {

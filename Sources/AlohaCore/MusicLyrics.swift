@@ -7,34 +7,25 @@ import FoundationNetworking
 // MARK: - Lyrics (Yingxia `MusicLyrics` / `MusicOnlineTTML` /
 // `MusicTimedLyrics` / `MusicLyricsChoice`, adapted)
 //
-// Online lyrics come from the catalogs' own public lyric
-// endpoints — QQ (`c.y.qq.com` lyric API) and NetEase
-// (`music.163.com/api/song/lyric`) were verified live from this
-// machine on 2026-12-07 (both return plain LRC text); Kuwo's
-// `m.kuwo.cn/newh5/singles/songinfoandlrc` answers status 301
-// from datacenter IPs, so its fetcher follows the documented
-// `lrclist` shape but is marked unverified — a failure there
-// simply means "no lyrics from Kuwo", never a broken search.
-// Migu has no lyric fetcher: its lyric endpoint needs the Migu
-// app signing the catalog does not have; the loader tries the
-// track's other platform IDs instead.
+// Jack 2026-12-14: all platform parsing lives in plugins. The
+// host has NO QQ / NetEase / Kuwo lyric or search endpoint:
+// platform lyrics arrive only through an installed plugin's
+// `lyrics@1.getLyrics` (the aloha-qq / aloha-netease /
+// aloha-kuwo sources of the 官方源 plugin), injected into
+// `LyricsLoader` / `MusicLyricsSearch` by the UI layer as
+// `lyricFetch` + plugin catalogs. Without a plugin the loader
+// simply finds no platform lyric — it never falls back to a
+// built-in endpoint. The other lyric sources are the
+// listener's own lyrics server (`MusicLyricsAPI.swift`), a
+// local/server song's own lyric (saved / own-library paths in
+// the UI layer), a user-pasted mirrored lyric, an imported
+// TTML file, and — only when the user enabled it in settings
+// (`onlineTTMLLyrics`) — the AMLL TTML DB (`TTMLLyricsSource`
+// below, official service `https://api.amll.dev/v1/lyrics` or
+// a `%s`/`%p` mirror), parsed by `LyricParser.parseTTML`.
+// Any TTML failure silently falls back to the plugin lyric.
 //
-// The format here is LRC, not TTML: every one of these endpoints
-// answers LRC, and LRC is what the loader stores. Word timing
-// comes from enhanced-LRC `<mm:ss.xx>` tags when a source
-// provides them (NetEase's `yrc` field); plain LRC lines simply
-// have no word timings. TTML (Yingxia's online-TTML path,
-// `MusicOnlineTTML` / `MusicTimedLyrics`) is fetched separately
-// by `TTMLLyricsSource` below (AMLL TTML DB, official service
-// `https://api.amll.dev/v1/lyrics` or a `%s`/`%p` mirror) and
-// parsed by `LyricParser.parseTTML`, which handles `<p begin/end>`
-// and `<span begin/dur>` word timings plus `<br/>` line breaks.
-// The loader tries TTML first only when the user enabled it, and
-// any TTML failure silently falls back to the LRC path — TTML
-// never takes away a lyric LRC could show.
-//
-// A user-pasted or corrected lyric ("mirror", Yingxia's
-// `MusicLyricsChoice` imported-lyrics store) always wins over
+// A user-pasted or corrected lyric ("mirror") always wins over
 // the online lyric for that track and is stored locally.
 
 /// One lyric line: when it starts, what it says, and (for
@@ -105,6 +96,26 @@ public struct Lyrics: Codable, Sendable, Equatable {
             if line.time <= time { found = index } else { break }
         }
         return found
+    }
+
+    /// Whether any line carries a non-empty translation — the
+    /// gate for the player's translation button (Coda
+    /// `NowPlayingView.swift:1114-1120` `hasLyricsTranslation`).
+    public var hasTranslation: Bool {
+        lines.contains { line in
+            guard let translation = line.translation else { return false }
+            return !translation.trimmingCharacters(
+                in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    /// This lyric with translations merged in from `donor`
+    /// (see `LyricParser.mergingTranslation`); sung text, word
+    /// timings and source label stay this lyric's own.
+    public func mergingTranslation(from donor: Lyrics) -> Lyrics {
+        var merged = self
+        merged.lines = LyricParser.mergingTranslation(lines, from: donor.lines)
+        return merged
     }
 }
 
@@ -231,6 +242,39 @@ public enum LyricParser {
         }
     }
 
+    /// Merge translations from another provider's parsed lyric
+    /// onto `lines`: only lines still missing a translation are
+    /// filled, from the donor line nearest in time within the
+    /// same 0.35 s tolerance as `addingTranslation`, and a
+    /// translation identical to its line is not attached. Coda
+    /// ranks every provider and gives translation-bearing
+    /// lyrics a quality bonus (`LyricsMatching.swift:69-71`);
+    /// Aloha keeps its chosen lyric (word timings, source) and
+    /// borrows only the missing translations, so the player's
+    /// translation button can appear without swapping the
+    /// sung lyric. Pure, covered by tests.
+    public static func mergingTranslation(_ lines: [LyricLine], from donor: [LyricLine]) -> [LyricLine] {
+        let usable = donor.filter { line in
+            guard let translation = line.translation else { return false }
+            let trimmed = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && trimmed != "//"
+        }
+        guard !usable.isEmpty else { return lines }
+        return lines.map { line in
+            guard !line.text.isEmpty,
+                  line.translation?.trimmingCharacters(
+                    in: .whitespacesAndNewlines).isEmpty ?? true,
+                  let match = usable.min(by: { abs($0.time - line.time) < abs($1.time - line.time) }),
+                  abs(match.time - line.time) < 0.35,
+                  let translation = match.translation?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                  translation != line.text else { return line }
+            var updated = line
+            updated.translation = translation
+            return updated
+        }
+    }
+
     /// Parse NetEase YRC into lines with word timings (Yingxia
     /// `MusicLyrics.parseYRC`, `MusicTimedLyrics.swift:29-77`).
     /// A line is `[startMs,durationMs]` followed by
@@ -339,7 +383,13 @@ public enum LyricParser {
     /// becomes one line: its `begin` (or its first timed span's
     /// begin) is the line time; each `<span begin/dur>` (or
     /// `begin/end`) inside it becomes a word timing; `<br/>`
-    /// becomes a newline inside the line's text. Times accept the
+    /// becomes a newline inside the line's text. Translations
+    /// are captured, never sung: an inline
+    /// `<span ttm:role="x-translation">` direct child of the
+    /// `<p>`, else a head `<translation><text for="key">` track
+    /// matched by the `<p>`'s `itunes:key`, with Coda's language
+    /// priority (`TTMLLyricParser.swift:123-181,330-340` in
+    /// Wow-CaiCai/Coda). Times accept the
     /// TTML clock forms (`SS.s`, `MM:SS.ms`, `HH:MM:SS.ms`) and
     /// the suffixed forms (`500ms`, `12.5s`, `1m`, `1h`).
     /// Untimed paragraphs keep time 0. Paragraphs whose sung text
@@ -358,7 +408,14 @@ public enum LyricParser {
         guard text.utf8.count <= 1_048_576,
               !text.localizedCaseInsensitiveContains("<!DOCTYPE"),
               !text.localizedCaseInsensitiveContains("<!ENTITY") else { return [] }
-        var lines: [(line: LyricLine, timed: Bool)] = []
+        // Finished paragraphs wait here until the whole document
+        // is read: a head translation track is matched by key
+        // only at the end, so its position in the document does
+        // not matter (Coda parses the tracks before the lines,
+        // `TTMLLyricParser.swift:123-135`).
+        var pending: [(line: LyricLine, timed: Bool, key: String?,
+                       inline: [TTMLTranslationCandidate])] = []
+        var headTranslations: [String: [TTMLTranslationCandidate]] = [:]
         var stack: [TTMLFrame] = []
         var paragraph: TTMLParagraph?
         var index = text.startIndex
@@ -382,7 +439,35 @@ public enum LyricParser {
             stack.contains { $0.suppressText }
         }
 
+        /// The stack frame capturing translation text at the
+        /// current position, if any: a head
+        /// `<translation><text for="key">` (Coda
+        /// `parseAuxiliaryTracks`, `TTMLLyricParser.swift:236-252`)
+        /// or an inline `x-translation` span that is a direct
+        /// child of the `<p>` (Coda `preferredRoleText`,
+        /// `:313-320` — a translation nested in an `x-bg`
+        /// background span belongs to that vocal, not the line,
+        /// and Aloha has no background-vocal model to keep it in).
+        func captureIndex() -> Int? {
+            for frameIndex in stack.indices.reversed() {
+                let frame = stack[frameIndex]
+                if frame.name == "text", frame.forKey != nil,
+                   stack[..<frameIndex].contains(where: { $0.name == "translation" }) {
+                    return frameIndex
+                }
+                if frame.name == "span", frame.role == "x-translation",
+                   frameIndex > 0, stack[frameIndex - 1].name == "p" {
+                    return frameIndex
+                }
+            }
+            return nil
+        }
+
         func handleText(_ raw: String) {
+            if let capture = captureIndex() {
+                stack[capture].capturedText += decodeEntities(raw)
+                return
+            }
             guard paragraph != nil, !suppressed() else { return }
             let decoded = decodeEntities(raw)
             if decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -423,8 +508,28 @@ public enum LyricParser {
                 if inner.hasPrefix("/") {
                     let name = localName(String(inner.dropFirst()).trimmingCharacters(in: .whitespaces))
                     if name == "tt" { sawRootClose = true }
+                    // A closing capture frame hands its text over:
+                    // inline to the open paragraph, head tracks to
+                    // the by-key table (language inherited from
+                    // the `<translation>` container when the
+                    // `<text>` carries none — Coda `:243-249`).
+                    if stack.last?.name == name, let frame = stack.last {
+                        let ancestors = Array(stack.dropLast())
+                        if frame.name == "text", let key = frame.forKey,
+                           let container = ancestors.last(where: { $0.name == "translation" }) {
+                            headTranslations[key, default: []].append(
+                                TTMLTranslationCandidate(
+                                    language: frame.lang ?? container.lang,
+                                    text: frame.capturedText))
+                        } else if frame.name == "span", frame.role == "x-translation",
+                                  ancestors.last?.name == "p" {
+                            paragraph?.inlineTranslations.append(
+                                TTMLTranslationCandidate(
+                                    language: frame.lang, text: frame.capturedText))
+                        }
+                    }
                     if name == "p", let done = paragraph?.finish() {
-                        lines.append(done)
+                        pending.append(done)
                         paragraph = nil
                     }
                     if stack.last?.name == name { stack.removeLast() }
@@ -437,7 +542,12 @@ public enum LyricParser {
                 let name = localName(token)
                 let attributes = parseTTMLAttributes(String(body.dropFirst(token.count)))
                 if name == "br" {
-                    paragraph?.appendFragment("\n", begin: effectiveBegin())
+                    // A break inside a translation/romanization
+                    // span is not sung text (Coda excludes those
+                    // roles from the line text, `:155`).
+                    if captureIndex() == nil, !suppressed() {
+                        paragraph?.appendFragment("\n", begin: effectiveBegin())
+                    }
                     continue
                 }
                 let begin = attributes["begin"].flatMap(ttmlSeconds)
@@ -447,12 +557,15 @@ public enum LyricParser {
                 }
                 let role = attributes["role"] ?? ""
                 let suppress = name == "head" || name == "metadata"
+                    || name == "translation" || name == "transliteration"
                     || role == "x-translation" || role == "x-roman" || role == "x-romanization"
                 if name == "p", paragraph == nil {
-                    paragraph = TTMLParagraph(begin: begin)
+                    paragraph = TTMLParagraph(begin: begin, key: attributes["key"])
                 }
                 if !selfClosing {
-                    stack.append(TTMLFrame(name: name, begin: begin, end: end, suppressText: suppress))
+                    stack.append(TTMLFrame(
+                        name: name, begin: begin, end: end, suppressText: suppress,
+                        role: role, lang: attributes["lang"], forKey: attributes["for"]))
                 }
             } else {
                 let next = text[index...].firstIndex(of: "<") ?? text.endIndex
@@ -466,9 +579,46 @@ public enum LyricParser {
         // half lyric.
         guard !malformed, sawRootClose else { return [] }
         if let done = paragraph?.finish() {
-            lines.append(done)
+            pending.append(done)
+        }
+        // Inline translation first, else the head track for the
+        // line's key (Coda `:160-162`).
+        let lines = pending.map { entry -> (line: LyricLine, timed: Bool) in
+            var line = entry.line
+            let translation = preferredTTMLTranslation(entry.inline)
+                ?? entry.key.flatMap { preferredTTMLTranslation(headTranslations[$0] ?? []) }
+            if let translation { line.translation = translation }
+            return (line, entry.timed)
         }
         return lines.sorted { $0.line.time < $1.line.time }
+    }
+
+    /// The preferred translation among candidates: non-empty
+    /// after trimming, best language first (Coda
+    /// `preferredTrack` + `languagePriority`,
+    /// `TTMLLyricParser.swift:322-340`: zh-Hans, then other
+    /// zh, then en, then anything else; document order breaks
+    /// ties). Internal whitespace runs collapse to one space,
+    /// as in the sung text.
+    private static func preferredTTMLTranslation(_ candidates: [TTMLTranslationCandidate]) -> String? {
+        let usable = candidates.compactMap { candidate -> (priority: Int, text: String)? in
+            let text = candidate.text
+                .replacingOccurrences(of: "[\\t\\r\\n ]+", with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return (ttmlLanguagePriority(candidate.language), text)
+        }
+        return usable.min { $0.priority < $1.priority }?.text
+    }
+
+    /// Coda `languagePriority` (`TTMLLyricParser.swift:330-340`),
+    /// verbatim.
+    private static func ttmlLanguagePriority(_ language: String?) -> Int {
+        let value = language?.lowercased() ?? ""
+        if value.contains("zh-hans") || value.contains("zh_cn") || value == "zh-cn" { return 0 }
+        if value == "zh" || value.hasPrefix("zh-") { return 1 }
+        if value.hasPrefix("en") { return 2 }
+        return 3
     }
 
     /// A TTML time expression → seconds, or nil. Mirrors Yingxia's
@@ -574,6 +724,15 @@ public enum LyricParser {
 
 // MARK: - TTML scanner state (private to this file)
 
+/// One translation text with its language, awaiting the
+/// language-priority pick (Coda `AuxiliaryTrack`,
+/// `TTMLLyricParser.swift:370-374`, minus syllables — Aloha's
+/// line model keeps translation as plain text).
+private struct TTMLTranslationCandidate {
+    var language: String?
+    var text: String
+}
+
 /// One open TTML element on the scanner's stack.
 private struct TTMLFrame {
     var name: String
@@ -582,6 +741,14 @@ private struct TTMLFrame {
     /// True for `<head>` / `<metadata>` and for translation /
     /// romanization spans: their text is never sung text.
     var suppressText: Bool
+    /// `ttm:role`, namespace-stripped ("" when absent).
+    var role: String = ""
+    /// `xml:lang`, namespace-stripped.
+    var lang: String?
+    /// A head `<text for="key">`'s line key.
+    var forKey: String?
+    /// Translation text captured inside this frame.
+    var capturedText = ""
 }
 
 /// One `<p>` being accumulated: its text, its word timings, and
@@ -591,6 +758,10 @@ private struct TTMLParagraph {
     var words: [LyricWord] = []
     var hasUntimedText = false
     var begin: Double?
+    /// `itunes:key`, matched against head translation tracks.
+    var key: String?
+    /// Inline `x-translation` spans, in document order.
+    var inlineTranslations: [TTMLTranslationCandidate] = []
 
     mutating func appendFragment(_ fragment: String, begin: Double?) {
         text += fragment
@@ -606,7 +777,8 @@ private struct TTMLParagraph {
         }
     }
 
-    func finish() -> (line: LyricLine, timed: Bool)? {
+    func finish() -> (line: LyricLine, timed: Bool, key: String?,
+                      inline: [TTMLTranslationCandidate])? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         var words = hasUntimedText ? [] : self.words
@@ -623,134 +795,7 @@ private struct TTMLParagraph {
         }
         let time = begin ?? words.first?.time ?? 0
         let timed = begin != nil || !words.isEmpty
-        return (LyricLine(time: time, text: trimmed, words: words), timed)
-    }
-}
-
-// MARK: - Online lyric fetchers
-
-/// One platform's public lyric endpoint. The three fetchers below
-/// are the only network code in this file; everything else is pure
-/// parsing. A fetcher throws `.noResource` when the service has no
-/// lyric for the song (empty lyric, missing field, non-zero code)
-/// — the loader then tries the next platform ID.
-public enum OnlineLyrics {
-    /// QQ: `c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg`,
-    /// `lyric` field is LRC text. Verified live 2026-12-07
-    /// (mid 0039MnYb0qxYhV, 68 lines).
-    public static func qq(songID: String, session: URLSession) async throws -> Lyrics {
-        var components = URLComponents(string: "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg")!
-        components.queryItems = [
-            URLQueryItem(name: "songmid", value: songID),
-            URLQueryItem(name: "format", value: "json"),
-            URLQueryItem(name: "nobase64", value: "1"),
-            URLQueryItem(name: "g_tk", value: "5381"),
-        ]
-        var request = URLRequest(url: components.url!, timeoutInterval: 8)
-        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
-        let (data, response) = try await session.fetchData(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              root.jsonInt("code") == 0,
-              let text = root.jsonString("lyric") else {
-            throw SourceError.noResource
-        }
-        let (lines, synced) = LyricParser.parseLRCWithSync(text)
-        guard !lines.isEmpty else { throw SourceError.noResource }
-        // QQ's `trans` is the translation lyric, matched onto the
-        // lines by nearest time (Yingxia `MusicLyrics.parse`).
-        let translated: [LyricLine]
-        if let trans = root.jsonString("trans"), !trans.isEmpty {
-            translated = LyricParser.addingTranslation(lines, translation: trans)
-        } else {
-            translated = lines
-        }
-        return Lyrics(lines: translated, sourceLabel: "QQ", synced: synced)
-    }
-
-    /// NetEase: `music.163.com/api/song/lyric`, `lrc.lyric` is
-    /// LRC text; `yrc.lyric` (when present) is the word-timed
-    /// variant and wins — parsed by its own YRC parser
-    /// (Yingxia `MusicLyrics.parseYRC`), never by the LRC
-    /// parser: YRC lines (`[12345,6789](0,123,0)word…`) carry
-    /// no `[mm:ss]` stamps, so the LRC parser found nothing in
-    /// them and every NetEase word-timed lyric came back empty.
-    /// A malformed YRC falls back to the LRC text. Verified live
-    /// 2026-12-07 (id 2668397359, 65 lines).
-    public static func netease(songID: String, session: URLSession) async throws -> Lyrics {
-        var components = URLComponents(string: "https://music.163.com/api/song/lyric")!
-        components.queryItems = [
-            URLQueryItem(name: "id", value: songID),
-            URLQueryItem(name: "lv", value: "-1"),
-            URLQueryItem(name: "kv", value: "-1"),
-            URLQueryItem(name: "tv", value: "-1"),
-        ]
-        var request = URLRequest(url: components.url!, timeoutInterval: 8)
-        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
-        let (data, response) = try await session.fetchData(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw SourceError.noResource
-        }
-        let yrc = root.jsonDict("yrc")?.jsonString("lyric") ?? ""
-        let lrc = root.jsonDict("lrc")?.jsonString("lyric") ?? ""
-        var lines: [LyricLine]
-        var synced = true
-        if !yrc.isEmpty, let yrcLines = LyricParser.parseYRC(yrc) {
-            lines = yrcLines
-        } else {
-            let parsed = LyricParser.parseLRCWithSync(lrc)
-            lines = parsed.lines
-            synced = parsed.synced
-        }
-        guard !lines.isEmpty else { throw SourceError.noResource }
-        // NetEase's `tlyric` is the translation lyric, matched
-        // onto the lines by nearest time (Yingxia
-        // `MusicLyrics.parse`).
-        if let tlyric = root.jsonDict("tlyric")?.jsonString("lyric"), !tlyric.isEmpty {
-            lines = LyricParser.addingTranslation(lines, translation: tlyric)
-        }
-        return Lyrics(lines: lines, sourceLabel: "NetEase", synced: synced)
-    }
-
-    /// Kuwo: `m.kuwo.cn/newh5/singles/songinfoandlrc`, `data.lrclist`
-    /// is `[{lineLyric, time}]` with `time` in seconds as a string.
-    /// Shape per the public LX Music Kuwo source; NOT verified from
-    /// this VM (the endpoint answers status 301 from datacenter IPs
-    /// on 2026-12-07), so a failure here is expected on some
-    /// networks and the loader moves on.
-    public static func kuwo(songID: String, session: URLSession) async throws -> Lyrics {
-        let bare = songID.replacingOccurrences(of: "MUSIC_", with: "")
-        var components = URLComponents(string: "http://m.kuwo.cn/newh5/singles/songinfoandlrc")!
-        components.queryItems = [URLQueryItem(name: "musicId", value: bare)]
-        var request = URLRequest(url: components.url!, timeoutInterval: 8)
-        request.setValue("https://www.kuwo.cn/", forHTTPHeaderField: "Referer")
-        let (data, response) = try await session.fetchData(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              root.jsonInt("status") == 200 else {
-            throw SourceError.noResource
-        }
-        let list = root.jsonDict("data")?.jsonArray("lrclist") ?? []
-        var lines: [LyricLine] = []
-        for entry in list {
-            guard let text = entry.jsonString("lineLyric"),
-                  !text.trimmingCharacters(in: .whitespaces).isEmpty,
-                  let time = entry.jsonDouble("time") ?? Double(entry.jsonString("time") ?? "") else { continue }
-            lines.append(LyricLine(time: time, text: text))
-        }
-        guard !lines.isEmpty else { throw SourceError.noResource }
-        return Lyrics(lines: lines.sorted { $0.time < $1.time }, sourceLabel: "Kuwo")
-    }
-
-    /// Fetch by platform, for a track's song ID on that platform.
-    public static func fetch(platform: MusicPlatform, songID: String, session: URLSession) async throws -> Lyrics {
-        switch platform {
-        case .qq: return try await qq(songID: songID, session: session)
-        case .netease: return try await netease(songID: songID, session: session)
-        case .kuwo: return try await kuwo(songID: songID, session: session)
-        case .migu, .ext, .server, .local: throw SourceError.noResource
-        }
+        return (LyricLine(time: time, text: trimmed, words: words), timed, key, inlineTranslations)
     }
 }
 
@@ -1106,10 +1151,11 @@ public struct TTMLLyricsSource: Sendable {
     /// page, in the service's order, with the names as the
     /// service lists them. Throws on a network failure or a
     /// non-2xx status so the picker can offer a retry; an empty
-    /// or unparsable page is an empty list. Not gated on
-    /// `enabled`: the picker searches on its own, independent
-    /// of the automatic online-TTML switch.
+    /// or unparsable page is an empty list. Gated on `enabled`
+    /// (Jack 2026-12-14): AMLL TTML is used only when the user
+    /// enabled it in settings — the picker must not force it on.
     public func searchResults(query: String) async throws -> [MusicTTMLSearchResult] {
+        guard enabled else { return [] }
         let request = URLRequest(url: Self.officialSearchURL(title: query), timeoutInterval: Self.timeout)
         let (data, response) = try await session.fetchData(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
@@ -1132,8 +1178,10 @@ public struct TTMLLyricsSource: Sendable {
     /// The TTML lyric for one `/search` record (1.0.102, for the
     /// picker's TTML rows — Yingxia
     /// `MusicLyricsPicker.ttmlText`): one `/get?id=` fetch, nil
-    /// when the record has no usable TTML.
+    /// when the record has no usable TTML. Gated on `enabled`,
+    /// like `searchResults`.
     public func lyricsForRecord(id: String) async -> Lyrics? {
+        guard enabled else { return nil }
         switch await fetchEnvelope(url: Self.officialGetByRecordID(id)) {
         case .found(let lyrics): return lyrics
         case .missing, .unavailable: return nil
@@ -1162,8 +1210,8 @@ public struct LyricsLoader {
     public let session: URLSession
     /// The TTML source, or nil when online TTML lyrics are off.
     /// The plugin layer builds it from settings
-    /// (`onlineTTMLLyrics` + `ttmlMirrorURL`); a nil source means
-    /// the LRC path runs exactly as before.
+    /// (`onlineTTMLLyrics` + `ttmlMirrorURL`); a nil or
+    /// disabled source never fetches AMLL TTML.
     public let ttml: TTMLLyricsSource?
     /// The listener's own lyrics server (1.0.102, Yingxia
     /// `MusicLyricsAPISource`, `Sources/TVCore/MusicLyrics.swift:340-352`):
@@ -1171,12 +1219,13 @@ public struct LyricsLoader {
     /// its timed lyrics replace the catalogs'. Nil when no server
     /// is set and switched on.
     public let api: MusicLyricsAPISource?
-    /// Keyword-search catalogs for the ID-less fallback. Defaults
-    /// to NetEase + QQ built from `session`; tests pass stubs so
-    /// no network runs.
+    /// Keyword-search catalogs for the ID-less fallback: plugin
+    /// catalogs injected by the UI layer. Defaults to none — the
+    /// host searches no platform itself.
     public let catalogs: [any MusicCatalogSource]
-    /// Lyric fetch for a platform song ID. Defaults to
-    /// `OnlineLyrics.fetch`; tests pass a stub so no network runs.
+    /// Lyric fetch for a platform song ID: a plugin's
+    /// `lyrics@1.getLyrics`, injected by the UI layer. Defaults
+    /// to finding nothing (no plugin, no platform lyric).
     public let lyricFetch: @Sendable (MusicPlatform, String) async throws -> Lyrics
 
     public init(
@@ -1191,10 +1240,8 @@ public struct LyricsLoader {
         self.session = session
         self.ttml = ttml
         self.api = api
-        self.catalogs = catalogs ?? [NeteaseMusicCatalog(session: session), QQMusicCatalog(session: session)]
-        self.lyricFetch = lyricFetch ?? { [session] platform, songID in
-            try await OnlineLyrics.fetch(platform: platform, songID: songID, session: session)
-        }
+        self.catalogs = catalogs ?? []
+        self.lyricFetch = lyricFetch ?? { _, _ in throw SourceError.noResource }
     }
 
     public func load(track: PlaylistTrack) async -> Lyrics? {

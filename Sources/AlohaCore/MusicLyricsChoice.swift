@@ -14,9 +14,13 @@ import FoundationNetworking
 // `MusicLyricsCandidate` (`:6-29`) and `MusicLyricsSearch`
 // (`:32-112`). Adaptation: Yingxia's catalogs are
 // `MusicCatalogSource & MusicLyricsSource` (they fetch lyrics
-// themselves); Aloha's catalogs only search — the lyric fetch
-// goes through `OnlineLyrics.fetch`, the same closure
-// `LyricsLoader` already carries as `lyricFetch`.
+// themselves); Aloha's catalogs only search. Jack 2026-12-14:
+// both the search and the lyric fetch are plugin-only — the UI
+// layer injects plugin catalogs (aloha-qq / aloha-netease /
+// aloha-kuwo `search@1`) and a `lyrics@1` fetch closure, the
+// same closure `LyricsLoader` carries as `lyricFetch`. The
+// host has no QQ / NetEase / Kuwo search or lyric endpoint;
+// with nothing injected the picker finds no candidates.
 
 /// A catalog entry whose lyrics the listener can pick for a song
 /// (Yingxia `MusicLyricsCandidate`,
@@ -47,8 +51,9 @@ public struct MusicLyricsCandidate: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-/// Lyrics to choose from: a search of the catalogs that have
-/// lyrics (QQ Music and NetEase), the entries closest to the
+/// Lyrics to choose from: a search of the injected plugin
+/// catalogs that have lyrics (QQ / NetEase / Kuwo via their
+/// aloha- plugins), the entries closest to the
 /// song playing first, then the catalogs' own order, taking
 /// turns between them (Yingxia `MusicLyricsSearch`,
 /// `Sources/TVCore/MusicLyricsChoice.swift:32-48`).
@@ -58,20 +63,11 @@ public struct MusicLyricsSearch: Sendable {
     let timeout: TimeInterval
     let lyricFetch: @Sendable (MusicPlatform, String) async throws -> Lyrics
 
-    public init(catalogs: [Catalog], timeout: TimeInterval = 8,
+    public init(catalogs: [Catalog] = [], timeout: TimeInterval = 8,
                 lyricFetch: (@Sendable (MusicPlatform, String) async throws -> Lyrics)? = nil) {
         self.catalogs = catalogs
         self.timeout = timeout
-        self.lyricFetch = lyricFetch ?? { platform, songID in
-            try await OnlineLyrics.fetch(platform: platform, songID: songID, session: .shared)
-        }
-    }
-
-    public init(session: URLSession = .shared, timeout: TimeInterval = 8) {
-        self.init(catalogs: [QQMusicCatalog(session: session), NeteaseMusicCatalog(session: session)], timeout: timeout,
-                  lyricFetch: { [session] platform, songID in
-                      try await OnlineLyrics.fetch(platform: platform, songID: songID, session: session)
-                  })
+        self.lyricFetch = lyricFetch ?? { _, _ in throw SourceError.noResource }
     }
 
     /// What the search starts with: the title and the first artist.

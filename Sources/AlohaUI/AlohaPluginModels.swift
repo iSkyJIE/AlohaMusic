@@ -1,0 +1,302 @@
+import Foundation
+
+// MARK: - Plugin item models
+//
+// Adapted from Coda 0.1.6 (575e364)
+// `Sources/Coda/Core/Plugins/PluginModels.swift:1-252`.
+// Coda converts plugin JSON into its catalog models
+// (`ProviderSong`, `ProviderPlaylist`, …) and registers them
+// in `PlatformCatalogStore`; Aloha has no such catalog (its
+// search/playback do not consume platform plugins yet —
+// stated gap), so the same shapes land in plain structs that
+// keep the plugin's own id and private `data` untouched,
+// ready to hand back to the plugin (`json(_:)`), which is
+// the part of the contract plugins rely on. Field mapping,
+// the `_artists`/`_album`/… data keys and the lyrics
+// conversion follow the source line for line; Coda's
+// legacy-item fields (`qqSongId`, bodian/qishui handles,
+// flat-key stripping of pre-plugin saves) are dropped
+// because Aloha never saved Coda catalog items.
+
+/// A song a plugin returned (`search@1`, `library@1`, …).
+struct AlohaPluginSong: Identifiable, Hashable, Sendable {
+    /// The plugin's own id for the song.
+    var id: String
+    var title: String
+    var artists: String
+    var album: String
+    var coverURL: URL?
+    var duration: TimeInterval
+    var fee: Int
+    /// The plugin's private data, handed back unchanged.
+    var data: AlohaPluginData
+    /// The platform (source id) that served it.
+    var provider: String
+}
+
+/// A playlist a plugin returned.
+struct AlohaPluginPlaylist: Identifiable, Hashable, Sendable {
+    var id: String
+    var title: String
+    var coverURL: URL?
+    var trackCount: Int
+    var ownerID: String?
+    var isOwned: Bool?
+    var isSubscribed: Bool?
+    /// The list's introduction, read from `getPlaylistDetail`
+    /// (coda.d.ts Playlist.description).
+    var description: String? = nil
+    var data: AlohaPluginData
+    var provider: String
+}
+
+/// An album a plugin returned.
+struct AlohaPluginAlbum: Identifiable, Hashable, Sendable {
+    var id: String
+    var title: String
+    var artistName: String
+    var coverURL: URL?
+    var trackCount: Int?
+    var releaseType: String?
+    var releaseDateMS: Int?
+    /// Album introduction / first credited artist, read from
+    /// `getAlbumDetail` (coda.d.ts Album.description,
+    /// artists ArtistCredit id/coverUrl).
+    var description: String? = nil
+    var artistID: String? = nil
+    var artistAvatarURL: URL? = nil
+    var provider: String
+}
+
+/// An artist a plugin returned.
+struct AlohaPluginArtist: Identifiable, Hashable, Sendable {
+    var id: String
+    var name: String
+    var coverURL: URL?
+    var description: String? = nil
+    var provider: String
+}
+
+/// Lyrics a plugin returned (`lyrics@1.getLyrics`), opened
+/// and normalized as Coda does (QRC/KRC decrypted, word
+/// timing as YRC, `PluginModels.swift:196-252`).
+struct AlohaPluginLyrics: Equatable, Sendable {
+    var lrc: String?
+    var translation: String?
+    var romanization: String?
+    var yrc: String?
+    var instrumental = false
+}
+
+/// Converts between the JSON shapes plugins exchange
+/// (PluginSDK/coda.d.ts) and the structs above.
+/// (Coda `PluginModels`.)
+enum AlohaPluginModels {
+    static let artistsKey = "_artists"
+    static let albumKey = "_album"
+    static let likedKey = "_liked"
+    static let dailyKey = "_daily"
+    static let playCountKey = "_playCount"
+    static let copywriterKey = "_copywriter"
+    static let creatorNameKey = "_creatorName"
+    static let creatorAvatarKey = "_creatorAvatar"
+    static let kindKey = "_kind"
+    /// Lists the account cannot save to its library (generated or AI lists).
+    static let fixedKey = "_fixed"
+
+    // MARK: Plugin → Aloha (PluginModels.swift:26-135)
+
+    static func song(_ value: AlohaJSONValue, provider: String) -> AlohaPluginSong? {
+        guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        var data = object["data"]?.object ?? [:]
+        data[AlohaPluginData.handleKey] = .string(id)
+        let artists = credits(object["artists"] ?? object["artist"])
+        if artists.contains(where: { $0.id != nil }) {
+            data[artistsKey] = .array(artists.map { ["id": $0.id.map(AlohaJSONValue.string) ?? .null, "name": .string($0.name)] })
+        }
+        var albumName = ""
+        switch object["album"] {
+        case .string(let name): albumName = name
+        case .object(let album):
+            albumName = album["name"]?.string ?? album["title"]?.string ?? ""
+            if let albumID = album["id"]?.string, !albumID.isEmpty { data[albumKey] = ["id": .string(albumID), "name": .string(albumName)] }
+        default: break
+        }
+        let fee = object["fee"]?.int ?? (object["vip"]?.bool == true ? 1 : 0)
+        if let kind = object["kind"]?.string, !kind.isEmpty { data[kindKey] = .string(kind) }
+        return AlohaPluginSong(
+            id: id, title: object["title"]?.string ?? object["name"]?.string ?? "",
+            artists: artists.map(\.name).joined(separator: " / "), album: albumName,
+            coverURL: url(object["coverUrl"]), duration: (object["durationMs"]?.double ?? 0) / 1000,
+            fee: fee, data: data, provider: provider)
+    }
+
+    static func songs(_ value: AlohaJSONValue?, provider: String) -> [AlohaPluginSong] {
+        items(value).compactMap { song($0, provider: provider) }
+    }
+
+    static func playlist(_ value: AlohaJSONValue, provider: String) -> AlohaPluginPlaylist? {
+        guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        var data = object["data"]?.object ?? [:]
+        data[AlohaPluginData.handleKey] = .string(id)
+        let type = object["type"]?.string ?? "playlist"
+        if type != "playlist" { data[kindKey] = .string(type) }
+        if object["isLiked"]?.bool == true { data[likedKey] = true }
+        if object["isDaily"]?.bool == true { data[dailyKey] = true }
+        if let playCount = object["playCount"]?.int, playCount > 0 { data[playCountKey] = .number(Double(playCount)) }
+        if let copywriter = object["copywriter"]?.string, !copywriter.isEmpty { data[copywriterKey] = .string(copywriter) }
+        if let creatorName = object["creatorName"]?.string, !creatorName.isEmpty { data[creatorNameKey] = .string(creatorName) }
+        if let avatar = url(object["creatorAvatarUrl"]) { data[creatorAvatarKey] = .string(avatar.absoluteString) }
+        if object["subscribable"]?.bool == false { data[fixedKey] = true }
+        return AlohaPluginPlaylist(
+            id: id, title: object["title"]?.string ?? object["name"]?.string ?? "",
+            coverURL: url(object["coverUrl"]), trackCount: object["trackCount"]?.int ?? 0,
+            ownerID: object["ownerId"]?.string, isOwned: object["isOwned"]?.bool,
+            isSubscribed: object["isSubscribed"]?.bool,
+            description: object["description"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+            data: data, provider: provider)
+    }
+
+    static func playlists(_ value: AlohaJSONValue?, provider: String) -> [AlohaPluginPlaylist] {
+        items(value).compactMap { playlist($0, provider: provider) }
+    }
+
+    static func album(_ value: AlohaJSONValue, provider: String) -> AlohaPluginAlbum? {
+        guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        let artist: String = switch object["artist"] ?? object["artists"] {
+        case .string(let name): name
+        case let other?: credits(other).map(\.name).joined(separator: " / ")
+        case nil: ""
+        }
+        let credit = credits(object["artist"] ?? object["artists"]).first
+        let avatar: URL? = switch object["artist"] ?? object["artists"] {
+        case .object: url((object["artist"] ?? object["artists"])?["coverUrl"])
+        case .array(let list): url(list.first?["coverUrl"])
+        default: nil
+        }
+        return AlohaPluginAlbum(id: id, title: object["title"]?.string ?? object["name"]?.string ?? "", artistName: artist,
+                                coverURL: url(object["coverUrl"]), trackCount: object["trackCount"]?.int,
+                                releaseType: object["releaseType"]?.string, releaseDateMS: object["releaseDate"]?.int,
+                                description: object["description"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+                                artistID: credit?.id, artistAvatarURL: avatar,
+                                provider: provider)
+    }
+
+    static func albums(_ value: AlohaJSONValue?, provider: String) -> [AlohaPluginAlbum] {
+        items(value).compactMap { album($0, provider: provider) }
+    }
+
+    static func artist(_ value: AlohaJSONValue, provider: String) -> AlohaPluginArtist? {
+        guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        return AlohaPluginArtist(id: id, name: object["name"]?.string ?? "", coverURL: url(object["coverUrl"]),
+                                 description: object["description"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+                                 provider: provider)
+    }
+
+    static func artists(_ value: AlohaJSONValue?, provider: String) -> [AlohaPluginArtist] {
+        items(value).compactMap { artist($0, provider: provider) }
+    }
+
+    /// A list, or a page's `items`.
+    static func items(_ value: AlohaJSONValue?) -> [AlohaJSONValue] {
+        value?.array ?? value?["items"]?.array ?? []
+    }
+
+    static func url(_ value: AlohaJSONValue?) -> URL? {
+        guard let text = value?.string, !text.isEmpty else { return nil }
+        return URL(string: text) ?? AlohaPluginURL.url(text)
+    }
+
+    private static func credits(_ value: AlohaJSONValue?) -> [(id: String?, name: String)] {
+        switch value {
+        case .string(let text):
+            return text.isEmpty ? [] : [(nil, text)]
+        case .array(let list):
+            return list.compactMap { item in
+                if case .string(let name) = item { return (nil, name) }
+                guard let name = item["name"]?.string else { return nil }
+                let id = item["id"]?.string
+                return (id?.isEmpty == false ? id : nil, name)
+            }
+        case .object:
+            return value?["name"]?.string.map { [(value?["id"]?.string, $0)] } ?? []
+        default:
+            return []
+        }
+    }
+
+    // MARK: Aloha → plugin (PluginModels.swift:137-194)
+
+    /// A song as the plugin sees it: its own id and data.
+    static func json(_ song: AlohaPluginSong) -> AlohaJSONValue {
+        var object: [String: AlohaJSONValue] = [
+            "id": .string(song.id), "title": .string(song.title), "album": .string(song.album),
+            "durationMs": .number((song.duration * 1000).rounded()), "fee": .number(Double(song.fee)),
+        ]
+        object["artists"] = .array(song.artists.components(separatedBy: " / ").filter { !$0.isEmpty }.map { ["name": .string($0)] })
+        if let cover = song.coverURL { object["coverUrl"] = .string(cover.absoluteString) }
+        object["data"] = .object(song.data)
+        return .object(object)
+    }
+
+    static func json(_ playlist: AlohaPluginPlaylist) -> AlohaJSONValue {
+        var object: [String: AlohaJSONValue] = ["title": .string(playlist.title), "trackCount": .number(Double(playlist.trackCount))]
+        if let cover = playlist.coverURL { object["coverUrl"] = .string(cover.absoluteString) }
+        if let owner = playlist.ownerID { object["ownerId"] = .string(owner) }
+        if let owned = playlist.isOwned { object["isOwned"] = .bool(owned) }
+        if let subscribed = playlist.isSubscribed { object["isSubscribed"] = .bool(subscribed) }
+        object["id"] = playlist.data[AlohaPluginData.handleKey] ?? .string(playlist.id)
+        if playlist.data[likedKey]?.bool == true { object["isLiked"] = true }
+        object["type"] = playlist.data[kindKey] ?? "playlist"
+        object["data"] = .object(playlist.data)
+        return .object(object)
+    }
+
+    static func json(_ album: AlohaPluginAlbum) -> AlohaJSONValue {
+        var object: [String: AlohaJSONValue] = ["id": .string(album.id), "title": .string(album.title), "artist": .string(album.artistName)]
+        if let cover = album.coverURL { object["coverUrl"] = .string(cover.absoluteString) }
+        return .object(object)
+    }
+
+    static func json(_ artist: AlohaPluginArtist) -> AlohaJSONValue {
+        var object: [String: AlohaJSONValue] = ["id": .string(artist.id), "name": .string(artist.name)]
+        if let cover = artist.coverURL { object["coverUrl"] = .string(cover.absoluteString) }
+        return .object(object)
+    }
+
+    // MARK: Lyrics (PluginModels.swift:196-252)
+
+    /// `lyrics@1.getLyrics` → `AlohaPluginLyrics`. Encrypted
+    /// QRC / KRC are opened by `AlohaContentDecryption`.
+    /// Coda additionally normalizes QRC word timing into YRC
+    /// and parses KRC/lrcx into timed lines
+    /// (`QRCLyricNormalizer`, `AlternativeLyricsAPI.parseKRC`,
+    /// `LRCXTiming.lyricResponse`); Aloha's lyric parser takes
+    /// plain LRC/YRC, so QRC/KRC land as their decrypted text
+    /// and lrcx word timing is left to `coda.decrypt.lrcxTiming`
+    /// inside the plugin (stated gap).
+    static func lyrics(_ value: AlohaJSONValue) throws -> AlohaPluginLyrics {
+        if value["instrumental"]?.bool == true { return AlohaPluginLyrics(instrumental: true) }
+        var lrc = value["lrc"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        var yrc = value["yrc"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        let translation = value["translation"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        let romanization = value["romanization"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        if let main = value["main"], let text = main["text"]?.string, !text.isEmpty {
+            let format = (main["format"]?.string ?? "lrc").lowercased()
+            let encrypted = main["encrypted"]?.bool == true
+            switch format {
+            case "qrc":
+                if lrc == nil { lrc = encrypted ? try AlohaContentDecryption.lyrics(.qrc, text) : text }
+            case "krc":
+                if lrc == nil { lrc = encrypted ? try AlohaContentDecryption.lyrics(.krc, text) : text }
+            case "yrc":
+                yrc = text
+            default:
+                lrc = text
+            }
+        }
+        return AlohaPluginLyrics(lrc: lrc, translation: translation,
+                                 romanization: romanization, yrc: yrc,
+                                 instrumental: (lrc?.isEmpty ?? true) && (yrc?.isEmpty ?? true))
+    }
+}

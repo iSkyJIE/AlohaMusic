@@ -1304,7 +1304,7 @@ private struct MusicPendingRow: View {
                     .monospacedDigit()
                     .lineLimit(2)
                     .foregroundStyle(item.status == .failed
-                        ? Color(red: 0.95, green: 0.38, blue: 0.42) // Yingxia `Brand.rose`
+                        ? player.themeAmber // theme failure amber
                         : Color.secondary)
             }
             Spacer(minLength: 8)
@@ -1318,7 +1318,7 @@ private struct MusicPendingRow: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(L.string("player.retry"))
             } else {
-                DownloadState(status: DownloadState.Status(item.status), fraction: item.fraction, accent: player.themeAccent)
+                DownloadState(status: DownloadState.Status(item.status), fraction: item.fraction, accent: player.themeAccent, amber: player.themeAmber)
             }
             Button { queue.remove([item.id]) } label: {
                 Image(systemName: "xmark")
@@ -1383,6 +1383,7 @@ struct DownloadState: View {
     let status: Status
     let fraction: Double
     let accent: Color
+    let amber: Color
 
     var body: some View {
         Group {
@@ -1393,7 +1394,7 @@ struct DownloadState: View {
                     .accessibilityLabel(L.string("downloads.cached"))
             case .failed:
                 Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(Color(red: 0.95, green: 0.38, blue: 0.42)) // Yingxia `Brand.rose`
+                    .foregroundStyle(amber) // theme failure amber
                     .accessibilityLabel(L.string("downloads.failed"))
             case .downloading, .finishing:
                 ZStack {

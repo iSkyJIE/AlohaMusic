@@ -6,10 +6,10 @@ import Foundation
 //
 // A saved playlist keeps ONLY the identity and metadata of its tracks:
 // videoId, title, artist (channel name), duration and cover URL. There is
-// deliberately NO field for an audio URL anywhere in this file: InnerTube
+// deliberately NO field for an audio URL anywhere in this file: signed
 // audio URLs expire after ~6 hours and are bound to the resolving IP, so
-// they are resolved fresh on the phone at play time (see
-// InnerTubeClient.resolveAudioURL) and held only in memory for the track
+// they are resolved fresh on the phone at play time (YouTube via its
+// platform plugin) and held only in memory for the track
 // that is playing. Storing them would silently break playback later.
 //
 // No matching to other music sources exists in the YouTube path:
@@ -17,14 +17,14 @@ import Foundation
 // tracks (see `PlaylistSource.qq` etc.) are a separate, explicit
 // playback path: they carry cross-platform song IDs in
 // `PlaylistTrack.catalogIDs` and resolve through the music-source
-// channels at play time (see ChannelProviders / SourceResolver).
+// channels at play time (see SourceResolver).
 // Spotify tracks match to YouTube, never to a music source.
 
 // MARK: - Track
 
 /// Where a track comes from. YouTube tracks play their own video;
 /// Spotify tracks have no YouTube videoId and play by matching to
-/// YouTube at play time (see `InnerTubeClient.searchVideo`); sourced
+/// YouTube at play time (via the YouTube platform plugin); sourced
 /// tracks (`qq` / `netease` / `kuwo` / `migu`) carry a catalog song
 /// ID and play by resolving it through the music-source channels
 /// (see SourceResolver). The property is Optional so old saves
@@ -551,15 +551,6 @@ public enum PlaylistError: Error, LocalizedError, Equatable, Sendable {
     /// (only signature-ciphered or SABR-only formats were returned).
     case noAudioFormat
     case playability(String)
-    /// YouTube answered with its bot-check ("Sign in to confirm you're
-    /// not a bot") or with an HTTP 403 and no body at all (CI Build
-    /// #11), usually because the resolving IP is a datacenter IP
-    /// (e.g. a CI runner). This is NOT a code failure and NOT a login
-    /// prompt: the plugin never logs in to YouTube. The CI live check
-    /// treats this as BOT_CHECK, retries once with fresh visitorData,
-    /// and if it persists fails with this message so the cause is
-    /// obvious instead of looking like a generic failure.
-    case botCheck
 
     public var errorDescription: String? {
         switch self {
@@ -571,7 +562,6 @@ public enum PlaylistError: Error, LocalizedError, Equatable, Sendable {
         case .noTracks: return "No playable tracks found in this playlist"
         case .noAudioFormat: return "No playable audio format for this video"
         case .playability(let reason): return "Video not playable: \(reason)"
-        case .botCheck: return "BOT_CHECK: YouTube blocked this IP with its bot-check ('Sign in to confirm you're not a bot' page, or HTTP 403 with no body) — datacenter IP, not a code failure, try again later"
         }
     }
 
@@ -593,10 +583,6 @@ public enum PlaylistError: Error, LocalizedError, Equatable, Sendable {
         case .notAccessible: return "playlist.error.notAccessible"
         case .noTracks: return "playlist.error.noTracks"
         case .noAudioFormat, .playability: return "playlist.error.unplayable"
-        // A bot-check is a network/environment condition (the IP is
-        // being challenged), so the UI shows the existing network error
-        // — same as any other network failure, no new strings needed.
-        case .botCheck: return "playlist.error.network"
         }
     }
 }

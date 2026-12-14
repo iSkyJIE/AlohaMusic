@@ -140,6 +140,51 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertEqual(restored.currentTrack?.title, "Track 1")
     }
 
+    // MARK: - Upcoming move / remove (Coda queue panel)
+
+    func testMoveUpcomingSequentialReordersTracks() {
+        var queue = PlaybackQueue(tracks: tracks(5), startIndex: 1)
+        XCTAssertTrue(queue.moveUpcoming(fromOffsets: IndexSet(integer: 2), toOffset: 0))
+        XCTAssertEqual(queue.tracks.map(\.videoId),
+                       ["video0", "video1", "video4", "video2", "video3"])
+        XCTAssertEqual(queue.order, [0, 1, 2, 3, 4])
+        XCTAssertEqual(queue.currentTrack?.videoId, "video1")
+        XCTAssertEqual(queue.next()?.videoId, "video4")
+    }
+
+    func testMoveUpcomingShuffledKeepsPlaylistOrder() {
+        var queue = PlaybackQueue(tracks: tracks(5), startIndex: 2,
+                                  isShuffling: true, order: [2, 4, 0, 3, 1])
+        XCTAssertTrue(queue.moveUpcoming(fromOffsets: IndexSet(integer: 3), toOffset: 0))
+        XCTAssertEqual(queue.order, [2, 1, 4, 0, 3])
+        XCTAssertEqual(queue.tracks.map(\.videoId),
+                       ["video0", "video1", "video2", "video3", "video4"],
+                       "canonical order untouched while shuffling")
+        queue.toggleShuffle()
+        XCTAssertEqual(queue.order, [0, 1, 2, 3, 4],
+                       "shuffle off restores playlist order")
+    }
+
+    func testMoveUpcomingRejectsOutOfRange() {
+        var queue = PlaybackQueue(tracks: tracks(3))
+        XCTAssertFalse(queue.moveUpcoming(fromOffsets: IndexSet(integer: 2), toOffset: 0))
+        XCTAssertFalse(queue.moveUpcoming(fromOffsets: IndexSet(integer: 0), toOffset: 3))
+        XCTAssertEqual(queue.order, [0, 1, 2])
+    }
+
+    func testRemoveUpcomingPreservesShuffledOrder() {
+        var queue = PlaybackQueue(tracks: tracks(5), startIndex: 2,
+                                  isShuffling: true, order: [2, 4, 0, 3, 1])
+        XCTAssertFalse(queue.removeUpcoming(trackIndex: 2), "current track stays")
+        XCTAssertTrue(queue.removeUpcoming(trackIndex: 0))
+        XCTAssertEqual(queue.tracks.map(\.videoId),
+                       ["video1", "video2", "video3", "video4"])
+        XCTAssertEqual(queue.currentTrack?.videoId, "video2")
+        XCTAssertEqual(queue.order, [1, 3, 2, 0],
+                       "remaining play order preserved, indices remapped")
+        XCTAssertEqual(queue.next()?.videoId, "video4")
+    }
+
     // MARK: - End stall (1.0.104, wave 2, G16)
 
     func testEndStallAtEnd() {

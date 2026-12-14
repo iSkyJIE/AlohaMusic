@@ -20,7 +20,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// the 1.0.0–1.0.4 hardcoded throttle.
     public var autoSyncMinutes: Int?
     /// Channel ids the user switched off in the settings page
-    /// (subscription channel ids, e.g. "gdstudio"). The resolver
+    /// (subscription channel ids). The resolver
     /// skips them. Empty by default.
     public var disabledChannels: Set<String>
     /// The HYW key the user entered (empty = channel stays off).

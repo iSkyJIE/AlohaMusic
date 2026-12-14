@@ -22,8 +22,10 @@ import UIKit
 // Kuwo / Migu, from search or a saved sourced playlist) resolve
 // through the music-source channel chain at play time
 // (`SourceResolver`), with the channel's upstream shown as the audio
-// source label. The chain is the subscription channels first, then
-// the user's imported LX sources as the fallback (Phase 2).
+// source label. The chain is the user's imported LX sources,
+// extensions and platform plugins (incl. the 官方源 plugin's
+// channels) — no host channels from an added address
+// (Jack 2026-12-14).
 // Sourced tracks have no video: `showsVideoAction` is
 // false for them and the video player never opens.
 
@@ -112,9 +114,104 @@ private final class PlayerObservationTokens {
     }
 }
 
+/// The expected-quality stops of Coda's 音源优选 sliders
+/// (PlaybackPreferenceSections.swift `QualitySliderRow`,
+/// SettingsManager.swift:149-189 `PlaybackQualityLevel`):
+/// 标准 / 较高 / 极高 / 无损 / Hi-Res / 母带 / 最高. Aloha's
+/// channels answer only standard (128k) / high (320k) /
+/// lossless, so 较高 and 极高 both ask high and 无损 and
+/// above all ask lossless-first — the stops persist and
+/// display as Coda's, the request collapses to what the
+/// resolver can ask for (stated gap: no 192k, Hi-Res,
+/// master or spatial tier reaches a channel).
+enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
+    case standard, higher, exhigh, lossless, hires, master, highest
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .standard: return L.string("coda.quality.level.standard")
+        case .higher: return L.string("coda.quality.level.higher")
+        case .exhigh: return L.string("coda.quality.level.exhigh")
+        case .lossless: return L.string("coda.quality.level.lossless")
+        case .hires: return L.string("coda.quality.level.hires")
+        case .master: return L.string("coda.quality.level.master")
+        case .highest: return L.string("coda.quality.level.highest")
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .standard: return L.string("coda.quality.level.standard.detail")
+        case .higher: return L.string("coda.quality.level.higher.detail")
+        case .exhigh: return L.string("coda.quality.level.exhigh.detail")
+        case .lossless: return L.string("coda.quality.level.lossless.detail")
+        case .hires: return L.string("coda.quality.level.hires.detail")
+        case .master: return L.string("coda.quality.level.master.detail")
+        case .highest: return L.string("coda.quality.level.highest.detail")
+        }
+    }
+
+    /// What the resolver is asked for at this stop.
+    var preference: MusicQualityPreference {
+        switch self {
+        case .standard: return .standard
+        case .higher, .exhigh: return .high
+        case .lossless, .hires, .master, .highest: return .losslessPreferred
+        }
+    }
+
+    /// The persisted settings tier this stop corresponds to,
+    /// so Settings › Audio Quality and the More menu agree
+    /// with the active network's slider.
+    var audioQualityPreference: AudioQualityPreference {
+        switch self {
+        case .standard: return .standard
+        case .higher, .exhigh: return .high
+        case .lossless, .hires, .master, .highest: return .losslessFirst
+        }
+    }
+
+    /// The tier a playing stream's format actually is, for
+    /// the badge under the scrubber: Hi-Res when the file
+    /// itself is above CD depth/rate, else 无损 / 极高 /
+    /// 较高 / 标准 by bitrate. Nil while unconfirmed.
+    static func actual(format: MusicAudioFormat?) -> AlohaExpectedQualityLevel? {
+        guard let format, format.codec != .unknown else { return nil }
+        if format.isLossless {
+            if (format.bitDepth ?? 16) > 16 || (format.sampleRate ?? 44_100) > 48_000 {
+                return .hires
+            }
+            return .lossless
+        }
+        guard let bitrate = format.bitrate else { return nil }
+        if bitrate >= 250 { return .exhigh }
+        if bitrate >= 160 { return .higher }
+        return .standard
+    }
+
+    /// The tier a channel claimed for its stream
+    /// (`ResolvedSourceStream.claimedQuality`: "999", "flac",
+    /// "exhigh", "320", "PQ"…), when the file itself has not
+    /// been probed (plugin streams). Nil for a claim that
+    /// names no tier.
+    static func claimed(_ claim: String?) -> AlohaExpectedQualityLevel? {
+        guard let claim else { return nil }
+        let text = claim.lowercased()
+        if text.contains("master") || text.contains("母带") { return .master }
+        if text.contains("hires") || text.contains("hi-res") || text.contains("24bit") { return .hires }
+        if text.contains("lossless") || text.contains("flac") || text.contains("alac")
+            || text.contains("wav") || text == "999" { return .lossless }
+        if text.contains("exhigh") || text.contains("320") { return .exhigh }
+        if text.contains("higher") || text.contains("192") { return .higher }
+        if text.contains("standard") || text.contains("128") { return .standard }
+        return nil
+    }
+}
+
 @MainActor @Observable
 public final class PlayerViewModel {
-    private let client: InnerTubeClient
     private let settingsStore: PluginSettingsStore?
     /// The theme's highlight and failure amber for the player
     /// views (1.0.35): they observe this view model, not the
@@ -159,6 +256,8 @@ public final class PlayerViewModel {
     /// the home view model owns, so the home page can show recent
     /// plays. Nil when the module was created without it.
     private let historyStore: PlaybackHistoryStore?
+    /// Coda listening-report recorder (LocalHistoryRecorder).
+    private let listeningRecorder = AlohaListeningRecorder()
     /// Source health (Phase 4): the resolver records each
     /// channel's outcome here (see SourceResolver). Nil when the
     /// module was created without it.
@@ -517,8 +616,16 @@ public final class PlayerViewModel {
     /// LX source's name, the extension's name — falling back to
     /// the raw provider id when the source is gone.
     func channelDisplayName(for provider: String) -> String {
-        if let channel = subscription?.listing.channels.first(where: { $0.id == provider }) {
-            return channel.displayName(languageCode: Locale.current.language.languageCode?.identifier ?? "en")
+        // Known channels first: their proper names follow the
+        // app language (咪咕音乐/念心/GD音乐台/星海 in
+        // Simplified), never the system locale.
+        let knownBare = provider.hasPrefix("plugin:")
+            ? String(provider.dropFirst("plugin:".count)) : provider
+        if let known = Self.knownChannelName(knownBare) { return known }
+        if let channel = subscription?.displayListing.channels.first(where: { $0.id == provider }) {
+            let name = channel.displayName(
+                languageCode: AppLanguage.resolvedLanguage())
+            if name != provider { return name }
         }
         if provider.hasPrefix("lx:"), let source = lxSources?.sources.first(where: { "lx:\($0.id)" == provider }) {
             return source.info.name
@@ -526,7 +633,70 @@ public final class PlayerViewModel {
         if provider.hasPrefix("ext:"), let ext = extSources?.extensions.first(where: { "ext:\($0.id)" == provider }) {
             return ext.name
         }
-        return provider
+        // Plugin stream providers answer as "plugin:<source>"
+        // (AlohaPluginStreamProvider / AlohaForeignStreamProvider);
+        // the list shows the source's manifest name, never the
+        // raw id (Jack 2026-12-13).
+        let bare = provider.hasPrefix("plugin:")
+            ? String(provider.dropFirst("plugin:".count)) : provider
+        if let owner = AlohaPluginManager.shared.owner(ofSource: bare),
+           let source = owner.manifest.sources.first(where: { $0.id == bare }) {
+            let name = source.name.localized
+            if !name.isEmpty { return name }
+        }
+        return Self.knownChannelName(bare) ?? bare
+    }
+
+    /// Proper names for the ids playback answers with when no
+    /// listing or manifest names them: the 官方源 six channels
+    /// (original-plugin plugin.json: 咪咕/念心/VKeys/GD音乐台/
+    /// 星海/HYW) and the platforms a plugin source id names.
+    static func knownChannelName(_ id: String) -> String? {
+        switch id {
+        case "migu", "aloha-migu": return L.string("music.platform.migu")
+        case "nianxin": return L.string("coda.channel.nianxin")
+        case "vkeys": return "VKeys"
+        case "gdstudio": return L.string("coda.channel.gdstudio")
+        case "xinghai": return L.string("coda.channel.xinghai")
+        case "hyw": return "HYW"
+        case "netease", "aloha-netease": return L.string("music.platform.netease")
+        case "qq", "aloha-qq": return L.string("music.platform.qq")
+        case "kuwo", "aloha-kuwo": return L.string("music.platform.kuwo")
+        case "youtube", "aloha-youtube": return "YouTube"
+        case "spotify": return "Spotify"
+        case "kugou", "aloha-kugou": return L.string("coda.channel.kugou")
+        case "bodian": return L.string("coda.channel.bodian")
+        case "qishui": return L.string("coda.channel.qishui")
+        case "apple", "aloha-apple": return "Apple Music"
+        case "aloha-original", "aloha-channels": return L.string("sources.official")
+        default: return nil
+        }
+    }
+
+    /// The 官方源 six channel ids, in the plugin's own order
+    /// (original-plugin plugin.json), for the 播放渠道 list:
+    /// the added source's / plugin's listing when it has
+    /// loaded, else the six while the 官方源 plugin is
+    /// installed. Empty without the official source — nothing
+    /// is built in.
+    var officialChannelIDs: [String] {
+        let known = ["migu", "nianxin", "vkeys", "gdstudio", "xinghai", "hyw"]
+        if let subscription {
+            let listed = subscription.displayListing.channels.map(\.id)
+                .filter { known.contains($0) }
+            if !listed.isEmpty { return listed }
+            if subscription.hasOfficialSource
+                || AlohaPluginManager.shared.officialSourcePluginInstalled {
+                return known
+            }
+        }
+        return []
+    }
+
+    /// Load the 官方源 plugin's channel listing for display
+    /// (no-op with an added address or no plugin).
+    func loadOfficialChannels() async {
+        await subscription?.loadPluginChannels()
     }
     /// The last sourced resolution's per-channel outcomes (the
     /// Channels sheet's rows): set when the current track
@@ -561,7 +731,6 @@ public final class PlayerViewModel {
     private static let nowPlayingUpdateInterval: TimeInterval = 1.0
 
     init(
-        client: InnerTubeClient = InnerTubeClient(),
         settingsStore: PluginSettingsStore? = nil,
         subscription: CloudMusicSubscription? = nil,
         lxSources: LXSourceLibraryStore? = nil,
@@ -573,13 +742,13 @@ public final class PlayerViewModel {
         downloadsStore: DownloadsStore? = nil,
         log: @escaping (String) -> Void = { _ in }
     ) {
-        self.client = client
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
         self.favoritesStore = favoritesStore
         self.extSources = extSources
         self.historyStore = historyStore
+        if let historyStore { AlohaListeningLog.shared.configure(directory: historyStore.directory) }
         self.healthStore = healthStore
         self.lyricsStore = lyricsStore
         self.downloadsStore = downloadsStore
@@ -865,8 +1034,18 @@ public final class PlayerViewModel {
             itemDuration: self.player.currentItem?.duration.seconds,
             trustedDuration: self.trustedDuration
         )
-        self.currentTime = reconciled.displayTime
-        self.duration = reconciled.displayDuration
+        // Assign only on change: `@Observable` notifies on every
+        // set, equal or not, and `duration` is the same on
+        // almost every tick — each needless set re-ran every
+        // view reading it (seek bars, lyric columns) twice a
+        // second for nothing. Same for a paused clock.
+        if self.currentTime != reconciled.displayTime {
+            self.currentTime = reconciled.displayTime
+        }
+        if self.duration != reconciled.displayDuration {
+            self.duration = reconciled.displayDuration
+        }
+        self.listeningRecorder.sample(track: self.currentTrack, position: reconciled.displayTime, advancing: self.player.timeControlStatus == .playing)
         // (1.0.86) Real playback cancels the start watchdog:
         // the player reporting `.playing` is the sound
         // Yingxia's `statusChanged` waits for
@@ -1247,6 +1426,30 @@ public final class PlayerViewModel {
         dropIncoming()
     }
 
+    /// Move upcoming tracks (Coda queue drag reorder,
+    /// IOSPlaybackQueueView.swift:34-40): offsets/destination
+    /// relative to `upNextTracks`. False when the queue refused
+    /// (stale rows), so the panel can reconcile instead.
+    @discardableResult
+    public func moveUpNext(fromOffsets offsets: IndexSet, toOffset destination: Int) -> Bool {
+        guard var queue, queue.moveUpcoming(fromOffsets: offsets,
+                                            toOffset: destination) else { return false }
+        self.queue = queue
+        dropPrepared()
+        dropIncoming()
+        return true
+    }
+
+    /// Remove one upcoming track by playlist index (Coda queue
+    /// context menu, IOSPlaybackQueueView.swift:110-116),
+    /// preserving the remaining play order.
+    public func removeUpNext(trackIndex: Int) {
+        guard var queue, queue.removeUpcoming(trackIndex: trackIndex) else { return }
+        self.queue = queue
+        dropPrepared()
+        dropIncoming()
+    }
+
     /// Insert a track right after the current one (1.0.9,
     /// search long-press "Play Next"). The insert is in the
     /// canonical track list, so with shuffle off it is exactly
@@ -1326,6 +1529,7 @@ public final class PlayerViewModel {
 
     public func seek(to seconds: Double) {
         guard player.currentItem != nil else { return }
+        listeningRecorder.discontinuity()
         // (1.0.106) Yingxia `seek` ends the tail
         // (`MusicPlaybackSession.swift:703-706`); the incoming
         // crossfade song was timed for the old position, so it
@@ -1338,6 +1542,7 @@ public final class PlayerViewModel {
     }
 
     public func stop() {
+        listeningRecorder.finish()
         recordHistoryPosition()
         saveResumePoint(force: true)
         // (1.0.58) Invalidate any in-flight load: a track still
@@ -1748,7 +1953,7 @@ public final class PlayerViewModel {
                 await notePlayFailure(run: run)
                 return
             }
-            let preference = MusicQualityPreference.from(settings.audioQuality)
+            let preference = effectiveQualityPreference(settings)
             let isRefresh = candidate == failed
             do {
                 var chosen = try await resolver.refresh(
@@ -2304,7 +2509,7 @@ public final class PlayerViewModel {
         switch track.effectiveSource {
         case .youtube, .spotify:
             let videoId = try await youTubeVideoID(for: track)
-            let media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
+            let media = try await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality)
             let candidate = DownloadCandidate(platform: nil, songID: videoId, provider: "youtube")
             // The progressive file first; otherwise the HLS audio
             // playlist itself — the default audio rendition of the
@@ -2474,7 +2679,7 @@ public final class PlayerViewModel {
         if let selection = localSelection(for: track), selection.url == url {
             currentProbe = selection.probe.probeResult()
             let settings = settingsStore?.settings ?? PluginSettings()
-            currentDegraded = MusicQualityPreference.from(settings.audioQuality).wantsLossless && !selection.probe.isLossless
+            currentDegraded = effectiveQualityPreference(settings).wantsLossless && !selection.probe.isLossless
             trustedDuration = selection.probe.duration ?? track.durationSeconds
         } else {
             currentProbe = nil
@@ -2653,7 +2858,7 @@ public final class PlayerViewModel {
         currentResolvedStream = nil
         currentProbe = selection.probe.probeResult()
         let settings = settingsStore?.settings ?? PluginSettings()
-        currentDegraded = MusicQualityPreference.from(settings.audioQuality).wantsLossless && !selection.probe.isLossless
+        currentDegraded = effectiveQualityPreference(settings).wantsLossless && !selection.probe.isLossless
         trustedDuration = selection.probe.duration ?? track.durationSeconds
         let item = AVPlayerItem(url: selection.url)
         observeItemStatus(item, run: run)
@@ -2966,6 +3171,7 @@ public final class PlayerViewModel {
             }
             switch track.effectiveSource {
             case .youtube, .spotify:
+              do {
                 let videoId = try await youTubeVideoID(for: track)
                 // (1.0.58) Stopped or superseded while resolving:
                 // drop the result — never start playback under a
@@ -2983,7 +3189,7 @@ public final class PlayerViewModel {
                     media = readyMedia
                     dropPrepared()
                 } else {
-                    media = try await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality)
+                    media = try await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality)
                     guard playGeneration == run else { return }
                 }
                 consecutiveFailures = 0
@@ -3008,6 +3214,21 @@ public final class PlayerViewModel {
                 updateNowPlaying()
                 fetchArtwork(for: track)
                 log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
+              } catch {
+                // YouTube direct first (Jack 2026-12-14): only
+                // when it cannot connect does the title get
+                // matched against our sources. The resolver's
+                // companion lookup does that matching (a
+                // YouTube track carries no catalog IDs, so it
+                // searches the catalogs by name); its error is
+                // the one that surfaces when the fallback also
+                // has nothing.
+                guard playGeneration == run, !Task.isCancelled else { throw error }
+                log("YouTube direct failed for \(track.videoId): \(error); matching by title")
+                let resolved = try await resolveSourced(track)
+                guard playGeneration == run else { return }
+                startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
+              }
             case .qq, .netease, .kuwo, .migu, .ext:
                 let resolved: ResolvedSource
                 if let ready = prepared.flatMap({ $0.usable(for: track.videoId) ? $0 : nil }),
@@ -3021,46 +3242,7 @@ public final class PlayerViewModel {
                     // stopped or superseded while resolving.
                     guard playGeneration == run else { return }
                 }
-                let stream = resolved.stream
-                consecutiveFailures = 0
-                resolvedMedia = nil
-                // The probe is the stream's true length (Yingxia
-                // `MusicPlaybackSession.start`, `:892`: `duration
-                // = probe.duration ?? track.duration`); the catalog
-                // duration is the fallback when the probe could not
-                // say (HLS). The probe is also what a later
-                // per-song quality switch resumes against.
-                currentProbe = resolved.probe
-                currentResolvedStream = stream
-                currentResolved = resolved
-                currentDegraded = resolved.degraded
-                trustedDuration = resolved.probe?.duration ?? track.durationSeconds
-                // Channel streams may need request headers (Migu's
-                // referer, Nianxin's user agent): AVURLAsset carries
-                // them, a bare AVPlayerItem(url:) cannot.
-                let asset: AVURLAsset
-                if !stream.headers.isEmpty {
-                    asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
-                } else {
-                    asset = AVURLAsset(url: stream.url)
-                }
-                let item = AVPlayerItem(asset: asset)
-                // (1.0.86) Watch this item's status and arm the
-                // start watchdog (see observeItemStatus /
-                // armStartWatch): a resolved-but-dead address must
-                // fail loudly instead of faking "playing".
-                observeItemStatus(item, run: run)
-                let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: stream.url, run: run)
-                player.replaceCurrentItem(with: item)
-                currentTime = 0
-                duration = trustedDuration ?? 0
-                if !deferred { player.play() }
-                armStartWatch(run: run)
-                isPlaying = true
-                resumeIfNeeded(for: track, at: resumePosition)
-                updateNowPlaying()
-                fetchArtwork(for: track)
-                log("Playing \(track.videoId) via \(stream.upstream ?? "unknown") (resolved at play time)")
+                startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
             }
         } catch let error as PlaylistError {
             // (1.0.58) A stopped or superseded load must not count
@@ -3123,6 +3305,52 @@ public final class PlayerViewModel {
     /// `SourceError` (or `.noChannels` when nothing could even
     /// be attempted). Either way the Channels sheet's rows are
     /// refreshed from the resolver.
+    /// Mount a resolved channel stream: the sourced branch's
+    /// tail, shared with the YouTube-direct-failed fallback.
+    private func startResolved(_ resolved: ResolvedSource, track: PlaylistTrack,
+                               resumePosition: Double?, run: Int) {
+        let stream = resolved.stream
+        consecutiveFailures = 0
+        resolvedMedia = nil
+        // The probe is the stream's true length (Yingxia
+        // `MusicPlaybackSession.start`, `:892`: `duration
+        // = probe.duration ?? track.duration`); the catalog
+        // duration is the fallback when the probe could not
+        // say (HLS). The probe is also what a later
+        // per-song quality switch resumes against.
+        currentProbe = resolved.probe
+        currentResolvedStream = stream
+        currentResolved = resolved
+        currentDegraded = resolved.degraded
+        trustedDuration = resolved.probe?.duration ?? track.durationSeconds
+        // Channel streams may need request headers (Migu's
+        // referer, Nianxin's user agent): AVURLAsset carries
+        // them, a bare AVPlayerItem(url:) cannot.
+        let asset: AVURLAsset
+        if !stream.headers.isEmpty {
+            asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
+        } else {
+            asset = AVURLAsset(url: stream.url)
+        }
+        let item = AVPlayerItem(asset: asset)
+        // (1.0.86) Watch this item's status and arm the
+        // start watchdog (see observeItemStatus /
+        // armStartWatch): a resolved-but-dead address must
+        // fail loudly instead of faking "playing".
+        observeItemStatus(item, run: run)
+        let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: stream.url, run: run)
+        player.replaceCurrentItem(with: item)
+        currentTime = 0
+        duration = trustedDuration ?? 0
+        if !deferred { player.play() }
+        armStartWatch(run: run)
+        isPlaying = true
+        resumeIfNeeded(for: track, at: resumePosition)
+        updateNowPlaying()
+        fetchArtwork(for: track)
+        log("Playing \(track.videoId) via \(stream.upstream ?? "unknown") (resolved at play time)")
+    }
+
     private func resolveSourced(_ track: PlaylistTrack) async throws -> ResolvedSource {
         do {
             let resolved = try await resolveSourcedTrack(track)
@@ -3166,7 +3394,7 @@ public final class PlayerViewModel {
         }
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { return }
-        let preference = MusicQualityPreference.from(settings.audioQuality)
+        let preference = effectiveQualityPreference(settings)
         let candidate = MusicCandidate(
             route: MusicRoutes.Route(platform, provider), songID: resolved.candidate.songID)
         let at = currentTime
@@ -3224,6 +3452,70 @@ public final class PlayerViewModel {
     var defaultAudioQuality: AudioQualityPreference {
         get { settingsStore?.settings.audioQuality ?? .losslessFirst }
         set { settingsStore?.settings.audioQuality = newValue }
+    }
+
+    // MARK: Expected quality (Coda 音源优选 sliders)
+    //
+    // Persisted under Coda's own keys
+    // (SettingsManager.swift:215-219): the Wi-Fi and cellular
+    // stops and the spatial-audio preference. Unset until the
+    // listener moves a slider; until then the settings tier
+    // above is what playback asks for, as before.
+
+    /// Whether the current network is metered, so the cellular
+    /// slider applies (Coda `usesCellularQuality`): an
+    /// expensive path — cellular or a phone hotspot.
+    var usesCellularQuality: Bool { MusicNetworkPath.shared.expensive }
+
+    func expectedQuality(metered: Bool) -> AlohaExpectedQualityLevel? {
+        UserDefaults.standard.string(forKey: metered
+            ? "settings.cellularPlaybackQuality"
+            : "settings.wifiPlaybackQuality")
+            .flatMap(AlohaExpectedQualityLevel.init(rawValue:))
+    }
+
+    /// The active network's expected stop, when one is set.
+    var activeExpectedQuality: AlohaExpectedQualityLevel? {
+        expectedQuality(metered: usesCellularQuality)
+    }
+
+    /// Store a slider stop. The active network's stop also
+    /// becomes the settings tier, so every other quality
+    /// surface agrees; the caller moves the playing song.
+    func setExpectedQuality(_ level: AlohaExpectedQualityLevel, metered: Bool) {
+        UserDefaults.standard.set(level.rawValue, forKey: metered
+            ? "settings.cellularPlaybackQuality"
+            : "settings.wifiPlaybackQuality")
+        if metered == usesCellularQuality {
+            defaultAudioQuality = level.audioQualityPreference
+        }
+    }
+
+    /// 优先全景声 (Coda `settings.preferSpatialAudio`).
+    /// Persisted only: no Aloha channel or plugin API asks
+    /// for a spatial mix, so playback cannot honour it yet
+    /// (stated gap).
+    var preferSpatialAudio: Bool {
+        get { UserDefaults.standard.bool(forKey: "settings.preferSpatialAudio") }
+        set { UserDefaults.standard.set(newValue, forKey: "settings.preferSpatialAudio") }
+    }
+
+    /// What a resolve asks for: the active network's expected
+    /// stop when the listener set one, else the settings tier.
+    func effectiveQualityPreference(_ settings: PluginSettings) -> MusicQualityPreference {
+        activeExpectedQuality?.preference
+            ?? MusicQualityPreference.from(settings.audioQuality)
+    }
+
+    /// The playing stream's actual tier for the quality badge:
+    /// probed format first, then the channel's claim, then
+    /// the expected stop — the badge names a tier, not the
+    /// static 音质, and follows quality/source switches
+    /// because every switch replaces the probe/stream.
+    var currentQualityLevel: AlohaExpectedQualityLevel? {
+        AlohaExpectedQualityLevel.actual(format: currentQualityFormat)
+            ?? AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality)
+            ?? activeExpectedQuality
     }
 
     /// Play the current song at another quality, from the same
@@ -3326,7 +3618,7 @@ public final class PlayerViewModel {
         return try await resolver.select(
             trackIDs: track.allSongIDs,
             track: track,
-            preference: MusicQualityPreference.from(settings.audioQuality),
+            preference: effectiveQualityPreference(settings),
             key: settings.key(for: "hyw"),
             disabledProviders: disabled,
             preferredProvider: preferred
@@ -3341,20 +3633,42 @@ public final class PlayerViewModel {
         guard let subscription else { return nil }
         let lx = lxSources?.providersAndRoutes() ?? ([], [])
         let ext = extSources?.providersAndRoutes() ?? ([], [])
+        // Platform plugins play their own songs through
+        // `playback.audio@1.getAudioSource` (Coda
+        // ScriptAudioSource), on the `.ext` route after LX/ext.
+        let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes(
+            disabledChannels: settings.disabledChannels)
         let fingerprint = [
-            subscription.listing.channels.map(\.id).joined(separator: ","),
+            // No host channels from the added listing (Jack
+            // 2026-12-14); the companion catalogs below are
+            // the channel/global plugins, so their presence
+            // is part of the fingerprint.
+            AlohaChannelPlugin.ids.filter { AlohaChannelPlugin.isAvailable($0) }
+                .joined(separator: ","),
+            AlohaGlobalPlugin.platforms.map(\.provider).joined(separator: ","),
             lx.0.map(\.id).joined(separator: ","),
             lx.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             ext.0.map(\.id).joined(separator: ","),
             ext.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
+            plugin.0.map(\.id).joined(separator: ","),
+            AlohaAggregateMode.shared.guestOffProviders.sorted().joined(separator: ","),
             settings.disabledChannels.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key",
             settings.audioQuality.rawValue
         ].joined(separator: "|")
         if cachedResolver == nil || cachedResolverFingerprint != fingerprint {
             cachedResolver = subscription.makeResolver(
-                settings: settings, extraProviders: lx.0 + ext.0, extraOrder: lx.1 + ext.1,
-                catalogs: [QQMusicCatalog(), NeteaseMusicCatalog(), KuwoMusicCatalog(), MiguMusicCatalog()],
+                settings: settings, extraProviders: lx.0 + ext.0 + plugin.0,
+                extraOrder: lx.1 + ext.1 + plugin.1,
+                // Catalog companion lookup through plugin
+                // catalogs only (Jack 2026-12-14: no host
+                // QQ/NetEase/Kuwo/Migu catalogs): the channel
+                // plugins that are in use, plus the global
+                // platform plugins.
+                catalogs: [MusicPlatform.qq, .netease, .kuwo, .migu]
+                    .filter { AlohaChannelPlugin.isAvailable($0) }
+                    .map { AlohaChannelCatalog(platform: $0) as any MusicCatalogSource }
+                    + AlohaGlobalPlugin.catalogs,
                 health: healthStore)
             cachedResolverFingerprint = fingerprint
         }
@@ -3372,10 +3686,12 @@ public final class PlayerViewModel {
     /// (`NoSourceCouldPlay`), without them it means there is
     /// nothing to ask at all.
     private var resolverHasProviders: Bool {
-        guard let subscription else { return false }
-        if !subscription.listing.channels.isEmpty { return true }
+        guard subscription != nil else { return false }
+        // The added listing builds no host providers any more
+        // (Jack 2026-12-14); only LX/ext/plugin routes count.
         if let lx = lxSources, !lx.providersAndRoutes().0.isEmpty { return true }
         if let ext = extSources, !ext.providersAndRoutes().0.isEmpty { return true }
+        if !AlohaPluginManager.shared.streamProvidersAndRoutes().0.isEmpty { return true }
         return false
     }
 
@@ -3671,7 +3987,7 @@ public final class PlayerViewModel {
             currentResolvedStream = nil
             currentProbe = selection.probe.probeResult()
             let settings = settingsStore?.settings ?? PluginSettings()
-            currentDegraded = MusicQualityPreference.from(settings.audioQuality).wantsLossless
+            currentDegraded = effectiveQualityPreference(settings).wantsLossless
                 && !selection.probe.isLossless
             trustedDuration = selection.probe.duration ?? track.durationSeconds
         case .own(let stream):
@@ -3795,7 +4111,7 @@ public final class PlayerViewModel {
             switch next.effectiveSource {
             case .youtube, .spotify:
                 guard let videoId = try? await youTubeVideoID(for: next),
-                      let media = try? await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality),
+                      let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
                       !Task.isCancelled else { return }
                 self.prepared = MusicPreparedSelection(trackID: next.videoId, source: nil, media: media, cache: nil)
             case .qq, .netease, .kuwo, .migu, .ext:
@@ -3987,7 +4303,7 @@ public final class PlayerViewModel {
         }
         if let cached = resolvedVideoIDs[track.videoId] { return cached }
         let query = [track.title, track.artist].compactMap { $0 }.joined(separator: " ")
-        let candidates = try await client.searchVideoCandidates(query: query)
+        let candidates = try await AlohaYouTubePlugin.searchTracks(query: query, limit: 10)
         guard let first = candidates.first else {
             throw PlaylistError.noAudioFormat
         }
@@ -4297,9 +4613,9 @@ public final class PlayerViewModel {
         foundMusicVideoTrackId = nil
         foundMusicVideoMedia = nil
         let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
-        guard let videoId = try? await client.searchVideo(query: query),
+        guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId,
               !Task.isCancelled, currentTrack?.videoId == track.videoId,
-              let media = try? await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality),
+              let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
               !Task.isCancelled, currentTrack?.videoId == track.videoId else { return }
         foundMusicVideoMedia = media
         foundMusicVideoTrackId = track.videoId
@@ -4321,11 +4637,11 @@ public final class PlayerViewModel {
         }
         let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
         Task {
-            guard let videoId = try? await client.searchVideo(query: query) else {
+            guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId else {
                 videoErrorKey = "nowplaying.videoUnavailable"
                 return
             }
-            guard let media = try? await client.resolveMedia(videoId: videoId, preferHighQuality: preferHighQuality) else {
+            guard let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality) else {
                 videoErrorKey = "nowplaying.videoUnavailable"
                 return
             }

@@ -157,7 +157,7 @@ struct NowPlayingView: View {
                 }
             case .lyricsPicker:
                 if let track = player.currentTrack, let store = player.lyricsStore {
-                    LyricsPickerView(store: store, track: track, accent: player.themeAccent)
+                    LyricsPickerView(store: store, track: track, accent: player.themeAccent, amber: player.themeAmber)
                 }
             case .lyricsAppearance:
                 NavigationStack {
@@ -236,6 +236,9 @@ struct NowPlayingView: View {
         case .turntable:
             // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 40pt).
             TurntableSkinView(player: player, menu: moreMenu(labelStyle: .turntable))
+        case .coda:
+            // Coda's own label: title3 semibold ellipsis in 40pt (NowPlayingView.swift:1625-1635).
+            CodaPlayerSkinView(player: player, viewModel: viewModel, menu: moreMenu(labelStyle: .coda))
         }
     }
 
@@ -606,7 +609,7 @@ struct NowPlayingView: View {
                     // `MusicNowPlayingScreen.swift:286-288`): rose
                     // when liked, secondary when not — not the
                     // system's red / white this used to draw.
-                    .foregroundStyle(player.isCurrentTrackLiked ? Color(red: 0.95, green: 0.38, blue: 0.42) : .secondary)
+                    .foregroundStyle(player.isCurrentTrackLiked ? player.themeAccent : .secondary)
                     // (1.0.112) Yingxia's heart label carries a
                     // 44pt frame (`artworkBadge(false)`,
                     // `FavoriteControls.swift:44-46`, HEAD
@@ -866,6 +869,18 @@ struct NowPlayingOpening: View {
 
     var body: some View {
         ZStack {
+            // Opaque theme ground under every skin: the
+            // zoom-to-mini transition snapshots this cover,
+            // and any transparent area showed the cover's
+            // default black as a black rectangle while
+            // collapsing (Jack 2026-12-13 video).
+            // 简约 ground is its fluid backdrop full-window;
+            // theme layer under it showed as the purple
+            // right/bottom strip (Jack 2026-12-14).
+            if player.presentedStyle != .coda {
+                ThemeBackdrop(settings: viewModel.settingsStore.settings)
+                    .ignoresSafeArea()
+            }
             if phaseStore.phase != .open {
                 NowPlayingWait(player: player, tint: averageColor.color)
             }
@@ -931,7 +946,7 @@ private struct NowPlayingWait: View {
         switch player.presentedStyle {
         case .studio:
             Color(red: 0.925, green: 0.925, blue: 0.94)
-        case .glass, .turntable:
+        case .glass, .turntable, .coda:
             Color.black
         case .standard:
             LinearGradient(colors: [tint.darkened(by: 0.2), tint.darkened(by: 0.62)], startPoint: .top, endPoint: .bottom)
@@ -1928,6 +1943,8 @@ struct NowPlayingMoreMenu: View {
         case studio
         /// Turntable: 17pt (the skin frames it 40pt).
         case turntable
+        /// Coda: title3 semibold (the skin frames it 44pt).
+        case coda
     }
 
     var body: some View {
@@ -1936,7 +1953,13 @@ struct NowPlayingMoreMenu: View {
         } label: {
             label
         }
-        .accessibilityLabel(L.string("player.more"))
+        // Coda's menu chrome (NowPlayingView.swift:1641-1653)
+        // for 简约 only; other skins keep the system menu
+        // behaviour and their own accessibility label.
+        .modifier(AlohaCodaMenuStyle(enabled: labelStyle == .coda))
+        .accessibilityLabel(labelStyle == .coda
+                            ? L.string("coda.moreActions")
+                            : L.string("player.more"))
     }
 
     /// The skin's own "..." button look (Yingxia's sizes).
@@ -1969,6 +1992,22 @@ struct NowPlayingMoreMenu: View {
         case .turntable:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 40, height: 40).contentShape(.rect)
+        case .coda:
+            Image(systemName: "ellipsis").font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40).contentShape(Circle())
+        }
+    }
+
+    /// 简约 takes Coda's portrait menu alone
+    /// (NowPlayingView.swift:1677-1708); the other four skins
+    /// keep Yingxia's menu below, unchanged.
+    @ViewBuilder
+    private var content: some View {
+        if labelStyle == .coda {
+            codaContent
+        } else {
+            yingxiaContent
         }
     }
 
@@ -1980,7 +2019,7 @@ struct NowPlayingMoreMenu: View {
     /// "Choose Lyrics…" is the candidate picker (1.0.102); the hand-edit editor keeps its own entry
     /// (Aloha's own feature — Yingxia has no hand-edit editor). Sound (1.0.106) follows Quality.
     @ViewBuilder
-    private var content: some View {
+    private var yingxiaContent: some View {
         if let track = player.currentTrack {
             Button {
                 player.toggleLikeCurrentTrack()
@@ -2137,6 +2176,270 @@ struct NowPlayingMoreMenu: View {
         }
     }
 
+    /// 简约's menu is Coda's portrait menu alone, in Coda's
+    /// order (NowPlayingView.swift:1677-1708): lyrics source,
+    /// lyrics timing, sleep timer, go to album / artist, share,
+    /// download. No Yingxia item appears here. Coda copy with
+    /// no Aloha localization key yet is Coda's own literal
+    /// (gap: Resources not touched here); album/share omit
+    /// themselves when Aloha has nothing to open/share, as
+    /// Coda's album/share omit themselves without an album id
+    /// / share URL (:1692-1706). The skin mounts this menu
+    /// only with a track, as Coda's menu requires one (:1581).
+    @ViewBuilder
+    private var codaContent: some View {
+        if let track = player.currentTrack {
+            if let store = player.lyricsStore {
+                CodaLyricsSourceMenu(store: store, track: track)
+            } else {
+                // No lyrics store, no source to pick: Coda's
+                // row, disabled (NowPlayingView.swift:2102).
+                Menu {
+                } label: {
+                    Label(L.string("coda.menu.lyricsSource"), systemImage: "quote.bubble")
+                }
+                .disabled(true)
+                .accessibilityIdentifier("lyricsSourceMenu")
+            }
+            // Lyrics timing (NowPlayingView.swift:1684-1686,
+            // 1772-1848): the ControlGroup stays open on tap
+            // (menuActionDismissBehavior .disabled, iOS 16.4+).
+            if #available(iOS 16.4, *) {
+                codaLyricsTiming.menuActionDismissBehavior(.disabled)
+            } else {
+                codaLyricsTiming
+            }
+            Divider()
+            codaSleepTimerMenu
+            Divider()
+            if let album = track.album, !album.isEmpty,
+               let viewAlbum = player.onViewAlbum, showsAlbumItem(track) {
+                Button {
+                    viewAlbum(track)
+                } label: {
+                    Label(String(format: L.string("coda.menu.goToAlbum"), album),
+                          systemImage: "music.note.list")
+                }
+            }
+            // Go to artist is always a submenu, even for one
+            // artist (NowPlayingView.swift:1698-1702); Aloha
+            // splits its one artist string the existing way.
+            Menu {
+                ForEach(codaArtistNames(track), id: \.self) { artist in
+                    Button(artist) { player.onViewArtist?(artist) }
+                }
+            } label: {
+                Label(L.string("coda.menu.goToArtist"), systemImage: "music.mic")
+            }
+            .disabled(player.onViewArtist == nil)
+            Divider()
+            if let url = Self.shareURL(for: track) {
+                ShareLink(item: url) {
+                    Label(L.string("coda.menu.share"),
+                          systemImage: "square.and.arrow.up")
+                }
+            }
+            codaDownloadItems(track)
+        }
+    }
+
+    private func codaArtistNames(_ track: PlaylistTrack) -> [String] {
+        MusicMatching.artistNames(track).reduce(into: [String]()) { names, name in
+            if !names.contains(name) { names.append(name) }
+        }
+    }
+
+    /// Coda's sleep timer submenu (SleepTimerMenu.swift:12-58)
+    /// over Aloha's existing timer: status row while active,
+    /// minute buttons, end-of-track, cancel while active; the
+    /// label carries the remaining time and the timer icon.
+    /// Remaining is read from the fixed deadline, never the
+    /// per-second tick, so an open menu is not rebuilt.
+    private var codaSleepTimerMenu: some View {
+        Menu {
+            if let status = codaSleepStatus {
+                Label(status, systemImage: "timer")
+                    .disabled(true)
+                Divider()
+            }
+            ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
+                Button(String(format: L.string("coda.menu.minutesFormat"), minutes)) {
+                    player.setSleepTimer(minutes: minutes)
+                }
+                .disabled(player.currentTrack == nil)
+            }
+            Button {
+                player.setSleepTimerEndOfSong()
+            } label: {
+                Label(L.string("coda.menu.stopAtSongEnd"), systemImage: "music.note")
+            }
+            .disabled(player.currentTrack == nil)
+            if codaSleepIsActive {
+                Divider()
+                Button("取消睡眠定时", role: .destructive) {
+                    player.setSleepTimer(minutes: nil)
+                }
+            }
+        } label: {
+            Label(codaSleepTitle,
+                  systemImage: codaSleepIsActive ? "timer.circle.fill" : "timer")
+        }
+        .disabled(player.currentTrack == nil && !codaSleepIsActive)
+    }
+
+    private var codaSleepIsActive: Bool {
+        player.sleepEndsWithItem || player.sleepTimerDeadline != nil
+    }
+
+    /// SleepTimerMenu.swift:46-58.
+    private var codaSleepTitle: String {
+        if player.sleepEndsWithItem { return "睡眠定时（本曲结束）" }
+        if player.sleepTimerDeadline != nil {
+            return String(format: L.string("coda.menu.sleepTimerRemaining"),
+                          codaSleepRemaining)
+        }
+        return L.string("nowplaying.menu.sleepTimer")
+    }
+
+    /// SleepTimerMenu.swift:60-72.
+    private var codaSleepStatus: String? {
+        if player.sleepEndsWithItem { return "将在当前歌曲结束时停止" }
+        if player.sleepTimerDeadline != nil {
+            return String(format: L.string("coda.menu.remaining"),
+                          codaSleepRemaining)
+        }
+        return nil
+    }
+
+    /// SleepTimerMenu.swift:74-77 with Coda's duration format
+    /// (Models.swift:599-605: minutes:seconds).
+    private var codaSleepRemaining: String {
+        guard let deadline = player.sleepTimerDeadline else { return "" }
+        let total = Int(max(0, deadline.timeIntervalSinceNow).rounded())
+        let secs = total % 60
+        return "\(total / 60):\(secs < 10 ? "0" : "")\(secs)"
+    }
+
+    /// Coda's download actions (DownloadedMusicView.swift:
+    /// 393-429) over Aloha's cache: remove when saved, cancel
+    /// while on its way, resume when paused/failed, else
+    /// download. Gap: Aloha's queue pauses all downloads or
+    /// none (DownloadQueue.pauseAll), so Coda's per-track
+    /// 暂停下载 has no real action here and is omitted, not
+    /// faked with pause-all. A local file is not a cache
+    /// entry, so it has no item (as in `downloadItems`).
+    @ViewBuilder
+    private func codaDownloadItems(_ track: PlaylistTrack) -> some View {
+        let pendingItem = player.downloadQueue?.item(id: track.videoId)
+        let isSaved = player.downloadsStore?.tracks.contains(where: { $0.id == track.videoId }) == true
+        let isLocalOwn = track.catalogIDs?[.local] != nil
+            || player.downloadsStore?.tracks.first(where: { $0.id == track.videoId })?.candidate?.platform == .local
+        if let pendingItem, pendingItem.status == .paused || pendingItem.status == .failed {
+            Button {
+                player.downloadQueue?.retry(track.videoId)
+            } label: {
+                Label(L.string("coda.menu.resumeDownload"), systemImage: "play")
+            }
+        } else if pendingItem != nil {
+            Button(role: .destructive) {
+                removeDownload(track)
+            } label: {
+                Label(L.string("coda.menu.cancelDownload"), systemImage: "xmark")
+            }
+        } else if isSaved {
+            Button(role: .destructive) {
+                removeDownload(track)
+            } label: {
+                Label(L.string("coda.menu.removeDownload"), systemImage: "trash")
+            }
+        } else if !isLocalOwn {
+            Button {
+                Task { await player.download(track: track) }
+            } label: {
+                Label(L.string("coda.menu.downloadEllipsis"), systemImage: "arrow.down.circle")
+            }
+        }
+    }
+
+    /// Lyrics timing buttons (NowPlayingView.swift:1823-1848):
+    /// ±0.2s around reset, disabled with no lyrics. Aloha's
+    /// offset is in seconds, so ±0.2 directly. Coda's
+    /// LyricsTiming* assets (Kubai.xcassets) at the same
+    /// 20pt size (:1850-1862), loaded the IconStyle way
+    /// (KubaiIcons.swift:83-88) so the plugin bundle
+    /// renders them too.
+    private var codaLyricsTiming: some View {
+        ControlGroup {
+            Button {
+                player.lyricsStore?.adjustTimeOffset(by: -0.2)
+            } label: {
+                codaTimingLabel("-0.2s", asset: "LyricsTimingEarlier")
+            }
+            .accessibilityLabel(L.string("coda.menu.lyricsEarlier"))
+            Button {
+                player.lyricsStore?.resetTimeOffset()
+            } label: {
+                codaTimingLabel(L.string("coda.menu.timingReset"),
+                                asset: "LyricsTimingReset")
+            }
+            .accessibilityLabel(L.string("coda.menu.timingResetLabel"))
+            Button {
+                player.lyricsStore?.adjustTimeOffset(by: 0.2)
+            } label: {
+                codaTimingLabel("+0.2s", asset: "LyricsTimingLater")
+            }
+            .accessibilityLabel(L.string("coda.menu.lyricsLater"))
+        }
+        .disabled(player.lyricsStore?.lyrics?.lines.isEmpty != false)
+    }
+
+    private func codaTimingLabel(_ title: String, asset: String) -> some View {
+        Label {
+            Text(title).font(.system(size: 12))
+        } icon: {
+            IconStyle.image(asset)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 20, height: 20)
+                .foregroundStyle(.white)
+        }
+    }
+
+    /// A shareable page for the track, from the ids it
+    /// carries (Coda `musicShareURL`, Track.swift:199-207,
+    /// plus YouTube/Spotify, which are Aloha's own sources).
+    /// Nil — no ShareLink — for ext/server/local tracks and
+    /// platforms with no known public song page.
+    static func shareURL(for track: PlaylistTrack) -> URL? {
+        func encoded(_ id: String) -> String? {
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            return trimmed.addingPercentEncoding(
+                withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_")))
+        }
+        switch track.effectiveSource {
+        case .youtube:
+            guard let id = encoded(track.videoId) else { return nil }
+            return URL(string: "https://www.youtube.com/watch?v=\(id)")
+        case .spotify:
+            guard let id = encoded(track.videoId) else { return nil }
+            return URL(string: "https://open.spotify.com/track/\(id)")
+        default:
+            break
+        }
+        if let id = track.songID(for: .netease).flatMap(encoded) {
+            return URL(string: "https://music.163.com/#/song?id=\(id)")
+        }
+        if let id = track.songID(for: .qq).flatMap(encoded) {
+            return URL(string: "https://y.qq.com/n/ryqq/songDetail/\(id)")
+        }
+        if let id = track.songID(for: .kuwo).flatMap(encoded) {
+            return URL(string: "https://www.kuwo.cn/play_detail/\(id)")
+        }
+        return nil
+    }
+
     /// Download, or Remove once the song is saved or on its way (Yingxia `MusicDownloadMenuItems`,
     /// `App/MusicDownloadsView.swift:493-510`): the check is the saved record plus the queue, not
     /// `localFileURL` — the same state logic as the cached page's `MusicDownloadTrackMenu`. A local file
@@ -2184,6 +2487,7 @@ struct NowPlayingMoreMenu: View {
         case .glass: return L.string("settings.playerStyle.glass")
         case .studio: return L.string("settings.playerStyle.studio")
         case .turntable: return L.string("settings.playerStyle.turntable")
+        case .coda: return L.string("settings.playerStyle.coda")
         }
     }
 
@@ -2246,6 +2550,121 @@ struct NowPlayingMoreMenu: View {
     private var showsVideoAction: Bool {
         guard let track = player.currentTrack else { return false }
         return track.effectiveSource == .youtube || track.effectiveSource == .spotify
+    }
+}
+
+/// Coda's lyrics source submenu (NowPlayingView.swift:
+/// 2063-2105) over Aloha's lyrics store: automatic first,
+/// then each platform the track carries a song id for whose
+/// lyrics Aloha can really fetch (QQ / NetEase / Kuwo,
+/// MusicLyrics.swift:747-752), the current pick checked,
+/// and the current source with its 逐字/逐行 format below.
+/// Picking goes through the store's existing per-song choice
+/// (`useLyrics` / `useFoundLyrics`, LyricsView.swift:
+/// 371-394). Gaps, not faked: Aloha has no per-plugin or
+/// LRCLIB source selection and no known-no-lyrics disabling
+/// (Coda :2093), and no instrumental flag for 纯音乐
+/// (:2072); an imported lyric shows in the status row with
+/// no row of its own. Its own view observing the store, as
+/// Coda's is its own view and `LyricsScriptMenu` above.
+private struct CodaLyricsSourceMenu: View {
+    @ObservedObject var store: LyricsStore
+    let track: PlaylistTrack
+
+    /// Platforms with a real Aloha lyric fetcher, in the
+    /// loader's catalog order.
+    private var candidates: [MusicLyricsCandidate] {
+        [MusicPlatform.qq, .netease, .kuwo].compactMap {
+            MusicLyricsCandidate(track, platform: $0)
+        }
+    }
+
+    private var isAutomatic: Bool {
+        store.pickedCandidate == nil && !store.hasImportedLyrics
+    }
+
+    /// NowPlayingView.swift:2067-2074.
+    private var selectedSourceTitle: String {
+        if isAutomatic && store.isLoading { return "自动优选中…" }
+        let source = store.sourceLabel
+        guard !source.isEmpty, let lyrics = store.lyrics,
+              !lyrics.lines.isEmpty else { return "" }
+        let wordTimed = lyrics.lines.contains { $0.words.count > 1 }
+        return String(format: L.string(wordTimed ? "coda.menu.currentSourceWord"
+                                       : "coda.menu.currentSourceLine"),
+                      sourceName(source))
+    }
+
+    /// The store's source labels for the catalogs
+    /// (MusicLyrics.swift:668,713,743) in the app's language;
+    /// any other label (AMLL TTML DB, a plugin, a file) is
+    /// shown as it stands.
+    private func sourceName(_ label: String) -> String {
+        switch label {
+        case "QQ": return L.platformName(.qq)
+        case "NetEase": return L.platformName(.netease)
+        case "Kuwo": return L.platformName(.kuwo)
+        default: return label
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Button {
+                Task { await store.useFoundLyrics(for: track) }
+            } label: {
+                if isAutomatic {
+                    Label(L.string("coda.menu.autoBest"), systemImage: "checkmark")
+                } else {
+                    Text(L.string("coda.menu.autoBest"))
+                }
+            }
+            ForEach(candidates) { candidate in
+                Button {
+                    Task { _ = await store.useLyrics(candidate, for: track) }
+                } label: {
+                    if store.pickedCandidate?.id == candidate.id {
+                        Label(L.platformName(candidate.platform),
+                              systemImage: "checkmark")
+                    } else {
+                        Text(L.platformName(candidate.platform))
+                    }
+                }
+            }
+            if !selectedSourceTitle.isEmpty {
+                Divider()
+                Text(selectedSourceTitle)
+            }
+        } label: {
+            Label(store.isLoading ? L.string("coda.menu.lyricsSourceLoading")
+                  : L.string("coda.menu.lyricsSource"),
+                  systemImage: "quote.bubble")
+        }
+        .accessibilityIdentifier("lyricsSourceMenu")
+    }
+}
+
+/// Coda menu chrome for the 简约 skin only
+/// (NowPlayingView.swift:1641-1653): fixed order, white
+/// tint, forced dark, pressable label, 44pt frame, the
+/// immersiveMoreMenu identifier. Disabled = untouched
+/// system menu for the other four skins.
+private struct AlohaCodaMenuStyle: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .menuOrder(.fixed)
+                .tint(.white)
+                .preferredColorScheme(.dark)
+                .buttonStyle(AlohaCodaPressableStyle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("immersiveMoreMenu")
+        } else {
+            content
+        }
     }
 }
 
@@ -2446,7 +2865,7 @@ struct ChannelsSheet: View {
             }
             return L.string("nowplaying.channels.playable")
         case .failed(let error):
-            return error.localizedDescription
+            return L.sourceErrorText(error)
         case .notTried:
             return L.string("nowplaying.channels.notTried")
         }

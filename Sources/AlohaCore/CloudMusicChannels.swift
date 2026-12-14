@@ -3,25 +3,22 @@ import Foundation
 // MARK: - CloudMusic subscription channels (Yingxia `CloudMusic`)
 //
 // The music channels: the services that turn a catalog song ID into
-// a temporary audio address. None of them is part of the app. The
-// public subscription (`CloudSources`) lists them under
-// `yingxiaMusic`, with what each is called, the catalogs it plays,
-// the order to ask them in, and the script that asks them.
-//
-// This plugin does NOT run that script: the resolvers in
-// ChannelProviders.swift are native Swift reimplementations of the
-// channels' public HTTP behaviour (same endpoints, same request
-// shapes, same response parsing — the endpoints are facts, the code
-// is fresh). What this file does is the subscription half: parse the
-// listing, hold the channel list + order + notes, and carry a bundled
-// snapshot for when the subscription itself cannot be fetched.
+// a temporary audio address. None of them is part of the app, and
+// no host code asks them (Jack 2026-12-14: parsing/playback live
+// in plugins — the installed 官方源 plugin asks its own channels).
+// What this file does is the subscription half, for display only:
+// parse the `yingxiaMusic` listing the listener added (or the
+// cached copy of the plugin's) and hold the channel list + order
+// + notes for the 来源与账号 detail page and its toggles.
+// Nothing is bundled: without a subscription the listener added,
+// the listing is empty (Jack 2026-12-12, Yingxia model).
 
 /// One channel, as the subscription describes it.
 public struct CloudChannel: Hashable, Sendable {
     public let id: String
     public let platforms: Set<MusicPlatform>
-    /// Requests the channel allows every five minutes, when it sets
-    /// a limit (GD 50, Xinghai 30).
+    /// Requests the channel allows every five minutes, when the
+    /// listing sets a limit for it.
     public let budget: Int?
     public let names: [String: String]
     public let details: [String: String]
@@ -182,53 +179,13 @@ public struct CloudMusicListing: Sendable {
 }
 
 extension CloudMusicListing {
-    /// The public subscription document. Fetched at runtime when
-    /// online; the plugin caches it and falls back to `bundled`.
-    public static let subscriptionURL = URL(string: "https://bright-harbor.pages.dev/v1/tvbox.json")!
-
-    /// Snapshot of the subscription as fetched 2026-12-07 (channels,
-    /// order, primaries, notes). Offline fallback only — the live
-    /// document wins whenever it can be fetched. This is data, not
-    /// code: the channel list the subscription publishes.
-    public static let bundled = CloudMusicListing(
-        api: "https://bright-harbor.pages.dev/v1/js/music.3ff1ea8db53c6223.js",
-        channels: [
-            CloudChannel(id: "migu", platforms: [.migu],
-                         names: ["en": "Migu", "zh-Hans": "咪咕"],
-                         details: ["en": "Migu Music", "zh-Hans": "咪咕音乐"]),
-            CloudChannel(id: "nianxin", platforms: [.kuwo, .netease],
-                         names: ["en": "Nianxin", "zh-Hans": "念心"],
-                         details: ["en": "Kuwo Music and NetEase Cloud Music", "zh-Hans": "酷我音乐和网易云音乐"]),
-            CloudChannel(id: "vkeys", platforms: [.qq],
-                         names: ["en": "VKeys", "zh-Hans": "VKeys"],
-                         details: ["en": "QQ Music", "zh-Hans": "QQ 音乐"]),
-            CloudChannel(id: "gdstudio", platforms: [.netease], budget: 50,
-                         names: ["en": "GD Music", "zh-Hans": "GD音乐台"],
-                         details: ["en": "NetEase Cloud Music", "zh-Hans": "网易云音乐"],
-                         credits: ["en": "Source: GD Music (music.gdstudio.xyz)", "zh-Hans": "音源：GD音乐台(music.gdstudio.xyz)"]),
-            CloudChannel(id: "xinghai", platforms: [.kuwo, .netease], budget: 30,
-                         names: ["en": "Xinghai", "zh-Hans": "星海"],
-                         details: ["en": "Kuwo Music and NetEase Cloud Music, when the others fail", "zh-Hans": "酷我音乐和网易云音乐，其他通道失败时使用"],
-                         credits: ["en": "Source: Xinghai (yy.zddyr.top)", "zh-Hans": "音源：星海（yy.zddyr.top）"]),
-            CloudChannel(id: "hyw", platforms: [.qq],
-                         names: ["en": "HYW", "zh-Hans": "HYW"],
-                         details: ["en": "QQ Music, when VKeys fails", "zh-Hans": "QQ 音乐，VKeys 失败时使用"],
-                         keyLabels: ["en": "HYW key", "zh-Hans": "HYW 密钥"]),
-        ],
-        routes: MusicRoutes(order: [
-            MusicRoutes.Route(.migu, "migu"),
-            MusicRoutes.Route(.kuwo, "nianxin"),
-            MusicRoutes.Route(.qq, "vkeys"),
-            MusicRoutes.Route(.netease, "gdstudio"),
-            MusicRoutes.Route(.kuwo, "xinghai"),
-            MusicRoutes.Route(.netease, "nianxin"),
-            MusicRoutes.Route(.qq, "hyw"),
-            MusicRoutes.Route(.netease, "xinghai"),
-        ], primaries: 4),
-        noteTexts: [
-            ["en": "HYW stays off until you enter the key from its published script. GD Music (music.gdstudio.xyz) is for personal, non-commercial use and allows 50 requests every 5 minutes.",
-             "zh-Hans": "填入 HYW 公开脚本中的密钥后才会启用。GD音乐台(music.gdstudio.xyz)仅限个人非商业使用，每 5 分钟最多 50 次请求。"],
-            ["en": "Xinghai (yy.zddyr.top) asks to be credited and not overused, so it is only asked when the other channels fail.",
-             "zh-Hans": "星海（yy.zddyr.top）要求注明来源且勿滥用，因此只在其他通道失败时使用。"],
-        ])
+    /// No channels: nothing is built in. Channels arrive only
+    /// from a subscription the listener added (Yingxia
+    /// `CloudSources`: "No subscription address is bundled or
+    /// fetched automatically", `CloudSources.swift:3-5`;
+    /// `CloudMusic.current` is nil until then,
+    /// `MusicCloudChannels.swift:102-103`).
+    public static let empty = CloudMusicListing(
+        api: "", channels: [],
+        routes: MusicRoutes(order: [], primaries: 0), noteTexts: [])
 }

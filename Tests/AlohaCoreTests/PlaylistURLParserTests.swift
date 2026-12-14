@@ -59,4 +59,39 @@ final class PlaylistURLParserTests: XCTestCase {
         XCTAssertNil(parseDurationText(nil))
         XCTAssertNil(parseDurationText("not a duration"))
     }
+
+    // MARK: - Spotify / YouTube forms (moved from the deleted
+    // host Spotify client tests; link classification is host logic)
+
+    private let spotifyID = "Ab3dEf6hIjKlMnOpQrStUv"  // synthetic 22-char base62 id
+
+    func testParseSpotifyForms() {
+        XCTAssertEqual(
+            PlaylistURLParser.parse(input: "https://open.spotify.com/playlist/\(spotifyID)?si=xyz")?.source, .spotify)
+        XCTAssertEqual(
+            PlaylistURLParser.parse(input: "https://open.spotify.com/playlist/\(spotifyID)?si=xyz")?.id, spotifyID)
+        XCTAssertEqual(
+            PlaylistURLParser.parse(input: "spotify:playlist:\(spotifyID)")?.source, .spotify)
+        XCTAssertEqual(
+            PlaylistURLParser.parse(input: spotifyID)?.source, .spotify)
+        XCTAssertEqual(PlaylistURLParser.parse(input: spotifyID)?.id, spotifyID)
+    }
+
+    func testParseYouTubeFormsStillWork() {
+        XCTAssertEqual(
+            PlaylistURLParser.parse(input: "https://www.youtube.com/playlist?list=PLTEST1234567890")?.source, .youtube)
+        XCTAssertEqual(
+            PlaylistURLParser.parse(input: "https://www.youtube.com/playlist?list=PLTEST1234567890")?.id, "PLTEST1234567890")
+        XCTAssertEqual(
+            PlaylistURLParser.parse(input: "PLTEST1234567890")?.source, .youtube)
+    }
+
+    func testParseRejectsGarbage() {
+        XCTAssertNil(PlaylistURLParser.parse(input: "not a playlist"))
+        XCTAssertNil(PlaylistURLParser.parse(input: "dQw4w9WgXcQ"))  // bare 11-char video id
+        XCTAssertNil(PlaylistURLParser.parse(input: "spotify:playlist:tooshort"))
+        XCTAssertNil(PlaylistURLParser.parse(input: "https://open.spotify.com/playlist/notanid"))
+        XCTAssertNil(PlaylistURLParser.parse(input: ""))
+    }
+
 }

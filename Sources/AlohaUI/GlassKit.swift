@@ -171,31 +171,96 @@ struct ScrollStrip<Content: View>: View {
     }
 }
 
+/// Settings > Playback > Controls Style (Yingxia
+/// `PlayerControlsStyle`, App/GlassKit.swift:121-133): the
+/// player's buttons on Liquid Glass, or Classic with no glass
+/// at all. Liquid Glass unless chosen.
+enum PlayerControlsStyle: String, CaseIterable, Identifiable {
+    case glass, classic
+    static let key = "player.controlsStyle"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .glass: L.string("settings.controlsStyle.glass")
+        case .classic: L.string("settings.controlsStyle.classic")
+        }
+    }
+}
+
+private struct ClassicPlayerControlsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Classic player controls (Yingxia GlassKit.swift:135-138):
+    /// set by the player for everything in it. Manual key
+    /// instead of Yingxia's `@Entry` for the iOS 17 target.
+    var classicPlayerControls: Bool {
+        get { self[ClassicPlayerControlsKey.self] }
+        set { self[ClassicPlayerControlsKey.self] = newValue }
+    }
+}
+
 extension View {
+    /// Passes the chosen `PlayerControlsStyle` down to the
+    /// player's controls (Yingxia GlassKit.swift:147-149,171-180).
+    func playerControlsStyle() -> some View { modifier(PlayerControlsStyleReader()) }
+
     /// The glass behind a button, chip or card, or the frosted
-    /// material fallback below iOS 26.
-    @ViewBuilder func glassSurface(_ style: GlassStyle = .regular, in shape: some Shape) -> some View {
+    /// material fallback below iOS 26. Classic controls
+    /// (Yingxia `PlayerSurface`, GlassKit.swift:152-169): no
+    /// glass, the bare symbol with a soft shadow.
+    func glassSurface(_ style: GlassStyle = .regular, in shape: some Shape) -> some View {
+        modifier(GlassSurfaceModifier(style: style, shape: shape))
+    }
+}
+
+private struct PlayerControlsStyleReader: ViewModifier {
+    @AppStorage(PlayerControlsStyle.key) private var style = PlayerControlsStyle.glass.rawValue
+    func body(content: Content) -> some View {
+        content.environment(\.classicPlayerControls, style == PlayerControlsStyle.classic.rawValue)
+    }
+}
+
+private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
+    let style: GlassStyle
+    let shape: S
+    @Environment(\.classicPlayerControls) private var classic
+    @ViewBuilder func body(content: Content) -> some View {
+        if classic {
+            if style.isVisible {
+                content.shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+            } else {
+                content
+            }
+        } else {
+            glass(content)
+        }
+    }
+    @ViewBuilder private func glass(_ content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
-            glassEffect(style.glass, in: shape)
+            content.glassEffect(style.glass, in: shape)
         } else if style.isVisible {
-            background {
+            content.background {
                 shape.fill(.ultraThinMaterial).overlay { if let tint = style.tint { shape.fill(tint) } }
             }
         } else {
-            self
+            content
         }
         #else
         if style.isVisible {
-            background {
+            content.background {
                 shape.fill(.ultraThinMaterial).overlay { if let tint = style.tint { shape.fill(tint) } }
             }
         } else {
-            self
+            content
         }
         #endif
     }
+}
 
+extension View {
     /// The frosted material `glassSurface` draws below iOS 26, on
     /// every OS: for a surface drawn in pieces, where real glass
     /// would light the edge of every piece.

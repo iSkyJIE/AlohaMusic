@@ -59,6 +59,14 @@ struct MusicCollectionView: View {
     @State private var preparedExport: PreparedExport?
     @State private var isPreparingExport = false
     @State private var showExportFailed = false
+    /// 沉浸 (Coda mini bar): Coda artwork backdrop +
+    /// neutral elements; 经典: theme canvas + accent
+    /// (Jack 2026-12-13). Layout stays Yingxia's here.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var elementAccent: Color {
+        immersive ? .primary : viewModel.settingsStore.settings.themeAccent
+    }
 
     init(collection: MusicCollection, viewModel: AlohaViewModel) {
         self.collection = collection
@@ -188,7 +196,7 @@ struct MusicCollectionView: View {
                             Text(L.string(collection.kind == .album ? "collection.album" : "collection.playlist"))
                                 .font(.caption)
                                 .fontWeight(.semibold)
-                                .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                                .foregroundStyle(elementAccent)
                             Text(collection.title)
                                 .font(.title2.bold())
                                 // Yingxia's 2 (`MusicView.swift:1106`),
@@ -216,7 +224,7 @@ struct MusicCollectionView: View {
                         // Yingxia `.controlButton(prominent:)`:
                         // the prominent Play button is tinted with
                         // the theme accent (`Brand.accent`).
-                        .buttonStyle(GlassButtonStyle(prominent: true, tint: viewModel.settingsStore.settings.themeAccent))
+                        .buttonStyle(GlassButtonStyle(prominent: true, tint: elementAccent))
                         Button {
                             playShuffled()
                         } label: {
@@ -414,7 +422,11 @@ struct MusicCollectionView: View {
         // `.scrollContentBackground` modifiers are gone with the
         // List; the stack's own spacing is the 2pt now.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background {
+            if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        }
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: apple?.artworkURL ?? collection.artworkURL, enabled: immersive))
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
@@ -445,16 +457,69 @@ struct MusicCollectionView: View {
     /// come from the chart endpoint (see
     /// QQMusicCatalog.tracks(of:)).
     private var source: (any MusicCollectionSource)? {
+        // Only the listener's own libraries are host-served;
+        // QQ/NetEase collections come from their channel
+        // plugins in `loadTracks` (Jack 2026-12-14: no host
+        // catalog fallback behind an added address).
         switch collection.platform {
-        case .qq: return QQMusicCatalog()
-        case .netease: return NeteaseMusicCatalog()
         case .server: return MusicServerCatalog()
         case .local: return MusicLocalCatalog()
-        case .kuwo, .migu, .ext: return nil
+        case .qq, .netease, .kuwo, .migu, .ext: return nil
         }
     }
 
     private func loadTracks() async {
+        // Channel plugin present → it reads the collection
+        // (catalog@1.getPlaylistDetail / getAlbumDetail);
+        // absent → the error state below, never a host catalog
+        // (Jack 2026-12-14).
+        if AlohaChannelPlugin.isAvailable(collection.platform),
+           let plugin = AlohaChannelPlugin.platform(collection.platform.rawValue) {
+            guard !isLoading else { return }
+            isLoading = true; loadError = nil
+            defer { isLoading = false }
+            do {
+                if collection.kind == .playlist {
+                    tracks = try await AlohaChannelPlugin.playlistTracks(
+                        collection.platform.rawValue, playlistId: collection.collectionID).tracks
+                } else {
+                    let album = AlohaPluginAlbum(
+                        id: collection.collectionID, title: collection.title,
+                        artistName: collection.subtitle ?? "",
+                        coverURL: collection.artworkURLString.flatMap(URL.init(string:)),
+                        trackCount: collection.trackCount, releaseType: nil,
+                        releaseDateMS: nil,
+                        provider: AlohaChannelPlugin.providerID(collection.platform.rawValue))
+                    let songs = try await plugin.albumSongs(album)
+                    AlohaPluginSongRegistry.shared.remember(songs)
+                    // Same track shape the channel plugin's
+                    // playlist path returns (AlohaChannelPlugin
+                    // .track): the channel's own source/id, so
+                    // playback and labels stay the channel's.
+                    tracks = songs.map { song in
+                        var albumIDs: [MusicPlatform: String]?
+                        if let albumID = song.data["albumMid"]?.string
+                            ?? song.data["albumId"]?.string, !albumID.isEmpty {
+                            albumIDs = [collection.platform: albumID]
+                        }
+                        return PlaylistTrack(
+                            videoId: song.id, title: song.title,
+                            artist: song.artists.isEmpty ? nil : song.artists,
+                            durationSeconds: song.duration > 0 ? song.duration : nil,
+                            coverURLString: song.coverURL?.absoluteString,
+                            source: PlaylistSource(rawValue: collection.platform.rawValue),
+                            catalogIDs: [collection.platform: song.id],
+                            album: song.album.isEmpty ? nil : song.album,
+                            albumIDs: albumIDs)
+                    }
+                }
+                loadFailed = tracks.isEmpty
+            } catch {
+                loadFailed = true
+                loadError = error.localizedDescription
+            }
+            return
+        }
         // No catalog serves this platform's collections (Kuwo /
         // Migu / extensions have search only, no collection
         // endpoint): that is a failed load, not a silent empty
@@ -583,10 +648,13 @@ struct MusicCollectionView: View {
     /// album, so the title has to match after normalizing (the
     /// search already ranks by title).
     private func loadAppleEnrichment() async {
-        guard collection.kind == .album else { return }
+        // Apple metadata only through its channel plugin
+        // (Jack 2026-12-14); no plugin, header stays as is.
+        guard AlohaChannelPlugin.isAvailable("apple"),
+              collection.kind == .album else { return }
         let query = ([collection.title] + [collection.subtitle].compactMap { $0 }).joined(separator: " ")
         guard !query.isEmpty else { return }
-        let matches = (try? await AppleMusicCatalog().searchAlbums(query)) ?? []
+        let matches = (try? await AlohaChannelPlugin.appleAlbums(query: query)) ?? []
         let wanted = SourcedSearch.normalize(collection.title)
         if let match = matches.first(where: { SourcedSearch.normalize($0.title) == wanted }) {
             apple = match

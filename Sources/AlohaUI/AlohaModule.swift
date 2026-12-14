@@ -124,11 +124,15 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     private func registerSettingsEntry() {
         guard !settingsEntryRegistered else { return }
         settingsEntryRegistered = true
+        // Host settings-entry icon follows the colour theme
+        // (no fixed purple; Jack 2026-12-13).
+        let accent = lastContext.map { sharedStores(context: $0).0.settings.themeAccent }
+            ?? Color.primary
         ModuleSettingsRegistry.shared.register(ModuleSettingsEntry(
             moduleID: "aloha",
             title: "Aloha",
             iconSystemName: "music.note.list",
-            tintColor: .purple,
+            tintColor: accent,
             destination: { [weak self] in
                 guard let self, let context = self.lastContext else {
                     return AnyView(Text("请先打开一次Aloha"))
@@ -357,8 +361,15 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         // FirstLaunchOnboarding; AlohaDisclaimer.swift) — the
         // same gate the standalone app mounts on its root.
         let (settingsStore, _, _, _, _, _, _, _) = sharedStores(context: context)
+        // Platform plugins (Coda 0.1.6 PluginManager).
+        Task { @MainActor in await AlohaPluginManager.shared.bootstrap() }
         return AnyView(
             AlohaRootView(viewModel: sharedViewModel(context: context))
+                // Window ground = theme canvas while Aloha
+                // is up, so rotation never exposes the host
+                // window's white; restored on leave
+                // (AlohaWindowGround).
+                .modifier(AlohaWindowGround(settingsStore: settingsStore))
                 .alohaDisclaimerGate(accent: settingsStore.settings.themeAccent))
     }
 
@@ -508,13 +519,37 @@ extension AlohaModule: GnoixNowPlayingProviding {
 /// the shared view model exists.
 private struct NowPlayingMiniHost: View {
     @ObservedObject var module: AlohaModule
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    /// Window orientation (`AlohaLandscapeState`), so
+    /// this slot follows the turn back to portrait too
+    /// instead of keeping a landscape-era bar.
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
 
     var body: some View {
-        if let viewModel = module.sharedViewModel {
-            PlayerStrip(player: viewModel.player)
-        } else {
-            EmptyView()
+        Group {
+            if let viewModel = module.sharedViewModel {
+                // The mini-bar pick applies here too:
+                // Aloha's original strip, or Coda's mini
+                // capsule in portrait only, and only
+                // while a track plays (Jack 2026-12-13:
+                // 竖屏未在播放不显示迷你条) — in
+                // landscape the chrome bar rides the
+                // pages' own inset in the plugin, never
+                // this host slot, so the slot empties
+                // rather than doubling the bar; portrait
+                // restores the capsule with the track.
+                if miniBarStyle == .coda {
+                    if !orientation.isLandscape,
+                       viewModel.player.currentTrack != nil {
+                        AlohaCoverFlowMiniPlayer(player: viewModel.player)
+                            .frame(height: 52)
+                    }
+                } else {
+                    PlayerStrip(player: viewModel.player)
+                }
+            }
         }
+        .onAppear { orientation.refresh() }
     }
 }
 

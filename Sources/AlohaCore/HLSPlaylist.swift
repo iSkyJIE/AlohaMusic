@@ -98,7 +98,7 @@ public enum HLSPlaylist {
         for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#EXT-X-STREAM-INF:") {
-                pending = InnerTubeClient.parseHLSAttributes(String(line.dropFirst("#EXT-X-STREAM-INF:".count)))
+                pending = AlohaHLSMaster.parseHLSAttributes(String(line.dropFirst("#EXT-X-STREAM-INF:".count)))
             } else if let fields = pending, !line.isEmpty, !line.hasPrefix("#") {
                 if let url = URL(string: line, relativeTo: baseURL)?.absoluteURL {
                     let height = fields["RESOLUTION"]?.split(separator: "x").last.flatMap { Int($0) }
@@ -134,7 +134,7 @@ public enum HLSPlaylist {
             if line.isEmpty { continue }
 
             if line.hasPrefix("#EXT-X-KEY:") {
-                let fields = InnerTubeClient.parseHLSAttributes(String(line.dropFirst("#EXT-X-KEY:".count)))
+                let fields = AlohaHLSMaster.parseHLSAttributes(String(line.dropFirst("#EXT-X-KEY:".count)))
                 guard let method = fields["METHOD"], method != "NONE" else { lines.append(line); continue }
                 // AES-128 keys are plain files; SAMPLE-AES and
                 // FairPlay need a key server at play time.
@@ -148,7 +148,7 @@ public enum HLSPlaylist {
                 named[url.absoluteString] = name
                 lines.append(line.replacingOccurrences(of: "URI=\"\(uri)\"", with: "URI=\"\(name)\""))
             } else if line.hasPrefix("#EXT-X-MAP:") {
-                let fields = InnerTubeClient.parseHLSAttributes(String(line.dropFirst("#EXT-X-MAP:".count)))
+                let fields = AlohaHLSMaster.parseHLSAttributes(String(line.dropFirst("#EXT-X-MAP:".count)))
                 guard let uri = fields["URI"] else { continue }
                 let url = try resolve(uri)
                 let range = fields["BYTERANGE"].flatMap(byteRange).map { value -> ClosedRange<Int64> in

@@ -145,6 +145,34 @@ struct MusicPlaylistImportView: View {
         filter = nil
         name = ""
         saveFailed = false
+        // YouTube links go through Aloha's own import, which
+        // reads them via the YouTube platform plugin only
+        // (nothing built in, Jack 2026-12-12).
+        if MusicPlaylistLinks.find(in: input)?.service == .youtube {
+            ownText = input
+            Task { await addOwn() }
+            return
+        }
+        // Jack 2026-12-14: all platform parsing is in plugins.
+        // The link is read by its aloha-<platform> plugin source
+        // (catalog@1.getPlaylistDetail — qq/netease/kuwo/migu/
+        // apple/spotify/kugou/qishui alike); no plugin, the
+        // clear plugin copy, never a host reader. Matching
+        // catalogs likewise come only from plugins (channel
+        // plugins, user music extensions, global platforms).
+        // No source = no matches.
+        let channelCatalogs: [any MusicCatalogSource] =
+            [MusicPlatform.qq, .netease, .migu, .kuwo]
+            .filter { AlohaChannelPlugin.isAvailable($0) }
+            .map { AlohaChannelCatalog(platform: $0) }
+        let catalogs: [any MusicCatalogSource] =
+            channelCatalogs + viewModel.extSources.catalogs()
+            + AlohaGlobalPlugin.catalogs
+        session = MusicPlaylistImportSession(
+            reader: MusicPlaylistReader(pluginReader: { link in
+                try await AlohaChannelPlugin.importPlaylist(link)
+            }),
+            matcher: MusicPlaylistMatcher(catalogs: catalogs))
         session.start(input)
     }
 
@@ -699,7 +727,7 @@ private struct MusicImportRow: View {
 
     private var tint: Color {
         switch item.match.state {
-        case .matched: .green
+        case .matched: accent
         case .unsure: amber
         case .pending, .notFound: .secondary
         }

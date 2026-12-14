@@ -54,6 +54,21 @@ enum DotPattern: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    /// Yingxia DotPatterns.swift:18-30.
+    var title: String {
+        switch self {
+        case .ripple: L.string("settings.loading.pattern.ripple")
+        case .breath: L.string("settings.loading.pattern.breath")
+        case .helix: L.string("settings.loading.pattern.helix")
+        case .grain: L.string("settings.loading.pattern.grain")
+        case .spiral: L.string("settings.loading.pattern.spiral")
+        case .smoke: L.string("settings.loading.pattern.smoke")
+        case .plasma: L.string("settings.loading.pattern.plasma")
+        case .lightBand: L.string("settings.loading.pattern.lightBand")
+        case .snowflakes: L.string("settings.loading.pattern.snowflakes")
+        }
+    }
+
     // Each pattern's own defaults from the design.
     var pitch: Float {
         switch self {
@@ -123,6 +138,27 @@ struct DotTuning: Equatable {
     enum Knob: String, CaseIterable, Identifiable {
         case breathing, revealTime, pitch, dotSize, noiseScale, dotGlow
         var id: String { rawValue }
+
+        /// Yingxia DotPatterns.swift:166-175.
+        var title: String {
+            switch self {
+            case .breathing: L.string("settings.loading.knob.breathing")
+            case .revealTime: L.string("settings.loading.knob.revealTime")
+            case .pitch: L.string("settings.loading.knob.pitch")
+            case .dotSize: L.string("settings.loading.knob.dotSize")
+            case .noiseScale: L.string("settings.loading.knob.noiseScale")
+            case .dotGlow: L.string("settings.loading.knob.dotGlow")
+            }
+        }
+
+        /// Yingxia DotPatterns.swift:199-205.
+        func format(_ value: Double) -> String {
+            switch self {
+            case .breathing, .dotSize, .dotGlow: value.formatted(.percent.precision(.fractionLength(0)))
+            case .revealTime: (value * 1000).formatted(.number.precision(.fractionLength(0)).grouping(.never)) + " ms"
+            case .pitch, .noiseScale: value.formatted(.number.precision(.fractionLength(0))) + " px"
+            }
+        }
 
         /// The design's ranges.
         var range: ClosedRange<Double> {
@@ -208,6 +244,13 @@ enum LoadingStyle: String, CaseIterable, Identifiable {
     case dots, classic
     static let key = "loadingStyle"
     var id: String { rawValue }
+    /// Yingxia DotPatterns.swift:131-136.
+    var title: String {
+        switch self {
+        case .dots: L.string("settings.loading.style.dots")
+        case .classic: L.string("settings.loading.style.classic")
+        }
+    }
     /// Classic as chosen, or as forced where the dot shaders cannot run (`DotShaders`, #5551): every place
     /// the dots went already asks this, so the whole app falls back together. The stored choice is untouched.
     static var isClassic: Bool { !DotShaders.supported || UserDefaults.standard.string(forKey: key) == classic.rawValue }

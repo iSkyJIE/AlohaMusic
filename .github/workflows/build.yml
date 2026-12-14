@@ -31,11 +31,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Select Xcode 27.2 (iOS 27 SDK for iPhone Duo)
         run: |
-          XCODE27="$(ls -d /Applications/Xcode_27.2.app /Applications/Xcode_27.1.app 2>/dev/null | head -1)"
+          XCODE27="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v beta | sort -V | tail -1)"
           if [ -z "$XCODE27" ]; then XCODE27="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v beta | sort -V | tail -1)"; fi
           if [ -z "$XCODE27" ]; then echo "No Xcode 27 found on runner"; ls -d /Applications/Xcode_*.app; exit 1; fi
           echo "Selecting $XCODE27"
-          sudo xcode-select -s "$XCODE27"
+          sudo xcode-select -s "$XCODE27"; SDKVER="$(xcrun --sdk iphoneos --show-sdk-version)"; echo "iPhoneOS SDK $SDKVER"; if [ "$(printf '%s\n27.2\n' "$SDKVER" | sort -V | head -1)" != "27.2" ]; then echo "ERROR SDK $SDKVER < 27.2"; ls -d /Applications/Xcode*.app; exit 1; fi
           xcodebuild -version
           XV="$(xcodebuild -version | head -1 | awk '{print $2}')"
           python3 -c "import sys; v=[int(x) for x in sys.argv[1].split('.')]; sys.exit(0 if v>=[27,1] else 1)" "$XV" || { echo "Xcode $XV < 27.1"; exit 1; }
@@ -87,11 +87,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Select Xcode 27.2 (iOS 27 SDK for iPhone Duo)
         run: |
-          XCODE27="$(ls -d /Applications/Xcode_27.2.app /Applications/Xcode_27.1.app 2>/dev/null | head -1)"
+          XCODE27="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v beta | sort -V | tail -1)"
           if [ -z "$XCODE27" ]; then XCODE27="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v beta | sort -V | tail -1)"; fi
           if [ -z "$XCODE27" ]; then echo "No Xcode 27 found on runner"; ls -d /Applications/Xcode_*.app; exit 1; fi
           echo "Selecting $XCODE27"
-          sudo xcode-select -s "$XCODE27"
+          sudo xcode-select -s "$XCODE27"; SDKVER="$(xcrun --sdk iphoneos --show-sdk-version)"; echo "iPhoneOS SDK $SDKVER"; if [ "$(printf '%s\n27.2\n' "$SDKVER" | sort -V | head -1)" != "27.2" ]; then echo "ERROR SDK $SDKVER < 27.2"; ls -d /Applications/Xcode*.app; exit 1; fi
           xcodebuild -version
           XV="$(xcodebuild -version | head -1 | awk '{print $2}')"
           python3 -c "import sys; v=[int(x) for x in sys.argv[1].split('.')]; sys.exit(0 if v>=[27,1] else 1)" "$XV" || { echo "Xcode $XV < 27.1"; exit 1; }

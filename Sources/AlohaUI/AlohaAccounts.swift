@@ -1,855 +1,1436 @@
 import Combine
-import CommonCrypto
-import CoreImage.CIFilterBuiltins
-import CryptoKit
 import Foundation
+import QuartzCore
 import SwiftUI
+import UIKit
 
-// MARK: - Platform accounts + NetEase QR login (Coda port, 1.0.141)
+// Platform accounts, ported from Coda 0.1.6 (575e364):
+// - Login gating + switcher + empty state:
+//   `Features/Pages/MusicAccountsSection.swift:462-529`
+//   (`LoginSheet`/`PlatformLoginPanel`), with Jack's tweak:
+//   no bottom 取消， an aux-nav back button instead.
+// - QR page: `Features/Pages/PlatformLoginSheet.swift:1-45`;
+//   frame `Features/Shared/LoginQRCodeFrame.swift:1-27`;
+//   session holder `Features/Shared/PlatformLoginSession.swift:1-134`.
+// - Account cards/actions/validity badge/removal dialog:
+//   `MusicAccountsSection.swift:25-160, 388-410` +
+//   `Features/Shared/AccountSwitcherCard.swift:42-137`
+//   (SwitcherCard) + `Features/Pages/MusicAccountCard.swift:1-38`
+//   (switch mark + muted background), embedded in 来源与账号's
+//   账户 section (Jack 2026-12-12). The flowing artwork
+//   background (`MusicAccountCard.swift:23-27` ->
+//   `Features/Home/FlowingMixArtwork.swift`): animated
+//   clouds ported (AlohaFlowingMixArtwork below). Card
+//   tap toggles aggregate
+//   use/don't-use exactly as Coda
+//   (`MusicAccountsSection.swift:176-200` accountCard/
+//   guestCard -> `AggregateMode.toggle/toggleGuest`,
+//   `Core/Storage/AggregateMode.swift:143-174`): bright
+//   flowing + check when used, muted + minus when not
+//   (`AccountSwitcherCard.swift:50-52`,
+//   `MusicAccountCard.swift:4-15`). Login only via the
+//   登录账号 action row (`MusicAccountsSection.swift:
+//   118-128`) and the guest card's context menu (:190);
+//   removal only via the account card's context menu
+//   (:179-183) + dialog (:388-410).
+// - Platforms exist only while a plugin provides them
+//   (enabled sources); with none, the account card opens the
+//   尚未安装平台插件 sheet. Login is the plugin's own
+//   `auth@1` QR flow; there is no built-in platform login.
 //
-// What is ported from Coda (iSkyJIE/Coda 705ce5c), exactly:
-// - The five platforms and their order/names:
-//   `Sources/Coda/Core/Storage/MusicProvider.swift:6-15`
-//   （网易云音乐 / QQ 音乐 / 酷狗音乐 / 汽水音乐 / 波点音乐）.
-// - NetEase request encryption, whole file:
-//   `Sources/Coda/Core/API/NeteaseCrypto.swift:1-77`
-//   (weapi + eapi; CommonCrypto AES-128, CryptoKit MD5 — both
-//   system frameworks, already imported by JSCSourceRuntime,
-//   so no Package.swift / linker change is needed).
-// - The eapi transport profile and cookie handling of
-//   `Sources/Coda/Core/API/NeteaseClient.swift`: the desktop
-//   eapi header (`:259-288`), Set-Cookie absorption
-//   (`:205-214`), the form encoder (`:454-462`) and the
-//   business-code decoding (`:435-452`). Only what QR login
-//   needs is kept — Coda's full client (epoch/binding
-//   bookkeeping, playback, upload) is not ported.
-// - QR login calls: `Sources/Coda/Core/API/NeteaseAPI.swift:27-65`
-//   (qrKey / qrLoginURL / qrCheck, codes 800/801/802/803),
-//   plus `/nuser/account/get` for the nickname (`:98-111`)
-//   and `/logout` (`:83-92`).
-// - The QR login page's phases and layout:
-//   `Sources/Coda/Features/Pages/LoginSheet.swift:1-227`
-//   (loading/waiting 801/scanned 802/expired 800/success/
-//   failed, 1.2 s polling tolerating transient errors, the
-//   single-device screenshot hint) and the QR frame
-//   `Sources/Coda/Features/Shared/LoginQRCodeFrame.swift:1-27`.
-// - The account list shape (one card row per platform with its
-//   login state): `MusicAccountsSection.swift` cards section
-//   + `MusicAccountCard.swift`, rendered here in Aloha's
-//   settings form (clean glass cards, colour-theme accent, no
-//   system blue) instead of Coda's flowing artwork cards.
+// - Actions group （登录账号 / 导出登录数据到剪贴板 /
+//   从剪贴板导入登录数据）: `MusicAccountsSection.swift:
+//   104-144` (actionsSection), export/import
+//   `Core/Storage/MusicAccountManager.swift:78-140`
+//   (`LoginTransfer` coda-login v1, same wire format),
+//   pasteboard `Core/PlatformCompatibility.swift:108-112`.
+//   The settings account card always opens this page
+//   (Jack 2026-12-12); it never pops the install-plugin
+//   sheet. With no plugin the page shows just the actions
+//   group, and 登录账号 opens the 尚未安装平台插件 sheet.
 //
-// Jack correction (2026-12-12): platforms are PLATFORM
-// PLUGINS (.codaplugin), not built in and not LX音源. The
-// accounts page lists ONLY installed+enabled platform
-// plugins; with none installed it pops an alert prompting
-// plugin installation. Login runs the plugin's own auth@1
-// QR flow (createQr/checkLogin) in the Aloha host runtime
-// (AlohaPlatformPlugins.swift); credentials the plugin
-// returns are kept in the Keychain per plugin. The native
-// NetEase QR below remains as the fallback for a NetEase
-// login saved before plugins existed.
-// - One NetEase account (no Coda multi-account manager, no
-//   aggregate enable/disable, no export/import of login data).
-// - Credentials live in the Keychain through the existing
-//   `MusicServerKeychain` pattern (one generic-password item,
-//   device-only, never synced, no plaintext fallback) under
-//   service `aloha-netease-account`; Coda keeps cookies in a
-//   file / its own vault — Aloha never writes them to disk.
+// Deviations (stated, never faked): one account per source —
+// Coda's multi-account manager and reorder are not ported.
+// Aggregate state is
+// per-platform (`AlohaAggregateMode` below, mirroring
+// `AggregateMode.swift:18-24,143-174`); browsing/search
+// include only used platforms (`browsingProviders`
+// :104-106; Coda search uses every platform :109, Aloha
+// follows Jack: search too only used platforms).
+// Credentials live in the Keychain (`aloha-account-<source>`),
+// never on disk. The pre-plugin NetEase login
+// (`aloha-netease-account`) is kept only as the legacy
+// handover source for `secrets.legacy`.
 
-// MARK: Platforms (Coda MusicProvider.swift:6-15)
-
-/// The five account platforms, in Coda's order. Names are
-/// localized; zh-Hans is Coda's `MusicProvider.name` verbatim.
-enum AlohaAccountPlatform: String, CaseIterable, Identifiable {
-    case netease, qq, kugou, qishui, bodian
-    var id: String { rawValue }
-
-    var name: String {
-        switch self {
-        case .netease: return L.string("accounts.platform.netease")
-        case .qq: return L.string("accounts.platform.qq")
-        case .kugou: return L.string("accounts.platform.kugou")
-        case .qishui: return L.string("accounts.platform.qishui")
-        case .bodian: return L.string("accounts.platform.bodian")
-        }
-    }
-
-    /// Row glyph (Aloha settings form; Coda uses flowing
-    /// artwork cards, `MusicAccountCard.swift:19-41`).
-    var symbol: String {
-        switch self {
-        case .netease: return "music.note"
-        case .qq: return "bubble.left.and.bubble.right.fill"
-        case .kugou: return "dog.fill"
-        case .qishui: return "drop.fill"
-        case .bodian: return "waveform"
-        }
-    }
+/// One saved login for one plugin source.
+struct AlohaPluginAccountRecord: Codable, Equatable {
+    var credentials: [String: String]
+    var nickname: String
+    var userID: String
+    var avatarURL: String?
 }
 
-// MARK: NetEase crypto (Coda NeteaseCrypto.swift:1-77, verbatim)
-
-/// NetEase Cloud Music request encryption (weapi / eapi).
-///
-/// weapi: two rounds of AES-128-CBC over the JSON payload — first with a preset
-/// key, then with a client-chosen secret key. The secret key is normally
-/// RSA-encrypted per request; since the key is chosen by us, we ship a fixed
-/// key with its RSA ciphertext precomputed, avoiding a BigInt implementation.
-///
-/// eapi: AES-128-ECB over "url + payload + md5 digest" with a fixed key, hex output.
-enum AlohaNeteaseCrypto {
-    private static let weapiPresetKey = "0CoJUm6Qyw8W8jud"
-    private static let weapiIV = "0102030405060708"
-    // Protocol key with precomputed RSA ciphertext: keep the upstream value when rebranding.
-    private static let weapiSecretKey = "kumone2026abcDEF"
-    private static let weapiEncSecKey =
-        "38cef2efdbcc1cfd6a44d81620dae5d23091f50ef27e01a1b1bb7e998e0fde2d" +
-        "7ab6002a9e79a3c195f661cbde80e21e6245997b11b54d28407115822f95d447" +
-        "7cc06b5a77de46fab6568410abf1229abef81b4c8588f386149010d190bb0b04" +
-        "f064be330bd877a4d4b99514febbdb4335b10744b13d9f7ee24d314d6e62cdc9"
-    private static let eapiKey = "e82ckenh8dichen8"
-
-    /// Encrypts a JSON payload for a `/weapi/...` endpoint.
-    /// Returns the form body fields.
-    static func weapi(payload: Data) -> [String: String] {
-        let first = aes128(payload, key: weapiPresetKey, cbcIV: weapiIV).base64EncodedData()
-        let second = aes128(first, key: weapiSecretKey, cbcIV: weapiIV).base64EncodedString()
-        return ["params": second, "encSecKey": weapiEncSecKey]
-    }
-
-    /// Encrypts a JSON payload for an `/eapi/...` endpoint.
-    /// - Parameter apiPath: the internal API path, e.g. "/api/song/enhance/player/url/v1"
-    static func eapi(apiPath: String, payload: Data) -> [String: String] {
-        let text = String(decoding: payload, as: UTF8.self)
-        let message = "nobody\(apiPath)use\(text)md5forencrypt"
-        let digest = Insecure.MD5.hash(data: Data(message.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        let data = "\(apiPath)-36cd479b6b5-\(text)-36cd479b6b5-\(digest)"
-        let encrypted = aes128(Data(data.utf8), key: eapiKey, cbcIV: nil)
-        return ["params": encrypted.map { String(format: "%02X", $0) }.joined()]
-    }
-
-    /// AES-128 encryption with PKCS7 padding. CBC when `cbcIV` is given, ECB otherwise.
-    private static func aes128(_ data: Data, key: String, cbcIV: String?) -> Data {
-        let keyData = Data(key.utf8)
-        var out = Data(count: data.count + kCCBlockSizeAES128)
-        var written = 0
-        let options: CCOptions = cbcIV == nil
-            ? CCOptions(kCCOptionPKCS7Padding | kCCOptionECBMode)
-            : CCOptions(kCCOptionPKCS7Padding)
-        let ivData = cbcIV.map { Data($0.utf8) }
-
-        let status = out.withUnsafeMutableBytes { outPtr in
-            data.withUnsafeBytes { dataPtr in
-                keyData.withUnsafeBytes { keyPtr in
-                    if let ivData {
-                        return ivData.withUnsafeBytes { ivPtr in
-                            CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES),
-                                    options, keyPtr.baseAddress, keyData.count, ivPtr.baseAddress,
-                                    dataPtr.baseAddress, data.count,
-                                    outPtr.baseAddress, outPtr.count, &written)
-                        }
-                    } else {
-                        return CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES),
-                                       options, keyPtr.baseAddress, keyData.count, nil,
-                                       dataPtr.baseAddress, data.count,
-                                       outPtr.baseAddress, outPtr.count, &written)
-                    }
-                }
-            }
-        }
-        precondition(status == kCCSuccess, "AES encryption failed: \(status)")
-        return out.prefix(written)
-    }
-}
-
-// MARK: NetEase eapi client (minimal, from Coda NeteaseClient.swift)
-
-/// Coda `NeteaseAPIError` (`NeteaseClient.swift:5-20`),
-/// localized through Aloha's strings.
-enum AlohaNeteaseError: LocalizedError {
-    case http(Int)
-    case business(code: Int, message: String?)
-    case needLogin
-    case decoding(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .http(let status): return String(format: L.string("accounts.error.http"), status)
-        case .business(let code, let message):
-            return message ?? String(format: L.string("accounts.error.business"), code)
-        case .needLogin: return L.string("accounts.error.needLogin")
-        case .decoding: return L.string("accounts.error.decoding")
-        }
-    }
-}
-
-/// The smallest eapi transport QR login needs: a cookie jar in
-/// memory, the desktop eapi profile, Set-Cookie absorption.
-/// (Coda `NeteaseClient` trimmed to `:71-214,259-288,360-383,
-/// 435-462`; no persistence here — the account store owns the
-/// Keychain copy.)
-final class AlohaNeteaseClient: @unchecked Sendable {
-    private static let eapiUserAgent = "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)"
-    private let session: URLSession
-    private let lock = NSLock()
-    private var cookies: [String: String] = [:]
-    private let deviceID: String
-
-    init(cookies: [String: String] = [:]) {
-        self.cookies = cookies
-        // One identity per installation (Coda
-        // `NeteaseClient.swift:44-62`): 52 hex chars, kept in
-        // UserDefaults here instead of a support file.
-        let key = "aloha.netease.deviceId"
-        if let stored = UserDefaults.standard.string(forKey: key),
-           stored.count == 52,
-           stored.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) {
-            deviceID = stored
-        } else {
-            let id = String((UUID().uuidString + UUID().uuidString)
-                .replacingOccurrences(of: "-", with: "").prefix(52))
-            UserDefaults.standard.set(id, forKey: key)
-            deviceID = id
-        }
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        config.timeoutIntervalForRequest = 15
-        session = URLSession(configuration: config)
-    }
-
-    var isLoggedIn: Bool { cookie(named: "MUSIC_U") != nil }
-
-    func cookie(named name: String) -> String? {
-        lock.lock(); defer { lock.unlock() }
-        return cookies[name]
-    }
-
-    /// The auth cookies worth persisting (Coda
-    /// `authenticationCookies()`, `NeteaseClient.swift:123-126`).
-    func authenticationCookies() -> [String: String] {
-        lock.lock(); defer { lock.unlock() }
-        return cookies.filter { ["MUSIC_U", "__csrf"].contains($0.key) }
-    }
-
-    private func cookieHeader(overrides: [String: String] = [:]) -> String {
-        lock.lock()
-        var all = cookies
-        lock.unlock()
-        for (k, v) in overrides { all[k] = v }
-        return all.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
-    }
-
-    /// Absorb Set-Cookie into the jar (Coda
-    /// `absorbSetCookies`, `NeteaseClient.swift:205-214`).
-    private func absorbSetCookies(from response: HTTPURLResponse, url: URL) {
-        guard let fields = response.allHeaderFields as? [String: String] else { return }
-        let parsed = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
-        lock.lock(); defer { lock.unlock() }
-        for c in parsed where !c.value.isEmpty && c.value != "\"\"" {
-            cookies[c.name] = c.value
-        }
-    }
-
-    /// Desktop EAPI profile; explicit overrides apply to both encrypted header and Cookie.
-    /// (Coda `eapi`, `NeteaseClient.swift:259-288`.)
-    func eapi(_ path: String, _ payload: [String: Any] = [:],
-              absorbResponseCookies: Bool = true) async throws -> Data {
-        let now = Date().timeIntervalSince1970
-        var header: [String: String] = [
-            "os": "pc", "appver": "3.1.17.204416",
-            "osver": "Microsoft-Windows-10-Professional-build-19045-64bit",
-            "deviceId": deviceID, "versioncode": "140", "mobilename": "",
-            "buildver": String(Int(now)), "resolution": "1920x1080", "channel": "netease",
-            "requestId": String(format: "%lld_%04d", Int64(now * 1000), Int.random(in: 0...9999)),
-            "__csrf": cookie(named: "__csrf") ?? "",
-        ]
-        if let musicU = cookie(named: "MUSIC_U") { header["MUSIC_U"] = musicU }
-        if let nmtid = cookie(named: "NMTID") { header["NMTID"] = nmtid }
-        var body = payload
-        body["header"] = header
-        body["e_r"] = false
-        let json = try JSONSerialization.data(withJSONObject: body)
-        let form = AlohaNeteaseCrypto.eapi(apiPath: "/api" + path, payload: json)
-        var request = URLRequest(url: URL(string: "https://interface.music.163.com/eapi\(path)")!)
-        request.httpMethod = "POST"
-        request.setValue(Self.eapiUserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("https://music.163.com", forHTTPHeaderField: "Referer")
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        // Profile fields must replace stale profile cookies imported from another client.
-        request.setValue(cookieHeader(overrides: header), forHTTPHeaderField: "Cookie")
-        request.httpBody = Self.encodeForm(form)
-        return try await perform(request, absorbResponseCookies: absorbResponseCookies)
-    }
-
-    private func perform(_ request: URLRequest, absorbResponseCookies: Bool) async throws -> Data {
-        try Task.checkCancellation()
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw AlohaNeteaseError.http(-1) }
-        if absorbResponseCookies, let url = request.url {
-            absorbSetCookies(from: http, url: url)
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw AlohaNeteaseError.http(http.statusCode)
-        }
-        return data
-    }
-
-    /// Performs a request and decodes the response, surfacing business-level errors.
-    /// (Coda `decoded`, `NeteaseClient.swift:435-452`.)
-    func decoded<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
-        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let code = obj["code"] as? Int, code != 200 {
-            if code == 301 { throw AlohaNeteaseError.needLogin }
-            let message = (obj["message"] as? String) ?? (obj["msg"] as? String)
-            throw AlohaNeteaseError.business(code: code, message: message)
-        }
-        do {
-            return try JSONDecoder().decode(T.self, from: data)
-        } catch {
-            throw AlohaNeteaseError.decoding(String(describing: error))
-        }
-    }
-
-    private static func encodeForm(_ fields: [String: String]) -> Data {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        let encoded = fields.map { key, value in
-            let v = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
-            return "\(key)=\(v)"
-        }.joined(separator: "&")
-        return Data(encoded.utf8)
-    }
-}
-
-// MARK: QR login calls (Coda NeteaseAPI.swift:27-65,83-111)
-
-enum AlohaNeteaseLogin {
-    struct QRKeyResponse: Decodable {
-        let code: Int
-        let unikey: String
-    }
-
-    static func qrKey(using client: AlohaNeteaseClient) async throws -> String {
-        let data = try await client.eapi("/login/qrcode/unikey", ["type": 3])
-        return try client.decoded(QRKeyResponse.self, from: data).unikey
-    }
-
-    static func qrLoginURL(unikey: String) -> String {
-        "https://music.163.com/login?codekey=\(unikey)"
-    }
-
-    struct QRCheckResponse: Decodable {
-        let code: Int
-        let message: String?
-        let nickname: String?
-        let avatarUrl: String?
-    }
-
-    /// Codes: 800 expired · 801 waiting · 802 scanned · 803 success.
-    /// On 803 the auth cookies arrive via Set-Cookie and are absorbed by the client.
-    static func qrCheck(unikey: String, using client: AlohaNeteaseClient) async throws -> QRCheckResponse {
-        let data = try await client.eapi("/login/qrcode/client/login", ["key": unikey, "type": 3])
-        return try JSONDecoder().decode(QRCheckResponse.self, from: data)
-    }
-
-    struct AccountResponse: Decodable {
-        struct Profile: Decodable {
-            let nickname: String?
-            let avatarUrl: String?
-        }
-        let code: Int
-        let profile: Profile?
-    }
-
-    /// The signed-in profile's nickname/avatar, when the
-    /// session is live (Coda `userAccount`,
-    /// `NeteaseAPI.swift:103-111`).
-    static func userAccount(using client: AlohaNeteaseClient) async throws -> AccountResponse.Profile? {
-        let data = try await client.eapi("/nuser/account/get")
-        return try client.decoded(AccountResponse.self, from: data).profile
-    }
-
-    /// Best-effort server logout (Coda `logout`,
-    /// `NeteaseAPI.swift:83-92`); local credentials are cleared
-    /// by the store either way.
-    static func logout(using client: AlohaNeteaseClient) async throws {
-        let data = try await client.eapi("/logout", absorbResponseCookies: false)
-        struct CodeOnly: Decodable { let code: Int }
-        _ = try client.decoded(CodeOnly.self, from: data)
-    }
-}
-
-// MARK: Account store (Keychain via MusicServerKeychain pattern)
-
-/// The one NetEase account: auth cookies + nickname in the
-/// Keychain (see the file header). Shared so the settings
-/// account card and the accounts page read the same state.
 @MainActor
 final class AlohaAccountStore: ObservableObject {
     static let shared = AlohaAccountStore()
 
-    @Published private(set) var neteaseNickname: String?
-    @Published private(set) var isNeteaseLoggedIn = false
+    @Published private(set) var accounts: [String: AlohaPluginAccountRecord] = [:]
+    @Published private(set) var validity: [String: AlohaAccountValidity] = [:]
 
-    private let keychain = MusicServerKeychain(service: "aloha-netease-account")
+    private static let indexKey = "aloha.accounts.sources"
 
     private init() { reload() }
 
+    private func keychain(_ source: String) -> MusicServerKeychain {
+        MusicServerKeychain(service: "aloha-account-\(source)")
+    }
+
     func reload() {
-        let saved = keychain.passwords()
-        isNeteaseLoggedIn = !(saved["MUSIC_U"] ?? "").isEmpty
-        neteaseNickname = isNeteaseLoggedIn ? saved["nickname"] : nil
+        var loaded: [String: AlohaPluginAccountRecord] = [:]
+        var sources = Set(UserDefaults.standard.stringArray(forKey: Self.indexKey) ?? [])
+        // Legacy per-plugin blobs were keyed by plugin id, which
+        // for the old inferred runtime equalled the source id.
+        for entry in AlohaPluginManager.shared.enabledSources { sources.insert(entry.source.id) }
+        for source in sources {
+            if let record = loadRecord(source) { loaded[source] = record }
+        }
+        accounts = loaded
+        UserDefaults.standard.set(Array(loaded.keys).sorted(), forKey: Self.indexKey)
     }
 
-    /// Settings account-card subtitle: first logged-in
-    /// installed platform + nickname, or 未登录 / 未安装插件.
+    private func loadRecord(_ source: String) -> AlohaPluginAccountRecord? {
+        let saved = keychain(source).passwords()
+        if let raw = saved["record"],
+           let record = try? JSONDecoder().decode(AlohaPluginAccountRecord.self, from: Data(raw.utf8)),
+           !record.credentials.isEmpty {
+            return record
+        }
+        // Old inferred-runtime format: `credentials` JSON + `nickname`.
+        if let raw = saved["credentials"],
+           let json = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
+            var credentials: [String: String] = [:]
+            for (key, value) in json { credentials[key] = "\(value)" }
+            guard !credentials.isEmpty else { return nil }
+            let record = AlohaPluginAccountRecord(
+                credentials: credentials, nickname: saved["nickname"] ?? "",
+                userID: credentials.platformUserID, avatarURL: nil)
+            persist(source, record)
+            return record
+        }
+        return nil
+    }
+
+    private func persist(_ source: String, _ record: AlohaPluginAccountRecord?) {
+        let kc = keychain(source)
+        if let record, let data = try? JSONEncoder().encode(record) {
+            try? kc.setPassword(String(decoding: data, as: UTF8.self), for: "record")
+            try? kc.setPassword(nil, for: "credentials")
+            try? kc.setPassword(nil, for: "nickname")
+        } else {
+            try? kc.removeAll()
+        }
+    }
+
+    /// Real installed-plugin count from the registry
+    /// (Jack 2026-12-12: the card must show how many are
+    /// installed, not 未安装插件 forever). Installed means
+    /// in `AlohaPluginManager.plugins`, whatever the
+    /// source's enabled/registered state — the old subtitle
+    /// read `enabledSources`, so an installed-but-not-yet-
+    /// enabled/registered plugin still read 未安装插件.
+    var installedPluginCount: Int {
+        AlohaPluginManager.shared.plugins.filter { !$0.isDevelopment }.count
+    }
+
+    /// First signed-in platform among installed plugins, in
+    /// registry order: drives the settings card's dynamic
+    /// avatar (Coda `AccountSwitcherCard.swift:100-118`:
+    /// avatar URL, else nickname initial) and subtitle.
+    var accountCardIdentity: (source: AlohaPluginManifest.Source,
+                              record: AlohaPluginAccountRecord)? {
+        for plugin in AlohaPluginManager.shared.plugins where !plugin.isDevelopment {
+            for source in plugin.manifest.sources {
+                if let record = accounts[source.id] { return (source, record) }
+            }
+        }
+        return nil
+    }
+
+    /// Settings account-card subtitle: real installed count,
+    /// then the signed-in platform/nickname or 未登录;
+    /// 未安装插件 only when the registry is truly empty.
     var accountCardSubtitle: String {
-        let plugins = AlohaPlatformPluginStore.shared.enabledPlugins
-        guard !plugins.isEmpty else { return L.string("accounts.noPlugin") }
-        for plugin in plugins {
-            if let nickname = AlohaPluginAccount.nickname(pluginID: plugin.id) {
-                return nickname.isEmpty ? plugin.name : "\(plugin.name) · \(nickname)"
-            }
+        let count = installedPluginCount
+        guard count > 0 else { return L.string("accounts.noPlugin") }
+        let installed = String(format: L.string("accounts.installedPlugins"), count)
+        guard let identity = accountCardIdentity else {
+            return "\(installed) · \(L.string("accounts.notLoggedIn"))"
         }
-        if isNeteaseLoggedIn, plugins.contains(where: { $0.id == "netease" }) {
-            let platform = AlohaAccountPlatform.netease.name
-            if let neteaseNickname, !neteaseNickname.isEmpty {
-                return "\(platform) · \(neteaseNickname)"
-            }
-            return platform
-        }
-        return L.string("accounts.notLoggedIn")
+        let name = identity.source.name.localized
+        let who = identity.record.nickname.isEmpty
+            ? name : "\(name) · \(identity.record.nickname)"
+        return "\(installed) · \(who)"
     }
 
-    /// Persist a fresh QR login (cookies from the isolated
-    /// login client + the nickname it reported / fetched).
-    func saveNeteaseLogin(cookies: [String: String], nickname: String?) {
-        for (key, value) in cookies {
-            try? keychain.setPassword(value, for: key)
-        }
-        try? keychain.setPassword(nickname, for: "nickname")
+    /// A plugin platform arrived (installed/enabled/restarted):
+    /// hand it the saved session, if any, and check validity.
+    func restoreSession(onArrivalOf platform: AlohaScriptPlatform) {
         reload()
+        guard let record = accounts[platform.provider] else { return }
+        platform.restoreSession(credentials: record.credentials, userID: record.userID,
+                                nickname: record.nickname, avatarURL: record.avatarURL)
+        Task { await refreshValidity(source: platform.provider) }
     }
 
-    /// Refresh the nickname from the live session, when easy:
-    /// a failed fetch keeps the stored name.
-    func refreshNeteaseNickname() async {
-        guard isNeteaseLoggedIn else { return }
-        let client = AlohaNeteaseClient(cookies: keychain.passwords()
-            .filter { ["MUSIC_U", "__csrf"].contains($0.key) })
-        if let profile = try? await AlohaNeteaseLogin.userAccount(using: client),
-           let nickname = profile.nickname, !nickname.isEmpty {
-            try? keychain.setPassword(nickname, for: "nickname")
-            reload()
+    func refreshValidity(source: String) async {
+        guard let record = accounts[source],
+              let platform = AlohaPluginManager.shared.platform(forSource: source),
+              platform.has("auth@1", "validate") else {
+            validity[source] = .unknown
+            return
+        }
+        validity[source] = .checking
+        validity[source] = (try? await platform.validity(of: record.credentials, userID: record.userID)) ?? .unknown
+    }
+
+    /// Saves a confirmed QR login: identify first (the plugin
+    /// reports the profile), then persist and restore.
+    func save(source: String, confirmed: AlohaPlatformQRLogin.Confirmed) async throws {
+        guard let platform = AlohaPluginManager.shared.platform(forSource: source) else {
+            throw AlohaPluginError.host("account", L.string("accounts.error.invalidLogin"))
+        }
+        let profile = try await AlohaQRLoginForeground.retrying {
+            try await platform.identify(credentials: confirmed.credentials, nickname: confirmed.nickname)
+        }
+        let record = AlohaPluginAccountRecord(
+            credentials: AlohaScriptPlatform.credentials(confirmed.credentials, userID: profile.userID),
+            nickname: profile.nickname.isEmpty ? confirmed.nickname : profile.nickname,
+            userID: profile.userID, avatarURL: profile.avatarURL)
+        persist(source, record)
+        accounts[source] = record
+        UserDefaults.standard.set(Array(accounts.keys).sorted(), forKey: Self.indexKey)
+        platform.restoreSession(credentials: record.credentials, userID: record.userID,
+                                nickname: record.nickname, avatarURL: record.avatarURL)
+        validity[source] = .valid
+        AlohaDiagnostics.shared.record("已保存 \(source) 登录", level: "info", tag: "account")
+    }
+
+    // MARK: Export / import login data
+    // (Coda `MusicAccountManager.swift:78-140`)
+
+    /// Coda `LoginTransfer` (:78-82), same wire format so a
+    /// Coda export imports here and vice versa. `provider` is
+    /// the source id string (Aloha sources are open strings).
+    struct LoginTransfer: Codable {
+        struct Account: Codable {
+            let id: String
+            let provider: String
+            let userID: String
+            var nickname: String
+            var credentials: [String: String]
+            var avatarURL: String? = nil
+        }
+        let format: String
+        let version: Int
+        let accounts: [Account]
+    }
+
+    /// Coda `TransferError` (:84-92); Aloha names itself.
+    enum TransferError: LocalizedError {
+        case empty, invalid
+        var errorDescription: String? {
+            switch self {
+            case .empty: return L.string("accounts.transfer.empty")
+            case .invalid: return L.string("accounts.transfer.invalid")
+            }
         }
     }
 
-    /// Server logout is best-effort; the local credentials go
-    /// either way.
-    func logoutNetease() async {
-        let client = AlohaNeteaseClient(cookies: keychain.passwords()
-            .filter { ["MUSIC_U", "__csrf"].contains($0.key) })
-        _ = try? await AlohaNeteaseLogin.logout(using: client)
-        try? keychain.removeAll()
+    /// Coda `exportLoginData` (:94-103).
+    func exportLoginData() throws -> String {
         reload()
+        let exported = accounts.keys.sorted().compactMap { source -> LoginTransfer.Account? in
+            guard let record = accounts[source] else { return nil }
+            let userID = record.userID.isEmpty ? record.credentials.platformUserID : record.userID
+            guard !userID.isEmpty, !record.credentials.isEmpty else { return nil }
+            return LoginTransfer.Account(
+                id: "\(source):\(userID)", provider: source, userID: userID,
+                nickname: record.nickname, credentials: record.credentials,
+                avatarURL: record.avatarURL)
+        }
+        guard !exported.isEmpty else { throw TransferError.empty }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(
+            LoginTransfer(format: "coda-login", version: 1, accounts: exported))
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Coda `decodeLoginTransfer` (:106-112): product/version
+    /// validation before accessing or writing credentials.
+    static func decodeLoginTransfer(_ text: String) throws -> LoginTransfer {
+        guard text.utf8.count <= 5_000_000,
+              let transfer = try? JSONDecoder().decode(LoginTransfer.self, from: Data(text.utf8)),
+              transfer.format == "coda-login", transfer.version == 1,
+              !transfer.accounts.isEmpty, transfer.accounts.count <= 100 else {
+            throw TransferError.invalid
+        }
+        return transfer
+    }
+
+    /// Coda `importLoginData` (:114-140): validate the whole
+    /// payload before writing anything. One account per
+    /// source, so an identical saved login counts as already
+    /// imported (Coda excludes the active account, :131-139).
+    /// Returns how many accounts were newly saved.
+    func importLoginData(_ text: String) throws -> Int {
+        let transfer = try Self.decodeLoginTransfer(text)
+        var seen = Set<String>()
+        for item in transfer.accounts {
+            // Coda :120-124 + ScriptPlatform acceptsImported
+            // (ScriptPlatform.swift:362-365).
+            guard !item.provider.isEmpty, !item.userID.isEmpty, item.userID != "0",
+                  item.id == "\(item.provider):\(item.userID)",
+                  seen.insert(item.id).inserted,
+                  !item.credentials.isEmpty,
+                  item.credentials.platformUserID == item.userID else {
+                throw TransferError.invalid
+            }
+        }
+        var count = 0
+        for item in transfer.accounts {
+            let record = AlohaPluginAccountRecord(
+                credentials: item.credentials, nickname: item.nickname,
+                userID: item.userID, avatarURL: item.avatarURL)
+            if accounts[item.provider] == record { continue }
+            persist(item.provider, record)
+            accounts[item.provider] = record
+            count += 1
+            // Hand the imported session to its platform if it
+            // is installed (Coda refreshes after import,
+            // MusicAccountsSection.swift:130-133).
+            if let platform = AlohaPluginManager.shared.platform(forSource: item.provider) {
+                platform.restoreSession(credentials: record.credentials, userID: record.userID,
+                                        nickname: record.nickname, avatarURL: record.avatarURL)
+                Task { await refreshValidity(source: item.provider) }
+            }
+        }
+        UserDefaults.standard.set(Array(accounts.keys).sorted(), forKey: Self.indexKey)
+        return count
+    }
+
+    /// Removes the saved login (Coda 移除账号： local credentials
+    /// go; the platform is told best-effort).
+    func remove(source: String) async {
+        if let record = accounts[source],
+           let platform = AlohaPluginManager.shared.platform(forSource: source) {
+            try? await platform.revokeSession(record.credentials)
+            platform.clearSession()
+        }
+        persist(source, nil)
+        accounts[source] = nil
+        validity[source] = nil
+        UserDefaults.standard.set(Array(accounts.keys).sorted(), forKey: Self.indexKey)
     }
 }
 
-// MARK: Accounts page (Coda MusicAccountsSection shape, Aloha form)
 
-/// Settings account card destination: one row per platform
-/// with its login state (Coda `MusicAccountsSection` cards,
-/// `MusicAccountsSection.swift:56-103`, in Aloha's clean-card
-/// settings form with the colour theme applied).
-struct AlohaAccountsView: View {
-    @ObservedObject var settingsStore: PluginSettingsStore
-    @ObservedObject private var accounts = AlohaAccountStore.shared
-    @ObservedObject private var plugins = AlohaPlatformPluginStore.shared
-    @State private var showInstallPrompt = false
-    @State private var goInstall = false
+/// Aggregate use/don't-use per platform, mirroring Coda
+/// `AggregateMode` (`Core/Storage/AggregateMode.swift`):
+/// `disabledProviders` (signed-in but switched off) and
+/// `guestProviders` (switched on without an account),
+/// persisted in UserDefaults (:18-24, :33-35; Aloha keys).
+@MainActor
+final class AlohaAggregateMode: ObservableObject {
+    static let shared = AlohaAggregateMode()
 
-    var body: some View {
-        Form {
-            Section {
-                ForEach(plugins.enabledPlugins) { plugin in
-                    NavigationLink {
-                        AlohaPluginAccountView(settingsStore: settingsStore, plugin: plugin)
-                    } label: {
-                        HStack(spacing: 8) {
-                            SettingsFormLabel(
-                                symbol: "puzzlepiece.extension.fill",
-                                tint: settingsStore.settings.themeAccent,
-                                title: plugin.name,
-                                titleColor: settingsStore.settings.themeAccent)
-                                .lineLimit(1).layoutPriority(1)
-                            Spacer(minLength: 0)
-                            Text(statusText(plugin))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .settingsFormRowButton()
-                    .accessibilityIdentifier("accounts." + plugin.id)
-                }
-            } header: {
-                Text(L.string("accounts.title"))
-            } footer: {
-                Text(L.string("accounts.footer"))
-            }
-            .settingsGlassRows(store: settingsStore, glow: true)
-        }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(L.string("accounts.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(isPresented: $goInstall) {
-            AlohaPluginInstallView(settingsStore: settingsStore)
-        }
-        // No platform plugin installed: the platform does not
-        // appear at all — pop the install prompt instead
-        // (Jack 2026-12-12, Coda behaviour).
-        .alert(L.string("accounts.installPrompt.title"), isPresented: $showInstallPrompt) {
-            Button(L.string("accounts.installPrompt.button")) { goInstall = true }
-            Button(L.string("plugin.cancel"), role: .cancel) {}
-        } message: {
-            Text(L.string("accounts.installPrompt.body"))
-        }
-        .onAppear {
-            plugins.reload()
-            accounts.reload()
-            if plugins.enabledPlugins.isEmpty { showInstallPrompt = true }
+    @Published private(set) var disabledProviders: Set<String>
+    @Published private(set) var guestProviders: Set<String>
+    /// No-auth sources the user explicitly switched off
+    /// (Jack 2026-12-12): a plugin with no login (原始
+    /// aloha-channels, youtube) is used by default once
+    /// enabled — enabling it must give content without a
+    /// second card tap. Only an explicit card tap off
+    /// lands here; auth platforms keep Coda guest-off.
+    @Published private(set) var guestOffProviders: Set<String>
+
+    private static let disabledKey = "aloha.aggregate.disabledProviders"
+    private static let guestKey = "aloha.aggregate.guestProviders"
+    private static let guestOffKey = "aloha.aggregate.guestOffProviders"
+    private let defaults = UserDefaults.standard
+
+    private init() {
+        disabledProviders = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
+        guestProviders = Set(defaults.stringArray(forKey: Self.guestKey) ?? [])
+        guestOffProviders = Set(defaults.stringArray(forKey: Self.guestOffKey) ?? [])
+    }
+
+    /// `AggregateMode.isEnabled` (:143).
+    func isEnabled(_ source: String) -> Bool { !disabledProviders.contains(source) }
+
+    /// `AggregateMode.isUsing` (:148-150), one account per
+    /// platform: signed-in card is on while enabled.
+    func isUsing(_ source: String, signedIn: Bool, noAuth: Bool = false) -> Bool {
+        signedIn ? isEnabled(source) : isUsingGuest(source, noAuth: noAuth)
+    }
+
+    /// `AggregateMode.isUsingGuest` (:167); no-auth sources
+    /// default on unless explicitly switched off (above).
+    func isUsingGuest(_ source: String, noAuth: Bool = false) -> Bool {
+        isEnabled(source) && (guestProviders.contains(source)
+            || (noAuth && !guestOffProviders.contains(source)))
+    }
+
+    /// `AggregateMode.browsingProviders` (:104-106): only
+    /// used platforms feed 推荐/探索/搜索.
+    func isBrowsing(_ source: String, signedIn: Bool, noAuth: Bool = false) -> Bool {
+        signedIn ? isEnabled(source) : isUsingGuest(source, noAuth: noAuth)
+    }
+
+    /// Card tap (`MusicAccountsSection.swift:176-200`):
+    /// account -> `toggle` (:153-164, enable/disable only;
+    /// one account per platform, no base switching), guest
+    /// -> `toggleGuest` (:170-176).
+    func toggle(_ source: String, signedIn: Bool, noAuth: Bool = false) {
+        if signedIn {
+            setEnabled(!isUsing(source, signedIn: true), source: source)
+        } else {
+            setUsingGuest([source], on: !isUsingGuest(source, noAuth: noAuth))
         }
     }
 
-    private func statusText(_ plugin: AlohaPlatformPlugin) -> String {
-        if let nickname = AlohaPluginAccount.nickname(pluginID: plugin.id) {
-            return nickname.isEmpty ? L.string("accounts.loggedIn") : nickname
+    /// Group card (原始 aloha-channels, Jack 2026-12-12):
+    /// one card toggles every source of the plugin together,
+    /// guest semantics as in `toggle` above.
+    func setUsingGuest(_ sources: [String], on: Bool) {
+        if on {
+            guestProviders.formUnion(sources)
+            guestOffProviders.subtract(sources)
+        } else {
+            guestProviders.subtract(sources)
+            guestOffProviders.formUnion(sources)
         }
-        if plugin.id == "netease", accounts.isNeteaseLoggedIn {
-            return accounts.neteaseNickname ?? L.string("accounts.loggedIn")
-        }
-        return L.string("accounts.notLoggedIn")
+        defaults.set(guestProviders.sorted(), forKey: Self.guestKey)
+        defaults.set(guestOffProviders.sorted(), forKey: Self.guestOffKey)
+        if on { for source in sources { setEnabled(true, source: source) } }
+    }
+
+    /// `AggregateMode.setEnabled` (:178-187).
+    func setEnabled(_ enabled: Bool, source: String) {
+        guard enabled != isEnabled(source) else { return }
+        if enabled { disabledProviders.remove(source) } else { disabledProviders.insert(source) }
+        defaults.set(disabledProviders.sorted(), forKey: Self.disabledKey)
     }
 }
 
-/// Per-plugin account credentials in the Keychain: the
-/// credentials dictionary the plugin's auth@1.checkLogin
-/// returned, plus the nickname.
-enum AlohaPluginAccount {
-    private static func keychain(_ pluginID: String) -> MusicServerKeychain {
-        MusicServerKeychain(service: "aloha-account-\(pluginID)")
-    }
+// MARK: - No-plugin sheet
 
-    static func nickname(pluginID: String) -> String? {
-        let saved = keychain(pluginID).passwords()
-        guard saved["credentials"] != nil else { return nil }
-        return saved["nickname"] ?? ""
-    }
-
-    static func credentials(pluginID: String) -> [String: Any]? {
-        guard let raw = keychain(pluginID).password(for: "credentials"),
-              let json = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
-        else { return nil }
-        return json
-    }
-
-    static func save(pluginID: String, credentials: [String: Any], nickname: String?) {
-        let kc = keychain(pluginID)
-        if let data = try? JSONSerialization.data(withJSONObject: credentials) {
-            try? kc.setPassword(String(decoding: data, as: UTF8.self), for: "credentials")
-        }
-        try? kc.setPassword(nickname, for: "nickname")
-    }
-
-    static func clear(pluginID: String) {
-        try? keychain(pluginID).removeAll()
-    }
-}
-
-/// One installed platform: signed-in state + logout, or the
-/// plugin's own auth@1 QR login.
-private struct AlohaPluginAccountView: View {
-    @ObservedObject var settingsStore: PluginSettingsStore
-    let plugin: AlohaPlatformPlugin
-    @ObservedObject private var accounts = AlohaAccountStore.shared
-    @Environment(\.dismiss) private var dismiss
-    @State private var isLoggingOut = false
-    @State private var refreshTick = 0
-
-    private var nickname: String? { AlohaPluginAccount.nickname(pluginID: plugin.id) }
-    private var legacyNetease: Bool {
-        plugin.id == "netease" && nickname == nil && accounts.isNeteaseLoggedIn
-    }
-
-    var body: some View {
-        Group {
-            if nickname != nil || legacyNetease {
-                signedIn
-            } else {
-                AlohaPluginQRLoginView(settingsStore: settingsStore, plugin: plugin) {
-                    refreshTick += 1
-                }
-            }
-        }
-        .id(refreshTick)
-    }
-
-    private var signedIn: some View {
-        Form {
-            Section {
-                HStack(spacing: 14) {
-                    AlohaAccountAvatar(accent: settingsStore.settings.themeAccent)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(displayName)
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text(plugin.name)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.vertical, 8)
-            }
-            Section {
-                Button(role: .destructive) {
-                    isLoggingOut = true
-                    Task { await logout() }
-                } label: {
-                    HStack {
-                        Text(L.string("accounts.logout"))
-                        Spacer()
-                        if isLoggingOut { ProgressView().controlSize(.small) }
-                    }
-                }
-                .disabled(isLoggingOut)
-            }
-            .settingsGlassRows(store: settingsStore, glow: true)
-        }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(plugin.name)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var displayName: String {
-        if let nickname, !nickname.isEmpty { return nickname }
-        if legacyNetease, let name = accounts.neteaseNickname, !name.isEmpty { return name }
-        return plugin.name
-    }
-
-    private func logout() async {
-        let runtime = AlohaPlatformPluginStore.shared.runtime(for: plugin)
-        if let credentials = AlohaPluginAccount.credentials(pluginID: plugin.id) {
-            _ = try? await runtime.call(capability: "auth@1", method: "revoke",
-                                        arguments: [credentials])
-        }
-        _ = try? await runtime.call(capability: "auth@1", method: "logout")
-        AlohaPluginAccount.clear(pluginID: plugin.id)
-        if legacyNetease { await accounts.logoutNetease() }
-        isLoggingOut = false
-        dismiss()
-    }
-}
-
-/// QR login driven by the platform plugin's auth@1
-/// (createQr -> {key,url,prompt}; checkLogin(key) ->
-/// {status,credentials,nickname}). Same phases/layout as the
-/// Coda LoginSheet port below.
-private struct AlohaPluginQRLoginView: View {
-    @ObservedObject var settingsStore: PluginSettingsStore
-    let plugin: AlohaPlatformPlugin
-    var onLoggedIn: () -> Void
+/// No platform plugin installed: Coda's empty login page
+/// (`PlatformLoginPanel` empty state,
+/// `MusicAccountsSection.swift:486-490`), with Jack's tweak —
+/// aux-nav back button, no bottom 取消. The guidance names
+/// Aloha's real path （设置 → 来源与账号 → 插件）.
+struct AlohaNoPluginLoginSheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    private enum Phase: Equatable {
-        case loading, waiting, scanned, expired, success, failed(String)
-    }
-
-    @State private var phase: Phase = .loading
-    @State private var qrImage: UIImage?
-    @State private var prompt: String?
-    @State private var pollTask: Task<Void, Never>?
-
-    private var accent: Color { settingsStore.settings.themeAccent }
-
     var body: some View {
-        Form {
-            Section {
-                VStack(spacing: 16) {
-                    Text(prompt ?? String(format: L.string("accounts.qr.titleGeneric"), plugin.name))
-                        .font(.caption)
+        NavigationStack {
+            VStack(spacing: 12) {
+                Image(systemName: "puzzlepiece.extension")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.tertiary)
+                VStack(spacing: 6) {
+                    Text(L.string("accounts.noPlugin.headline"))
+                        .font(.headline)
+                    Text(L.string("accounts.noPlugin.body"))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    AlohaLoginQRCodeFrame(image: qrImage, obscuresImage: phase == .expired) {
-                        if phase == .expired {
-                            VStack(spacing: 8) {
-                                Image(systemName: "arrow.clockwise.circle.fill")
-                                    .font(.system(size: 34))
-                                    .foregroundStyle(accent)
-                                Text(L.string("accounts.qr.expired"))
-                                    .font(.caption.weight(.medium))
-                                Button(L.string("accounts.qr.refresh")) { startLogin() }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(accent)
-                                    .controlSize(.small)
-                            }
-                            .padding(12)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                    }
-                    Group {
-                        switch phase {
-                        case .loading: Text(L.string("accounts.qr.loading"))
-                        case .waiting: Text(L.string("accounts.qr.waitingGeneric"))
-                        case .scanned: Text(L.string("accounts.qr.confirmWaiting"))
-                        case .expired: Text(L.string("accounts.qr.expiredHint"))
-                        case .success: Text(L.string("accounts.qr.success"))
-                        case .failed(let message): Text(message).foregroundStyle(accent)
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
             }
-            .settingsGlassRows(store: settingsStore, glow: true)
-        }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(plugin.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { if pollTask == nil { startLogin() } }
-        .onDisappear { pollTask?.cancel() }
-    }
-
-    private func startLogin() {
-        pollTask?.cancel()
-        phase = .loading
-        qrImage = nil
-        let runtime = AlohaPlatformPluginStore.shared.runtime(for: plugin)
-        pollTask = Task {
-            do {
-                guard let created = try await runtime.call(
-                    capability: "auth@1", method: "createQr") as? [String: Any],
-                      let key = created["key"] as? String,
-                      let url = created["url"] as? String else {
-                    throw AlohaPlatformPluginError.plugin(L.string("accounts.qr.failed"))
-                }
-                prompt = created["prompt"] as? String
-                qrImage = AlohaNeteaseQRLoginView.generateQR(from: url)
-                phase = .waiting
-                var consecutiveErrors = 0
-                while !Task.isCancelled {
-                    try await Task.sleep(nanoseconds: 1_500_000_000)
-                    let check: [String: Any]
-                    do {
-                        guard let result = try await runtime.call(
-                            capability: "auth@1", method: "checkLogin",
-                            arguments: [key]) as? [String: Any] else { continue }
-                        check = result
-                        consecutiveErrors = 0
-                    } catch {
-                        consecutiveErrors += 1
-                        if consecutiveErrors >= 15 { throw error }
-                        continue
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(24)
+            .navigationTitle(L.string("accounts.noPlugin.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: {
+                        Label(L.string("accounts.noPlugin.back"), systemImage: "chevron.left")
                     }
-                    switch check["status"] as? String {
-                    case "expired":
-                        phase = .expired
-                        return
-                    case "scanned":
-                        phase = .scanned
-                    case "confirmed":
-                        phase = .success
-                        let credentials = check["credentials"] as? [String: Any] ?? [:]
-                        AlohaPluginAccount.save(
-                            pluginID: plugin.id, credentials: credentials,
-                            nickname: check["nickname"] as? String)
-                        _ = try? await runtime.call(
-                            capability: "auth@1", method: "restoreSession",
-                            arguments: [credentials])
-                        try? await Task.sleep(nanoseconds: 800_000_000)
-                        onLoggedIn()
-                        dismiss()
-                        return
-                    case "error":
-                        throw AlohaPlatformPluginError.plugin(
-                            check["message"] as? String ?? L.string("accounts.qr.failed"))
-                    default:
-                        if phase != .waiting { phase = .waiting }
-                    }
+                    .accessibilityIdentifier("accounts.noPlugin.back")
                 }
-            } catch {
-                if !Task.isCancelled { phase = .failed(error.localizedDescription) }
             }
         }
     }
 }
 
-/// The signed-in NetEase account: nickname + logout.
-private struct AlohaNeteaseAccountView: View {
+// MARK: - Accounts page
+
+/// The 账号管理 cards (Coda `MusicAccountsSection` cards +
+/// actions), embedded in 来源与账号's 账户 section and on the
+/// settings account page. One card per enabled platform
+/// source; with no plugin, only the 登录账号 action, which
+/// opens the 尚未安装平台插件 sheet (Coda
+/// `MusicAccountsSection.swift:118-128` +
+/// `PlatformLoginPanel` empty state :486-490).
+struct AlohaAccountCardsSection: View {
     @ObservedObject var settingsStore: PluginSettingsStore
+    /// Search filter from 来源与账号; empty shows every card.
+    var query: String = ""
+    /// 登录账号/导出/导入三行组 only on the account-card
+    /// page; 来源与账号 shows cards only (Jack 2026-12-12).
+    var showsActions: Bool = true
     @ObservedObject private var accounts = AlohaAccountStore.shared
-    @Environment(\.dismiss) private var dismiss
-    @State private var isLoggingOut = false
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var aggregate = AlohaAggregateMode.shared
+    @StateObject private var session = AlohaPlatformLoginSession()
+    @State private var loginSource: String?
+    @State private var pendingRemoval: String?
+    @State private var showNoPlugin = false
+    /// Coda `MusicAccountsPresentation.errorMessage`
+    /// (MusicAccountsSection.swift:7-9), shown by the
+    /// presenter alert (:381-383).
+    @State private var errorMessage: String?
+
+    /// Card entries: 原始 (aloha-channels) collapses its
+    /// five sources into ONE card (Jack 2026-12-12); every
+    /// other plugin keeps one card per source.
+    private struct CardEntry: Identifiable {
+        let plugin: AlohaInstalledPlugin
+        let sources: [AlohaPluginManifest.Source]
+        var id: String { sources.count == 1 && plugin.id != "aloha-channels" ? sources[0].id : plugin.id }
+        var isGroup: Bool { plugin.id == "aloha-channels" }
+    }
+
+    private var cardEntries: [CardEntry] {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        var entries: [CardEntry] = []
+        for entry in manager.cardSources {
+            if entry.plugin.id == "aloha-channels",
+               let index = entries.firstIndex(where: { $0.plugin.id == "aloha-channels" }) {
+                entries[index] = CardEntry(plugin: entries[index].plugin,
+                                           sources: entries[index].sources + [entry.source])
+            } else {
+                entries.append(CardEntry(plugin: entry.plugin, sources: [entry.source]))
+            }
+        }
+        return entries.filter { entry in
+            needle.isEmpty
+                || entry.plugin.manifest.name.localized.localizedCaseInsensitiveContains(needle)
+                || entry.sources.contains {
+                    $0.name.localized.localizedCaseInsensitiveContains(needle)
+                }
+        }
+    }
 
     var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 14) {
-                    AlohaAccountAvatar(accent: settingsStore.settings.themeAccent)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(accounts.neteaseNickname ?? AlohaAccountPlatform.netease.name)
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text(AlohaAccountPlatform.netease.name)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .lineLimit(1)
-                    Spacer()
+        VStack(alignment: .leading, spacing: 12) {
+            // One card per platform (Coda cardsSection :60-82,
+            // AccountCardEntry.all AccountSwitcherCard.swift:163-172:
+            // saved account card, else guest card).
+            ForEach(cardEntries) { entry in
+                if entry.isGroup {
+                    groupCard(entry)
+                } else if let source = entry.sources.first {
+                    card(source)
                 }
-                .padding(.vertical, 8)
             }
-            Section {
-                Button(role: .destructive) {
-                    isLoggingOut = true
-                    Task {
-                        await accounts.logoutNetease()
-                        isLoggingOut = false
-                        dismiss()
-                    }
-                } label: {
-                    HStack {
-                        Text(L.string("accounts.logout"))
-                        Spacer()
-                        if isLoggingOut { ProgressView().controlSize(.small) }
+            // Actions group (Coda actionsSection :104-144):
+            // 登录账号 / 导出登录数据到剪贴板 /
+            // 从剪贴板导入登录数据 in one grouped block
+            // (:49-51), accent instead of Coda red (Jack).
+            // Account-card page only, not 来源与账号.
+            if showsActions {
+            VStack(spacing: 0) {
+                actionRow(L.string("accounts.login"), systemImage: "person.badge.plus",
+                          identifier: "accounts.login") {
+                    // Start on the first platform not signed
+                    // in yet (:107-110); no plugin -> the
+                    // no-plugin sheet (PlatformLoginPanel
+                    // empty state :486-490).
+                    if manager.enabledSources.isEmpty {
+                        showNoPlugin = true
+                    } else {
+                        loginSource = manager.enabledSources
+                            .first { accounts.accounts[$0.source.id] == nil }?.source.id
+                            ?? manager.enabledSources.first?.source.id
                     }
                 }
-                .disabled(isLoggingOut)
+                Divider().padding(.leading, 44)
+                actionRow(L.string("accounts.export"), systemImage: "square.and.arrow.up",
+                          identifier: "accounts.export") {
+                    // Coda :116-124; pasteboard
+                    // PlatformCompatibility.swift:110-112.
+                    do {
+                        UIPasteboard.general.string = try accounts.exportLoginData()
+                        AlohaPluginToastCenter.shared.show(L.string("accounts.export.done"))
+                    } catch { errorMessage = error.localizedDescription }
+                }
+                Divider().padding(.leading, 44)
+                actionRow(L.string("accounts.import"), systemImage: "square.and.arrow.down",
+                          identifier: "accounts.import") {
+                    // Coda :126-140; pasteboard
+                    // PlatformCompatibility.swift:108.
+                    do {
+                        let count = try accounts.importLoginData(UIPasteboard.general.string ?? "")
+                        AlohaPluginToastCenter.shared.show(
+                            count > 0 ? String(format: L.string("accounts.import.done"), count)
+                                      : L.string("accounts.import.none"))
+                    } catch { errorMessage = error.localizedDescription }
+                }
             }
-            .settingsGlassRows(store: settingsStore, glow: true)
+            .background { Color.clear.contentPanel(cornerRadius: 22) }
+            }
         }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(AlohaAccountPlatform.netease.name)
-        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: Binding(get: { loginSource.map(LoginRequest.init) },
+                             set: { if $0 == nil { loginSource = nil } }),
+               onDismiss: { session.end() }) { request in
+            AlohaLoginSheet(settingsStore: settingsStore, initialSource: request.source,
+                            addsAccount: true, session: session)
+        }
+        .sheet(isPresented: $showNoPlugin) { AlohaNoPluginLoginSheet() }
+        // Coda presenter alert (:381-383).
+        .alert(L.string("accounts.error.title"),
+               isPresented: Binding(get: { errorMessage != nil },
+                                    set: { if !$0 { errorMessage = nil } })) {
+            Button(L.string("plugin.ok"), role: .cancel) { errorMessage = nil }
+        } message: { Text(errorMessage ?? "") }
+        .onChange(of: session.isFinished) { if $0 { loginSource = nil } }
+        // Removal dialog (Coda MusicAccountsPresenter :388-410).
+        .confirmationDialog(L.string("accounts.remove.title"),
+                            isPresented: Binding(get: { pendingRemoval != nil },
+                                                 set: { if !$0 { pendingRemoval = nil } }),
+                            titleVisibility: .visible) {
+            if let source = pendingRemoval {
+                Button(L.string("accounts.remove.button"), role: .destructive) {
+                    Task { await accounts.remove(source: source) }
+                    pendingRemoval = nil
+                }
+            }
+            Button(L.string("plugin.cancel"), role: .cancel) { pendingRemoval = nil }
+        } message: { Text(L.string("accounts.remove.message")) }
+        .task {
+            accounts.reload()
+            for entry in manager.enabledSources {
+                await accounts.refreshValidity(source: entry.source.id)
+            }
+        }
+    }
+
+    /// 原始 group card: plugin name （原始）, first source's
+    /// palette; on only while all five sources are used,
+    /// tap switches all five together. No login (the
+    /// sources carry no auth@1), so no login/remove menu.
+    @ViewBuilder
+    private func groupCard(_ entry: CardEntry) -> some View {
+        let ids = entry.sources.map(\.id)
+        let isOn = ids.allSatisfy { aggregate.isUsing($0, signedIn: false, noAuth: true) }
+        let display = AlohaPluginManifest.Source(
+            id: entry.plugin.id, name: entry.plugin.manifest.name,
+            shortName: entry.plugin.manifest.name,
+            mark: entry.sources.first?.mark, requires: [])
+        Button {
+            aggregate.setUsingGuest(ids, on: !isOn)
+        } label: {
+            AlohaAccountSwitcherCard(source: display, record: nil, isOn: isOn,
+                                     validity: .unknown,
+                                     accent: settingsStore.settings.themeAccent,
+                                     amber: settingsStore.settings.themeAmber)
+        }
+        .buttonStyle(AlohaAccountCardButtonStyle())
+        .contextMenu {
+            Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
+                   systemImage: isOn ? "minus" : "checkmark") {
+                aggregate.setUsingGuest(ids, on: !isOn)
+            }
+        }
+        .accessibilityIdentifier("accounts." + entry.plugin.id)
+        .accessibilityLabel(entry.plugin.manifest.name.localized)
+        .accessibilityValue(isOn ? L.string("accounts.enabled") : L.string("accounts.disabled"))
+        .accessibilityHint(isOn ? L.string("accounts.hint.disable") : L.string("accounts.hint.enable"))
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : [.isButton])
+    }
+
+    private struct LoginRequest: Identifiable {
+        let source: String
+        var id: String { source }
+    }
+
+    /// One actions-group row (Coda `actionLabel`
+    /// MusicAccountsSection.swift:280-284).
+    private func actionRow(_ title: String, systemImage: String, identifier: String,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(settingsStore.settings.themeAccent)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .accessibilityIdentifier(identifier)
+    }
+
+    @ViewBuilder
+    private func card(_ source: AlohaPluginManifest.Source) -> some View {
+        let record = accounts.accounts[source.id]
+        let noAuth = !source.requires.contains("auth@1")
+        let isOn = aggregate.isUsing(source.id, signedIn: record != nil, noAuth: noAuth)
+        Button {
+            // Tap toggles use/don't-use, never login
+            // (MusicAccountsSection.swift:176-200).
+            aggregate.toggle(source.id, signedIn: record != nil, noAuth: noAuth)
+        } label: {
+            AlohaAccountSwitcherCard(source: source, record: record, isOn: isOn,
+                                     validity: accounts.validity[source.id] ?? .unknown,
+                                     accent: settingsStore.settings.themeAccent,
+                                     amber: settingsStore.settings.themeAmber)
+        }
+        .buttonStyle(AlohaAccountCardButtonStyle())
+        .contextMenu {
+            // Coda context menus (:179-183 account, :189-193
+            // guest), minus reorder (not ported).
+            if record == nil {
+                Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
+                       systemImage: isOn ? "minus" : "checkmark") {
+                    aggregate.toggle(source.id, signedIn: false, noAuth: noAuth)
+                }
+                Button(String(format: L.string("accounts.loginPlatform"), source.name.localized),
+                       systemImage: "person.badge.plus") { loginSource = source.id }
+            } else {
+                Button(isOn ? L.string("accounts.disableAccount") : L.string("accounts.enableAccount"),
+                       systemImage: isOn ? "minus" : "checkmark") {
+                    aggregate.toggle(source.id, signedIn: true)
+                }
+                Button(L.string("accounts.remove.button"), systemImage: "minus.circle",
+                       role: .destructive) { pendingRemoval = source.id }
+            }
+        }
+        .accessibilityIdentifier("accounts." + source.id)
+        .accessibilityLabel(source.name.localized)
+        .accessibilityValue(isOn ? L.string("accounts.enabled") : L.string("accounts.disabled"))
+        .accessibilityHint(isOn ? L.string("accounts.hint.disable") : L.string("accounts.hint.enable"))
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : [.isButton])
     }
 }
 
-// MARK: QR login page (Coda LoginSheet.swift:1-227)
+/// Coda `SwitcherCard` (AccountSwitcherCard.swift:42-137):
+/// avatar 40, platform mark 16 + title 14 bold, subtitle 12,
+/// switch mark 22, radius 16, minHeight 60, white text;
+/// background flowing when used, muted when not
+/// (AccountSwitcherCard.swift:50-52).
+struct AlohaAccountSwitcherCard: View {
+    let source: AlohaPluginManifest.Source
+    let record: AlohaPluginAccountRecord?
+    /// Aggregate use state (AccountSwitcherCard.swift:45,50-52).
+    let isOn: Bool
+    let validity: AlohaAccountValidity
+    let accent: Color
+    let amber: Color
 
-/// The original NetEase login QR frame, shared by every account provider.
-/// (Coda `LoginQRCodeFrame.swift:1-27`; `PlatformImage` is
-/// `UIImage` on iOS.)
-private struct AlohaLoginQRCodeFrame<Overlay: View>: View {
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+    }
+
+    /// Palette tones; fallback grays are Coda's descriptor
+    /// default (ScriptPlatform.swift:191).
+    private var palette: [Color] {
+        let values = (source.mark?.palette ?? [])
+            .compactMap { UInt32($0.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) }
+        let raw = values.count >= 4 ? Array(values.prefix(4))
+                                    : [0x8E8E93, 0xAEAEB2, 0x636366, 0xC7C7CC]
+        return raw.map {
+            Color(red: Double($0 >> 16 & 0xFF) / 255,
+                  green: Double($0 >> 8 & 0xFF) / 255,
+                  blue: Double($0 & 0xFF) / 255)
+        }
+    }
+
+    /// isOn: flowing artwork, animated clouds
+    /// (MusicAccountCard.swift:23-27 variant 0,
+    /// FlowingMixArtwork.swift:31-58); off: muted
+    /// palette[1] -> palette[2], saturation 0.22, black
+    /// 0.18 (MusicAccountCard.swift:31-34). Sized by
+    /// GeometryReader as SwitcherCard does (:80-82).
+    @ViewBuilder
+    private var cardBackground: some View {
+        if isOn {
+            GeometryReader { geo in
+                AlohaFlowingMixArtwork(palette: palette, sourceID: source.id, size: geo.size)
+            }
+        } else {
+            LinearGradient(colors: [palette[1], palette[2]],
+                           startPoint: .top, endPoint: .bottom)
+                .saturation(0.22)
+                .overlay(Color.black.opacity(0.18))
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            avatar
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    AlohaPlatformMark(provider: source.id, glyph: source.mark?.glyph,
+                                      shortName: (source.shortName ?? source.name).localized,
+                                      name: source.name.localized, size: 16)
+                    Text(source.name.localized)
+                        .font(.system(size: 14, weight: .bold)).lineLimit(1)
+                }
+                HStack(spacing: 5) {
+                    if record != nil {
+                        // White rim keeps the dot readable
+                        // (AccountSwitcherCard.swift:74-78).
+                        AlohaAccountValidityBadge(status: validity, accent: accent, amber: amber)
+                            .padding(2)
+                            .background(.white, in: Circle())
+                    }
+                    Text(subtitle).font(.system(size: 12)).opacity(0.95).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            // Switch mark (MusicAccountCard.swift:4-15):
+            // check while used, minus while not.
+            Image(systemName: isOn ? "checkmark" : "minus")
+                .font(.system(size: 22 * 0.46, weight: .bold))
+                .foregroundStyle(isOn ? accent : .white)
+                .frame(width: 22, height: 22)
+                .background(isOn ? Color.white : .black.opacity(0.2), in: Circle())
+                .accessibilityHidden(true)
+        }
+        .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .foregroundStyle(.white)
+        .background { cardBackground }
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+        .contentShape(shape)
+    }
+
+    private var subtitle: String {
+        guard let record else { return L.string("accounts.notLoggedIn") }
+        return record.nickname.isEmpty ? L.string("accounts.loggedIn") : record.nickname
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let record {
+            CachedCoverImage(url: record.avatarURL.flatMap { $0.isEmpty ? nil : URL(string: $0) }) {
+                $0.resizable().scaledToFill()
+            } placeholder: {
+                ZStack {
+                    Circle().fill(.white.opacity(0.25))
+                    Text(String(record.nickname.prefix(1)))
+                        .font(.system(size: 16, weight: .semibold))
+                }
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1.5))
+        } else {
+            // Guest dashed avatar (AccountSwitcherCard.swift:107-115).
+            ZStack {
+                Circle().fill(.white.opacity(0.15))
+                Circle().strokeBorder(.white.opacity(0.6),
+                                      style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                Image(systemName: "person.fill").font(.system(size: 17)).opacity(0.85)
+            }
+            .frame(width: 40, height: 40)
+        }
+    }
+}
+
+/// Coda `SwitcherCardButtonStyle`
+/// (AccountSwitcherCard.swift:120-137), minus hover (iOS).
+struct AlohaAccountCardButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(reduceMotion ? 1 : configuration.isPressed ? 0.98 : 1)
+            .animation(.spring(response: 0.35, dampingFraction: 0.8),
+                       value: configuration.isPressed)
+    }
+}
+
+/// Settings account-card destination: the same 账号管理
+/// cards as 来源与账号's 账户 section.
+struct AlohaAccountsView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                AlohaAccountCardsSection(settingsStore: settingsStore)
+            }
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+        }
+        .background {
+            ThemeCanvas(palette: settingsStore.settings.themePalette,
+                        dark: colorScheme == .dark).ignoresSafeArea()
+            SettingsGlowView(settings: settingsStore.settings)
+        }
+        .tint(settingsStore.settings.themeAccent)
+        .navigationTitle(L.string("accounts.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+}
+
+/// Whether the saved login still works: green valid, red
+/// expired, gray while checking or unknown. (Coda
+/// `AccountValidityBadge` + `StatusDot`,
+/// `MusicAccountsSection.swift:289-342`.)
+struct AlohaAccountValidityBadge: View {
+    let status: AlohaAccountValidity
+    /// Theme accent = valid, theme amber = expired (no fixed
+    /// green/red; Jack 2026-12-13).
+    let accent: Color
+    let amber: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isPulsing)) { context in
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+                .opacity(opacity(at: context.date))
+        }
+        .frame(width: 8, height: 8)
+        .animation(.easeInOut(duration: 0.25), value: color)
+        .animation(.easeInOut(duration: 0.25), value: status == .checking)
+        .accessibilityElement()
+        .accessibilityLabel(String(format: L.string("accounts.validity"), statusText))
+    }
+
+    private var color: Color {
+        switch status {
+        case .valid: return accent
+        case .invalid: return amber
+        case .checking, .unknown: return .secondary
+        }
+    }
+
+    private var statusText: String {
+        switch status {
+        case .valid: return L.string("accounts.validity.valid")
+        case .invalid: return L.string("accounts.validity.invalid")
+        case .checking: return L.string("accounts.validity.checking")
+        case .unknown: return L.string("accounts.validity.unknown")
+        }
+    }
+
+    private var isPulsing: Bool { status == .checking && !reduceMotion }
+
+    private func opacity(at date: Date) -> Double {
+        guard status == .checking else { return 1 }
+        guard isPulsing else { return 0.5 }
+        let phase = (sin(date.timeIntervalSinceReferenceDate * .pi / 0.75) + 1) / 2
+        return 0.25 + 0.55 * phase
+    }
+}
+
+// MARK: - Login session (Coda PlatformLoginSession.swift:1-134)
+
+/// The QR sign-in in progress, held by the presenting view —
+/// never inside the sheet, which iOS rebuilds on app switch.
+@MainActor
+final class AlohaPlatformLoginSession: ObservableObject {
+    private struct Attempt {
+        let source: String
+        weak var platform: AlohaScriptPlatform?
+        let login: AlohaPlatformQRLogin
+        var hasStarted = false
+    }
+
+    @Published private(set) var selection: String?
+    enum Activity { case sendingCode, signingIn }
+    @Published private(set) var activity: Activity?
+    @Published private(set) var isSaving = false
+    @Published private(set) var isFinished = false
+
+    private var attempt: Attempt?
+    private var runner: (id: UUID, task: Task<Void, Never>)?
+
+    deinit {
+        runner?.task.cancel()
+        if let login = attempt?.login { Task { @MainActor in login.cancel() } }
+    }
+
+    func select(_ source: String) {
+        guard !isSaving else { return }
+        endAttempt()
+        selection = source
+    }
+
+    func login(for source: String) -> AlohaPlatformQRLogin {
+        let platform = AlohaPluginManager.shared.platform(forSource: source)
+        if let attempt, isSaving || (attempt.source == source && attempt.platform === platform) {
+            return attempt.login
+        }
+        endAttempt()
+        let login = platform?.makeQRLogin() ?? AlohaPlatformQRLogin()
+        attempt = Attempt(source: source, platform: platform, login: login)
+        return login
+    }
+
+    func end() {
+        endAttempt()
+        selection = nil
+        isFinished = false
+    }
+
+    func platformsChanged() { objectWillChange.send() }
+
+    func start(addsAccount: Bool) {
+        // Coda `PlatformLoginSession.swift:84-88`: only QR auto-starts;
+        // sms/web wait for the user (web opens its page on tap).
+        guard let attempt, attempt.login.method == .qr, runner == nil, !isFinished,
+              !attempt.hasStarted || attempt.login.canResume else { return }
+        run(addsAccount: addsAccount)
+    }
+
+    /// Coda `PlatformLoginSession.swift:98-107`.
+    func select(_ method: AlohaPlatformQRLogin.Method, addsAccount: Bool) {
+        guard let login = attempt?.login, !isSaving, login.method != method else { return }
+        stopRunner()
+        login.cancelForm()
+        login.message = nil
+        login.method = method
+        if method == .qr { run(addsAccount: addsAccount) }
+    }
+
+    func sendSmsCode() {
+        guard let login = attempt?.login, activity == nil, !isSaving else { return }
+        guard let phone = AlohaPlatformQRLogin.mainlandPhone(login.phone) else {
+            login.message = L.string("accounts.login.phoneInvalid")
+            return
+        }
+        login.phone = phone
+        login.codeSent = false
+        perform(.sendingCode) { login in
+            let seconds = try await login.sendSmsCode(phone: phone)
+            login.resendDate = Date().addingTimeInterval(TimeInterval(min(max(seconds, 1), 600)))
+            login.codeSent = true
+            return nil
+        }
+    }
+
+    func signInWithSms(addsAccount: Bool) {
+        guard let login = attempt?.login, activity == nil, !isSaving else { return }
+        guard let phone = AlohaPlatformQRLogin.mainlandPhone(login.phone),
+              let code = AlohaPlatformQRLogin.smsCode(login.smsCode) else {
+            login.message = L.string("accounts.login.phoneCodeMissing")
+            return
+        }
+        perform(.signingIn, addsAccount: addsAccount) { try await $0.signIn(phone: phone, smsCode: code) }
+    }
+
+    func signInOnWeb(addsAccount: Bool) {
+        guard activity == nil, !isSaving else { return }
+        perform(.signingIn, addsAccount: addsAccount) { try await $0.signInOnWeb() }
+    }
+
+    private func perform(_ activity: Activity, addsAccount: Bool = false,
+                         _ step: @escaping @MainActor (AlohaPlatformQRLogin) async throws -> AlohaPlatformQRLogin.Confirmed?) {
+        attempt?.login.message = nil
+        self.activity = activity
+        launch(addsAccount: addsAccount, step)
+    }
+
+    func requestNewCode(addsAccount: Bool) {
+        guard attempt != nil, !isSaving else { return }
+        attempt?.login.discardPendingCode()
+        run(addsAccount: addsAccount)
+    }
+
+    private func run(addsAccount: Bool) {
+        attempt?.hasStarted = true
+        launch(addsAccount: addsAccount) { try await $0.run() }
+    }
+
+    /// Coda `PlatformLoginSession.swift:138-160`.
+    private func launch(addsAccount: Bool,
+                        _ step: @escaping @MainActor (AlohaPlatformQRLogin) async throws -> AlohaPlatformQRLogin.Confirmed?) {
+        guard let current = attempt else { return }
+        runner?.task.cancel()
+        let id = UUID()
+        let (source, login) = (current.source, current.login)
+        runner = (id, Task { [weak self] in
+            do {
+                if let confirmed = try await step(login) {
+                    await self?.save(confirmed, source: source, login: login)
+                }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled {
+                    AlohaDiagnostics.shared.record("\(source) 登录失败（\(login.method.rawValue)）：\(error.localizedDescription)",
+                                                   level: "error", tag: "account")
+                    Self.report(error.localizedDescription, on: login)
+                }
+            }
+            if let self, self.runner?.id == id { self.runner = nil; self.activity = nil }
+        })
+    }
+
+    private static func report(_ text: String, on login: AlohaPlatformQRLogin) {
+        if login.method == .qr { login.status = text } else { login.message = text }
+    }
+
+    private func stopRunner() {
+        runner?.task.cancel()
+        runner = nil
+        activity = nil
+    }
+
+    private func endAttempt() {
+        stopRunner()
+        attempt?.login.cancel()
+        attempt = nil
+    }
+
+    private func save(_ confirmed: AlohaPlatformQRLogin.Confirmed, source: String,
+                      login: AlohaPlatformQRLogin) async {
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            try await AlohaAccountStore.shared.save(source: source, confirmed: confirmed)
+            isFinished = true
+        } catch is CancellationError {
+        } catch {
+            AlohaDiagnostics.shared.record("\(source) 登录凭证保存失败：\(error.localizedDescription)",
+                                           level: "error", tag: "account")
+            login.status = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Login sheet (Coda LoginSheet + PlatformLoginPanel)
+
+/// One QR login for every installed platform: switcher on
+/// top, selected platform's code below. Jack's tweak: aux-nav
+/// back button, no bottom 取消.
+struct AlohaLoginSheet: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let initialSource: String
+    var addsAccount: Bool
+    @ObservedObject var session: AlohaPlatformLoginSession
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @Environment(\.dismiss) private var dismiss
+
+    private var source: String { session.selection ?? initialSource }
+    private var sources: [(plugin: AlohaInstalledPlugin, source: AlohaPluginManifest.Source)] {
+        manager.enabledSources
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if sources.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "puzzlepiece.extension")
+                            .font(.system(size: 40))
+                            .foregroundStyle(.tertiary)
+                        VStack(spacing: 6) {
+                            Text(L.string("accounts.noPlugin.headline")).font(.headline)
+                            Text(L.string("accounts.noPlugin.body"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(24)
+                } else {
+                    VStack(spacing: 20) {
+                        switcher
+                        let login = session.login(for: source)
+                        AlohaPlatformLoginPage(settingsStore: settingsStore, addsAccount: addsAccount,
+                                               session: session, login: login)
+                            .id(ObjectIdentifier(login))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 16)
+                }
+            }
+            .navigationTitle(addsAccount ? L.string("accounts.login.addTitle") : L.string("accounts.noPlugin.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: {
+                        Label(L.string("accounts.noPlugin.back"), systemImage: "chevron.left")
+                    }
+                    .disabled(session.isSaving)
+                    .accessibilityIdentifier("accounts.login.back")
+                }
+            }
+            .interactiveDismissDisabled(session.isSaving)
+        }
+        .tint(settingsStore.settings.themeAccent)
+    }
+
+    private var switcher: some View {
+        HStack(spacing: 4) {
+            ForEach(sources, id: \.source.id) { entry in
+                let item = entry.source
+                let selected = item.id == source
+                Button {
+                    guard item.id != source else { return }
+                    session.select(item.id)
+                } label: {
+                    VStack(spacing: 4) {
+                        AlohaPlatformMark(provider: item.id, glyph: item.mark?.glyph,
+                                          shortName: (item.shortName ?? item.name).localized,
+                                          name: item.name.localized, size: 22)
+                        Text((item.shortName ?? item.name).localized)
+                            .font(.caption2.weight(selected ? .semibold : .regular))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(selected ? settingsStore.settings.themeAccent : .secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(selected ? settingsStore.settings.themeAccent.opacity(0.12) : .clear))
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.name.localized)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal)
+        .disabled(session.isSaving)
+    }
+}
+
+/// The selected platform's sign-in page, dispatched by the methods the
+/// plugin offers. (Coda `PlatformLoginSheet.swift:8-203`, Wow-CaiCai/Coda
+/// 0.1.7; Theme values: section 20 / component 16 / small 8,
+/// caption footnote, contentInset phone 20, controlHeight 44 —
+/// `DesignSystem/Theme.swift:58-65,78-81,97-106`. Accent is Aloha's
+/// color theme instead of Coda red, per Jack's theme rule. The web
+/// session itself is presented by `AlohaPluginInterfaceHost` when the
+/// plugin calls `coda.ui.openWebSession` inside `webLogin`.)
+struct AlohaPlatformLoginPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let addsAccount: Bool
+    @ObservedObject var session: AlohaPlatformLoginSession
+    @ObservedObject var login: AlohaPlatformQRLogin
+
+    var body: some View {
+        VStack(spacing: 20) {
+            if login.methods.count > 1 {
+                Picker(L.string("accounts.login.method"), selection: Binding(
+                    get: { login.method },
+                    set: { session.select($0, addsAccount: addsAccount) })) {
+                    ForEach(login.methods) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal)
+                .disabled(session.isSaving)
+            }
+            switch login.method {
+            case .qr: code
+            case .sms:
+                AlohaPhoneLoginForm(settingsStore: settingsStore, addsAccount: addsAccount,
+                                    session: session, login: login)
+            case .web: web
+            }
+        }
+        .onAppear { session.start(addsAccount: addsAccount) }
+        .alohaQRLoginLifecycle(isPending: login.method == .qr && login.watchesForeground) {
+            session.start(addsAccount: addsAccount)
+        }
+    }
+
+    @ViewBuilder
+    private var code: some View {
+        if !login.channels.isEmpty {
+            Picker(L.string("accounts.qr.channel"), selection: $login.channel) {
+                ForEach(login.channels) { Text($0.name).tag(Optional($0)) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal)
+            .disabled(session.isSaving)
+            .onChange(of: login.channel) { _ in session.requestNewCode(addsAccount: addsAccount) }
+        }
+        Text(login.prompt)
+            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        AlohaLoginQRCodeFrame(image: login.image)
+        Text(login.status)
+            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        if let hint = login.singleDeviceHint {
+            Text(hint)
+                .font(.footnote).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
+        }
+        Button(L.string("accounts.qr.refreshCode")) {
+            session.requestNewCode(addsAccount: addsAccount)
+        }
+        .buttonStyle(.plain).font(.footnote)
+        .foregroundStyle(settingsStore.settings.themeAccent)
+        .disabled(session.isSaving)
+    }
+
+    private var web: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "globe")
+                .font(.system(size: 34)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(L.string("accounts.login.webHint"))
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            AlohaLoginMessage(text: login.message, accent: settingsStore.settings.themeAccent)
+            AlohaLoginSubmitButton(title: L.string("accounts.login.openWeb"),
+                                   accent: settingsStore.settings.themeAccent,
+                                   isBusy: session.activity != nil || session.isSaving,
+                                   isEnabled: true) {
+                session.signInOnWeb(addsAccount: addsAccount)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+}
+
+private struct AlohaPhoneLoginForm: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let addsAccount: Bool
+    @ObservedObject var session: AlohaPlatformLoginSession
+    @ObservedObject var login: AlohaPlatformQRLogin
+    @FocusState private var focus: Field?
+
+    private enum Field { case phone, code }
+
+    private var isBusy: Bool { session.activity != nil || session.isSaving }
+    private var hasPhone: Bool { AlohaPlatformQRLogin.mainlandPhone(login.phone) != nil }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 8) {
+                Text(verbatim: "+86").font(.body.weight(.medium)).foregroundStyle(.secondary)
+                TextField(L.string("accounts.login.phone"), text: $login.phone)
+                    .textFieldStyle(.plain).font(.body)
+                    .focused($focus, equals: .phone)
+                    .keyboardType(.phonePad).textContentType(.telephoneNumber)
+            }
+            .alohaLoginFieldChrome()
+            HStack(spacing: 8) {
+                TextField(L.string("accounts.login.smsCode"), text: $login.smsCode)
+                    .textFieldStyle(.plain).font(.body)
+                    .focused($focus, equals: .code)
+                    .onSubmit { submit() }
+                    .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    sendButton(wait: login.resendDate.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0)
+                }
+            }
+            .alohaLoginFieldChrome()
+            if login.codeSent, login.message == nil {
+                Text(L.string("accounts.login.codeSent"))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            AlohaLoginMessage(text: login.message, accent: settingsStore.settings.themeAccent)
+            AlohaLoginSubmitButton(title: L.string("accounts.login.signIn"),
+                                   accent: settingsStore.settings.themeAccent,
+                                   isBusy: session.activity == .signingIn || session.isSaving,
+                                   isEnabled: !isBusy && hasPhone
+                                       && AlohaPlatformQRLogin.smsCode(login.smsCode) != nil,
+                                   action: submit)
+            Text(L.string("accounts.login.smsHint"))
+                .font(.footnote).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func submit() {
+        focus = nil
+        session.signInWithSms(addsAccount: addsAccount)
+    }
+
+    private func sendButton(wait: Int) -> some View {
+        let enabled = !isBusy && hasPhone && wait <= 0
+        return Button {
+            focus = .code
+            session.sendSmsCode()
+        } label: {
+            Group {
+                if session.activity == .sendingCode {
+                    ProgressView().controlSize(.small)
+                } else if wait > 0 {
+                    Text(String(format: L.string("accounts.login.resendIn"), wait)).monospacedDigit()
+                } else {
+                    Text(L.string("accounts.login.getCode"))
+                }
+            }
+            .font(.body.weight(.medium))
+            .foregroundStyle(enabled ? AnyShapeStyle(settingsStore.settings.themeAccent)
+                                     : AnyShapeStyle(.secondary))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+}
+
+private struct AlohaLoginMessage: View {
+    let text: String?
+    let accent: Color
+    var body: some View {
+        if let text {
+            Text(text)
+                .font(.footnote).foregroundStyle(accent).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct AlohaLoginSubmitButton: View {
+    let title: String
+    let accent: Color
+    let isBusy: Bool
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if isBusy { ProgressView().controlSize(.small) } else { Text(title) }
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Capsule().fill(isEnabled && !isBusy
+                ? AnyShapeStyle(accent) : AnyShapeStyle(Color.secondary.opacity(0.25))))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled || isBusy)
+    }
+}
+
+private extension View {
+    func alohaLoginFieldChrome() -> some View {
+        frame(minHeight: 44)
+            .padding(.horizontal, 16)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.primary.opacity(0.06), lineWidth: 1))
+    }
+}
+
+/// The login QR frame, shared by every platform. (Coda
+/// `LoginQRCodeFrame.swift:1-27`.)
+struct AlohaLoginQRCodeFrame: View {
     let image: UIImage?
-    var obscuresImage = false
-    @ViewBuilder var overlay: () -> Overlay
 
     var body: some View {
         ZStack {
@@ -862,226 +1443,348 @@ private struct AlohaLoginQRCodeFrame<Overlay: View>: View {
                     .resizable()
                     .interpolation(.none)
                     .frame(width: 180, height: 180)
-                    .blur(radius: obscuresImage ? 3 : 0)
             } else {
                 ProgressView()
             }
-            overlay()
         }
     }
 }
 
-/// NetEase QR login as a pushed settings page (Coda's sheet
-/// content, `LoginSheet.swift:4-227`): the isolated client
-/// holds the new account's cookies until 803, then they are
-/// saved to the Keychain and the page pops back.
-struct AlohaNeteaseQRLoginView: View {
-    @ObservedObject var settingsStore: PluginSettingsStore
-    @ObservedObject private var accounts = AlohaAccountStore.shared
-    @Environment(\.dismiss) private var dismiss
+/// Coda `FlowingMixArtwork` (Features/Home/
+/// FlowingMixArtwork.swift:31-58) + `MixClouds`/
+/// `MixCloudsView` (:60-518), iOS branch only: blurred
+/// color clouds pre-rendered once per palette into tiny
+/// bitmaps (scale 0.25, :135-150), Core Animation drifts
+/// them additive/autoreversing at 15-30fps (:503-518) —
+/// no timer, no per-frame blur. Pauses: reduce motion
+/// (:42, :57), qishui rests (:44-45), low power
+/// (:427), app backgrounded (MainWindowVisibility iOS
+/// clause, Core/MainWindowVisibility.swift:43-64),
+/// scrolling ancestors hold + rasterize (:336-398,
+/// :470-487), off-window stops (:268-273). Held clouds
+/// resume where they stopped (:431-468). Adaptations:
+/// palette/source-id instead of MusicProvider; no
+/// TabVisibility/RenderActivity/showNowPlaying in Aloha
+/// (stated gaps); design size 250x334 is FeaturedCard's
+/// (FeaturedCard.swift:5-6), canvas scales to the card.
+struct AlohaFlowingMixArtwork: View {
+    let palette: [Color]
+    let sourceID: String
+    var size: CGSize
+    var cornerRadius: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Phase: Equatable {
-        case loading
-        case waiting          // 801
-        case scanned(String)  // 802, nickname
-        case expired          // 800
-        case success
-        case failed(String)
-    }
-
-    @State private var phase: Phase = .loading
-    @State private var qrImage: UIImage?
-    @State private var unikey: String?
-    @State private var pollTask: Task<Void, Never>?
-    /// Holds the new account's cookies while logging in, so no
-    /// existing session is ever touched (Coda `isolatedClient`,
-    /// `LoginSheet.swift:27-28`).
-    @State private var isolatedClient = AlohaNeteaseClient()
-
-    private var accent: Color { settingsStore.settings.themeAccent }
+    private var flows: Bool { sourceID != "qishui" }
 
     var body: some View {
-        Form {
-            Section {
-                qrSection
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .settingsGlassRows(store: settingsStore, glow: true)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            LinearGradient(colors: [palette[1], palette[3]], startPoint: .top, endPoint: .bottom)
+                .clipShape(shape)
+            AlohaMixClouds(palette: palette, sourceID: sourceID, variant: 0,
+                           reduceMotion: reduceMotion || !flows, cornerRadius: cornerRadius)
+            LinearGradient(stops: [.init(color: palette[0].opacity(0), location: 0.5),
+                                   .init(color: palette[2].opacity(0.55), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .clipShape(shape)
         }
-        .settingsGlassPage(store: settingsStore, glow: true)
-        .navigationTitle(AlohaAccountPlatform.netease.name)
-        .navigationBarTitleDisplayMode(.inline)
-        // SwiftUI may run onDisappear/onAppear around an app switch: keep the
-        // code the user may have just screenshotted instead of issuing a new one.
-        .onAppear { resumeIfStopped() }
-        .onDisappear { pollTask?.cancel() }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct AlohaMixClouds: UIViewRepresentable {
+    let palette: [Color]
+    let sourceID: String
+    let variant: Int
+    let reduceMotion: Bool
+    let cornerRadius: CGFloat
+
+    func makeUIView(context: Context) -> AlohaMixCloudsView { AlohaMixCloudsView() }
+    func updateUIView(_ view: AlohaMixCloudsView, context: Context) {
+        view.update(palette: palette, sourceID: sourceID, variant: variant,
+                    reduceMotion: reduceMotion, cornerRadius: cornerRadius)
+    }
+}
+
+/// One blurred ellipse and its drift (FlowingMixArtwork
+/// .swift:89-150, values verbatim).
+private struct AlohaMixCloud {
+    let color: Int
+    let opacity: Double
+    let size: CGSize
+    let blur: CGFloat
+    let offset: CGPoint
+    let degrees: CGFloat
+    let drift: CGSize
+    let swing: CGFloat
+    let seconds: (x: Double, y: Double, swing: Double)
+
+    static let design = CGSize(width: 250, height: 334)
+
+    static let all: [AlohaMixCloud] = {
+        let width = design.width, height = design.height
+        return [
+            AlohaMixCloud(color: 0, opacity: 1, size: CGSize(width: width * 1.1, height: height * 0.26), blur: 26,
+                          offset: CGPoint(x: -width * 0.22, y: -height * 0.24), degrees: 28,
+                          drift: CGSize(width: 52, height: 34), swing: 16, seconds: (7.5, 6.1, 9.7)),
+            AlohaMixCloud(color: 3, opacity: 0.9, size: CGSize(width: width * 0.8, height: height * 0.3), blur: 24,
+                          offset: CGPoint(x: -width * 0.25, y: -height * 0.02), degrees: -18,
+                          drift: CGSize(width: 64, height: 40), swing: 20, seconds: (8.3, 6.7, 10.9)),
+            AlohaMixCloud(color: 2, opacity: 1, size: CGSize(width: width * 0.5, height: height * 0.11), blur: 16,
+                          offset: CGPoint(x: width * 0.16, y: -height * 0.06), degrees: -14,
+                          drift: CGSize(width: 58, height: 46), swing: 28, seconds: (6.7, 7.9, 8.9)),
+            AlohaMixCloud(color: 0, opacity: 0.85, size: CGSize(width: width * 0.95, height: height * 0.12), blur: 24,
+                          offset: CGPoint(x: width * 0.02, y: height * 0.17), degrees: -24,
+                          drift: CGSize(width: 60, height: 38), swing: 18, seconds: (9.1, 7.1, 10.1)),
+        ]
+    }()
+
+    var bounds: CGRect {
+        CGRect(x: 0, y: 0, width: size.width + blur * 6, height: size.height + blur * 6)
     }
 
-    // MARK: - QR (Coda LoginSheet.swift:46-116)
+    @MainActor private static var images: [String: [CGImage?]] = [:]
 
-    private var qrSection: some View {
-        VStack(spacing: 16) {
-            Text(L.string("accounts.qr.title"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    @MainActor
+    static func images(key: String, palette: [Color]) -> [CGImage?] {
+        if let images = images[key] { return images }
+        let rendered = all.map { cloud in
+            let renderer = ImageRenderer(
+                content: Ellipse().fill(palette[cloud.color].opacity(cloud.opacity))
+                    .frame(width: cloud.size.width, height: cloud.size.height)
+                    .blur(radius: cloud.blur)
+                    .frame(width: cloud.bounds.width, height: cloud.bounds.height))
+            renderer.scale = 0.25
+            return renderer.cgImage
+        }
+        images[key] = rendered
+        return rendered
+    }
+}
 
-            AlohaLoginQRCodeFrame(image: qrImage, obscuresImage: overlayVisible) {
-                if overlayVisible {
-                    VStack(spacing: 8) {
-                        switch phase {
-                        case .expired:
-                            Image(systemName: "arrow.clockwise.circle.fill")
-                                .font(.system(size: 34))
-                                .foregroundStyle(accent)
-                            Text(L.string("accounts.qr.expired"))
-                                .font(.caption.weight(.medium))
-                            Button(L.string("accounts.qr.refresh")) {
-                                startLogin()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(accent)
-                            .controlSize(.small)
-                        case .scanned(let nickname):
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 34))
-                                .foregroundStyle(.green)
-                            Text(L.string("accounts.qr.scanned"))
-                                .font(.body.weight(.semibold))
-                            Text(String(format: L.string("accounts.qr.confirm"), nickname))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        default:
-                            EmptyView()
-                        }
-                    }
-                    .padding(12)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+private final class AlohaMixCloudsView: UIView {
+    private let canvas = CALayer()
+    private var clouds: [CALayer] = []
+    private var sourceID: String?
+    private var variant = 0
+    private var reduceMotion = false
+    private var cornerRadius: CGFloat = 0
+    private var flowing = false
+    private var flowCommitted = false
+    private var held = false
+    private var heldSince: CFTimeInterval = 0
+    private var heldTotal: CFTimeInterval = 0
+    private var scrolling = false
+    private var appVisible = true
+    private var scrollObservations: [NSKeyValueObservation] = []
+    private var scrollSettle: DispatchWorkItem?
+    private var observers: Set<AnyCancellable> = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        canvas.masksToBounds = true
+        for cloud in AlohaMixCloud.all {
+            let layer = CALayer()
+            layer.bounds = cloud.bounds
+            layer.contentsGravity = .resize
+            layer.magnificationFilter = .linear
+            canvas.addSublayer(layer)
+            clouds.append(layer)
+        }
+        layer.addSublayer(canvas)
+        // Nothing moves while the card cannot be seen
+        // (FlowingMixArtwork.swift:191-199, iOS visibility
+        // per MainWindowVisibility.swift:43-64).
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .map { _ in false }
+            .merge(with: NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification).map { _ in true },
+                   NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { [weak self] _ in self?.appVisible ?? true })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] visible in
+                MainActor.assumeIsolated {
+                    self?.appVisible = visible
+                    self?.updateFlow()
                 }
             }
-
-            Group {
-                switch phase {
-                case .loading:
-                    Text(L.string("accounts.qr.loading"))
-                case .waiting:
-                    Text(L.string("accounts.qr.waiting"))
-                case .scanned:
-                    Text(L.string("accounts.qr.confirmWaiting"))
-                case .expired:
-                    Text(L.string("accounts.qr.expiredHint"))
-                case .success:
-                    Text(L.string("accounts.qr.success"))
-                case .failed(let message):
-                    Text(message).foregroundStyle(accent)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
-            Text(L.string("accounts.qr.hint"))
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-        }
+            .store(in: &observers)
     }
 
-    private var overlayVisible: Bool {
-        switch phase {
-        case .expired, .scanned: return true
-        default: return false
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func update(palette: [Color], sourceID: String, variant: Int, reduceMotion: Bool, cornerRadius: CGFloat) {
+        if cornerRadius != self.cornerRadius {
+            self.cornerRadius = cornerRadius
+            layer.cornerRadius = cornerRadius
+            layer.cornerCurve = .continuous
+            layer.masksToBounds = cornerRadius > 0
+            updateRasterization()
         }
+        let artworkChanged = sourceID != self.sourceID || variant != self.variant
+        guard artworkChanged || reduceMotion != self.reduceMotion else { return }
+        self.reduceMotion = reduceMotion
+        if artworkChanged {
+            self.sourceID = sourceID
+            self.variant = variant
+            let images = AlohaMixCloud.images(key: sourceID, palette: palette)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (layer, image) in zip(clouds, images) { layer.contents = image }
+            CATransaction.commit()
+            stopFlow()
+            placeClouds()
+        }
+        updateFlow()
     }
 
-    /// Starts (or resumes) the QR login. Polling tolerates transient network
-    /// errors (the app being backgrounded while the user scans) instead of
-    /// giving up on the first failure.
-    /// (Coda `startLogin`, `LoginSheet.swift:126-194`, trimmed
-    /// to the one-account flow.)
-    private func startLogin(reusingKey: Bool = false) {
-        pollTask?.cancel()
-        let existingKey = reusingKey ? unikey : nil
-        if existingKey == nil {
-            phase = .loading
-            qrImage = nil
-        } else {
-            phase = .waiting
-        }
-        pollTask = Task {
-            do {
-                let key: String
-                if let existingKey {
-                    key = existingKey
-                } else {
-                    key = try await AlohaNeteaseLogin.qrKey(using: isolatedClient)
-                    unikey = key
-                    qrImage = Self.generateQR(from: AlohaNeteaseLogin.qrLoginURL(unikey: key))
-                    phase = .waiting
-                }
+    override func layoutSubviews() { super.layoutSubviews(); placeClouds() }
+    override func didMoveToWindow() { super.didMoveToWindow(); windowChanged() }
 
-                var consecutiveErrors = 0
-                while !Task.isCancelled {
-                    try await Task.sleep(nanoseconds: 1_200_000_000)
-                    let check: AlohaNeteaseLogin.QRCheckResponse
-                    do {
-                        check = try await AlohaNeteaseLogin.qrCheck(unikey: key, using: isolatedClient)
-                        consecutiveErrors = 0
-                    } catch {
-                        consecutiveErrors += 1
-                        if consecutiveErrors >= 15 { throw error }
-                        continue
-                    }
-                    switch check.code {
-                    case 800:
-                        phase = .expired
-                        unikey = nil
-                        return
-                    case 801:
-                        if case .waiting = phase {} else { phase = .waiting }
-                    case 802:
-                        phase = .scanned(check.nickname ?? "")
-                    case 803:
-                        // The code is used up now: never fall back to polling it.
-                        unikey = nil
-                        phase = .success
-                        var nickname = check.nickname
-                        if nickname == nil || nickname?.isEmpty == true {
-                            nickname = (try? await AlohaNeteaseLogin
-                                .userAccount(using: isolatedClient))??.nickname
-                        }
-                        accounts.saveNeteaseLogin(
-                            cookies: isolatedClient.authenticationCookies(),
-                            nickname: nickname)
-                        try? await Task.sleep(nanoseconds: 800_000_000)
-                        dismiss()
-                        return
-                    default:
-                        break
-                    }
-                }
-            } catch {
-                if !Task.isCancelled {
-                    phase = .failed(error.localizedDescription)
-                }
+    private func windowChanged() {
+        observeScrolling()
+        stopFlow()
+        updateFlow()
+    }
+
+    private func placeClouds() {
+        let flip: CGFloat = variant == 0 ? 1 : -1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let design = CGRect(origin: .zero, size: AlohaMixCloud.design)
+        let scale = max(bounds.width / design.width, bounds.height / design.height)
+        canvas.bounds = design
+        canvas.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        canvas.transform = CATransform3DMakeScale(scale, scale, 1)
+        if !held {
+            for (cloud, layer) in zip(AlohaMixCloud.all, clouds) {
+                layer.position = CGPoint(x: design.midX + cloud.offset.x * flip,
+                                         y: design.midY + cloud.offset.y)
+                layer.transform = CATransform3DMakeRotation(cloud.degrees * flip * .pi / 180, 0, 0, 1)
             }
         }
+        CATransaction.commit()
     }
 
-    /// Restarts polling on the current code when the loop is not running.
-    private func resumeIfStopped() {
-        if case .failed = phase { startLogin(reusingKey: true); return }
-        if pollTask == nil || pollTask?.isCancelled == true { startLogin(reusingKey: true) }
+    // Scrolling ancestors hold the clouds still
+    // (FlowingMixArtwork.swift:336-398 iOS branch).
+    private func observeScrolling() {
+        scrollObservations = []
+        scrollSettle?.cancel()
+        scrolling = false
+        guard window != nil else { return }
+        var ancestor = superview
+        while let view = ancestor {
+            if let scroll = view as? UIScrollView {
+                scrollObservations.append(scroll.observe(\.contentOffset) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.scrollMoved() }
+                })
+            }
+            ancestor = view.superview
+        }
     }
 
-    static func generateQR(from string: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(string.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage else { return nil }
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
-        let context = CIContext()
-        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return UIImage(cgImage: cgImage)
+    private func scrollMoved() {
+        scrollSettle?.cancel()
+        let settle = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.scrolling = false
+            self.updateFlow()
+        }
+        scrollSettle = settle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: settle)
+        guard !scrolling else { return }
+        scrolling = true
+        updateFlow()
+    }
+
+    // Flow (FlowingMixArtwork.swift:402-518).
+    private func updateFlow() {
+        guard sourceID != nil, window != nil, !reduceMotion,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            stopFlow()
+            return
+        }
+        let still = scrolling || !appVisible
+        if !flowing && (!held || !still) { startFlow() }
+        if still { hold() }
+        updateRasterization()
+    }
+
+    private func stopFlow() {
+        guard flowing || held else { return }
+        for layer in clouds { layer.removeAllAnimations() }
+        flowing = false
+        held = false
+        placeClouds()
+        updateRasterization()
+    }
+
+    private func startFlow() {
+        if held {
+            heldTotal += CACurrentMediaTime() - heldSince
+            held = false
+            placeClouds()
+        }
+        flowing = true
+        flowCommitted = false
+        // Phases follow the clock; each platform its own
+        // (seed per source id, cf. :444-446).
+        let seed = Double(abs(sourceID?.hashValue ?? 0) % 97) * 3.7
+        let now = CACurrentMediaTime() - heldTotal + seed
+        for (index, (cloud, layer)) in zip(AlohaMixCloud.all, clouds).enumerated() {
+            let shift = Double(index) * 2.3
+            add("position.x", amount: cloud.drift.width, seconds: cloud.seconds.x, phase: now + shift, to: layer)
+            add("position.y", amount: cloud.drift.height, seconds: cloud.seconds.y, phase: now + shift * 1.7, to: layer)
+            add("transform.rotation.z", amount: cloud.swing * .pi / 180, seconds: cloud.seconds.swing,
+                phase: now + shift * 0.6, to: layer)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, self.flowing, !self.flowCommitted else { return }
+            self.flowCommitted = true
+            self.updateFlow()
+        }
+    }
+
+    private func hold() {
+        guard flowing, flowCommitted else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in clouds {
+            if let shown = layer.presentation() {
+                layer.position = shown.position
+                layer.transform = shown.transform
+            }
+            layer.removeAllAnimations()
+        }
+        CATransaction.commit()
+        flowing = false
+        held = true
+        heldSince = CACurrentMediaTime()
+    }
+
+    private func updateRasterization() {
+        let rasterize = cornerRadius > 0 && !flowing
+        let scale = max(1, traitCollection.displayScale)
+        if layer.shouldRasterize != rasterize {
+            layer.rasterizationScale = scale
+            layer.shouldRasterize = rasterize
+        }
+    }
+
+    private func add(_ keyPath: String, amount: CGFloat, seconds: Double, phase: Double, to layer: CALayer) {
+        let animation = CABasicAnimation(keyPath: keyPath)
+        animation.isAdditive = true
+        animation.fromValue = -amount
+        animation.toValue = amount
+        animation.duration = seconds
+        animation.autoreverses = true
+        animation.repeatCount = .infinity
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        animation.timeOffset = phase.truncatingRemainder(dividingBy: seconds * 2)
+        animation.isRemovedOnCompletion = false
+        animation.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
+        layer.add(animation, forKey: keyPath)
     }
 }

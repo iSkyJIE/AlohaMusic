@@ -31,16 +31,22 @@ import Foundation
 // deleted in 1.0.42 — it had no call sites; see the note
 // above `LyricsTimeAdjustRow`.)
 //
-// TTML: the loader's TTML source (model layer,
-// `TTMLLyricsSource`) does the whole online-TTML path — mirror
-// template first (QQ before NetEase, IDs percent-encoded,
-// `%p` = ncm-lyrics / qq-lyrics, word-timed acceptance gate),
-// then the official AMLL service (ID lookup, then title
-// search). Any TTML failure falls back to LRC silently, and
-// mirrored lyrics always win. The old mirror-only fetch that
-// lived here was replaced by that tested path (1.0.9).
-// Translation lines: the lyric model carries no translation
-// field, so no translation row is shown (see the report).
+// Jack 2026-12-14: platform lyrics are plugin-only. The loader
+// is injected with the aloha-qq / aloha-netease / aloha-kuwo
+// plugin catalogs (keyword search) and a `lyrics@1` fetch; the
+// host has no QQ / NetEase / Kuwo lyric or search endpoint.
+// The other sources are the listener's own lyrics server, a
+// local/server song's own (saved) lyric, a mirrored lyric, an
+// imported TTML file, and AMLL TTML only when the user enabled
+// it in settings (the loader's `TTMLLyricsSource` — mirror
+// template first, then the official AMLL service; any failure
+// falls back to the plugin lyric silently, and mirrored
+// lyrics always win).
+// Translation lines ride on `LyricLine.translation`: from a
+// catalog/plugin translation lyric matched by time, from TTML
+// inline `x-translation` spans or head translation tracks, or
+// merged in from another plugin provider when the chosen
+// lyric has none (`enrichingTranslation`).
 
 /// Which Chinese script lyrics display in (Yingxia `NovelScript`, `Sources/TVCore/NovelReaderStyle.swift:9-40`):
 /// Automatic (the lyric as written, or the app language's script — Simplified under a Chinese UI),
@@ -178,10 +184,14 @@ final class LyricsStore: ObservableObject {
     /// The loader for one load, built from the current settings
     /// so toggling the TTML switch or mirror URL takes effect
     /// without a restart. The TTML source is nil-safe: with the
-    /// switch off it never fetches, and the LRC path runs
-    /// exactly as before. (1.0.102) The listener's own lyrics
-    /// server is built the same way: only when it is switched on
-    /// with a valid address does the loader ask it.
+    /// switch off it never fetches (AMLL TTML is user-enabled
+    /// only, Jack 2026-12-14). (1.0.102) The listener's own
+    /// lyrics server is built the same way: only when it is
+    /// switched on with a valid address does the loader ask it.
+    /// Platform lyrics/search are injected from the aloha-qq /
+    /// aloha-netease / aloha-kuwo plugins (`search@1` catalogs +
+    /// `lyrics@1` fetch); no plugin, no platform lyric — the
+    /// host has no endpoint of its own.
     private func loader() -> LyricsLoader {
         let settings = settingsStore?.settings
         let ttml = TTMLLyricsSource(
@@ -194,16 +204,141 @@ final class LyricsStore: ObservableObject {
             address: settings?.lyricsAPIAddress ?? ""
         )
         let api = apiSettings.isActive ? MusicLyricsAPISource(settings: apiSettings, session: session) : nil
-        return LyricsLoader(mirror: mirror, session: session, ttml: ttml, api: api)
+        let catalogs: [any MusicCatalogSource] = [MusicPlatform.qq, .netease, .kuwo]
+            .filter { AlohaChannelPlugin.isAvailable($0) }
+            .map { AlohaChannelCatalog(platform: $0) }
+        return LyricsLoader(
+            mirror: mirror, session: session, ttml: ttml, api: api,
+            catalogs: catalogs,
+            lyricFetch: { platform, songID in
+                try await AlohaChannelPlugin.lyrics(platform, songID: songID)
+            })
     }
 
     /// Fetch the lyric for a track without touching the loaded
     /// state (1.0.81): the download finisher saves it beside the
-    /// song. Same loader as playback (mirror, then TTML, then
-    /// the catalog IDs, then keyword search), but the panel
+    /// song. Same loader as playback (mirror, then user-enabled
+    /// TTML, then the user's lyrics server, then plugin lyrics
+    /// by catalog ID, then plugin keyword search), but the panel
     /// keeps whatever it is showing.
     func fetchLyrics(for track: PlaylistTrack) async -> Lyrics? {
-        await loader().load(track: track)
+        if let loaded = await loader().load(track: track) {
+            // A mirrored lyric is the listener's own text: never
+            // enriched. Anything else without a translation may
+            // borrow one from a plugin provider (below).
+            guard !loaded.isMirrored else { return loaded }
+            return await Self.enrichingTranslation(loaded, for: track)
+        }
+        guard let found = await Self.pluginLyrics(for: track) else { return nil }
+        return await Self.enrichingTranslation(
+            found.lyrics, for: track, excluding: [found.provider])
+    }
+
+    /// `chosen` with a translation merged in from the first
+    /// other plugin provider that has one, or `chosen` itself
+    /// when it already has a translation or no provider does.
+    /// Only runs when the chosen lyric has no translation, and
+    /// stops at the first translation-bearing provider — Coda
+    /// ranks all providers with a translation quality bonus
+    /// (`LyricsMatching.swift:69-71`); Aloha keeps the chosen
+    /// lyric and borrows only its missing translations
+    /// (`Lyrics.mergingTranslation`), so word timings and the
+    /// source label do not change under the listener.
+    @MainActor
+    static func enrichingTranslation(
+        _ chosen: Lyrics, for track: PlaylistTrack,
+        excluding excluded: Set<String> = []
+    ) async -> Lyrics {
+        guard !chosen.hasTranslation, chosen.synced else { return chosen }
+        for provider in lyricProviders(for: track) where !excluded.contains(provider) {
+            guard let donor = await pluginLyrics(provider: provider, for: track),
+                  donor.hasTranslation else { continue }
+            let merged = chosen.mergingTranslation(from: donor)
+            // A donor whose line times do not line up with the
+            // chosen lyric lends nothing; keep looking rather
+            // than swapping the sung lyric wholesale.
+            if merged.hasTranslation { return merged }
+        }
+        return chosen
+    }
+
+    /// Lyrics from platform plugins (Coda AlternativeLyricsAPI:
+    /// every active plugin with `lyrics@1`, enabled or
+    /// matchOnly): the track's own plugin first, then the
+    /// other lyric providers matched by search. Jack
+    /// 2026-12-13: plugin 音源 used globally, lyrics included.
+    /// Returns the first provider with lyrics, with its id so
+    /// translation enrichment does not ask it again.
+    @MainActor
+    static func pluginLyrics(
+        for track: PlaylistTrack
+    ) async -> (lyrics: Lyrics, provider: String)? {
+        for provider in lyricProviders(for: track) {
+            if let lyrics = await pluginLyrics(provider: provider, for: track) {
+                return (lyrics, provider)
+            }
+        }
+        return nil
+    }
+
+    /// Lyric providers in asking order: the track's own plugin
+    /// first, then every other active `lyrics@1` provider.
+    @MainActor
+    private static func lyricProviders(for track: PlaylistTrack) -> [String] {
+        let manager = AlohaPluginManager.shared
+        var providers: [String] = []
+        if let ext = track.catalogIDs?[.ext] {
+            let owner = ext.split(separator: "\u{1}", maxSplits: 1).first.map(String.init)
+            if let owner, manager.canFetchLyrics(provider: owner) { providers.append(owner) }
+        }
+        for provider in manager.lyricProviders where !providers.contains(provider) {
+            providers.append(provider)
+        }
+        return providers
+    }
+
+    /// One provider's lyric for a track: its own song when the
+    /// track came from it, else the best search match. A
+    /// provider translation lyric (QQ `trans`, NetEase
+    /// `tlyric`) is matched onto the lines here; a provider
+    /// without one (YouTube captions) returns lines whose
+    /// `translation` is nil throughout.
+    @MainActor
+    private static func pluginLyrics(
+        provider: String, for track: PlaylistTrack
+    ) async -> Lyrics? {
+        let manager = AlohaPluginManager.shared
+        let keyword = [track.title, track.artist ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        var song = track.catalogIDs?[.ext].flatMap { ext -> AlohaPluginSong? in
+            let parts = ext.split(separator: "\u{1}", maxSplits: 1).map(String.init)
+            guard parts.count == 2, parts[0] == provider else { return nil }
+            return AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1])
+        }
+        if song == nil {
+            let found = (try? await manager.searchSongs(
+                provider: provider, keyword: keyword, limit: 10)) ?? []
+            song = AlohaPluginStreamProvider.bestMatch(found, track: track)
+        }
+        guard let song,
+              let plugin = try? await manager.lyrics(provider: provider, song: song) else {
+            return nil
+        }
+        var lines: [LyricLine] = []
+        var synced = true
+        if let yrc = plugin.yrc, let parsed = LyricParser.parseYRC(yrc) {
+            lines = parsed
+        } else if let lrc = plugin.lrc {
+            let parsed = LyricParser.parseLRCWithSync(lrc)
+            lines = parsed.lines
+            synced = parsed.synced
+        }
+        guard !lines.isEmpty else { return nil }
+        if let translation = plugin.translation, !translation.isEmpty {
+            lines = LyricParser.addingTranslation(lines, translation: translation)
+        }
+        let name = AlohaPluginSourceDirectory.names[provider] ?? provider
+        return Lyrics(lines: lines, sourceLabel: name, synced: synced)
     }
 
     /// Load the lyric for a track (no-op when it is already the
@@ -273,8 +408,24 @@ final class LyricsStore: ObservableObject {
             return
         }
         isLoading = true
-        if let loaded = await loader.load(track: track), loaded != lyrics {
+        // The chosen lyric shows as soon as it arrives; when it
+        // carries no translation, other plugin providers are
+        // asked for one and the merged lyric replaces it in
+        // place (the translation button appears then). Mirror /
+        // imported / picked / saved lyrics returned above and
+        // are never enriched. A track change during the donor
+        // search drops the result (`isLoaded`).
+        if let loaded = await loader.load(track: track) {
             lyrics = loaded
+            if !loaded.isMirrored {
+                let enriched = await Self.enrichingTranslation(loaded, for: track)
+                if enriched != loaded, isLoaded(track) { lyrics = enriched }
+            }
+        } else if lyrics == nil, let found = await Self.pluginLyrics(for: track) {
+            lyrics = found.lyrics
+            let enriched = await Self.enrichingTranslation(
+                found.lyrics, for: track, excluding: [found.provider])
+            if enriched != found.lyrics, isLoaded(track) { lyrics = enriched }
         }
         isLoading = false
     }
@@ -392,9 +543,26 @@ final class LyricsStore: ObservableObject {
     /// Display text for a line: converted to the effective script — Automatic follows the app language
     /// (Yingxia `MusicLyrics.script(preference:appLanguage:)`; Aloha's app language is English or Simplified
     /// Chinese, `AppLanguage.isCurrentlyEnglish()`).
+    /// Converted line text by effective script + source text.
+    /// The lyric views re-render on every 0.5 s player tick and
+    /// asked `displayText` for every realised line each time;
+    /// under a Chinese UI the effective script is Simplified, so
+    /// each ask ran a `Hant-Hans` `applyingTransform` over the
+    /// line again. The conversion is pure in (script, text), so
+    /// it is cached; the cap keeps a long session's songs from
+    /// accumulating (a lyric is a few hundred lines).
+    private var displayTextCache: [String: String] = [:]
+
     func displayText(_ text: String) -> String {
         let language = AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans"
-        return LyricsScript.effective(script, appLanguage: language).convert(text)
+        let effective = LyricsScript.effective(script, appLanguage: language)
+        guard effective != .automatic else { return text }
+        let key = effective.rawValue + "\u{1}" + text
+        if let cached = displayTextCache[key] { return cached }
+        let converted = effective.convert(text)
+        if displayTextCache.count >= 2048 { displayTextCache.removeAll(keepingCapacity: true) }
+        displayTextCache[key] = converted
+        return converted
     }
 
     /// The source label for the panel footer: the platform name
@@ -490,6 +658,10 @@ struct LyricsPanelView: View {
     /// Display size: 28pt in the Now Playing panel, 22pt on the
     /// standalone lyrics page.
     var fontSize: CGFloat = 28
+    /// Translation rows under each line; the 简约 player's
+    /// annotation button toggles this (Coda
+    /// `settings.showLyricsTranslation`).
+    var showsTranslation: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The translation size for this panel size (Yingxia
@@ -503,8 +675,18 @@ struct LyricsPanelView: View {
     /// scales each view's own sizes).
     private var scaledFontSize: CGFloat { fontSize * LyricsLook.shared.scale }
 
+    /// The line playing now, found once per render and handed to
+    /// each row: a row finding it itself made every realised
+    /// line run the linear `lineIndex(at:)` scan on every 0.5 s
+    /// tick (the sheet's `currentIndex` below is the pattern).
+    private var currentIndex: Int? {
+        guard let lyrics = store.lyrics, lyrics.synced else { return nil }
+        return store.lineIndex(at: player.currentTime + store.timeOffset)
+    }
+
     var body: some View {
         let look = LyricsLook.shared
+        let current = currentIndex
         VStack(spacing: 0) {
             if store.isLoading {
                 // Yingxia (`MusicNowPlayingPanels.swift:64-65`): a
@@ -516,7 +698,7 @@ struct LyricsPanelView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 24 * look.lineSpacing) {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                                lyricLine(line, index: index)
+                                lyricLine(line, index: index, currentIndex: current)
                                     .id(index)
                                     .onTapGesture {
                                         // Unsynced lines have no
@@ -541,11 +723,22 @@ struct LyricsPanelView: View {
                     .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.07),
                                                  .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
                                          startPoint: .top, endPoint: .bottom))
-                    .onChange(of: player.currentTime) { _ in
-                        // Unsynced lyrics have no current line to
-                        // follow — no highlight, no auto-scroll.
-                        guard lyrics.synced,
-                              let index = store.lineIndex(at: player.currentTime + store.timeOffset) else { return }
+                    // Follow the line, not the clock: keyed on
+                    // `currentTime` this restarted the animated
+                    // scroll to the same line every 0.5 s tick,
+                    // fighting layout (and any hand scroll) for
+                    // the whole song. The sheet below already
+                    // keys on its `currentIndex`; unsynced lyrics
+                    // have none, so they never scroll.
+                    .onAppear {
+                        // Land on the line already playing (the
+                        // Coda column's `onAppear` follow); the
+                        // clock-keyed version reached it on the
+                        // first tick after appearing.
+                        if let current { proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.3)) }
+                    }
+                    .onChange(of: current) { _, index in
+                        guard let index else { return }
                         withAnimation(.easeOut(duration: 0.4)) {
                             proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.3))
                         }
@@ -568,12 +761,12 @@ struct LyricsPanelView: View {
     /// text (Yingxia `MusicLyricRow` / `MusicLyricText`,
     /// `MusicWordLyrics.swift:45-78,119-167`).
     @ViewBuilder
-    private func lyricLine(_ line: LyricLine, index: Int) -> some View {
+    private func lyricLine(_ line: LyricLine, index: Int, currentIndex: Int?) -> some View {
         // Yingxia `MusicLyricText` (`MusicWordLyrics.swift:162-165`): a line is lit when it is the
         // current one OR the lyric is unsynced (`active || !synced`) — unsynced lyrics show every
         // line at full opacity, none dimmed. Only synced, non-current lines fade to 0.32.
         let synced = store.lyrics?.synced ?? true
-        let isCurrent = synced && store.lineIndex(at: player.currentTime + store.timeOffset) == index
+        let isCurrent = synced && currentIndex == index
         let lit = isCurrent || !synced
         // (1.0.102) The look's colours: the listener's sung colour
         // or the style's own bright white, the listener's other-lines
@@ -607,7 +800,7 @@ struct LyricsPanelView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let translation = line.translation, !translation.isEmpty {
+            if showsTranslation, let translation = line.translation, !translation.isEmpty {
                 Text(store.displayText(translation))
                     .font(look.font(size: translationSize, weight: .semibold))
                     .foregroundStyle(lit ? sung : dimmed)
@@ -618,6 +811,12 @@ struct LyricsPanelView: View {
         // A word-timed line that is not being sung shrinks a
         // touch (Yingxia `MusicNowPlayingPanels.swift:39-40`).
         .scaleEffect(!reduceMotion && synced && !line.words.isEmpty && !isCurrent ? 0.97 : 1, anchor: .leading)
+        // Coda lyric emphasis (AppleMusicLyricsColumn): the
+        // current line settles in instead of snapping.
+        .animation(reduceMotion ? nil
+                   : .interpolatingSpring(mass: 1, stiffness: 350, damping: 40,
+                                          initialVelocity: 0),
+                   value: isCurrent)
     }
 }
 
@@ -695,6 +894,10 @@ private struct LyricsSheetContent: View {
     }
 
     var body: some View {
+        // Found once per render, handed to each row: a row
+        // reading `currentIndex` itself re-ran the linear
+        // `lineIndex(at:)` scan per realised line per tick.
+        let current = currentIndex
         VStack(spacing: 0) {
             Group {
                 if store.isLoading {
@@ -707,7 +910,7 @@ private struct LyricsSheetContent: View {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: size * 0.8 * LyricsLook.shared.lineSpacing) {
                                 ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                                    sheetLine(line, index: index, synced: lyrics.synced)
+                                    sheetLine(line, index: index, synced: lyrics.synced, currentIndex: current)
                                         .id(index)
                                         .contentShape(Rectangle())
                                         .onTapGesture {
@@ -759,7 +962,7 @@ private struct LyricsSheetContent: View {
     /// other-lines colour for the rest, the highlight colour for
     /// the word being sung.
     @ViewBuilder
-    private func sheetLine(_ line: LyricLine, index: Int, synced: Bool) -> some View {
+    private func sheetLine(_ line: LyricLine, index: Int, synced: Bool, currentIndex: Int?) -> some View {
         let isCurrent = currentIndex == index
         let look = LyricsLook.shared
         let sung = look.sung(.primary)
@@ -767,9 +970,11 @@ private struct LyricsSheetContent: View {
         let wordLit = look.highlight ?? sung
         VStack(alignment: .leading, spacing: 4) {
             if isCurrent, !line.words.isEmpty {
+                // The sung word, found once — not once per word.
+                let currentWordIndex = line.words.lastIndex(where: { $0.time <= player.currentTime + store.timeOffset })
                 HStack(spacing: 0) {
                     ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
-                        let isWordCurrent = line.words.lastIndex(where: { $0.time <= player.currentTime + store.timeOffset }) == wordIndex
+                        let isWordCurrent = currentWordIndex == wordIndex
                         Text(store.displayText(word.text))
                             .font(look.font(size: size, weight: isWordCurrent ? .bold : .semibold))
                             .foregroundStyle(isWordCurrent ? wordLit : dimmed)

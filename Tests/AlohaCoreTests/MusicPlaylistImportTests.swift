@@ -2,8 +2,10 @@ import XCTest
 
 @testable import AlohaCore
 
-// Import Playlist (Wave 2C): links, typed lists, reader parsers,
-// matching and the import session. Pure logic only — no live network;
+// Import Playlist: links, typed lists, the plugin-reader
+// contract, matching and the import session. Host platform
+// readers are deleted (Jack 2026-12-14: a platform link is read
+// by its plugin). Pure logic only — no live network;
 // every fixture is inline, and no real playlist ID appears here
 // (synthetic IDs contain TEST).
 
@@ -242,7 +244,7 @@ extension MusicPlaylistImportTests {
         XCTAssertEqual(MusicPlaylistText.split("周杰伦"), ["周杰伦"])
     }
 
-    // MARK: - Lengths and embedded JSON
+    // MARK: - Lengths
 
     func testSeconds() {
         XCTAssertEqual(MusicPlaylistReader.seconds("3:52"), 232)
@@ -252,18 +254,6 @@ extension MusicPlaylistImportTests {
         XCTAssertNil(MusicPlaylistReader.seconds(""))
         XCTAssertNil(MusicPlaylistReader.seconds("0:00"))
         XCTAssertNil(MusicPlaylistReader.seconds(nil))
-    }
-
-    func testEmbeddedJSONFindsBracesAfterMarker() {
-        let page =
-            "<script>window.data = {\"a\": {\"b\": 1}, \"s\": \"\u{7D} not a brace\"};</script>"
-        let json = MusicPlaylistReader.embeddedJSON(in: page, after: "window.data =")
-        XCTAssertEqual(json?["a"] as? [String: Any] as? NSDictionary, ["b": 1] as NSDictionary)
-        XCTAssertEqual(json?["s"] as? String, "\u{7D} not a brace")
-    }
-
-    func testEmbeddedJSONReturnsNilWithoutMarker() {
-        XCTAssertNil(MusicPlaylistReader.embeddedJSON(in: "{\"a\": 1}", after: "nope"))
     }
 
     func testPlainTextStripsTagsAndEntities() {
@@ -298,263 +288,6 @@ extension MusicPlaylistImportTests {
         XCTAssertEqual(MusicPlaylistImportError.unrecognized, .unrecognized)
         XCTAssertNotEqual(MusicPlaylistImportError.notFound, .empty)
         XCTAssertNotEqual(MusicPlaylistImportError.failed("a"), .failed("b"))
-    }
-}
-
-extension MusicPlaylistImportTests {
-
-    // MARK: - Reader parsers (inline fixtures, no network)
-
-    func testKugouSongsSplitArtistDashTitle() {
-        let json: [String: Any] = [
-            "data": [
-                "info": [
-                    [
-                        "name": "周杰伦 - 晴天", "singerinfo": [["name": "周杰伦"]],
-                        "albuminfo": ["name": "Jay"], "timelen": 269000,
-                    ],
-                    ["name": "稻香", "singerinfo": [["name": "周杰伦"]], "timelen": 223000],
-                ]
-            ]
-        ]
-        let songs = MusicPlaylistReader.kugouSongs(json)
-        XCTAssertEqual(songs.count, 2)
-        XCTAssertEqual(songs[0].title, "晴天")
-        XCTAssertEqual(songs[0].artists, ["周杰伦"])
-        XCTAssertEqual(songs[0].album, "Jay")
-        XCTAssertEqual(songs[0].duration, 269)
-        XCTAssertEqual(songs[1].title, "稻香")
-        XCTAssertEqual(songs[1].duration, 223)
-    }
-
-    func testKugouImageAndID() {
-        XCTAssertEqual(
-            MusicPlaylistReader.kugouImage("http://imge.kugou.com/soft/collection/{size}/x.jpg")?
-                .absoluteString,
-            "https://imge.kugou.com/soft/collection/400/x.jpg")
-        XCTAssertNil(MusicPlaylistReader.kugouImage(nil))
-        XCTAssertEqual(
-            MusicPlaylistReader.kugouID(inPage: "<a href=\"/collection_12_34_56_78.html\">"),
-            "collection_12_34_56_78")
-        XCTAssertNil(MusicPlaylistReader.kugouID(inPage: "nothing here"))
-    }
-
-    func testQishuiSongsSkipNonTracks() {
-        let json: [String: Any] = [
-            "media_resources": [
-                [
-                    "type": "track",
-                    "entity": [
-                        "track_wrapper": [
-                            "track": [
-                                "name": "晴天", "artists": [["name": "周杰伦"]],
-                                "album": ["name": "Jay"], "duration": 269000,
-                            ]
-                        ]
-                    ],
-                ],
-                ["type": "ad", "entity": [:]],
-            ]
-        ]
-        let songs = MusicPlaylistReader.qishuiSongs(json)
-        XCTAssertEqual(songs.count, 1)
-        XCTAssertEqual(songs[0].title, "晴天")
-        XCTAssertEqual(songs[0].artists, ["周杰伦"])
-        XCTAssertEqual(songs[0].album, "Jay")
-        XCTAssertEqual(songs[0].duration, 269)
-    }
-
-    func testQishuiImage() {
-        let image: [String: Any] = [
-            "uri": "tos-cn-i-xxx/abc.jpg",
-            "urls": ["https://p3-music.byteimg.com/img/"],
-            "template_prefix": "tplv-b829550vbb",
-        ]
-        XCTAssertEqual(
-            MusicPlaylistReader.qishuiImage(image)?.absoluteString,
-            "https://p3-music.byteimg.com/img/tos-cn-i-xxx/abc.jpg~tplv-b829550vbb-resize:600:600.jpg"
-        )
-        XCTAssertNil(MusicPlaylistReader.qishuiImage(nil))
-    }
-
-    func testAppleMusicPage() {
-        let page = """
-            <html><head><script id="serialized-server-data">{"data": [{"data": {"sections": [
-            {"itemKind": "containerDetailHeaderLockup", "items": [{"title": "My Playlist", "artwork": {"dictionary": {"url": "https://example.com/{w}x{h}{c}.{f}"}}, "subtitleLinks": [{"title": "Owner"}], "trackCount": 2}]},
-            {"itemKind": "trackLockup", "items": [
-            {"title": "晴天", "artistName": "周杰伦", "duration": 269000, "tertiaryLinks": [{"title": "Jay"}]},
-            {"title": "稻香", "artistName": "周杰伦", "duration": 223000}
-            ]}
-            ]}}]}</script></head></html>
-            """
-        let playlist = MusicPlaylistReader.appleMusicPage(page)
-        XCTAssertEqual(playlist?.service, .appleMusic)
-        XCTAssertEqual(playlist?.name, "My Playlist")
-        XCTAssertEqual(playlist?.owner, "Owner")
-        XCTAssertEqual(playlist?.total, 2)
-        XCTAssertEqual(playlist?.cover?.absoluteString, "https://example.com/600x600bb.jpg")
-        XCTAssertEqual(playlist?.songs.count, 2)
-        XCTAssertEqual(playlist?.songs[0].title, "晴天")
-        XCTAssertEqual(playlist?.songs[0].artists, ["周杰伦"])
-        XCTAssertEqual(playlist?.songs[0].album, "Jay")
-        XCTAssertEqual(playlist?.songs[0].duration, 269)
-    }
-
-    func testAppleMusicPageReturnsNilWithoutData() {
-        XCTAssertNil(MusicPlaylistReader.appleMusicPage("<html>no data</html>"))
-    }
-
-    func testAppleArtistsAndArtwork() {
-        XCTAssertEqual(MusicPlaylistReader.appleArtists("A & B, C"), ["A", "B", "C"])
-        XCTAssertEqual(MusicPlaylistReader.appleArtists("周杰伦"), ["周杰伦"])
-        XCTAssertEqual(
-            MusicPlaylistReader.appleArtwork("https://example.com/{w}x{h}{c}.{f}")?.absoluteString,
-            "https://example.com/600x600bb.jpg")
-        XCTAssertNil(MusicPlaylistReader.appleArtwork(nil))
-    }
-
-    func testSpotifyEmbed() {
-        let page = """
-            <html><head><script id="__NEXT_DATA__" type="application/json">{"props": {"pageProps": {"state": {"data": {"entity": {
-            "name": "My Mix", "subtitle": "Owner",
-            "trackList": [{"title": "晴天", "subtitle": "周杰伦", "duration": 269000}],
-            "coverArt": {"sources": [{"url": "https://example.com/cover.jpg"}]}
-            }}}}}}</script></head></html>
-            """
-        let playlist = MusicPlaylistReader.spotifyEmbed(page)
-        XCTAssertEqual(playlist?.service, .spotify)
-        XCTAssertEqual(playlist?.name, "My Mix")
-        XCTAssertEqual(playlist?.owner, "Owner")
-        XCTAssertEqual(playlist?.cover?.absoluteString, "https://example.com/cover.jpg")
-        XCTAssertEqual(playlist?.total, 1)
-        XCTAssertEqual(playlist?.songs.count, 1)
-        XCTAssertEqual(playlist?.songs[0].title, "晴天")
-        XCTAssertEqual(playlist?.songs[0].artists, ["周杰伦"])
-        XCTAssertEqual(playlist?.songs[0].duration, 269)
-    }
-
-    func testSpotifyEmbedReturnsNilWithoutData() {
-        XCTAssertNil(MusicPlaylistReader.spotifyEmbed("<html>{\"status\":451}</html>"))
-    }
-
-    func testSpotifyEmbedTotalJudgedByRawList() {
-        // (1.0.99, G8) Yingxia `spotifyEmbed` (`MusicPlaylistReadersGlobal.swift:100`, #5799): the
-        // first-100 notice is judged by the raw list, not the songs kept — title-less tracks
-        // (unavailable, local files) are dropped, but a full page of 100 still reads as
-        // possibly cut off, so the total stays unknown.
-        let items = (0..<100).map { i in
-            i < 3 ? "{\"subtitle\": \"A\"}" : "{\"title\": \"Song \(i)\", \"subtitle\": \"A\", \"duration\": 180000}"
-        }.joined(separator: ",")
-        let page = """
-            <html><head><script id="__NEXT_DATA__" type="application/json">{"props": {"pageProps": {"state": {"data": {"entity": {
-            "name": "Big Mix", "subtitle": "Owner",
-            "trackList": [\(items)],
-            "coverArt": {"sources": []}
-            }}}}}}</script></head></html>
-            """
-        let playlist = MusicPlaylistReader.spotifyEmbed(page)
-        XCTAssertEqual(playlist?.songs.count, 97)
-        XCTAssertNil(playlist?.total)
-    }
-
-    func testYouTubeSongsAndHeader() {
-        let item: [String: Any] = [
-            "musicResponsiveListItemRenderer": [
-                "flexColumns": [
-                    [
-                        "musicResponsiveListItemFlexColumnRenderer": [
-                            "text": ["runs": [["text": "晴天"]]]
-                        ]
-                    ],
-                    [
-                        "musicResponsiveListItemFlexColumnRenderer": [
-                            "text": [
-                                "runs": [
-                                    ["text": "周杰伦", "navigationEndpoint": ["browseEndpoint": [:]]]
-                                ]
-                            ]
-                        ]
-                    ],
-                ],
-                "fixedColumns": [
-                    [
-                        "musicResponsiveListItemFixedColumnRenderer": [
-                            "text": ["runs": [["text": "4:29"]]]
-                        ]
-                    ]
-                ],
-            ]
-        ]
-        let json: [String: Any] = [
-            "header": [
-                "musicResponsiveHeaderRenderer": [
-                    "title": ["runs": [["text": "My Playlist"]]],
-                    "secondSubtitle": ["runs": [["text": "12 songs"]]],
-                    "thumbnail": [
-                        "musicThumbnailRenderer": [
-                            "thumbnail": [
-                                "thumbnails": [
-                                    ["url": "https://example.com/cover.jpg"]
-                                ]
-                            ]
-                        ]
-                    ],
-                    "straplineTextOne": ["runs": [["text": "Owner"]]],
-                ]
-            ],
-            "contents": ["musicPlaylistShelfRenderer": ["contents": [item]]],
-        ]
-        let playlist = MusicPlaylistReader.youTubePage(json)
-        XCTAssertEqual(playlist?.service, .youtube)
-        XCTAssertEqual(playlist?.name, "My Playlist")
-        XCTAssertEqual(playlist?.owner, "Owner")
-        XCTAssertEqual(playlist?.total, 12)
-        XCTAssertEqual(playlist?.cover?.absoluteString, "https://example.com/cover.jpg")
-        XCTAssertEqual(playlist?.songs.count, 1)
-        XCTAssertEqual(playlist?.songs[0].title, "晴天")
-        XCTAssertEqual(playlist?.songs[0].artists, ["周杰伦"])
-        XCTAssertEqual(playlist?.songs[0].duration, 269)
-    }
-
-    func testCleanVideoTitle() {
-        var cleaned = MusicPlaylistReader.cleanVideoTitle(
-            "周杰伦 - 晴天 (Official Music Video)", channel: "周杰伦")
-        XCTAssertEqual(cleaned.title, "晴天")
-        XCTAssertEqual(cleaned.artist, "周杰伦")
-        cleaned = MusicPlaylistReader.cleanVideoTitle("Song (Official Audio)", channel: "")
-        XCTAssertEqual(cleaned.title, "Song")
-        XCTAssertNil(cleaned.artist)
-        cleaned = MusicPlaylistReader.cleanVideoTitle("Artist - Song (Lyric Video)", channel: "")
-        XCTAssertEqual(cleaned.title, "Song")
-        XCTAssertEqual(cleaned.artist, "Artist")
-        cleaned = MusicPlaylistReader.cleanVideoTitle("晴天", channel: "周杰伦")
-        XCTAssertEqual(cleaned.title, "晴天")
-        XCTAssertNil(cleaned.artist)
-    }
-
-    func testChannelName() {
-        XCTAssertEqual(MusicPlaylistReader.channelName("周杰伦 - Topic"), "周杰伦")
-        XCTAssertEqual(MusicPlaylistReader.channelName("Taylor SwiftVEVO"), "Taylor Swift")
-        XCTAssertEqual(MusicPlaylistReader.channelName("Artist Official"), "Artist")
-        XCTAssertEqual(MusicPlaylistReader.channelName("周杰伦"), "周杰伦")
-    }
-
-    func testYouTubeContinuationAndRuns() {
-        XCTAssertEqual(
-            MusicPlaylistReader.youTubeContinuation(["continuationCommand": ["token": "TOKEN123"]]),
-            "TOKEN123")
-        XCTAssertEqual(
-            MusicPlaylistReader.youTubeContinuation(
-                ["x": ["nextContinuationData": ["continuation": "TOKEN456"]]]),
-            "TOKEN456")
-        XCTAssertNil(MusicPlaylistReader.youTubeContinuation([:]))
-        XCTAssertEqual(
-            MusicPlaylistReader.runs(["runs": [["text": "a"], ["text": "b"]]]), "ab")
-        XCTAssertEqual(MusicPlaylistReader.runs(["simpleText": "hi"]), "hi")
-        XCTAssertEqual(
-            MusicPlaylistReader.first("target", in: ["a": ["b": ["target": 7]]]) as? Int, 7)
-        XCTAssertEqual(
-            MusicPlaylistReader.all("k", in: ["a": ["k": 1], "n": ["k": 2]]).count, 2)
     }
 }
 
@@ -756,5 +489,75 @@ extension MusicPlaylistImportTests {
         let phase = await MainActor.run { session.phase }
         if case .failed = phase { return }
         XCTFail("expected a failed phase, got \(phase)")
+    }
+}
+
+extension MusicPlaylistImportTests {
+
+    // MARK: - Plugin-reader contract
+
+    func testPlatformLinkWithoutPluginReaderFails() async {
+        let reader = MusicPlaylistReader()
+        let link = MusicPlaylistLink(
+            service: .qq, id: "123456",
+            url: URL(string: "https://y.qq.com/n/ryqq/playlist/123456")!)
+        do {
+            _ = try await reader.read(link)
+            XCTFail("a platform link with no plugin reader must fail")
+        } catch let error as MusicPlaylistImportError {
+            guard case .failed(let message) = error else {
+                return XCTFail("expected .failed, got \(error)")
+            }
+            XCTAssertTrue(message.contains("plugin"), message)
+        } catch {
+            XCTFail("expected MusicPlaylistImportError, got \(error)")
+        }
+    }
+
+    func testPlatformLinkReadsThroughPluginReader() async throws {
+        let reader = MusicPlaylistReader(limit: 2) { link in
+            XCTAssertEqual(link.service, .netease)
+            XCTAssertEqual(link.id, "123456")
+            return MusicImportedPlaylist(
+                service: link.service, name: "<b>Mix</b>",
+                songs: [
+                    MusicImportSong(title: "A", artists: []),
+                    MusicImportSong(title: "B", artists: []),
+                    MusicImportSong(title: "C", artists: []),
+                ], total: 3)
+        }
+        let playlist = try await reader.read(
+            "https://music.163.com/#/playlist?id=123456")
+        XCTAssertEqual(playlist.name, "Mix")
+        XCTAssertEqual(playlist.songs.map(\.title), ["A", "B"])
+        XCTAssertEqual(playlist.songs.map(\.id), [0, 1])
+        XCTAssertEqual(playlist.total, 3)
+    }
+
+    func testYouTubeLinkIsNotReadByHost() async {
+        let reader = MusicPlaylistReader { _ in
+            XCTFail("the plugin reader must not see a YouTube link")
+            throw MusicPlaylistImportError.empty
+        }
+        do {
+            _ = try await reader.read(
+                "https://www.youtube.com/playlist?list=PLTEST1234567890")
+            XCTFail("a YouTube link must fail in the host reader")
+        } catch let error as MusicPlaylistImportError {
+            guard case .failed = error else {
+                return XCTFail("expected .failed, got \(error)")
+            }
+        } catch {
+            XCTFail("expected MusicPlaylistImportError, got \(error)")
+        }
+    }
+
+    func testServiceChannelIDs() {
+        XCTAssertEqual(MusicPlaylistService.qq.channelID, "qq")
+        XCTAssertEqual(MusicPlaylistService.netease.channelID, "netease")
+        XCTAssertEqual(MusicPlaylistService.appleMusic.channelID, "apple")
+        XCTAssertEqual(MusicPlaylistService.spotify.channelID, "spotify")
+        XCTAssertNil(MusicPlaylistService.youtube.channelID)
+        XCTAssertNil(MusicPlaylistService.text.channelID)
     }
 }

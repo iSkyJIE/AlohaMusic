@@ -107,6 +107,35 @@ final class LyricsParsingTests: XCTestCase {
         XCTAssertNil(far[0].translation)
     }
 
+    func testMergingTranslationFromDonor() {
+        // The chosen lyric keeps its text/timing; only missing
+        // translations are borrowed, within 0.35 s, and an
+        // existing translation is never overwritten.
+        let chosen = [
+            LyricLine(time: 10, text: "Hello", words: [LyricWord(time: 10, text: "Hello")]),
+            LyricLine(time: 15, text: "World", translation: "已有"),
+            LyricLine(time: 20, text: "Far"),
+        ]
+        let donor = [
+            LyricLine(time: 10.2, text: "Hello", translation: "你好"),
+            LyricLine(time: 15.1, text: "World", translation: "世界"),
+            LyricLine(time: 30, text: "Far", translation: "远方"),
+        ]
+        let merged = LyricParser.mergingTranslation(chosen, from: donor)
+        XCTAssertEqual(merged[0].translation, "你好")
+        XCTAssertEqual(merged[0].words, chosen[0].words)
+        XCTAssertEqual(merged[1].translation, "已有")
+        XCTAssertNil(merged[2].translation)
+        XCTAssertTrue(Lyrics(lines: merged, sourceLabel: "TTML").hasTranslation)
+        XCTAssertFalse(Lyrics(
+            lines: [LyricLine(time: 0, text: "Hi", translation: "  ")],
+            sourceLabel: "TTML").hasTranslation)
+        // A donor with no translations changes nothing.
+        XCTAssertEqual(
+            LyricParser.mergingTranslation(chosen, from: [LyricLine(time: 10, text: "Hello")]),
+            chosen)
+    }
+
     func testParseMultipleTagsOneLine() {
         let lines = LyricParser.parseLRC("[00:10.00][00:20.00]副歌")
         XCTAssertEqual(lines.count, 2)

@@ -689,3 +689,23 @@ public enum MusicMatching {
         return out.isEmpty ? nil : out
     }
 }
+
+// MARK: - Merged search results
+
+
+public enum SourcedSearch {
+    /// Normalize for dedupe: lowercase, keep only letters/digits.
+    public static func normalize(_ text: String) -> String {
+        text.lowercased().unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) }
+            .map { String($0) }.joined()
+    }
+
+    /// Merge per-catalog result lists in platform order, dropping
+    /// later duplicates of a recording already seen. Pure, tested.
+    /// With a `query`, the merged list is ranked (direct hits
+    /// first); without one, platform order is kept.
+    public static func merge(_ lists: [[PlaylistTrack]], query: String? = nil) -> [PlaylistTrack] {
+        MusicMatching.merge(lists, query: query)
+    }
+}

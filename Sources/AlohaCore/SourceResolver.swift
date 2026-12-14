@@ -1,5 +1,74 @@
 import Foundation
 
+// MARK: - Stream providers (plugin / LX / extension seam)
+//
+// No channel is built in (Jack 2026-12-14): turning a catalog
+// song ID into a temporary audio address is the installed
+// plugins', LX sources' and extensions' job. What stays in
+// the host is this seam — the provider protocol the resolver
+// asks, and the answer shape it asks for.
+
+/// A temporary address from a provider. Its URL and headers stay in
+/// resolution and playback: they often carry signatures, so logs only
+/// ever name the host.
+public struct ResolvedSourceStream: Hashable, Sendable {
+    public var url: URL
+    public var headers: [String: String]
+    /// What the provider said the quality is; shown nowhere, since
+    /// the player decides from the track itself.
+    public var claimedQuality: String?
+    /// The service the provider says it used, when it says.
+    public var upstream: String?
+    /// When the address stops working, when the provider says
+    /// (Yingxia `MusicStreamCache` keys by the address + quality
+    /// and expires 30 s early; nil means the lifetime is unknown
+    /// and the stream is not cached — no provider sets this yet,
+    /// 1.0.103).
+    public var expiresAt: Date?
+
+    public init(url: URL, headers: [String: String] = [:], claimedQuality: String? = nil, upstream: String? = nil, expiresAt: Date? = nil) {
+        self.url = url
+        self.headers = headers
+        self.claimedQuality = claimedQuality
+        self.upstream = upstream
+        self.expiresAt = expiresAt
+    }
+}
+
+/// Turns a catalog song ID into a temporary audio address.
+public protocol MusicStreamProvider: Sendable {
+    var id: String { get }
+    var platforms: Set<MusicPlatform> { get }
+    /// Asks for `quality`: lossless, or 320 or 128 kbps lossy audio.
+    /// `key` is the user-entered key for a keyed channel;
+    /// other providers ignore it.
+    func resolve(_ songID: String, platform: MusicPlatform, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream
+    /// The same, for providers that also want the song's title and
+    /// artist (LX Music sources). Providers that resolve by ID
+    /// only use the default, which forwards to the base method.
+    func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream
+}
+
+extension MusicStreamProvider {
+    public func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+        try await resolve(songID, platform: platform, quality: quality, key: key)
+    }
+}
+
+// MARK: - Shared HTTP
+
+/// An http(s) URL string with a host, or nil. A provider's
+/// answer only counts when its address passes this.
+public func playableURL(_ value: Any?) -> URL? {
+    guard let text = value as? String,
+          let url = URL(string: text),
+          let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+          url.host != nil else { return nil }
+    return url
+}
+
+/// Fetch JSON. Maps HTTP status the way the public resolver script
+
 // MARK: - Source budgets (Yingxia `MusicHealth.budgets`)
 //
 // Per-service request budgets inside a rolling window, counted
@@ -594,6 +663,57 @@ public actor SourceResolver {
         }
         var found: [Found] = [], failures: [SourceError] = [], order = 0
         var askedIDs = Set<String>()
+        var directFailed = false
+        // YouTube direct first (Jack 2026-12-14): a YouTube
+        // plugin song plays from YouTube itself; only when
+        // that fails does the name get matched against the
+        // other sources below. Without this the lossy direct
+        // stream was held as "not wanted" under a lossless
+        // preference while the companion lookup matched the
+        // title elsewhere — slow, and sometimes another
+        // recording won. Lossless-only still skips direct
+        // (YouTube can never satisfy it), and an explicit
+        // channel choice still wins.
+        if preference != .losslessOnly,
+           preferredProvider == nil || preferredProvider == "plugin:youtube",
+           let direct = queue.first(where: {
+               $0.provider == "plugin:youtube" && $0.songID.hasPrefix("youtube\u{1}")
+                   && !cooling.contains($0)
+           }) {
+            queue.removeAll { $0.id == direct.id }
+            let (_, result, _) = await attempt(
+                direct, track: currentTrack, quality: quality,
+                timeout: max(0.5, deadline.timeIntervalSinceNow), cache: cache, key: key)
+            askedIDs.insert(direct.id)
+            switch result {
+            case .success(let (stream, probe)):
+                recordAttempt(provider: direct.provider, platform: direct.platform,
+                              songID: direct.songID, outcome: .succeeded(format: stream.claimedQuality))
+                return selection(Found(candidate: direct, stream: stream, probe: probe, order: 0),
+                                 untried: queue, preference: preference)
+            case .failure(let error):
+                recordAttempt(provider: direct.provider, platform: direct.platform,
+                              songID: direct.songID, outcome: .failed(error))
+                if error == .cancelled { throw SourceError.cancelled }
+                directFailed = true
+                failures.append(error)
+                // Direct failed and nothing else is queued:
+                // match the name in the other catalogs now
+                // (the lookedFirst path above only runs when
+                // no route existed at all).
+                if queue.isEmpty, let track = currentTrack, let companions {
+                    let timeout = min(Self.companionLookupTimeout, deadline.timeIntervalSinceNow - 1.5)
+                    if timeout >= 0.5, let more = await companions.find(track, timeout: timeout),
+                       more.allSongIDs.count > currentIDs.count {
+                        currentIDs = more.allSongIDs
+                        currentTrack = more
+                        (queue, cooling) = await pending(
+                            candidates(for: currentIDs, disabledProviders: disabledProviders),
+                            asked: askedIDs)
+                    }
+                }
+            }
+        }
         // A song from an album or a playlist lists one catalog, so
         // only that catalog's channels can play it. The same
         // recording in the other catalogs is looked for alongside
@@ -615,6 +735,9 @@ public actor SourceResolver {
                 return await finder.find(track, timeout: timeout)
             }
         }
+        // Direct already failed: matching starts now, not
+        // after the companion delay.
+        if directFailed { looked.open() }
         defer { wider?.cancel() }
         var widened = wider == nil, armedParallel = false
 
@@ -1043,7 +1166,7 @@ public actor SourceResolver {
             probe = MusicProbeResult(format: MusicAudioFormat(codec: .unknown), duration: nil, completeness: .unknown, evidence: [])
         }
         if probe.completeness == .preview { throw SourceError.preview(probe.duration ?? 0) }
-        if let expected = track?.durationSeconds, let duration = probe.duration, duration > expected + MusicMatching.durationTolerance(expected) {
+        if let expected = track?.durationSeconds, expected > 0, let duration = probe.duration, duration > expected + MusicMatching.durationTolerance(expected) {
             throw SourceError.differentRecording(duration)
         }
         // A stream of unknown length is passed over only when the

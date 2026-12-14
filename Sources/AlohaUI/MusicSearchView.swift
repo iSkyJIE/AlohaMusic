@@ -225,8 +225,14 @@ struct MusicSearchView: View {
     /// The track offered to "Add to playlist".
     @State private var addToPlaylistTrack: PlaylistTrack?
 
-    init(viewModel: AlohaViewModel, query: Binding<String>, submitToken: Binding<Int>) {
+    /// Global Search page (Yingxia `GlobalSearchView`,
+    /// DiscoveryView.swift:121): idle page and results header
+    /// follow that page, not the home inline search.
+    let globalSearch: Bool
+
+    init(viewModel: AlohaViewModel, query: Binding<String>, submitToken: Binding<Int>, globalSearch: Bool = false) {
         self.viewModel = viewModel
+        self.globalSearch = globalSearch
         self.recentSearches = viewModel.recentSearches
         _query = query
         _submitToken = submitToken
@@ -317,7 +323,10 @@ struct MusicSearchView: View {
     /// — plus the extensions when any are enabled.
     private var allCatalogsFailed: Bool {
         guard hasSearched, !isSearching else { return false }
-        guard [MusicPlatform.qq, .netease, .migu, .kuwo].allSatisfy({ failures.contains($0) }) else { return false }
+        let asked = [MusicPlatform.qq, .netease, .migu, .kuwo].filter {
+            AlohaChannelPlugin.isAvailable($0)
+        }
+        guard !asked.isEmpty, asked.allSatisfy({ failures.contains($0) }) else { return false }
         let extCatalogs = viewModel.extSources.catalogs()
         if !extCatalogs.isEmpty, !failures.contains(.ext) { return false }
         return true
@@ -640,7 +649,11 @@ struct MusicSearchView: View {
             // chip tap (`remember`, MusicView.swift:56-59;
             // cap/dedupe SearchHistory.swift:6-15, limit 20),
             // via `submitSearch` / the tap below.
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            if globalSearch, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                globalIdleSection
+            }
+
+            if !globalSearch, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                !recentSearches.queries.isEmpty {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
@@ -689,6 +702,11 @@ struct MusicSearchView: View {
             // kind chips and the filters only show once something
             // is searched. With an empty field the recent
             // searches show above instead (see there).
+            if globalSearch, hasSearched,
+               !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                globalSummarySection
+            }
+
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 kindChipsSection
                 filterSection
@@ -1042,6 +1060,140 @@ struct MusicSearchView: View {
         }
     }
 
+    // MARK: Global Search idle + summary (Yingxia GlobalSearchView)
+
+    /// Yingxia `idle` (DiscoveryView.swift:990-1053): no history
+    /// shows the magnifier placeholder; history is a title3-bold
+    /// header with Clear over one glass card of 48pt rows
+    /// (`queryList` :1057-1088), not home's chip strip. No
+    /// trending chart: Yingxia's is a video chart
+    /// (`SearchSuggestions.trending`), no music source exists.
+    @ViewBuilder
+    private var globalIdleSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                if recentSearches.queries.isEmpty {
+                    VStack(spacing: 14) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 44, weight: .light))
+                            .foregroundStyle(.tertiary)
+                        Text(L.string("search.globalIdle"))
+                            .font(.title3.weight(.medium))
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80)
+                } else {
+                    HStack {
+                        Text(L.string("search.recentTitle")).font(.title3.weight(.bold))
+                        Spacer()
+                        Button(L.string("home.clear")) { recentSearches.clear() }
+                            .buttonStyle(.plain)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 44)
+                    }
+                    VStack(spacing: 0) {
+                        ForEach(Array(recentSearches.queries.enumerated()), id: \.element) { index, item in
+                            HStack(spacing: 0) {
+                                Button {
+                                    query = item
+                                    recentSearches.add(item)
+                                    submitToken += 1
+                                } label: {
+                                    HStack(spacing: 14) {
+                                        Image(systemName: "clock.arrow.circlepath")
+                                            .font(.body).foregroundStyle(.secondary)
+                                            .frame(width: 24)
+                                        Text(item).font(.body).lineLimit(1)
+                                            .foregroundStyle(.primary)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.leading, 18)
+                                    .frame(minHeight: 48)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Button { recentSearches.remove(item) } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 36, height: 48)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(L.string("home.delete"))
+                                Button {
+                                    query = item
+                                    recentSearches.add(item)
+                                    submitToken += 1
+                                } label: {
+                                    Image(systemName: "arrow.up.left")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.trailing, 18).frame(height: 48)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if index < recentSearches.queries.count - 1 {
+                                Divider().padding(.leading, 56)
+                            }
+                        }
+                    }
+                    .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                }
+            }
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    /// Yingxia `searchSummary` (DiscoveryView.swift:694-711):
+    /// headline result count + subheadline source detail,
+    /// baseline-aligned, above the results. Count is the
+    /// current kind's shown rows; detail is responded/asked
+    /// catalogs once the search lands.
+    private var globalSummarySection: some View {
+        Section {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(String(format: L.string("search.globalResults"), globalResultCount))
+                    .font(.headline).foregroundStyle(.primary)
+                if !isSearching, globalAskedCount > 0 {
+                    Text(String(format: L.string("search.globalResponded"),
+                                globalAskedCount - failures.count, globalAskedCount))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .monospacedDigit()
+            .fixedSize(horizontal: false, vertical: true)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 12, trailing: 16))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    private var globalResultCount: Int {
+        switch selectedKind {
+        case .songs: return filteredTracks.count + filteredYouTubeTracks.count + filteredAppleSongs.count
+        case .artists: return artistTracks.count
+        case .albums: return filteredCollections.filter { $0.kind == .album }.count + filteredAppleAlbums.count
+        case .playlists: return filteredCollections.filter { $0.kind == .playlist }.count
+        }
+    }
+
+    private var globalAskedCount: Int {
+        let catalogs = [MusicPlatform.qq, .netease, .migu, .kuwo].filter {
+            AlohaChannelPlugin.isAvailable($0)
+        }.count
+        return catalogs + (viewModel.extSources.catalogs().isEmpty ? 0 : 1)
+            + AlohaGlobalPlugin.platforms.count
+    }
+
     // MARK: Kind chips + filters
 
     private var kindChipsSection: some View {
@@ -1161,7 +1313,9 @@ struct MusicSearchView: View {
                                     filterCheckedItem(L.string("search.filter.platform.all"), on: platformFilter == nil) {
                                         setPlatformFilter(nil)
                                     }
-                                    ForEach([MusicPlatform.qq, .netease, .migu, .kuwo], id: \.self) { platform in
+                                    ForEach([MusicPlatform.qq, .netease, .migu, .kuwo].filter {
+                                        AlohaChannelPlugin.isAvailable($0)
+                                    }, id: \.self) { platform in
                                         filterCheckedItem(L.platformName(platform), on: platformFilter == .catalog(platform)) {
                                             setPlatformFilter(.catalog(platform))
                                         }
@@ -1171,11 +1325,15 @@ struct MusicSearchView: View {
                                             setPlatformFilter(.catalog(.ext))
                                         }
                                     }
-                                    filterCheckedItem(SearchPlatformFilter.youtube.title(), on: platformFilter == .youtube) {
-                                        setPlatformFilter(.youtube)
+                                    if AlohaYouTubePlugin.isAvailable {
+                                        filterCheckedItem(SearchPlatformFilter.youtube.title(), on: platformFilter == .youtube) {
+                                            setPlatformFilter(.youtube)
+                                        }
                                     }
-                                    filterCheckedItem(SearchPlatformFilter.apple.title(), on: platformFilter == .apple) {
-                                        setPlatformFilter(.apple)
+                                    if AlohaChannelPlugin.isAvailable("apple") {
+                                        filterCheckedItem(SearchPlatformFilter.apple.title(), on: platformFilter == .apple) {
+                                            setPlatformFilter(.apple)
+                                        }
                                     }
                                 } label: {
                                     filterMenuLabel(
@@ -1612,6 +1770,24 @@ struct MusicSearchView: View {
         }
     }
 
+    /// A channel plugin's album search (`search@1.searchAlbums`)
+    /// as collections; no plugin, no albums (Jack 2026-12-14:
+    /// no host QQ/NetEase album catalog).
+    @MainActor
+    private static func pluginAlbums(_ id: String, query: String) async -> [MusicCollection] {
+        guard let plugin = AlohaChannelPlugin.platform(id),
+              let platform = MusicPlatform(rawValue: id) else { return [] }
+        let albums = (try? await plugin.searchAlbums(keyword: query, limit: 30)) ?? []
+        return albums.map { album in
+            MusicCollection(
+                kind: .album, platform: platform, collectionID: album.id,
+                title: album.title,
+                subtitle: album.artistName.isEmpty ? nil : album.artistName,
+                artworkURLString: album.coverURL?.absoluteString,
+                trackCount: album.trackCount)
+        }
+    }
+
     private func runSearch() async {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -1639,19 +1815,33 @@ struct MusicSearchView: View {
         // page 1 away. `merge` dedups across the two pages. The
         // artists kind is always deep in Yingxia (same lines):
         // an artist's songs fill more than one page.
+        // Nothing built in (Jack 2026-12-12, 2026-12-14):
+        // catalogs, YouTube search and Apple metadata exist
+        // only through their plugins; an added official-source
+        // address alone unlocks no host catalog. User
+        // extensions always.
         let extCatalogs = viewModel.extSources.catalogs()
         // YouTube runs alongside the catalogs (1.0.138) and is
         // best-effort like Apple: a failure (bot-check included)
         // leaves its section empty, never blocks the rest. The
         // debounce task's cancellation reaches it through the
         // structured `async let` when a new query supersedes.
-        async let youtube = (try? await InnerTubeClient().searchTracks(query: text)) ?? []
+        // YouTube only via its plugin (installed+enabled+used).
+        async let youtube: [PlaylistTrack] = (try? await AlohaYouTubePlugin.searchTracks(query: text)) ?? []
         let deep = hasActiveFilters || selectedKind == .artists
         let perPlatform = await withTaskGroup(of: (MusicPlatform, Result<[PlaylistTrack], Error>).self) { group in
-            group.addTask { (.qq, await Self.searchDeep(QQMusicCatalog(), text, deep: deep)) }
-            group.addTask { (.netease, await Self.searchDeep(NeteaseMusicCatalog(), text, deep: deep)) }
-            group.addTask { (.migu, await Self.searchDeep(MiguMusicCatalog(), text, deep: deep)) }
-            group.addTask { (.kuwo, await Self.searchDeep(KuwoMusicCatalog(), text, deep: deep)) }
+            // Channel plugin present → it answers that channel;
+            // absent → that channel is not searched at all
+            // (Jack 2026-12-14: no host catalog fallback).
+            for platform in [MusicPlatform.qq, .netease, .migu, .kuwo]
+            where AlohaChannelPlugin.isAvailable(platform) {
+                group.addTask { @MainActor in
+                    do {
+                        return (platform, .success(try await AlohaChannelPlugin.searchTracks(
+                            platform, query: text, limit: deep ? 50 : 30)))
+                    } catch { return (platform, .failure(error)) }
+                }
+            }
             for catalog in extCatalogs {
                 group.addTask { (.ext, await Self.searchDeep(catalog, text, deep: deep)) }
             }
@@ -1671,7 +1861,7 @@ struct MusicSearchView: View {
                     failed.append(platform)
                     details[platform] = error.localizedDescription
                 }
-            } else {
+            } else if AlohaChannelPlugin.isAvailable(platform) {
                 failed.append(platform)
             }
         }
@@ -1695,6 +1885,9 @@ struct MusicSearchView: View {
         } else if !extCatalogs.isEmpty, extFailed {
             failed.append(.ext)
         }
+        // Coda platform plugins switched on in 账号管理 search
+        // globally too (Jack 2026-12-13), not only in 探索.
+        mergedLists.append(contentsOf: await AlohaGlobalPlugin.searchTracks(query: text))
         let merged = SourcedSearch.merge(mergedLists, query: text)
         results = merged
         // Land YouTube with the catalogs (1.0.139): it used to wait
@@ -1721,24 +1914,31 @@ struct MusicSearchView: View {
         // (`MusicMacBrowse.swift:30,44,54`), so there is no cap
         // here.
         async let albumLists = withTaskGroup(of: [MusicCollection].self) { group in
-            for source in [QQMusicCatalog(), NeteaseMusicCatalog()] as [any MusicCollectionSource] {
-                group.addTask { (try? await source.searchCollections(text, kind: .album, page: 1)) ?? [] }
+            for id in ["qq", "netease"] where AlohaChannelPlugin.isAvailable(id) {
+                group.addTask { @MainActor in
+                    await Self.pluginAlbums(id, query: text)
+                }
             }
             var collected: [[MusicCollection]] = []
             for await items in group { collected.append(items) }
             return collected
         }
         async let playlistLists = withTaskGroup(of: [MusicCollection].self) { group in
-            for source in [QQMusicCatalog(), NeteaseMusicCatalog()] as [any MusicCollectionSource] {
-                group.addTask { (try? await source.searchCollections(text, kind: .playlist, page: 1)) ?? [] }
+            for id in ["qq", "netease"] where AlohaChannelPlugin.isAvailable(id) {
+                group.addTask { @MainActor in
+                    (try? await AlohaChannelPlugin.searchCollections(id, query: text, kind: .playlist)) ?? []
+                }
             }
             var collected: [[MusicCollection]] = []
             for await items in group { collected.append(items) }
             return collected
         }
-        let apple = AppleMusicCatalog()
-        async let appleSongs = (try? await apple.searchSongs(text)) ?? []
-        async let appleAlbums = (try? await apple.searchAlbums(text)) ?? []
+        async let appleSongs: [AppleMusicMetadata] = AlohaChannelPlugin.isAvailable("apple")
+            ? ((try? await AlohaChannelPlugin.appleSongs(query: text)) ?? [])
+            : []
+        async let appleAlbums: [AppleMusicMetadata] = AlohaChannelPlugin.isAvailable("apple")
+            ? ((try? await AlohaChannelPlugin.appleAlbums(query: text)) ?? [])
+            : []
         let ranked = MusicCollections.rank(
             (await albumLists).flatMap { $0 } + (await playlistLists).flatMap { $0 }, query: text)
         collections = ranked
@@ -2314,7 +2514,7 @@ struct MusicTrackRow: View {
             // between downloaded and non-downloaded rows.)
             Group {
                 if downloadedMark {
-                    DownloadState(status: .completed, fraction: 1, accent: player.themeAccent)
+                    DownloadState(status: .completed, fraction: 1, accent: player.themeAccent, amber: player.themeAmber)
                 }
             }
             .frame(width: DownloadState.size * 1.2)
@@ -2348,7 +2548,7 @@ struct MusicRowHeart: View {
         Button { Task { await viewModel.toggleLike(track: track) } } label: {
             Image(systemName: on ? "heart.fill" : "heart")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(on ? AnyShapeStyle(Color(red: 0.95, green: 0.38, blue: 0.42)) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(on ? AnyShapeStyle(viewModel.settingsStore.settings.themeAccent) : AnyShapeStyle(.tertiary))
                 .contentTransition(.symbolEffect(.replace))
                 .opacity(on || revealed ? 1 : 0)
                 .frame(width: 36, height: 44)

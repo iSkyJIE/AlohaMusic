@@ -27,7 +27,6 @@ import SwiftUI
 /// The favorites rose (Yingxia `Brand.rose`,
 /// `App/GlassKit.swift:613`), fixed across themes — the same value
 /// `AlohaHomeView.favoritesRose` uses for the home glyphs.
-private let favoritesRose = Color(red: 0.95, green: 0.38, blue: 0.42)
 
 /// Like or Unlike on an artist's page, beside Play and Shuffle
 /// (Yingxia `MusicArtistLikeButton`,
@@ -45,7 +44,7 @@ struct MusicArtistLikeButton: View {
         } label: {
             Label(L.string(on ? "favorites.unlike" : "favorites.like"), systemImage: on ? "heart.fill" : "heart")
                 .labelStyle(.iconOnly)
-                .foregroundStyle(on ? AnyShapeStyle(favoritesRose) : AnyShapeStyle(.primary))
+                .foregroundStyle(on ? AnyShapeStyle(viewModel.settingsStore.settings.themeAccent) : AnyShapeStyle(.primary))
                 .contentTransition(.symbolEffect(.replace))
         }
         .help(L.string(on ? "favorites.unlike" : "favorites.like"))
@@ -107,7 +106,7 @@ private struct MusicLikedArtistRow: View {
                 Task { await viewModel.toggleLike(artist: artist) }
             } label: {
                 Image(systemName: "heart.fill")
-                    .font(.system(size: 17, weight: .medium)).foregroundStyle(favoritesRose)
+                    .font(.system(size: 17, weight: .medium)).foregroundStyle(viewModel.settingsStore.settings.themeAccent)
                     .frame(width: 36, height: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)

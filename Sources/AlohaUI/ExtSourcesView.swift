@@ -75,7 +75,7 @@ struct ExtSourcesSection: View {
                     // Yingxia `Brand.amber`: the standard amber
                     // (1.0/0.76/0.30, `ThemeRegions.standardDecor[3]`)
                     // for a failed message.
-                    .foregroundStyle(statusFailed ? Color(red: 1.0, green: 0.76, blue: 0.30) : .secondary)
+                    .foregroundStyle(statusFailed ? settingsStore.settings.themeAmber : .secondary)
             }
         } header: {
             Text(L.string("ext.title"))

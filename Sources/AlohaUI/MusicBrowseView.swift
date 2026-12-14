@@ -17,8 +17,8 @@ import SwiftUI
 // shelf.
 //
 // `MusicBrowseShelves` is the embeddable piece: the home page
-// renders it inline, and `MusicBrowseView` (the full page) wraps
-// it. Both share the one model, so the shelves load once and stay.
+// renders it inline (the standalone discover page was
+// removed, Jack 2026-12-12).
 
 /// Group order on the page: charts, recommended playlists, new
 /// albums, then any further chart groups.
@@ -28,38 +28,6 @@ private let browseGroupOrder = [
 
 private func browseGroupIndex(_ id: String) -> Int {
     browseGroupOrder.firstIndex(of: id) ?? browseGroupOrder.count
-}
-
-struct MusicBrowseView: View {
-    @ObservedObject var viewModel: AlohaViewModel
-
-    var body: some View {
-        ScrollView {
-            MusicBrowseShelves(
-                sections: viewModel.browseModel.sections,
-                loading: viewModel.browseModel.loading,
-                incomplete: viewModel.browseModel.incomplete,
-                likedCollectionIDs: Set(viewModel.favorites.collections.map(\.id)),
-                viewModel: viewModel,
-                onRetry: { Task { await viewModel.browseModel.load(bypassBackoff: true) } },
-                onToggleLike: { collection in Task { await viewModel.toggleLike(collection: collection) } })
-            .equatable()
-                // Yingxia `pageContainer` (`GlassKit.swift:735-740`):
-                // 16pt on all sides, content capped at 1240pt wide
-                // (was 16 horizontal / 12 vertical, uncapped).
-                .padding(16)
-                .frame(maxWidth: 1240)
-        }
-        // The theme canvas (1.0.35, Yingxia `screenBackdrop`).
-        // The frame is Yingxia's `screenBackdrop` itself, which
-        // sizes the canvas to the whole page (1.0.37).
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(L.string("browse.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
-        .alohaPlayerInset(player: viewModel.player)
-    }
 }
 
 /// The shelves themselves: one group after another (28pt apart).

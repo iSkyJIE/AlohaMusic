@@ -101,6 +101,93 @@ final class TTMLParsingTests: XCTestCase {
         XCTAssertEqual(lines[0].time, 2, accuracy: 0.01)
     }
 
+    // MARK: - Translations (Coda `TTMLLyricParser.swift:123-181`)
+
+    func testParseTTMLInlineTranslation() {
+        // Inline x-translation is captured as the line's
+        // translation and never enters the sung text or words;
+        // x-roman is not a translation.
+        let lines = LyricParser.parseTTML("""
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+        <p begin="00:01.00" end="00:05.00"><span begin="00:01.00" dur="1s">Hello </span><span begin="00:02.00" dur="1s">world</span><span ttm:role="x-roman">haro</span><span ttm:role="x-translation" xml:lang="zh-Hans">你好世界</span></p>
+        <p begin="00:05.00" end="00:09.00"><span begin="00:05.00" dur="1s">Again</span></p>
+        </div></body></tt>
+        """)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertEqual(lines[0].text, "Hello world")
+        XCTAssertEqual(lines[0].words.map(\.text), ["Hello", "world"])
+        XCTAssertEqual(lines[0].translation, "你好世界")
+        XCTAssertNil(lines[1].translation)
+    }
+
+    func testParseTTMLInlineTranslationLanguagePriority() {
+        // zh-Hans beats zh-Hant beats en, whatever the document
+        // order (Coda `languagePriority`, `:330-340`).
+        let lines = LyricParser.parseTTML("""
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+        <p begin="00:01.00"><span begin="00:01.00" dur="1s">One</span><span ttm:role="x-translation" xml:lang="en">English</span><span ttm:role="x-translation" xml:lang="zh-Hant">繁體</span><span ttm:role="x-translation" xml:lang="zh-Hans">简体</span></p>
+        <p begin="00:05.00"><span begin="00:05.00" dur="1s">Two</span><span ttm:role="x-translation" xml:lang="en">English</span><span ttm:role="x-translation" xml:lang="zh-Hant">繁體</span></p>
+        </div></body></tt>
+        """)
+        XCTAssertEqual(lines[0].translation, "简体")
+        XCTAssertEqual(lines[1].translation, "繁體")
+    }
+
+    func testParseTTMLHeadTranslationTracks() {
+        // Head <translation><text for="key"> tracks match the
+        // <p itunes:key>; the container language is inherited,
+        // a <text> language overrides it, and transliteration
+        // tracks are not translations.
+        let lines = LyricParser.parseTTML("""
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+        <head><metadata><iTunesMetadata><translations>
+        <translation xml:lang="zh-Hant"><text for="L1">繁體一</text><text for="L2">繁體二</text></translation>
+        <translation xml:lang="zh-Hans"><text for="L1">简体一</text></translation>
+        </translations><transliterations>
+        <transliteration xml:lang="ja-Latn"><text for="L2">romaji</text></transliteration>
+        </transliterations></iTunesMetadata></metadata></head>
+        <body><div>
+        <p begin="00:01.00" itunes:key="L1"><span begin="00:01.00" dur="1s">One</span></p>
+        <p begin="00:05.00" itunes:key="L2"><span begin="00:05.00" dur="1s">Two</span></p>
+        <p begin="00:09.00"><span begin="00:09.00" dur="1s">Three</span></p>
+        </div></body></tt>
+        """)
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertEqual(lines[0].text, "One")
+        XCTAssertEqual(lines[0].translation, "简体一")
+        XCTAssertEqual(lines[1].translation, "繁體二")
+        XCTAssertNil(lines[2].translation)
+        // The head tracks never become lyric lines.
+        XCTAssertFalse(lines.contains { $0.text.contains("简体") || $0.text.contains("romaji") })
+    }
+
+    func testParseTTMLInlineBeatsHeadTranslation() {
+        let lines = LyricParser.parseTTML("""
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+        <head><metadata><translations>
+        <translation xml:lang="zh-Hans"><text for="L1">头轨</text></translation>
+        </translations></metadata></head>
+        <body><div>
+        <p begin="00:01.00" itunes:key="L1"><span begin="00:01.00" dur="1s">One</span><span ttm:role="x-translation" xml:lang="zh-Hans">内联</span></p>
+        </div></body></tt>
+        """)
+        XCTAssertEqual(lines.first?.translation, "内联")
+    }
+
+    func testParseTTMLBackgroundTranslationIsNotLineTranslation() {
+        // A translation nested in an x-bg background span is not
+        // a direct child of the <p> (Coda `preferredRoleText`
+        // looks at direct children only, `:313-320`).
+        let lines = LyricParser.parseTTML("""
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+        <p begin="00:01.00"><span begin="00:01.00" dur="1s">Lead</span><span ttm:role="x-bg"><span begin="00:02.00" dur="1s">(echo)</span><span ttm:role="x-translation" xml:lang="zh-Hans">回声</span></span></p>
+        </div></body></tt>
+        """)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertNil(lines[0].translation)
+        XCTAssertFalse(lines[0].text.contains("回声"))
+    }
+
     // MARK: - Time expressions
 
     func testTTMLSeconds() {

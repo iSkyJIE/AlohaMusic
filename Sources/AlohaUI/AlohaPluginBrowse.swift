@@ -1,0 +1,6273 @@
+import Combine
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import Foundation
+import SwiftUI
+import UIKit
+
+// MARK: - Coda 推荐 / 探索 pages on platform plugins
+//
+// Ported from Coda 0.1.7 (1e8deb6, Wow-CaiCai/Coda), rendered in Aloha's frame
+// (ThemeBackdrop + color theme, Yingxia shelf/card rhythm from
+// MusicBrowseView) instead of Coda's Theme:
+// - 推荐 = `HomeView` → `AggregateHomeView`
+//   (`Features/Home/HomeView.swift:265-270`,
+//   `AggregateHomeView.swift:1-72`): every enabled platform's
+//   recommendations on one page; no platform → 「无内容」
+//   (:65-69). Featured row 「专属精选推荐」 (:74-113) with
+//   daily / continuous-mix / radar / playlist cards
+//   (`AggregateHomeModel.swift:290-390`, card 250×334
+//   `FeaturedCard.swift:4-66`); sections grouped scenes →
+//   songs → playlists → albums → artists
+//   (`AggregateHomeView.swift:185-266`).
+// - 探索 = search field over the 精选 shelves
+//   (`Features/Pages/SearchView.swift:488-489`,
+//   `Features/Explore/ExploreShelves.swift:1-179`): charts
+//   shelf, then one shelf per playlist category merged across
+//   platforms (`AggregateExplore.swift:1-206`), category grid
+//   page and 排行榜 page (`ExploreView.swift:1-109`).
+// - Data: the plugin capabilities Coda calls —
+//   `coda.home@1.getHomeFeed/getHomeSongs`,
+//   `recommendations@1.*`, `coda.charts@1.getToplists/
+//   getToplistPreview`, `coda.browse@1.getNewAlbums/
+//   getTopArtists/getRadarPlaylists`, `explore@1.getShelves/
+//   getSectionItems`, `catalog@1.getPlaylistDetail/
+//   getAlbumDetail/getArtistDetail/getSimilarSongs`
+//   (`ScriptPlatform+Capabilities.swift:192-383,559-680`).
+//   Home blocks/modules come from the `coda.home@1` values
+//   (`ScriptPlatform.swift:157-186`, parsed in
+//   AlohaScriptPlatform.makeDescriptor).
+// - Playback: a tapped song joins Aloha's queue; the plugin
+//   resolves it through `playback.audio@1.getAudioSource`
+//   (`ScriptAudioSource.swift:35-55`) as a stream provider on
+//   the `.ext` route (ExtProvider's shape), with qq/netease
+//   catalog ids kept so the existing channels can also answer.
+//
+// Stated gaps (not invented): Qishui scenes module + scene/FM
+// continuous playback (getPersonalFm songs do play as a
+// queue; qq 猜你喜欢 / qishui scenes only toast), encrypted-stream
+// schemes (qmc etc. — plain URL only), artist section
+// pages (shelf headers carry no chevron/action yet), featured
+// hover play button, HorizontalPagingScrollView windowing,
+// aggregate-grid/search-kind live reload (snapshot routes).
+
+// MARK: Models (ExploreModels.swift / HomeSection.swift)
+
+struct AlohaHomeBlock: Hashable, Sendable {
+    enum Layout: Hashable, Sendable { case songs, playlists }
+    let slot: String
+    let title: String
+    let layout: Layout
+    var requiresLogin = false
+    var isOptional = false
+}
+
+enum AlohaHomeModule: Hashable, Sendable {
+    case similar, scenes, albums, artists
+    case discovery(String)
+    var id: String {
+        switch self {
+        case .similar: "similar"
+        case .scenes: "scenes"
+        case .albums: "albums"
+        case .artists: "artists"
+        case .discovery(let slot): "discovery:\(slot)"
+        }
+    }
+}
+
+enum AlohaHomeContent: Equatable, Sendable {
+    case playlists([AlohaPluginPlaylist])
+    case songs([AlohaPluginSong])
+    var isEmpty: Bool {
+        switch self {
+        case .playlists(let values): values.isEmpty
+        case .songs(let values): values.isEmpty
+        }
+    }
+}
+
+enum AlohaExploreTier: Int, Comparable, Sendable {
+    case recommended, popular, curated, styles
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+struct AlohaExploreShelf: Hashable, Sendable {
+    let title: String
+    let feed: String
+    let tier: AlohaExploreTier
+}
+
+struct AlohaRadarPlaylist: Identifiable, Equatable, Sendable {
+    let playlist: AlohaPluginPlaylist
+    let subtitle: String?
+    var id: String { playlist.provider + ":" + playlist.id }
+}
+
+// MARK: - Capability calls (ScriptPlatform+Capabilities.swift)
+
+extension AlohaScriptPlatform {
+    var homeBlocks: [AlohaHomeBlock] { descriptor.homeBlocks }
+    var homeModules: [AlohaHomeModule] { descriptor.homeModules }
+    func homeBlock(_ slot: String) -> AlohaHomeBlock? { homeBlocks.first { $0.slot == slot } }
+    func homeTitle(for slot: String) -> String { homeBlock(slot)?.title ?? slot }
+    func showsSongRows(_ slot: String) -> Bool { homeBlock(slot)?.layout == .songs }
+    var dailyTitle: String { descriptor.homeDailyTitle ?? descriptor.dailySongsTitle ?? L.string("coda.dailySongs") }
+    var isSignedIn: Bool { hasSession }
+    /// No login at all (原始/youtube): used by default once
+    /// the plugin is enabled, card tap can still switch off.
+    var isNoAuth: Bool {
+        !source.requires.contains("auth@1")
+            && !has("auth@1", "createQr") && !has("auth@1", "webLogin")
+            && !has("auth@1", "submitLoginForm") && !has("auth@1", "getProfile")
+    }
+
+    /// `homeFeed(refresh:)` (:561-575).
+    func homeFeed(refresh: Bool) async throws -> [String: AlohaHomeContent] {
+        let value = try await call("coda.home@1", "getHomeFeed", .bool(refresh))
+        var content: [String: AlohaHomeContent] = [:]
+        for block in homeBlocks {
+            guard let entry = value[block.slot] else { continue }
+            switch block.layout {
+            case .songs: content[block.slot] = .songs(AlohaPluginModels.songs(entry, provider: provider))
+            case .playlists:
+                var seen = Set<String>()
+                content[block.slot] = .playlists(AlohaPluginModels.playlists(entry, provider: provider)
+                    .filter { seen.insert($0.id).inserted })
+            }
+        }
+        return content
+    }
+
+    /// `homeSongs(areaID:)` (:577-586).
+    func homeSongs(areaID: Int) async throws -> [AlohaPluginSong] {
+        if has("coda.home@1", "getHomeSongs") {
+            return AlohaPluginModels.songs(
+                try await call("coda.home@1", "getHomeSongs", .number(Double(areaID))), provider: provider)
+        }
+        guard areaID == 0 else { throw AlohaPluginError.host("unsupported", L.string("plugin.error.unsupportedFeature")) }
+        return try await recommendedSongs()
+    }
+
+    /// `recommendedSongs()` / `dailySongs()` (:281-293).
+    func recommendedSongs() async throws -> [AlohaPluginSong] {
+        if has("recommendations@1", "getRecommendedSongs") {
+            return AlohaPluginModels.songs(try await call("recommendations@1", "getRecommendedSongs"), provider: provider)
+        }
+        return AlohaPluginModels.songs(try await call("recommendations@1", "getDailySongs"), provider: provider)
+    }
+
+    func dailySongs() async throws -> [AlohaPluginSong] {
+        if has("recommendations@1", "getDailySongs") {
+            return AlohaPluginModels.songs(try await call("recommendations@1", "getDailySongs"), provider: provider)
+        }
+        return try await recommendedSongs()
+    }
+
+    func personalFm() async throws -> [AlohaPluginSong] {
+        AlohaPluginModels.songs(try await call("recommendations@1", "getPersonalFm"), provider: provider)
+    }
+
+    /// `recommendedPlaylists(limit:)` (:277-279).
+    func recommendedPlaylists(limit: Int) async throws -> [AlohaPluginPlaylist] {
+        AlohaPluginModels.playlists(
+            try await call("recommendations@1", "getRecommendedCollections", .number(Double(limit))), provider: provider)
+    }
+
+    /// `toplists()` (:248-257): chart kind rides in the data.
+    func toplists() async throws -> [AlohaPluginPlaylist] {
+        AlohaPluginModels.playlists(try await call("coda.charts@1", "getToplists"), provider: provider).map {
+            var chart = $0
+            chart.data[AlohaPluginModels.kindKey] = "chart"
+            return chart
+        }
+    }
+
+    /// `toplistPreview(id:)` (ScriptPlatform+Capabilities.swift:241-255):
+    /// every preview row (the shelf shows ten, the play queue
+    /// takes them all), keeping previousRank/growthRatio.
+    func toplistPreview(_ chart: AlohaPluginPlaylist) async throws -> [AlohaChartPreviewRow] {
+        guard has("coda.charts@1", "getToplistPreview") else { return [] }
+        let value = try await call("coda.charts@1", "getToplistPreview", AlohaPluginModels.json(chart))
+        return AlohaPluginModels.items(value).compactMap { row in
+            guard let song = AlohaPluginModels.song(row["song"] ?? row, provider: provider) else { return nil }
+            return AlohaChartPreviewRow(song: song, previousRank: row["previousRank"]?.int,
+                                        growthRatio: row["growthRatio"]?.double)
+        }
+    }
+
+    /// `newAlbums` / `topArtists` / `radarPlaylists` (:686-724).
+    func newAlbums(limit: Int, offset: Int = 0) async throws -> [AlohaPluginAlbum] {
+        AlohaPluginModels.albums(
+            try await call("coda.browse@1", "getNewAlbums", .number(Double(limit)), .number(Double(offset))),
+            provider: provider)
+    }
+
+    func topArtists(limit: Int) async throws -> [AlohaPluginArtist] {
+        AlohaPluginModels.artists(
+            try await call("coda.browse@1", "getTopArtists", .number(Double(limit))), provider: provider)
+    }
+
+    func radarPlaylists() async throws -> [AlohaRadarPlaylist] {
+        let value = try await call("coda.browse@1", "getRadarPlaylists")
+        let items = AlohaPluginModels.items(value)
+        return zip(items, AlohaPluginModels.playlists(.array(items), provider: provider)).map {
+            AlohaRadarPlaylist(playlist: $1, subtitle: $0["subtitle"]?.string)
+        }
+    }
+
+    /// Explore shelves (:643-680): declared values, refreshed
+    /// by `getShelves` when the plugin offers it.
+    var exploreShelves: [AlohaExploreShelf] {
+        dynamicExploreShelves ?? Self.mapShelves(registration.value("explore@1", "shelves")?.array ?? [])
+    }
+
+    func refreshExploreShelves() async -> Bool? {
+        guard has("explore@1", "getShelves") else { return false }
+        guard let value = try? await call("explore@1", "getShelves") else { return nil }
+        let fresh = Self.mapShelves(AlohaPluginModels.items(value))
+        guard !fresh.isEmpty else { return false }
+        guard fresh.map(\.feed) != exploreShelves.map(\.feed) else { return false }
+        dynamicExploreShelves = fresh
+        return true
+    }
+
+    private static func mapShelves(_ items: [AlohaJSONValue]) -> [AlohaExploreShelf] {
+        items.compactMap { shelf in
+            guard let id = shelf["id"]?.string, let title = shelf["title"]?.string else { return nil }
+            let tier: AlohaExploreTier = switch shelf["tier"]?.string {
+            case "recommended": .recommended
+            case "popular": .popular
+            case "curated": .curated
+            default: .styles
+            }
+            return AlohaExploreShelf(title: title, feed: id, tier: tier)
+        }
+    }
+
+    /// `explorePage(_:cursor:)` (:672-680), page size 50.
+    func explorePage(feed: String, offset: Int) async throws -> (playlists: [AlohaPluginPlaylist], hasMore: Bool) {
+        let size = 50
+        let value = try await call("explore@1", "getSectionItems",
+                                   .string(feed), .number(Double(offset)), .number(Double(size)))
+        let playlists = AlohaPluginModels.playlists(value, provider: provider)
+        return (playlists, value["hasMore"]?.bool ?? (playlists.count >= size))
+    }
+
+    /// Playlist detail songs (`loadPlaylist`, :196-227).
+    func playlistSongs(_ playlist: AlohaPluginPlaylist) async throws -> [AlohaPluginSong] {
+        try await playlistDetail(playlist).songs
+    }
+
+    /// `getPlaylistDetail` whole answer (coda.d.ts catalog@1):
+    /// the playlist object carries description / creator /
+    /// playCount / isOwned / isSubscribed the page shows.
+    func playlistDetail(_ playlist: AlohaPluginPlaylist) async throws
+        -> (playlist: AlohaPluginPlaylist?, songs: [AlohaPluginSong]) {
+        let value = try await call("catalog@1", "getPlaylistDetail", AlohaPluginModels.json(playlist))
+        var detail = value["playlist"].flatMap { AlohaPluginModels.playlist($0, provider: provider) }
+        if var merged = detail {
+            // Keep the entry's identity/data; detail fills gaps.
+            merged.data = playlist.data.merging(merged.data) { _, new in new }
+            if merged.description == nil { merged.description = playlist.description }
+            if merged.isOwned == nil { merged.isOwned = value["isOwned"]?.bool ?? playlist.isOwned }
+            if merged.isSubscribed == nil { merged.isSubscribed = value["isSubscribed"]?.bool ?? playlist.isSubscribed }
+            detail = merged
+        }
+        return (detail, AlohaPluginModels.songs(value["songs"] ?? value, provider: provider))
+    }
+
+    func albumSongs(_ album: AlohaPluginAlbum) async throws -> [AlohaPluginSong] {
+        try await albumDetail(album).songs
+    }
+
+    /// `getAlbumDetail` whole answer: description, credited
+    /// artist id/avatar, release date for the hero and menu.
+    func albumDetail(_ album: AlohaPluginAlbum) async throws
+        -> (album: AlohaPluginAlbum?, songs: [AlohaPluginSong]) {
+        let value = try await call("catalog@1", "getAlbumDetail", AlohaPluginModels.json(album))
+        var detail = value["album"].flatMap { AlohaPluginModels.album($0, provider: provider) }
+        if var merged = detail {
+            if merged.description == nil { merged.description = album.description }
+            if merged.artistID == nil { merged.artistID = album.artistID }
+            if merged.artistAvatarURL == nil { merged.artistAvatarURL = album.artistAvatarURL }
+            if merged.releaseDateMS == nil { merged.releaseDateMS = album.releaseDateMS }
+            detail = merged
+        }
+        return (detail, AlohaPluginModels.songs(value["songs"], provider: provider))
+    }
+
+    func artistSongs(_ artist: AlohaPluginArtist) async throws -> [AlohaPluginSong] {
+        try await artistDetail(artist).songs
+    }
+
+    func artistDetail(_ artist: AlohaPluginArtist) async throws
+        -> (artist: AlohaPluginArtist?, songs: [AlohaPluginSong]) {
+        let value = try await call("catalog@1", "getArtistDetail", AlohaPluginModels.json(artist))
+        return (value["artist"].flatMap { AlohaPluginModels.artist($0, provider: provider) },
+                AlohaPluginModels.songs(value["songs"], provider: provider))
+    }
+
+    /// 该歌手的其他专辑 (AlbumDetailView.swift:104-122,
+    /// catalog@1.getArtistAlbums).
+    func artistAlbums(_ artist: AlohaPluginArtist, limit: Int = 12) async throws -> [AlohaPluginAlbum] {
+        guard has("catalog@1", "getArtistAlbums") else { return [] }
+        let value = try await call("catalog@1", "getArtistAlbums",
+                                   AlohaPluginModels.json(artist),
+                                   .number(Double(limit)), .number(0))
+        return AlohaPluginModels.albums(value, provider: provider)
+    }
+
+    /// 相似歌手 (ArtistDetailView.swift:189-195 gate,
+    /// ScriptPlatform+Capabilities.swift:299-303,
+    /// catalog@1.getSimilarArtists).
+    func similarArtists(_ artist: AlohaPluginArtist) async throws -> [AlohaPluginArtist] {
+        guard has("catalog@1", "getSimilarArtists") else { return [] }
+        let value = try await call("catalog@1", "getSimilarArtists",
+                                   AlohaPluginModels.json(artist))
+        return AlohaPluginModels.artists(value, provider: provider)
+    }
+
+    /// `searchSongs` for the explore search field
+    /// (PluginManager.swift:268-275 shape).
+    /// `likedSongs()` (ScriptPlatform+Capabilities.swift:123-129):
+    /// the plugin's own liked list, else the liked playlist
+    /// among the account's playlists (isLiked, PluginModels
+    /// .swift:61) opened in full.
+    func likedSongs() async throws -> [AlohaPluginSong] {
+        if has("library@1", "getLikedSongs") {
+            return AlohaPluginModels.songs(
+                try await call("library@1", "getLikedSongs"), provider: provider)
+        }
+        guard has("library@1", "getUserPlaylists") else { return [] }
+        let playlists = AlohaPluginModels.playlists(
+            try await call("library@1", "getUserPlaylists"), provider: provider)
+        guard let liked = playlists.first(where: {
+            $0.data[AlohaPluginModels.likedKey]?.bool == true
+        }) else { return [] }
+        return try await playlistSongs(liked)
+    }
+
+    /// `similarSongs(id:limit:)` (ScriptPlatform+Capabilities
+    /// .swift:294-297): the seed song as the plugin sees it.
+    func similarSongs(_ song: AlohaPluginSong, limit: Int) async throws -> [AlohaPluginSong] {
+        AlohaPluginModels.songs(
+            try await call("catalog@1", "getSimilarSongs",
+                           AlohaPluginModels.json(song), .number(Double(limit))),
+            provider: provider)
+    }
+
+    func searchSongs(keyword: String, offset: Int = 0, limit: Int = 30) async throws -> [AlohaPluginSong] {
+        AlohaPluginModels.songs(
+            try await call("search@1", "searchSongs", .string(keyword), .number(Double(limit)), .number(Double(offset))),
+            provider: provider)
+    }
+
+    /// `search(_:kind:limit:offset:)` other kinds
+    /// (ScriptPlatform+Capabilities.swift:81-111).
+    func searchArtists(keyword: String, offset: Int = 0, limit: Int = 10) async throws -> [AlohaPluginArtist] {
+        AlohaPluginModels.artists(
+            try await call("search@1", "searchArtists", .string(keyword), .number(Double(limit)), .number(Double(offset))),
+            provider: provider)
+    }
+
+    func searchAlbums(keyword: String, offset: Int = 0, limit: Int = 10) async throws -> [AlohaPluginAlbum] {
+        AlohaPluginModels.albums(
+            try await call("search@1", "searchAlbums", .string(keyword), .number(Double(limit)), .number(Double(offset))),
+            provider: provider)
+    }
+
+    func searchPlaylists(keyword: String, offset: Int = 0, limit: Int = 10) async throws -> [AlohaPluginPlaylist] {
+        AlohaPluginModels.playlists(
+            try await call("search@1", "searchPlaylists", .string(keyword), .number(Double(limit)), .number(Double(offset))),
+            provider: provider)
+    }
+
+    /// `searchKeywords(for:limit:)` (:113-117): hot words for an
+    /// empty keyword, suggestions otherwise.
+    func searchSuggestions(keyword: String, limit: Int = 8) async throws -> [String] {
+        guard has("search@1", "suggestions") else { return [] }
+        let value = try await call("search@1", "suggestions", .string(keyword), .number(Double(limit)))
+        return AlohaPluginModels.items(value).compactMap(\.string)
+    }
+}
+
+// MARK: - Playback wiring
+
+/// Songs the pages have shown, by provider + id, so the stream
+/// provider can hand the plugin its own song JSON (with data)
+/// when the queue reaches it. In-memory only.
+final class AlohaPluginSongRegistry: @unchecked Sendable {
+    static let shared = AlohaPluginSongRegistry()
+    private let lock = NSLock()
+    private var songs: [String: AlohaPluginSong] = [:]
+
+    func remember(_ songs: [AlohaPluginSong]) {
+        lock.lock(); defer { lock.unlock() }
+        for song in songs { self.songs[song.provider + "\u{1}" + song.id] = song }
+    }
+
+    func song(provider: String, id: String) -> AlohaPluginSong? {
+        lock.lock(); defer { lock.unlock() }
+        return songs[provider + "\u{1}" + id]
+    }
+}
+
+extension AlohaPluginSong {
+    /// The Aloha queue track: `.ext` source resolved by the
+    /// plugin provider; qq/netease ids ride along so the
+    /// existing channels can answer too.
+    var playlistTrack: PlaylistTrack {
+        var catalogIDs: [MusicPlatform: String] = [.ext: provider + "\u{1}" + id]
+        if provider == "qq" || provider == "aloha-qq" { catalogIDs[.qq] = id }
+        if provider == "netease" || provider == "aloha-netease" { catalogIDs[.netease] = id }
+        return PlaylistTrack(
+            videoId: "plugin:\(provider):\(id)", title: title,
+            artist: artists.isEmpty ? nil : artists,
+            durationSeconds: duration > 0 ? duration : nil,
+            coverURLString: coverURL?.absoluteString,
+            source: .ext, catalogIDs: catalogIDs,
+            album: album.isEmpty ? nil : album)
+    }
+}
+
+/// One enabled platform plugin as a stream provider
+/// (Coda `ScriptAudioSource` platform mode,
+/// ScriptAudioSource.swift:35-55; ExtStreamProvider's shape).
+struct AlohaPluginStreamProvider: MusicStreamProvider {
+    let platform: AlohaScriptPlatform
+    var id: String { "plugin:\(platform.provider)" }
+    var platforms: Set<MusicPlatform> { [.ext] }
+
+    func resolve(_ songID: String, platform _: MusicPlatform,
+                 quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+        let parts = songID.split(separator: "\u{1}", maxSplits: 1).map(String.init)
+        guard parts.count == 2, parts[0] == platform.provider,
+              let song = AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1]) else {
+            throw SourceError.noResource
+        }
+        return try await stream(song, quality: quality)
+    }
+
+    /// Cross-platform fallback (Coda `ScriptAudioSource`
+    /// platform mode, ScriptAudioSource.swift:35-55 +
+    /// AudioSourceResolver.platformCandidates): a song from
+    /// another source is matched on this platform with
+    /// `search@1.searchSongs`, then played with
+    /// `playback.audio@1.getAudioSource`. This is what makes
+    /// an enabled Coda platform a global 音源, not only a
+    /// 推荐/探索/音乐库 page (Jack 2026-12-13).
+    func resolve(_ songID: String, platform route: MusicPlatform, track: PlaylistTrack?,
+                 quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+        if route == .ext {
+            return try await resolve(songID, platform: route, quality: quality, key: key)
+        }
+        guard let track, await platform.has("search@1", "searchSongs") else {
+            throw SourceError.noResource
+        }
+        // Same-platform id handed over directly (qq plugin,
+        // qq song): no search needed, build the song record.
+        let bare = platform.provider.hasPrefix("aloha-")
+            ? String(platform.provider.dropFirst(6)) : platform.provider
+        if bare == route.rawValue {
+            let song = AlohaPluginSong(id: songID, title: track.title,
+                                       artists: track.artist ?? "", album: track.album ?? "",
+                                       coverURL: nil, duration: track.durationSeconds ?? 0,
+                                       fee: 0, data: [:], provider: platform.provider)
+            if let stream = try? await stream(song, quality: quality) { return stream }
+        }
+        let keyword = [track.title, track.artist ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        let songs = try await platform.searchSongs(keyword: keyword, limit: 10)
+        guard let match = Self.bestMatch(songs, track: track) else {
+            throw SourceError.noResource
+        }
+        AlohaPluginSongRegistry.shared.remember([match])
+        return try await stream(match, quality: quality)
+    }
+
+    static func normalized(_ text: String) -> String {
+        String(text.lowercased().unicodeScalars.filter {
+            CharacterSet.alphanumerics.contains($0)
+        })
+    }
+
+    /// Same-recording pick: title must match (equal or
+    /// contained), artist overlap and duration closeness
+    /// break ties; a weak match never plays.
+    static func bestMatch(_ songs: [AlohaPluginSong], track: PlaylistTrack) -> AlohaPluginSong? {
+        let title = normalized(track.title)
+        guard !title.isEmpty else { return nil }
+        let artist = normalized(track.artist ?? "")
+        var best: (song: AlohaPluginSong, score: Int)?
+        for song in songs {
+            let candidate = normalized(song.title)
+            var score = 0
+            if candidate == title { score += 4 }
+            else if candidate.contains(title) || title.contains(candidate) { score += 2 }
+            else { continue }
+            let singer = normalized(song.artists)
+            if !artist.isEmpty, !singer.isEmpty,
+               singer.contains(artist) || artist.contains(singer) { score += 2 }
+            if let want = track.durationSeconds, song.duration > 0 {
+                let gap = abs(want - song.duration)
+                if gap <= 3 { score += 1 } else if gap > 20 { score -= 2 }
+            }
+            if best == nil || score > best!.score { best = (song, score) }
+        }
+        return best.flatMap { $0.score >= 4 ? $0.song : nil }
+    }
+
+    private func stream(_ song: AlohaPluginSong,
+                        quality: MusicAudioQuality) async throws -> ResolvedSourceStream {
+        // Coda AudioQuality raw values (SettingsManager.swift:4-9).
+        let level = switch quality {
+        case .lossless: "lossless"
+        case .high: "exhigh"
+        case .standard: "standard"
+        }
+        let value = try await platform.call(
+            "playback.audio@1", "getAudioSource", AlohaPluginModels.json(song), .string(level))
+        guard let address = value["url"]?.string,
+              let url = URL(string: address) ?? AlohaPluginURL.url(address) else {
+            throw SourceError.noResource
+        }
+        var headers: [String: String] = [:]
+        if let raw = value["headers"]?.object {
+            for (name, header) in raw { if let text = header.string { headers[name] = text } }
+        }
+        return ResolvedSourceStream(
+            url: url, headers: headers,
+            claimedQuality: value["quality"]?.string,
+            upstream: await platform.descriptor.name)
+    }
+}
+
+/// Source-only plugin (原始 v2 aloha-original) as a stream
+/// provider for foreign songs: the track's own platform/id
+/// go to `playback.audio@1.getAudioSource` as
+/// `{id, data:{platform, songId}}` (Coda ScriptAudioSource
+/// foreign mode). HYW key: the resolver's `key` (settings
+/// HYW field) is written to plugin storage `hywKey` before
+/// the call, which is where the plugin reads it.
+struct AlohaForeignStreamProvider: MusicStreamProvider {
+    let sourceID: String
+    let runtime: AlohaPluginRuntime
+    /// 播放渠道 toggles switched off (same set the
+    /// added-address channels use); written to plugin
+    /// storage `disabledChannels` before the call, the
+    /// plugin skips those channels in its order.
+    var disabledChannels: Set<String> = []
+    var id: String { "plugin:\(sourceID)" }
+    var platforms: Set<MusicPlatform> { [.qq, .netease, .kuwo, .migu] }
+
+    func resolve(_ songID: String, platform: MusicPlatform,
+                 quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+        try? runtime.storage.set("hywKey", .string(key))
+        let disabledJSON = (try? JSONSerialization.data(
+            withJSONObject: disabledChannels.sorted()))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        try? runtime.storage.set("disabledChannels", .string(disabledJSON))
+        let level = switch quality {
+        case .lossless: "lossless"
+        case .high: "exhigh"
+        case .standard: "standard"
+        }
+        let item = AlohaJSONValue.object([
+            "id": .string(songID),
+            "data": .object(["platform": .string(platform.rawValue),
+                              "songId": .string(songID)]),
+        ])
+        let value = try await runtime.invoke(
+            source: sourceID, capability: "playback.audio@1",
+            member: "getAudioSource", [item, .string(level)],
+            timeout: runtime.streamTimeout(source: sourceID))
+        guard let address = value["url"]?.string,
+              let url = URL(string: address) ?? AlohaPluginURL.url(address) else {
+            throw SourceError.noResource
+        }
+        var headers: [String: String] = [:]
+        if let raw = value["headers"]?.object {
+            for (name, header) in raw { if let text = header.string { headers[name] = text } }
+        }
+        return ResolvedSourceStream(
+            url: url, headers: headers,
+            claimedQuality: value["quality"]?.string,
+            upstream: value["upstream"]?.string)
+    }
+}
+
+// MARK: - YouTube via plugin (Jack 2026-12-12)
+//
+// YouTube is not built in: it works only when the youtube
+// platform plugin (.codaplugin, source id "youtube") is
+// installed, enabled and switched on in 账号管理
+// (browsingPlatforms). Playback/download/MV/Spotify matching
+// and pasted YouTube playlists all go through the plugin's
+// search@1 / playback.audio@1 / catalog@1; without it they
+// fail honestly instead of using a built-in InnerTube client.
+@MainActor
+enum AlohaYouTubePlugin {
+    static var platform: AlohaScriptPlatform? {
+        AlohaPluginManager.shared.browsingPlatforms.first { $0.provider == "youtube" }
+    }
+    static var isAvailable: Bool { platform != nil }
+
+    static func searchTracks(query: String, limit: Int = 20) async throws -> [PlaylistTrack] {
+        guard let platform else { throw SourceError.noChannels }
+        let songs = try await platform.searchSongs(keyword: query, limit: limit)
+        AlohaPluginSongRegistry.shared.remember(songs)
+        return songs.map { song in
+            PlaylistTrack(videoId: song.id, title: song.title,
+                          artist: song.artists.isEmpty ? nil : song.artists,
+                          durationSeconds: song.duration > 0 ? song.duration : nil,
+                          coverURLString: song.coverURL?.absoluteString, source: .youtube)
+        }
+    }
+
+    static func media(videoId: String, preferHighQuality: Bool = true) async throws -> ResolvedMedia {
+        guard let platform else { throw SourceError.noChannels }
+        let song = AlohaPluginSong(id: videoId, title: "", artists: "", album: "",
+                                   coverURL: nil, duration: 0, fee: 0,
+                                   data: ["videoId": .string(videoId)], provider: "youtube")
+        let value = try await platform.call(
+            "playback.audio@1", "getAudioSource", AlohaPluginModels.json(song),
+            .string(preferHighQuality ? "exhigh" : "standard"))
+        guard let address = value["url"]?.string, let url = URL(string: address) else {
+            throw SourceError.noResource
+        }
+        let hlsMaster = value["hlsUrl"]?.string.flatMap(URL.init(string:))
+        let progressive = value["progressiveUrl"]?.string.flatMap(URL.init(string:))
+        // HLS-first, as the built-in was (InnerTubeClient
+        // resolveMediaAttempt: master -> default audio
+        // rendition, progressive fallback; 1.0.67 instant
+        // play). The plugin's primary url stays progressive
+        // for Coda, whose player cannot take an HLS
+        // rendition; Aloha plays the rendition extra --
+        // a progressive direct file is slow to first
+        // byte in AVPlayer, which is why public-playlist
+        // songs stopped being instant after the split
+        // (Jack 2026-12-14). Progressive stays for download.
+        let hlsAudio = value["hlsAudioUrl"]?.string.flatMap(URL.init(string:))
+        let isHLS = value["format"]?.string == "hls" || address.contains(".m3u8")
+        return ResolvedMedia(
+            audio: hlsAudio.map { AudioSource.hls($0) }
+                ?? (isHLS ? .hls(url) : .progressive(url, itag: 140)),
+            progressiveAudioURL: progressive,
+            hlsMasterURL: hlsMaster,
+            trueDurationSeconds: value["durationMs"]?.double.map { $0 / 1000 })
+    }
+
+    static func fetchPlaylist(playlistId: String, sourceInput: String) async throws -> SavedPlaylist {
+        guard let platform else { throw SourceError.noChannels }
+        let playlist = AlohaPluginPlaylist(
+            id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
+            ownerID: nil, isOwned: nil, isSubscribed: nil,
+            data: ["playlistId": .string(playlistId)], provider: "youtube")
+        let value = try await platform.call(
+            "catalog@1", "getPlaylistDetail", AlohaPluginModels.json(playlist))
+        let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: "youtube")
+        AlohaPluginSongRegistry.shared.remember(songs)
+        guard !songs.isEmpty else { throw PlaylistError.noTracks }
+        return SavedPlaylist(
+            playlistId: playlistId,
+            title: value["title"]?.string ?? playlistId,
+            sourceInput: sourceInput,
+            declaredTotalCount: songs.count,
+            isComplete: true,
+            tracks: songs.map { song in
+                PlaylistTrack(videoId: song.id, title: song.title,
+                              artist: song.artists.isEmpty ? nil : song.artists,
+                              durationSeconds: song.duration > 0 ? song.duration : nil,
+                              coverURLString: song.coverURL?.absoluteString, source: .youtube)
+            })
+    }
+}
+
+// MARK: - Channel plugins qq/netease/kuwo/migu/apple/spotify/kugou/qishui
+// (Jack 2026-12-12; spotify/kugou/qishui + lyrics/import 2026-12-14)
+//
+// Original catalog content is not built in either: each channel
+// works through its installed+enabled+used AlohaPlugin
+// (search@1 / catalog@1 / lyrics@1, catalog only — playback
+// still resolves through LX sources unchanged). All platform
+// parsing lives in the plugin (the 官方源 plugin's aloha-qq /
+// aloha-netease / aloha-kuwo / aloha-migu / aloha-apple /
+// aloha-spotify / aloha-kugou / aloha-qishui sources): playlist
+// import reads and QQ/NetEase/Kuwo lyrics go through here, and
+// without the plugin they fail with the clear no-source copy —
+// the host has no platform reader or lyric endpoint to fall
+// back to.
+@MainActor
+enum AlohaChannelPlugin {
+    /// Channel ids (MusicPlatform raw values). Plugin/source
+    /// ids are "aloha-<channel>" so they never overwrite Coda
+    /// platform plugins (qq/netease/…).
+    static let ids = ["qq", "netease", "migu", "kuwo", "apple", "spotify", "kugou", "qishui"]
+    static func providerID(_ id: String) -> String { "aloha-" + id }
+    static func platform(_ id: String) -> AlohaScriptPlatform? {
+        AlohaPluginManager.shared.browsingPlatforms.first { $0.provider == providerID(id) }
+    }
+    static func isAvailable(_ id: String) -> Bool { platform(id) != nil }
+    static func isAvailable(_ platform: MusicPlatform) -> Bool { isAvailable(platform.rawValue) }
+    static var anyAvailable: Bool { ids.contains { isAvailable($0) } }
+
+    private static func track(_ song: AlohaPluginSong, id: String) -> PlaylistTrack {
+        let platform = MusicPlatform(rawValue: id)
+        var albumIDs: [MusicPlatform: String]?
+        if let platform, let albumID = song.data["albumMid"]?.string ?? song.data["albumId"]?.string,
+           !albumID.isEmpty {
+            albumIDs = [platform: albumID]
+        }
+        return PlaylistTrack(
+            videoId: song.id, title: song.title,
+            artist: song.artists.isEmpty ? nil : song.artists,
+            durationSeconds: song.duration > 0 ? song.duration : nil,
+            coverURLString: song.coverURL?.absoluteString,
+            source: PlaylistSource(rawValue: id),
+            catalogIDs: platform.map { [$0: song.id] },
+            album: song.album.isEmpty ? nil : song.album,
+            albumIDs: albumIDs)
+    }
+
+    static func searchTracks(_ platform: MusicPlatform, query: String,
+                             limit: Int = 30) async throws -> [PlaylistTrack] {
+        guard let plugin = self.platform(platform.rawValue) else { throw SourceError.noChannels }
+        let songs = try await plugin.searchSongs(keyword: query, limit: limit)
+        AlohaPluginSongRegistry.shared.remember(songs)
+        return songs.map { track($0, id: platform.rawValue) }
+    }
+
+    /// search@1.searchPlaylists as collections (qq/netease
+    /// playlists; apple albums — its searchPlaylists returns
+    /// albums). Kuwo/migu return none.
+    static func searchCollections(_ id: String, query: String,
+                                  kind: MusicCollection.Kind) async throws -> [MusicCollection] {
+        guard let plugin = platform(id), let platform = MusicPlatform(rawValue: id) else {
+            throw SourceError.noChannels
+        }
+        let value = try await plugin.call("search@1", "searchPlaylists",
+                                          .string(query), .number(30), .number(0))
+        return AlohaPluginModels.playlists(value, provider: providerID(id)).map {
+            MusicCollection(kind: kind, platform: platform, collectionID: $0.id,
+                            title: $0.title,
+                            subtitle: $0.data[AlohaPluginModels.creatorNameKey]?.string,
+                            artworkURLString: $0.coverURL?.absoluteString,
+                            trackCount: $0.trackCount > 0 ? $0.trackCount : nil)
+        }
+    }
+
+    /// catalog@1.getPlaylistDetail tracks for a channel playlist
+    /// (apple: an album's tracks).
+    static func playlistTracks(_ id: String, playlistId: String) async throws
+        -> (title: String?, tracks: [PlaylistTrack]) {
+        guard let plugin = platform(id) else { throw SourceError.noChannels }
+        let playlist = AlohaPluginPlaylist(
+            id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
+            ownerID: nil, isOwned: nil, isSubscribed: nil,
+            data: ["playlistId": .string(playlistId)], provider: providerID(id))
+        let value = try await plugin.call("catalog@1", "getPlaylistDetail",
+                                          AlohaPluginModels.json(playlist))
+        let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: providerID(id))
+        AlohaPluginSongRegistry.shared.remember(songs)
+        return (value["title"]?.string, songs.map { track($0, id: id) })
+    }
+
+    /// catalog@1.getPlaylistDetail for a pasted playlist link
+    /// (Jack 2026-12-14): every platform — qq/netease/kuwo/migu/
+    /// apple/spotify/kugou/qishui — is read by its aloha- plugin
+    /// source, never by a host reader. The host only classified
+    /// the link (service + id, or a short link's URL, which the
+    /// plugin resolves itself); both ride in the playlist's
+    /// data. QQ/NetEase/Kuwo/Migu songs keep their catalog track
+    /// (they play as they are); the other platforms' songs are
+    /// name-only and get matched, as before. No plugin: the
+    /// clear existing copy, no host fallback.
+    static func importPlaylist(_ link: MusicPlaylistLink) async throws -> MusicImportedPlaylist {
+        guard let id = link.service.channelID else {
+            throw MusicPlaylistImportError.unrecognized
+        }
+        guard let plugin = platform(id) else {
+            throw MusicPlaylistImportError.failed(
+                "\(link.service.name) playlists are read by the \(link.service.name) plugin.")
+        }
+        var data: AlohaPluginData = [
+            "playlistId": .string(link.id),
+            "url": .string(link.url.absoluteString),
+        ]
+        if let storefront = link.storefront { data["storefront"] = .string(storefront) }
+        let playlist = AlohaPluginPlaylist(
+            id: link.id.isEmpty ? link.url.absoluteString : link.id,
+            title: link.id, coverURL: nil, trackCount: 0,
+            ownerID: nil, isOwned: nil, isSubscribed: nil,
+            data: data, provider: providerID(id))
+        let value = try await plugin.call("catalog@1", "getPlaylistDetail",
+                                          AlohaPluginModels.json(playlist))
+        let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: providerID(id))
+        AlohaPluginSongRegistry.shared.remember(songs)
+        let imported: [MusicImportSong] = songs.map { song in
+            if link.service.catalog != nil {
+                return MusicImportSong(track(song, id: id))
+            }
+            return MusicImportSong(
+                title: song.title,
+                artists: song.artists.components(separatedBy: " / ").filter { !$0.isEmpty },
+                album: song.album.isEmpty ? nil : song.album,
+                duration: song.duration > 0 ? song.duration : nil)
+        }
+        let total = value["trackCount"]?.int ?? value["total"]?.int ?? value["count"]?.int
+        return MusicImportedPlaylist(
+            service: link.service,
+            name: value["title"]?.string ?? value["name"]?.string ?? "",
+            cover: (value["coverUrl"]?.string ?? value["cover"]?.string).flatMap(URL.init(string:)),
+            owner: value["owner"]?.string ?? value["creatorName"]?.string
+                ?? value["ownerName"]?.string,
+            songs: imported,
+            total: total ?? imported.count)
+    }
+
+    /// A saved Spotify list read through the aloha-spotify
+    /// plugin's catalog@1.getPlaylistDetail (Jack 2026-12-14;
+    /// import and refresh alike — no host Spotify reader).
+    /// Tracks keep the Spotify id as `videoId` and play by
+    /// YouTube matching, as the host reader's did. No plugin:
+    /// `SourceError.noChannels` (the caller shows the existing
+    /// no-source copy).
+    static func fetchSpotifyPlaylist(playlistId: String, sourceInput: String) async throws
+        -> SavedPlaylist
+    {
+        guard let plugin = platform("spotify") else { throw SourceError.noChannels }
+        let playlist = AlohaPluginPlaylist(
+            id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
+            ownerID: nil, isOwned: nil, isSubscribed: nil,
+            data: ["playlistId": .string(playlistId)], provider: providerID("spotify"))
+        let value = try await plugin.call("catalog@1", "getPlaylistDetail",
+                                          AlohaPluginModels.json(playlist))
+        let songs = AlohaPluginModels.songs(value["songs"] ?? value,
+                                            provider: providerID("spotify"))
+        AlohaPluginSongRegistry.shared.remember(songs)
+        guard !songs.isEmpty else { throw PlaylistError.noTracks }
+        let total = value["trackCount"]?.int ?? value["total"]?.int ?? value["count"]?.int
+        return SavedPlaylist(
+            playlistId: playlistId,
+            title: value["title"]?.string ?? value["name"]?.string ?? playlistId,
+            sourceInput: sourceInput,
+            declaredTotalCount: total ?? songs.count,
+            isComplete: total.map { $0 <= songs.count } ?? true,
+            tracks: songs.map { song in
+                PlaylistTrack(
+                    videoId: song.id, title: song.title,
+                    artist: song.artists.isEmpty ? nil : song.artists,
+                    durationSeconds: song.duration > 0 ? song.duration : nil,
+                    coverURLString: song.coverURL?.absoluteString,
+                    source: .spotify,
+                    album: song.album.isEmpty ? nil : song.album)
+            },
+            source: .spotify)
+    }
+
+    /// lyrics@1.getLyrics for one platform song id (Jack
+    /// 2026-12-14): QQ / NetEase / Kuwo lyrics come only from
+    /// their aloha- plugin source — the host has no lyric
+    /// endpoint. A song the plugin itself listed is handed back
+    /// with its own data; a bare id (a catalog id the track
+    /// carries, a picker candidate) goes as a minimal song.
+    /// Throws `SourceError.noResource` when no plugin serves
+    /// the platform or it has no lyric for the song.
+    static func lyrics(_ platform: MusicPlatform, songID: String) async throws -> Lyrics {
+        let provider = providerID(platform.rawValue)
+        let manager = AlohaPluginManager.shared
+        guard manager.canFetchLyrics(provider: provider) else {
+            throw SourceError.noResource
+        }
+        let song = AlohaPluginSongRegistry.shared.song(provider: provider, id: songID)
+            ?? AlohaPluginSong(
+                id: songID, title: "", artists: "", album: "", coverURL: nil,
+                duration: 0, fee: 0,
+                data: [AlohaPluginData.handleKey: .string(songID)], provider: provider)
+        guard let plugin = try await manager.lyrics(provider: provider, song: song) else {
+            throw SourceError.noResource
+        }
+        var lines: [LyricLine] = []
+        var synced = true
+        if let yrc = plugin.yrc, let parsed = LyricParser.parseYRC(yrc) {
+            lines = parsed
+        } else if let lrc = plugin.lrc {
+            let parsed = LyricParser.parseLRCWithSync(lrc)
+            lines = parsed.lines
+            synced = parsed.synced
+        }
+        guard !lines.isEmpty else { throw SourceError.noResource }
+        if let translation = plugin.translation, !translation.isEmpty {
+            lines = LyricParser.addingTranslation(lines, translation: translation)
+        }
+        let name = AlohaPluginSourceDirectory.names[provider] ?? provider
+        return Lyrics(lines: lines, sourceLabel: name, synced: synced)
+    }
+
+    // Apple metadata shapes for the search page / album page.
+    static func appleSongs(query: String) async throws -> [AppleMusicMetadata] {
+        guard let plugin = platform("apple") else { throw SourceError.noChannels }
+        return try await plugin.searchSongs(keyword: query, limit: 25).map {
+            AppleMusicMetadata(kind: .song, trackID: $0.id,
+                               collectionID: $0.data["collectionId"]?.string,
+                               title: $0.title,
+                               artist: $0.artists.isEmpty ? nil : $0.artists,
+                               album: $0.album.isEmpty ? nil : $0.album,
+                               artworkURLString: $0.coverURL?.absoluteString,
+                               durationSeconds: $0.duration > 0 ? $0.duration : nil)
+        }
+    }
+
+    static func appleAlbums(query: String) async throws -> [AppleMusicMetadata] {
+        guard let plugin = platform("apple") else { throw SourceError.noChannels }
+        let value = try await plugin.call("search@1", "searchPlaylists",
+                                          .string(query), .number(25), .number(0))
+        return AlohaPluginModels.playlists(value, provider: providerID("apple")).map {
+            AppleMusicMetadata(kind: .album, collectionID: $0.id, title: $0.title,
+                               artist: $0.data[AlohaPluginModels.creatorNameKey]?.string,
+                               artworkURLString: $0.coverURL?.absoluteString,
+                               trackCount: $0.trackCount > 0 ? $0.trackCount : nil)
+        }
+    }
+
+    static func appleAlbumTracks(collectionID: String) async throws -> [AppleMusicMetadata] {
+        let result = try await playlistTracks("apple", playlistId: collectionID)
+        return result.tracks.map {
+            AppleMusicMetadata(kind: .song, trackID: $0.videoId, collectionID: collectionID,
+                               title: $0.title, artist: $0.artist, album: $0.album,
+                               artworkURLString: $0.coverURLString,
+                               durationSeconds: $0.durationSeconds)
+        }
+    }
+}
+
+/// Coda platform plugins in global use (Jack 2026-12-13:
+/// 音源要全局使用）: switched-on platforms other than
+/// YouTube (its own path) and the aloha- channel plugins
+/// (they already answer their channel) join home/global
+/// search, import matching, companion lookup and lyrics,
+/// the way Coda's browsingProviders join every aggregate
+/// surface. Card off = not asked.
+@MainActor
+enum AlohaGlobalPlugin {
+    static var platforms: [AlohaScriptPlatform] {
+        AlohaPluginManager.shared.browsingPlatforms.filter {
+            $0.provider != "youtube" && !$0.provider.hasPrefix("aloha-")
+                && $0.has("search@1", "searchSongs")
+        }
+    }
+
+    static func searchTracks(query: String, limit: Int = 30) async -> [[PlaylistTrack]] {
+        await withTaskGroup(of: [PlaylistTrack].self) { group in
+            for platform in platforms {
+                group.addTask { @MainActor in
+                    let songs = (try? await platform.searchSongs(
+                        keyword: query, limit: limit)) ?? []
+                    AlohaPluginSongRegistry.shared.remember(songs)
+                    return songs.map(\.playlistTrack)
+                }
+            }
+            var lists: [[PlaylistTrack]] = []
+            for await list in group where !list.isEmpty { lists.append(list) }
+            return lists
+        }
+    }
+
+    static var catalogs: [any MusicCatalogSource] {
+        platforms.map { AlohaPluginCatalog(providerID: $0.provider) }
+    }
+}
+
+/// One Coda platform plugin as a catalog (import matching /
+/// resolver companion lookup): search only, tracks carry the
+/// .ext plugin id so playback resolves through the plugin.
+struct AlohaPluginCatalog: MusicCatalogSource {
+    let providerID: String
+    var platform: MusicPlatform { .ext }
+    func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
+        guard page == 1 else { return [] }
+        let songs = try await AlohaPluginManager.shared.searchSongs(
+            provider: providerID, keyword: query, limit: 30)
+        AlohaPluginSongRegistry.shared.remember(songs)
+        return songs.map(\.playlistTrack)
+    }
+}
+
+/// Channel plugin as a MusicCatalogSource for import matching
+/// (search only; playback via LX unchanged).
+struct AlohaChannelCatalog: MusicCatalogSource {
+    let platform: MusicPlatform
+    func search(_ query: String, page: Int) async throws -> [PlaylistTrack] {
+        guard page == 1 else { return [] }
+        return try await AlohaChannelPlugin.searchTracks(platform, query: query, limit: 30)
+    }
+}
+
+extension AlohaPluginManager {
+    /// Enabled platforms that can play, as resolver providers +
+    /// routes (appended after channels/LX/ext in PlayerViewModel).
+    @MainActor
+    func streamProvidersAndRoutes(
+        disabledChannels: Set<String> = []
+    ) -> ([any MusicStreamProvider], [MusicRoutes.Route]) {
+        var providers: [any MusicStreamProvider] = []
+        var routes: [MusicRoutes.Route] = []
+        let browsing = Set(browsingPlatforms.map(\.provider))
+        for entry in enabledSources {
+            guard let platform = platform(forSource: entry.source.id),
+                  platform.has("playback.audio@1", "getAudioSource") else { continue }
+            let provider = AlohaPluginStreamProvider(platform: platform)
+            providers.append(provider)
+            routes.append(MusicRoutes.Route(.ext, provider.id))
+            // Global 音源 (Coda AudioSourceResolver: only the
+            // switched-on platforms are asked): a browsing
+            // platform also answers qq/netease/kuwo/migu songs
+            // by matching, after channels/LX/ext in route order.
+            if browsing.contains(platform.provider), platform.provider != "youtube",
+               platform.has("search@1", "searchSongs") {
+                for foreign in [MusicPlatform.qq, .netease, .kuwo, .migu] {
+                    routes.append(MusicRoutes.Route(foreign, provider.id))
+                }
+            }
+        }
+        // Source-only/foreign plugins （原始 v2): routes on
+        // the foreign platforms, gated by the account-card
+        // toggle (no-auth default on).
+        for entry in foreignStreamSources
+        where AlohaAggregateMode.shared.isUsingGuest(entry.source.id, noAuth: true) {
+            let provider = AlohaForeignStreamProvider(
+                sourceID: entry.source.id, runtime: entry.runtime,
+                disabledChannels: disabledChannels)
+            providers.append(provider)
+            for platform in [MusicPlatform.qq, .netease, .kuwo, .migu] {
+                routes.append(MusicRoutes.Route(platform, provider.id))
+            }
+        }
+        return (providers, routes)
+    }
+
+    /// Enabled platforms, in installed order.
+    @MainActor
+    var enabledPlatforms: [AlohaScriptPlatform] {
+        enabledSources.compactMap { platform(forSource: $0.source.id) }
+    }
+
+    /// Platforms switched on in 账号管理 (Coda
+    /// `AggregateMode.browsingProviders`,
+    /// AggregateMode.swift:104-106): 推荐/探索/搜索 only
+    /// include these.
+    @MainActor
+    var browsingPlatforms: [AlohaScriptPlatform] {
+        enabledPlatforms.filter {
+            AlohaAggregateMode.shared.isBrowsing($0.provider, signedIn: $0.isSignedIn, noAuth: $0.isNoAuth)
+        }
+    }
+}
+
+// MARK: - Shared page pieces (Aloha frame / theme)
+
+/// Source-content text on every plugin surface below (section
+/// titles, playlist/album/artist names, song rows, detail hero)
+/// goes through `AlohaContentText.display` — Yingxia
+/// `ContentText.display` (Sources/TVCore/Localization.swift:
+/// 36-55; model display accessors MusicModels.swift:88-90) —
+/// so it follows the interface script when Settings › Show
+/// Source Text in the App's Script is on (off by default,
+/// Localization.swift:37-39 there). Display only: raw titles
+/// still drive search, matching and playback identity.
+///
+/// Section header: platform mark + title + chevron
+/// (Coda `AggregateSectionHeader`, AggregateHomeView.swift:
+/// 406-419; Aloha shelf title rhythm, MusicBrowseView).
+struct AlohaPluginSectionHeader: View {
+    let platform: AlohaScriptPlatform
+    let title: String
+    /// Coda section title (Components.swift:126,139
+    /// `Theme.Typography.sectionTitle` = .title2 semibold,
+    /// Theme.swift:75) for 推荐/探索; own music page keeps title3.
+    var codaStyle = false
+    /// Colour-theme accent for the chevron on 推荐/探索
+    /// (Jack 2026-12-13: highlight follows the colour theme,
+    /// not a fixed colour); own music page leaves it nil.
+    var accent: Color?
+    var action: (() -> Void)?
+    /// Value push for the header chevron (Coda Destination,
+    /// Navigation.swift:148-174); wins over `action`.
+    var route: AlohaBrowseRoute?
+
+    private var titleFont: Font {
+        codaStyle ? .title2.weight(.semibold) : .title3.bold()
+    }
+
+    var body: some View {
+        // AggregateSectionHeader's outer HStack is centre-aligned
+        // (AggregateHomeView.swift:421-429: no alignment argument,
+        // spacing small=8, mark 24, minHeight 36); firstTextBaseline
+        // here lifted the mark above the title (Jack 2026-12-14
+        // screenshot). The title+chevron pair inside keeps
+        // SectionHeader's own layout (Components.swift:121-130).
+        HStack(alignment: codaStyle ? .center : .firstTextBaseline, spacing: 8) {
+            AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
+                              shortName: platform.descriptor.shortName,
+                              name: platform.descriptor.name, size: 24)
+            if let route {
+                NavigationLink(value: route) {
+                    HStack(spacing: codaStyle ? 4 : 5) {
+                        Text(AlohaContentText.display(title)).font(titleFont).foregroundStyle(.primary).lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(codaStyle ? .system(size: 13, weight: .semibold)
+                                            : .subheadline.weight(.bold))
+                            .foregroundStyle(accent ?? Color.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+            } else if let action {
+                Button(action: action) {
+                    HStack(spacing: codaStyle ? 4 : 5) {
+                        Text(AlohaContentText.display(title)).font(titleFont).foregroundStyle(.primary).lineLimit(1)
+                        // DisclosureChevron (Components.swift:8-15):
+                        // 13 semibold, accent (theme here).
+                        Image(systemName: "chevron.right")
+                            .font(codaStyle ? .system(size: 13, weight: .semibold)
+                                            : .subheadline.weight(.bold))
+                            .foregroundStyle(accent ?? Color.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+            } else {
+                Text(AlohaContentText.display(title)).font(titleFont).foregroundStyle(.primary).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Spacer(minLength: 0)
+        }
+        // AggregateSectionHeader minHeight songHeaderHeight=36
+        // (AggregateHomeView.swift:416, HomeView.swift:9).
+        .frame(minHeight: codaStyle ? 36 : nil, alignment: .leading)
+        .zIndex(1)
+    }
+}
+
+/// One plugin playlist cover card (148pt shelf card,
+/// CollectionCard's shape; Coda `CoverCardBody`,
+/// HomeView.swift:282-368). With `badgePlatform` (explore
+/// shelves/grid, ExploreShelves.swift:87-95,128-132) it is
+/// Coda's PlaylistCoverCard (Cards.swift:61-76): 178pt cover
+/// (Theme.Layout.cardSize, Theme.swift:124), radius 22
+/// (Theme.Radius.cover, Theme.swift:47), platform mark
+/// top-leading, play count top-trailing, two-line title
+/// reserving its space, no subtitle.
+struct AlohaPluginPlaylistCard: View {
+    let playlist: AlohaPluginPlaylist
+    var subtitle: String?
+    var width: CGFloat? = 148
+    var badgePlatform: AlohaScriptPlatform?
+    /// Play-count badge is Coda explore/recommend styling only;
+    /// Aloha's own music page shelves keep their own card
+    /// (no badge), so this defaults off there.
+    var showsPlayCount = false
+    /// Coda CoverCardBody exactly (HomeView.swift:282-368):
+    /// 178 cover radius 22, spacing small=8, body-medium
+    /// two-line reserved title, caption subtitle, play-count
+    /// badge, hairline stroke, no shadow, no platform mark
+    /// (recommend shelves pass no badge, AggregateHomeView
+    /// :338-362). Explore keeps badgePlatform.
+    var codaCover = false
+    var reservesTitleSpace = true
+    /// Colour-theme accent for the cover placeholder while
+    /// artwork loads / is missing (Jack 2026-12-14).
+    var placeholderAccent: Color?
+
+    private var radius: CGFloat {
+        badgePlatform != nil || codaCover ? 22 : width.map { max(4, $0 * 0.12) } ?? 12
+    }
+    /// Plugin playCount, kept in data by AlohaPluginModels
+    /// (PluginModels.swift:63; Coda PlaylistSummary.playCount
+    /// via PlatformCatalogStore.swift:259,276).
+    private var playCount: Int {
+        playlist.data[AlohaPluginModels.playCountKey]?.int ?? 0
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: codaCover || badgePlatform != nil ? 8 : 7) {
+            Group {
+                if let cover = playlist.coverURL {
+                    CachedCoverImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        (placeholderAccent ?? Color.secondary)
+                            .opacity(placeholderAccent == nil ? 0.5 : 0.18)
+                    }
+                } else {
+                    ZStack {
+                        (placeholderAccent ?? Color.secondary)
+                            .opacity(placeholderAccent == nil ? 0.5 : 0.18)
+                        Image(systemName: "music.note").font(.title)
+                            .foregroundStyle(placeholderAccent ?? Color.secondary)
+                    }
+                }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(width: width, height: width)
+            .frame(maxWidth: width == nil ? .infinity : nil)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            // Hairline stroke sits under the badges
+            // (CoverCardBody, HomeView.swift:282-368).
+            .overlay {
+                if codaCover || badgePlatform != nil {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                // CoverCardBody:307-312 + PlayCountBadge
+                // (Components.swift:155-205), padding small=8.
+                if playCount > 0, badgePlatform != nil || showsPlayCount {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text(Self.playCountText(playCount))
+                            .font(.caption2.weight(.semibold)).monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.black.opacity(0.45), in: Capsule())
+                    .padding(8)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                // CoverCardBody:313-320 → CoverPlatformMarks
+                // (PlatformMark.swift:185-237): ratios of cover
+                // side, white glyph on black 0.14 capsule.
+                if let badgePlatform {
+                    GeometryReader { proxy in
+                        let side = proxy.size.width
+                        AlohaPlatformMark(provider: badgePlatform.provider,
+                                          glyph: badgePlatform.descriptor.glyph,
+                                          shortName: badgePlatform.descriptor.shortName,
+                                          name: badgePlatform.descriptor.name,
+                                          size: side * 0.116)
+                            .foregroundStyle(.white)
+                            .padding(side * (0.1413 - 0.116) / 2)
+                            .background(Capsule().fill(.black.opacity(0.14)))
+                            .fixedSize()
+                            .offset(x: side * (0.1063 - 0.1413 / 2),
+                                    y: side * (0.1063 - 0.1413 / 2))
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .shadow(color: .black.opacity(codaCover || badgePlatform != nil ? 0 : 0.12),
+                    radius: 6, y: 3)
+            if badgePlatform != nil || codaCover {
+                // CoverCardBody:333-338: body medium, 2 lines
+                // reserving space so double rows align.
+                Text(AlohaContentText.display(playlist.title)).font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2, reservesSpace: reservesTitleSpace)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                // CoverCardBody:339-346 caption subtitle.
+                if codaCover, let subtitle, !subtitle.isEmpty {
+                    Text(AlohaContentText.display(subtitle)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(AlohaContentText.display(playlist.title)).font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary).lineLimit(1)
+                    Text(AlohaContentText.display(subtitle ?? playlist.data[AlohaPluginModels.copywriterKey]?.string
+                         ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string ?? ""))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .frame(width: width, alignment: .top)
+        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .top)
+        .contentShape(.rect)
+    }
+
+    /// Formatters.playCount (Models.swift:576-597) through
+    /// Aloha's keys, language from the same decision
+    /// L.string reads (AppLanguage.resolvedLanguage(),
+    /// Localization.swift:72-88), not Locale.current:
+    /// zh-Hans/Hant/ja/ko wan/yi units (thresholds and
+    /// divisors 10_000 / 100_000_000); en keys carry
+    /// Coda's K/M (wanFormat %.1fK from 10_000, divisor
+    /// 1_000; yiFormat %.1fM from 1_000_000, divisor
+    /// 1_000_000). Gap: no coda.playCount B-tier key, so
+    /// en >= 1_000_000_000 stays in M where Coda
+    /// (Models.swift:588-589) would show %.1fB.
+    static func playCountText(_ count: Int) -> String {
+        if AppLanguage.resolvedLanguage() == "en" {
+            switch count {
+            case 1_000_000...:
+                return String(format: L.string("coda.playCount.yiFormat"),
+                              Double(count) / 1_000_000)
+            case 10_000...:
+                return String(format: L.string("coda.playCount.wanFormat"),
+                              Double(count) / 1_000)
+            default:
+                return String(count)
+            }
+        }
+        switch count {
+        case 100_000_000...:
+            return String(format: L.string("coda.playCount.yiFormat"),
+                          Double(count) / 100_000_000)
+        case 10_000...:
+            return String(format: L.string("coda.playCount.wanFormat"),
+                          Double(count) / 10_000)
+        default:
+            return String(count)
+        }
+    }
+}
+
+/// One plugin song row: cover, title, artist · album, duration.
+/// One chart preview row with movement data (Coda ToplistPreview,
+/// PlatformCapabilities.swift:119).
+struct AlohaChartPreviewRow {
+    let song: AlohaPluginSong
+    var previousRank: Int?
+    var growthRatio: Double?
+}
+
+struct AlohaPluginSongRow: View {
+    let song: AlohaPluginSong
+    var rank: Int?
+    /// Chart rows (TrackList.swift:95-97): rank+movement trailing.
+    var chartRank: Int?
+    var previousChartRank: Int?
+    var chartGrowthRatio: Double?
+    /// Colour-theme accent for chart highlights (top-3 rank,
+    /// rising movement, NEW): always the theme, never Coda red
+    /// (Jack 2026-12-13: one app, one colour theme).
+    let accent: Color
+    /// Dense home row (TrackList.swift:195-218): spacing
+    /// micro=2, subtitle subheadline, "artist - album".
+    /// Coda TrackList isCurrent (TrackList.swift:163-166):
+    /// title takes the accent (:444) and the trailing slot
+    /// shows PlayingIndicator in the accent (:469-471 chart,
+    /// :493-495 compact) — theme accent here, not Coda red.
+    /// This row had no current state at all, so the playing
+    /// song never highlighted on 推荐/探索 (Jack 2026-12-14).
+    var isCurrent = false
+    var isPlaying = false
+    var dense = false
+    /// Detail panel row (TrackList.swift:184-274): no
+    /// leading index, cover 48 r6, row height 64, padding
+    /// h control=12 / v small=8, subtitle subheadline
+    /// "artist - album", duration footnote tertiary.
+    var detail = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if chartRank == nil, let rank, !detail {
+                Text("\(rank)").font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(.secondary).frame(width: 24)
+            }
+            Group {
+                if let cover = song.coverURL {
+                    CachedCoverImage(url: cover) { image in image.resizable().scaledToFill() }
+                        placeholder: { accent.opacity(0.18) }
+                } else {
+                    ZStack {
+                        accent.opacity(0.18)
+                        Image(systemName: "music.note").foregroundStyle(accent)
+                    }
+                }
+            }
+            .frame(width: detail ? 48 : 44, height: detail ? 48 : 44)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            VStack(alignment: .leading, spacing: detail ? 4 : 2) {
+                Text(AlohaContentText.display(song.title)).font(.body.weight(.medium))
+                    .foregroundStyle(isCurrent ? accent : Color.primary).lineLimit(1)
+                Text(AlohaContentText.display([song.artists, song.album].filter { !$0.isEmpty }
+                        .joined(separator: (dense || detail) ? " - " : " · ")))
+                    .font((dense || detail) ? .subheadline : .caption)
+                    .foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if let chartRank {
+                // TrackList.swift:467-482: rank over movement, 52pt
+                // column; current song replaces it with the
+                // PlayingIndicator (:469-471).
+                if isCurrent {
+                    playingMark.frame(width: 52, alignment: .center)
+                } else {
+                VStack(alignment: .center, spacing: 3) {
+                    Text(String(chartRank))
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .foregroundStyle(chartRank <= 3 ? accent : Color.secondary)
+                    chartMovement(rank: chartRank)
+                }
+                .frame(width: 52, alignment: .center)
+                }
+            } else if isCurrent {
+                // TrackList.swift:493-495 compact current mark
+                // replaces the duration, accent.
+                playingMark.frame(width: 36, alignment: .trailing)
+            } else if dense || detail {
+                Text(Self.duration(song.duration))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 36, alignment: .trailing)
+            } else if song.duration > 0 {
+                Text(Self.duration(song.duration))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        // Dense row height 56, horizontal inset control=12
+        // (Theme.swift:108-112, TrackList.swift:195-218).
+        .padding(.horizontal, (dense || detail) ? 12 : 0)
+        .padding(.vertical, detail ? 8 : 4)
+        .frame(height: detail ? 64 : dense ? 56 : nil)
+        .contentShape(.rect)
+    }
+
+    /// PlayingIndicator (TrackList.swift:655-663) in the
+    /// theme accent; waveform glyph as Aloha's own rows use
+    /// (MusicSearchView.swift:2494), animated while playing.
+    private var playingMark: some View {
+        Image(systemName: "waveform")
+            .foregroundStyle(accent)
+            .symbolEffect(.variableColor.iterative, isActive: isPlaying)
+            .accessibilityLabel(L.string(isPlaying ? "coda.sourcePicker.playing" : "downloads.paused"))
+    }
+
+    /// TrackList.swift:505-545 chartMovement, verbatim logic.
+    @ViewBuilder
+    private func chartMovement(rank: Int) -> some View {
+        if let ratio = chartGrowthRatio, ratio.isFinite {
+            HStack(spacing: 2) {
+                if ratio != 0 {
+                    Image(systemName: ratio > 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                        .font(.system(size: 7))
+                }
+                Text("\(abs(ratio).formatted(.number.precision(.fractionLength(0...1))))%")
+                    .font(.system(size: 10).monospacedDigit())
+            }
+            .foregroundStyle(ratio > 0 ? accent : ratio < 0 ? Color.green : Color.secondary)
+        } else if let previousChartRank {
+            if previousChartRank <= 0 {
+                Text("NEW").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(accent)
+            } else {
+                let change = previousChartRank - rank
+                HStack(spacing: 2) {
+                    if change != 0 {
+                        Image(systemName: change > 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                            .font(.system(size: 7))
+                    }
+                    Text(change == 0 ? "—" : String(abs(change)))
+                        .font(.system(size: 10).monospacedDigit())
+                }
+                .foregroundStyle(change > 0 ? accent : change < 0 ? Color.green : Color.secondary)
+            }
+        } else {
+            Text("—").font(.system(size: 10)).foregroundStyle(.tertiary)
+        }
+    }
+
+    static func duration(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Plays a song list from an index (MusicCollectionView
+/// `playTracks` shape); remembers the songs for the resolver.
+@MainActor
+func alohaPlayPluginSongs(_ songs: [AlohaPluginSong], at index: Int,
+                          title: String, viewModel: AlohaViewModel) {
+    guard songs.indices.contains(index) else { return }
+    AlohaPluginSongRegistry.shared.remember(songs)
+    let tracks = songs.map(\.playlistTrack)
+    let playlist = SavedPlaylist(
+        playlistId: "plugin-\(songs[index].provider)-\(title)",
+        title: title, sourceInput: "", isComplete: true,
+        tracks: tracks, source: .ext)
+    viewModel.player.play(playlist: playlist, at: index)
+}
+
+// MARK: - 推荐 page (AggregateHomeView)
+
+@MainActor
+final class AlohaRecommendModel: ObservableObject {
+    /// Shared, as Coda's AggregateHomeModel is: rotation
+    /// rebuilds the tab container (tab-form switch), and a
+    /// page-owned @StateObject took the loaded shelves with
+    /// it, so 推荐 refreshed back to its home (Jack
+    /// 2026-12-14). `load` already no-ops on the same key.
+    static let shared = AlohaRecommendModel()
+    struct PlatformHome: Identifiable {
+        let platform: AlohaScriptPlatform
+        var id: String { platform.provider }
+        var daily: [AlohaPluginSong] = []
+        var dailyError: String?
+        /// 「根据你喜爱的歌曲推荐」 (AggregateHomeView.swift:269-272).
+        var similar: [AlohaPluginSong] = []
+        var radars: [AlohaRadarPlaylist] = []
+        var contents: [String: AlohaHomeContent] = [:]
+        var failedSlots: Set<String> = []
+        var albums: [AlohaPluginAlbum] = []
+        var artists: [AlohaPluginArtist] = []
+        var isLoading = true
+    }
+
+    @Published private(set) var homes: [PlatformHome] = []
+    private var loadedKey = ""
+    /// HomeSongSuggestionsModel state kept across page loads
+    /// (HomeSongRecommendationLists.swift:56-72): previous seed
+    /// batch per account, and the 300s loadIfNeeded cache.
+    private var previousSeeds: [String: Set<String>] = [:]
+    private var similarCache: [String: (key: String, at: Date, songs: [AlohaPluginSong])] = [:]
+
+    func load(platforms: [AlohaScriptPlatform], force: Bool = false) async {
+        let key = platforms.map { $0.provider + ":" + ($0.isSignedIn ? "1" : "0") }.joined(separator: "|")
+        guard force || key != loadedKey else { return }
+        loadedKey = key
+        homes = platforms.map { PlatformHome(platform: $0) }
+        await withTaskGroup(of: Void.self) { group in
+            for index in homes.indices {
+                group.addTask { @MainActor in await self.loadHome(index, force: force) }
+            }
+        }
+    }
+
+    /// AggregateProviderHome.load (AggregateHomeModel.swift:
+    /// 73-85): daily, shelves, radars, catalog in parallel;
+    /// one failing part never holds the rest.
+    private func loadHome(_ index: Int, force: Bool) async {
+        let platform = homes[index].platform
+        async let daily: Void = loadDaily(index)
+        async let shelves: Void = loadShelves(index, force: force)
+        async let similar: Void = loadSimilar(index, force: force)
+        async let radars: Void = loadRadars(index)
+        async let catalog: Void = loadCatalog(index)
+        _ = await (daily, shelves, similar, radars, catalog)
+        guard homes.indices.contains(index), homes[index].platform === platform else { return }
+        homes[index].isLoading = false
+    }
+
+    private func loadDaily(_ index: Int) async {
+        let platform = homes[index].platform
+        guard platform.isSignedIn, platform.descriptor.supports("dailySongs") else { return }
+        do {
+            let songs = try await platform.dailySongs()
+            guard homes.indices.contains(index) else { return }
+            homes[index].daily = songs
+            AlohaPluginSongRegistry.shared.remember(songs)
+        } catch {
+            guard homes.indices.contains(index) else { return }
+            homes[index].dailyError = error.localizedDescription
+        }
+    }
+
+    /// `loadSuggestions` + HomeSongSuggestionsModel.load
+    /// (AggregateHomeModel.swift:197-207,
+    /// HomeSongRecommendationLists.swift:64-145): signed-in
+    /// platforms with personalizedSuggestions only; seeds are
+    /// 3 liked songs avoiding the previous batch, each asked
+    /// for 12 similar songs, round-robin merged to 36 with
+    /// the liked songs themselves excluded. This section was
+    /// skipped outright, so Aloha's 推荐 lacked
+    /// 「根据你喜爱的歌曲推荐」 that Coda shows first among
+    /// the song sections (Jack 2026-12-14 screenshot).
+    private func loadSimilar(_ index: Int, force: Bool) async {
+        let platform = homes[index].platform
+        guard platform.isSignedIn,
+              platform.descriptor.supports("personalizedSuggestions") else { return }
+        let userID = platform.activeUserID
+        let accountKey = platform.provider + ":" + userID
+        guard let liked = try? await platform.likedSongs(), !liked.isEmpty else { return }
+        let likedIDs = liked.map(\.id)
+        let cacheKey = accountKey + "|" + likedIDs.sorted().joined(separator: ",")
+        if !force, let cached = similarCache[accountKey], cached.key == cacheKey,
+           Date().timeIntervalSince(cached.at) < 300 {
+            guard homes.indices.contains(index), homes[index].platform === platform else { return }
+            homes[index].similar = cached.songs
+            return
+        }
+        // HomeSongSuggestionSelection.seeds (:8-13): unique,
+        // unused first, limit 3.
+        let previous = previousSeeds[accountKey] ?? []
+        var seen = Set<String>()
+        let candidates = liked.shuffled().filter { seen.insert($0.id).inserted }
+        let seeds = Array((candidates.filter { !previous.contains($0.id) }
+            + candidates.filter { previous.contains($0.id) }).prefix(3))
+        let groups = await withTaskGroup(of: (Int, [AlohaPluginSong]?).self) { group in
+            for (offset, seed) in seeds.enumerated() {
+                group.addTask { @MainActor in
+                    (offset, try? await platform.similarSongs(seed, limit: 12))
+                }
+            }
+            var results: [Int: [AlohaPluginSong]] = [:]
+            for await (offset, songs) in group {
+                if let songs { results[offset] = songs }
+            }
+            return seeds.indices.compactMap { results[$0] }
+        }
+        guard homes.indices.contains(index), homes[index].platform === platform,
+              platform.activeUserID == userID
+        else { return }
+        let failed = groups.isEmpty
+        if !failed { previousSeeds[accountKey] = Set(seeds.map(\.id)) }
+        // HomeSongSuggestionSelection.select (:15-27):
+        // round-robin, excluding liked, limit 36.
+        var excluded = Set(likedIDs)
+        var songs: [AlohaPluginSong] = []
+        for row in 0..<(groups.map(\.count).max() ?? 0) {
+            for group in groups where group.indices.contains(row) {
+                if excluded.insert(group[row].id).inserted { songs.append(group[row]) }
+                if songs.count == 36 { break }
+            }
+            if songs.count == 36 { break }
+        }
+        homes[index].similar = songs
+        AlohaPluginSongRegistry.shared.remember(songs)
+        if !failed { similarCache[accountKey] = (cacheKey, Date(), songs) }
+    }
+
+    /// HomeDiscoveryModel.load fallback shape
+    /// (HomeDiscoveryModel.swift:42-103): server feed first,
+    /// then playlists/trending/regional fallbacks.
+    private func loadShelves(_ index: Int, force: Bool) async {
+        let platform = homes[index].platform
+        let slots = platform.homeBlocks.map(\.slot)
+        guard !slots.isEmpty else { return }
+        let server = (try? await platform.homeFeed(refresh: force)) ?? [:]
+        guard homes.indices.contains(index) else { return }
+        for slot in slots {
+            if let fresh = server[slot] { homes[index].contents[slot] = fresh }
+        }
+        await withTaskGroup(of: (String, AlohaHomeContent?).self) { group in
+            for slot in slots where server[slot] == nil {
+                group.addTask { @MainActor in
+                    (slot, await Self.fallback(platform, slot: slot))
+                }
+            }
+            for await (slot, fresh) in group {
+                guard homes.indices.contains(index) else { continue }
+                if let fresh { homes[index].contents[slot] = fresh }
+                else { homes[index].failedSlots.insert(slot) }
+            }
+        }
+        for content in homes[index].contents.values {
+            if case .songs(let songs) = content { AlohaPluginSongRegistry.shared.remember(songs) }
+        }
+    }
+
+    private static func fallback(_ platform: AlohaScriptPlatform, slot: String) async -> AlohaHomeContent? {
+        switch slot {
+        case "playlists":
+            guard let playlists = try? await platform.recommendedPlaylists(limit: 30) else { return nil }
+            return .playlists(playlists)
+        case "trending":
+            guard let songs = try? await platform.homeSongs(areaID: 0) else { return nil }
+            return .songs(Array(songs.prefix(100)))
+        case "regional":
+            var batches: [[AlohaPluginSong]] = []
+            for area in [7, 96, 8, 16] {
+                if let songs = try? await platform.homeSongs(areaID: area) { batches.append(songs) }
+            }
+            guard !batches.isEmpty else { return nil }
+            var seen = Set<String>()
+            var merged: [AlohaPluginSong] = []
+            for round in 0..<(batches.map(\.count).max() ?? 0) {
+                for batch in batches where batch.indices.contains(round) {
+                    if seen.insert(batch[round].id).inserted { merged.append(batch[round]) }
+                }
+            }
+            return .songs(Array(merged.prefix(100)))
+        default:
+            if let block = platform.homeBlock(slot), block.isOptional {
+                return block.layout == .songs ? .songs([]) : .playlists([])
+            }
+            return nil
+        }
+    }
+
+    private func loadRadars(_ index: Int) async {
+        let platform = homes[index].platform
+        guard platform.isSignedIn, platform.descriptor.supports("radarPlaylists") else { return }
+        guard let radars = try? await platform.radarPlaylists(), homes.indices.contains(index) else { return }
+        homes[index].radars = radars
+    }
+
+    private func loadCatalog(_ index: Int) async {
+        let platform = homes[index].platform
+        async let albums = platform.descriptor.supports("newAlbums")
+            ? try? await platform.newAlbums(limit: 30) : nil
+        async let artists = platform.descriptor.supports("topArtists")
+            ? try? await platform.topArtists(limit: 60) : nil
+        let (freshAlbums, freshArtists) = await (albums, artists)
+        guard homes.indices.contains(index) else { return }
+        if let freshAlbums { homes[index].albums = freshAlbums }
+        if let freshArtists { homes[index].artists = freshArtists }
+    }
+}
+
+
+// MARK: - Value navigation (Coda Destination)
+//
+// Coda keeps every pushed page as a value in the tab's path:
+// `Destination: Hashable` (Navigation.swift:148-174), paths
+// held at the window root (IOSMainWindow.swift:844-846),
+// `NavigationStack(path:)` per tab (:1334) and one
+// `navigationDestination(for: Destination.self)` registration
+// (Navigation.swift:203). Rotation only resizes; the path
+// survives. Aloha's recommend/explore subpages were anonymous
+// `NavigationLink { destination }` pushes (plus a `@State`
+// songs page), which are not in any path: Duo rotation flips
+// size class, the bar's section set changes (barSlots 4/7)
+// and the tab form switches sidebar/tab-bar-only, the stack
+// rebuilds, and every anonymous push fell back to the
+// recommend/explore home (Jack 2026-12-14). These routes are
+// the same pages as values; the platform travels as its
+// provider id and is resolved back at the destination, as
+// Coda's cases carry ids, not objects (:152-173).
+enum AlohaBrowseRoute: Hashable {
+    case playlist(AlohaPluginPlaylist, provider: String, current: AlohaCoverFlowShortcut)
+    case album(AlohaPluginAlbum, provider: String, current: AlohaCoverFlowShortcut)
+    case artist(AlohaPluginArtist, provider: String)
+    case songs(AlohaSongsPageRequest)
+    case toplists
+    case providerToplists(provider: String)
+    case category(AlohaExploreCategory)
+    case collection(MusicCollection)
+    case aggregateGrid(AlohaAggregateGrid)
+    case searchKind(kind: String, query: String, scope: String)
+}
+
+/// AggregatePage grid payload (AggregateHomeView.swift:457-527):
+/// one platform section in full, as values so rotation keeps it.
+enum AlohaAggregateGrid: Hashable {
+    case playlists([AlohaPluginPlaylist], provider: String, title: String)
+    case albums([AlohaPluginAlbum], provider: String, title: String)
+    case artists([AlohaPluginArtist], provider: String, title: String)
+
+    var provider: String {
+        switch self {
+        case .playlists(_, let provider, _), .albums(_, let provider, _),
+             .artists(_, let provider, _): provider
+        }
+    }
+    var title: String {
+        switch self {
+        case .playlists(_, _, let title), .albums(_, _, let title),
+             .artists(_, _, let title): title
+        }
+    }
+}
+
+extension View {
+    /// The one registration for `AlohaBrowseRoute`, mounted
+    /// once per stack root (Coda `DestinationsModifier`,
+    /// Navigation.swift:195-203): the app's tab stacks and
+    /// the plugin/home stack. A platform that is no longer
+    /// browsing (switched off since the push) shows Coda's
+    /// empty page text instead of a dead destination.
+    func alohaBrowseDestinations(viewModel: AlohaViewModel) -> some View {
+        navigationDestination(for: AlohaBrowseRoute.self) { route in
+            AlohaBrowseDestination(route: route, viewModel: viewModel)
+        }
+    }
+
+    /// Plugin build only: the app registers the same
+    /// destinations once per tab stack, and a second
+    /// registration in its home stack would shadow it.
+    @ViewBuilder
+    func alohaBrowseDestinationsInPlugin(viewModel: AlohaViewModel) -> some View {
+        #if ALOHA_APP
+        self
+        #else
+        alohaBrowseDestinations(viewModel: viewModel)
+        #endif
+    }
+}
+
+private struct AlohaBrowseDestination: View {
+    let route: AlohaBrowseRoute
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var manager = AlohaPluginManager.shared
+
+    private func platform(_ provider: String) -> AlohaScriptPlatform? {
+        manager.browsingPlatforms.first { $0.provider == provider }
+    }
+
+    @ViewBuilder
+    var body: some View {
+        switch route {
+        case .playlist(let playlist, let provider, let current):
+            if let platform = platform(provider) {
+                AlohaPluginPlaylistView(playlist: playlist, platform: platform,
+                                        viewModel: viewModel, current: current)
+            } else { empty }
+        case .album(let album, let provider, let current):
+            if let platform = platform(provider) {
+                AlohaPluginAlbumView(album: album, platform: platform,
+                                     viewModel: viewModel, current: current)
+            } else { empty }
+        case .artist(let artist, let provider):
+            if let platform = platform(provider) {
+                AlohaPluginArtistView(artist: artist, platform: platform, viewModel: viewModel)
+            } else { empty }
+        case .songs(let request):
+            AlohaPluginSongsView(request: request, viewModel: viewModel)
+        case .toplists:
+            AlohaToplistsView(platforms: manager.browsingPlatforms, viewModel: viewModel)
+        case .providerToplists(let provider):
+            if let platform = platform(provider) {
+                AlohaProviderToplistsView(platform: platform,
+                                          platforms: manager.browsingPlatforms,
+                                          viewModel: viewModel)
+            } else { empty }
+        case .category(let category):
+            AlohaExploreCategoryView(category: category, viewModel: viewModel)
+        case .collection(let collection):
+            MusicCollectionView(collection: collection, viewModel: viewModel)
+        case .aggregateGrid(let grid):
+            if let platform = platform(grid.provider) {
+                AlohaAggregateGridView(grid: grid, platform: platform, viewModel: viewModel)
+            } else { empty }
+        case .searchKind(let kind, let query, let scope):
+            AlohaSearchKindView(kind: kind, query: query, scope: scope, viewModel: viewModel)
+        }
+    }
+
+    private var empty: some View {
+        Text(L.string("coda.noContent"))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct AlohaRecommendView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    /// Observed directly so a colour-theme change recolours
+    /// this page at once (Jack 2026-12-13), like 音乐库.
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    /// 推荐 follows the colour theme in both mini-bar sets
+    /// (Jack 2026-12-14: 推荐/探索 adapt the colour theme;
+    /// immersive .primary left the chevrons black against
+    /// the theme canvas). Detail pages keep their own
+    /// artwork rule (AlohaPluginSongListPage).
+    private var accent: Color { settingsStore.settings.themeAccent }
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var aggregate = AlohaAggregateMode.shared
+    @ObservedObject private var model = AlohaRecommendModel.shared
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// PhonePageLayout.contentInset (GlassTabBar.swift:30-38):
+    /// phone idiom 20 even on Duo's regular-width outer
+    /// landscape / inner screen, else 24. A size-class read
+    /// gave 24 there and the shelves sat 4pt further right
+    /// than Coda's (探索 already reads idiom,
+    /// AlohaExploreLayout).
+    private var inset: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .phone ? 20 : 24
+    }
+
+    private var platforms: [AlohaScriptPlatform] { manager.browsingPlatforms }
+
+    var body: some View {
+        ScrollView {
+            // HomeLayout.sectionSpacing = discoverySection 32
+            // (HomeView.swift:5, Theme.swift:65). Lazy, as
+            // Coda's page is: AggregateHomeView.swift:23-28
+            // puts its sections in a PageSectionStack, which
+            // on iOS is a LazyVStack (PageSectionStack.swift:
+            // 16) — the eager VStack built every platform's
+            // shelves (and their cover loads) before the
+            // first frame, however far down they sat (perf
+            // audit A, 2026-12-14). Spacing unchanged.
+            LazyVStack(alignment: .leading, spacing: 32) {
+                if platforms.isEmpty {
+                    // AggregateHomeView.emptyPage (:65-69).
+                    Text(L.string("coda.noContent"))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 360)
+                } else {
+                    featuredRow
+                    ForEach(sections) { section in
+                        sectionView(section)
+                    }
+                }
+            }
+            // Shelves are full-bleed with the inset inside the
+            // horizontal stack (HorizontalPagingScrollView
+            // :96); headers carry it themselves. No max width
+            // cap in Coda.
+            .padding(.bottom, inset - 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .tint(accent)
+        .navigationTitle(L.string("coda.recommend"))
+        // Coda pageTitle = .largeTitle.bold() (Theme.swift:74),
+        // tab-root title (AggregateHomeView:54 / SearchView:360-362).
+        .navigationBarTitleDisplayMode(.large)
+        .alohaPlayerInset(player: viewModel.player)
+        .refreshable { await model.load(platforms: platforms, force: true) }
+        .task(id: platforms.map { $0.provider + ":" + ($0.isSignedIn ? "1" : "0") }.joined(separator: "|")) {
+            await model.load(platforms: platforms)
+        }
+    }
+
+    // Featured row (AggregateHomeView.swift:74-113,
+    // AggregateHomeModel.swift:290-390).
+    private struct Feature: Identifiable {
+        enum Action { case daily, mix, playlist(AlohaPluginPlaylist) }
+        let id: String
+        let platform: AlohaScriptPlatform
+        let coverURL: URL?
+        let headline: String
+        let caption: String
+        let detail: String
+        let action: Action
+        var tracks: [AlohaPluginSong] = []
+    }
+
+    private var features: [Feature] {
+        let groups = model.homes.map { home -> [Feature] in
+            let platform = home.platform
+            var mixes: [Feature] = []
+            let dailyCover = home.daily.first?.coverURL
+            if !home.daily.isEmpty {
+                mixes.append(Feature(
+                    id: "daily:\(home.id)", platform: platform, coverURL: dailyCover,
+                    headline: platform.dailyTitle, caption: L.string("coda.featured.dailyCaption"),
+                    detail: Self.artists(in: home.daily), action: .daily, tracks: home.daily))
+            }
+            if platform.isSignedIn, let mix = platform.descriptor.continuousMix {
+                let headline = switch mix {
+                case "guessYouLike": L.string("coda.featured.guessYouLike")
+                case "scenes": L.string("coda.featured.scenes")
+                default: L.string("coda.featured.personalFm")
+                }
+                mixes.append(Feature(
+                    id: "fm:\(home.id)", platform: platform,
+                    coverURL: home.daily.dropFirst().first?.coverURL ?? dailyCover,
+                    headline: headline, caption: L.string("coda.featured.continuous"),
+                    detail: L.string("coda.featured.continuousDetail"), action: .mix))
+            }
+            var covers = home.radars.prefix(3).map { radar in
+                Feature(id: "radar:\(radar.id)", platform: platform, coverURL: radar.playlist.coverURL,
+                        headline: radar.playlist.title, caption: L.string("coda.featured.radarCaption"),
+                        detail: radar.subtitle ?? L.string("coda.featured.radarDetail"),
+                        action: .playlist(radar.playlist))
+            }
+            let known = Set(home.radars.map(\.playlist.id))
+            // featuredPlaylists (AggregateHomeModel.swift:51-58):
+            // playlist blocks except radios, the daily playlist
+            // itself filtered out (isDaily, PluginModels:62).
+            var seenPlaylists = Set<String>()
+            let featured = home.platform.homeBlocks
+                .filter { $0.layout == .playlists && $0.slot != "radios" }
+                .flatMap { slot -> [AlohaPluginPlaylist] in
+                    if case .playlists(let items) = home.contents[slot.slot] { return items }
+                    return []
+                }
+                .filter { $0.data[AlohaPluginModels.dailyKey]?.bool != true }
+                .filter { seenPlaylists.insert($0.id).inserted }
+            covers += featured.filter { !known.contains($0.id) }.prefix(max(0, 4 - covers.count)).map { playlist in
+                Feature(id: "playlist:\(home.id):\(playlist.id)", platform: platform,
+                        coverURL: playlist.coverURL, headline: playlist.title,
+                        caption: L.string("coda.recommendedPlaylists"),
+                        detail: playlist.data[AlohaPluginModels.copywriterKey]?.string
+                            ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string
+                            ?? platform.descriptor.name,
+                        action: .playlist(playlist))
+            }
+            var result: [Feature] = []
+            for index in 0..<max(mixes.count, covers.count) {
+                if mixes.indices.contains(index) { result.append(mixes[index]) }
+                if covers.indices.contains(index) { result.append(covers[index]) }
+            }
+            return result
+        }
+        return (0..<(groups.map(\.count).max() ?? 0)).flatMap { index in
+            groups.compactMap { $0.indices.contains(index) ? $0[index] : nil }
+        }
+    }
+
+    private static func artists(in tracks: [AlohaPluginSong], limit: Int = 6) -> String {
+        var seen = Set<String>()
+        let names = tracks.flatMap { $0.artists.components(separatedBy: " / ") }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard names.count > limit else { return names.joined(separator: "、") }
+        return String(format: L.string("coda.featured.artistsMore"),
+                      names.prefix(limit).joined(separator: "、"))
+    }
+
+    @ViewBuilder
+    private var featuredRow: some View {
+        let features = features
+        if !features.isEmpty || model.homes.contains(where: \.isLoading) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(L.string("coda.featured.title"))
+                    .font(.title2.weight(.semibold).bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, inset)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        if features.isEmpty {
+                            ForEach(0..<5, id: \.self) { _ in
+                                // SkeletonView Radius.cover=22
+                                // (Components:20-34), filled with
+                                // the colour theme (Jack
+                                // 2026-12-14), not system grey.
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .fill(accent.opacity(0.16))
+                                    .frame(width: 250, height: 334)
+                            }
+                        }
+                        ForEach(features) { feature in
+                            featureCard(feature)
+                        }
+                    }
+                    .padding(.horizontal, inset)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    private func featureCard(_ feature: Feature) -> some View {
+        Button {
+            if case .mix = feature.action {
+                Task { await playMix(feature) }
+            }
+        } label: {
+            featuredCardBody(feature)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { Button(L.string("player.play"), systemImage: "play.fill") {
+            Task { await playFeature(feature) }
+        } }
+        .overlay {
+            switch feature.action {
+            case .daily:
+                NavigationLink(value: AlohaBrowseRoute.songs(AlohaSongsPageRequest(
+                    title: feature.headline, platform: feature.platform, songs: feature.tracks))) {
+                    Color.clear
+                }
+                .buttonStyle(.plain)
+            case .playlist(let playlist):
+                NavigationLink(value: AlohaBrowseRoute.playlist(
+                    playlist, provider: feature.platform.provider, current: .recommend)) {
+                    Color.clear
+                }
+                .buttonStyle(.plain)
+            case .mix:
+                EmptyView()
+            }
+        }
+    }
+
+    /// FeaturedCard (FeaturedCard.swift:4-66): 250×334, cover
+    /// melting into the label area, mark top-trailing.
+    private func featuredCardBody(_ feature: Feature) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            // FeaturedCoverArtwork (FeaturedCard.swift:74-148):
+            // theme panel fallback, mirrored blurred cover
+            // below, sharp 250 square masked out at 0.78,
+            // gradient clear 0.55 -> black 0.42.
+            settingsStore.settings.themePanel
+            if let cover = feature.coverURL {
+                CachedCoverImage(url: cover) { image in
+                    ZStack(alignment: .top) {
+                        image.resizable().scaledToFill()
+                            .frame(width: 125, height: 125).clipped()
+                            .blur(radius: 10, opaque: true)
+                            .scaleEffect(x: 2.3, y: -2.3)
+                            .frame(width: 250, height: 250)
+                            .offset(y: 250 * 0.66)
+                        image.resizable().scaledToFill()
+                            .frame(width: 250, height: 250).clipped()
+                            .mask {
+                                LinearGradient(stops: [.init(color: .black, location: 0),
+                                                       .init(color: .black, location: 0.78),
+                                                       .init(color: .clear, location: 1)],
+                                               startPoint: .top, endPoint: .bottom)
+                            }
+                    }
+                } placeholder: { Color.clear }
+                .frame(width: 250, height: 334, alignment: .top)
+                .clipped()
+            }
+            LinearGradient(stops: [.init(color: .clear, location: 0.55),
+                                   .init(color: .black.opacity(0.42), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(feature.caption).font(.system(size: 13)).opacity(0.9).lineLimit(1)
+                Text(AlohaContentText.display(feature.headline)).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                Text(AlohaContentText.display(feature.detail)).font(.system(size: 14)).opacity(0.95).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.bottom, 16)
+            .foregroundStyle(.white)
+        }
+        .frame(width: 250, height: 334)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.14), radius: 10, y: 5)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(feature.platform.descriptor.name)，\(AlohaContentText.display(feature.headline))，\(AlohaContentText.display(feature.detail))")
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 6) {
+                AlohaPlatformMark(provider: feature.platform.provider,
+                                  glyph: feature.platform.descriptor.glyph,
+                                  shortName: feature.platform.descriptor.shortName,
+                                  name: feature.platform.descriptor.name, size: 20)
+                Text(feature.platform.descriptor.shortName)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+            }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.45), radius: 4)
+            .padding(.top, 17).padding(.trailing, 16)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    /// AggregateFeatureCard.play (AggregateHomeView.swift:183-195).
+    private func playFeature(_ feature: Feature) async {
+        switch feature.action {
+        case .mix:
+            await playMix(feature)
+        case .daily:
+            if !feature.tracks.isEmpty {
+                alohaPlayPluginSongs(feature.tracks, at: 0, title: feature.headline,
+                                     viewModel: viewModel)
+            }
+        case .playlist(let playlist):
+            if let result = try? await feature.platform.playlistDetail(playlist),
+               !result.songs.isEmpty {
+                alohaPlayPluginSongs(result.songs, at: 0, title: feature.headline,
+                                     viewModel: viewModel)
+            }
+        }
+    }
+
+    private func playMix(_ feature: Feature) async {
+        let platform = feature.platform
+        guard platform.descriptor.continuousMix == "personalFM",
+              platform.has("recommendations@1", "getPersonalFm") else {
+            AlohaPluginToastCenter.shared.show(L.string("coda.mixUnsupported"))
+            return
+        }
+        do {
+            let songs = try await platform.personalFm()
+            guard !songs.isEmpty else { throw SourceError.noResource }
+            alohaPlayPluginSongs(songs, at: 0, title: feature.headline, viewModel: viewModel)
+        } catch {
+            AlohaPluginToastCenter.shared.show(error.localizedDescription)
+        }
+    }
+
+    // Sections (AggregateSection, AggregateHomeView.swift:
+    // 185-266): songs → playlists → albums → artists.
+    private struct Section: Identifiable {
+        enum Content {
+            case failure(title: String, message: String)
+            case loading(title: String)
+            case songs([AlohaPluginSong], title: String)
+            case playlists([AlohaPluginPlaylist], slot: String)
+            case albums([AlohaPluginAlbum])
+            case artists([AlohaPluginArtist])
+        }
+        let id: String
+        let home: AlohaRecommendModel.PlatformHome
+        let content: Content
+        var group: Int {
+            switch content {
+            case .failure, .loading, .songs: 1
+            case .playlists: 2
+            case .albums: 3
+            case .artists: 4
+            }
+        }
+    }
+
+    private var sections: [Section] {
+        // Featured cards' playlists leave the shelves below
+        // (AggregateHomeView.swift:13,33, playlistShelves
+        // AggregateHomeModel.swift:178-186).
+        let featuredIDs = Set(features.compactMap { feature -> String? in
+            if case .playlist(let playlist) = feature.action {
+                return feature.platform.provider + ":" + playlist.id
+            }
+            return nil
+        })
+        let all = model.homes.flatMap { home -> [Section] in
+            let platform = home.platform
+            // songSlots (AggregateHomeModel.swift:157-175): a
+            // song block half-repeating the daily songs or an
+            // earlier song block is not shown again.
+            var shown: [Set<String>] = [Set(home.daily.map(\.id))]
+            var songSlots = Set<String>()
+            for block in platform.homeBlocks
+            where block.layout == .songs
+                && platform.homeModules.contains(.discovery(block.slot)) {
+                guard case .songs(let tracks) = home.contents[block.slot] else {
+                    songSlots.insert(block.slot); continue
+                }
+                let ids = Set(tracks.map(\.id))
+                let repeats = !ids.isEmpty && shown.contains {
+                    $0.intersection(ids).count * 2 >= ids.count
+                }
+                guard !repeats else { continue }
+                shown.append(ids)
+                songSlots.insert(block.slot)
+            }
+            // playlistShelves (AggregateHomeModel.swift:178-186):
+            // featured excluded, later shelves deduped against
+            // earlier ones, in block order.
+            var seenPlaylists = featuredIDs
+            var shelves: [String: [AlohaPluginPlaylist]] = [:]
+            for block in platform.homeBlocks where block.layout == .playlists {
+                guard case .playlists(let items) = home.contents[block.slot] else { continue }
+                let fresh = items.filter {
+                    seenPlaylists.insert(platform.provider + ":" + $0.id).inserted
+                }
+                if !fresh.isEmpty { shelves[block.slot] = fresh }
+            }
+            var result: [Section] = []
+            if home.daily.isEmpty, !home.isLoading, let error = home.dailyError {
+                result.append(Section(id: "daily:\(home.id)", home: home,
+                                      content: .failure(title: platform.dailyTitle, message: error)))
+            }
+            for module in platform.homeModules {
+                switch module {
+                case .scenes:
+                    continue // stated gap
+                case .similar:
+                    // AggregateHomeView.swift:269-272.
+                    if !home.similar.isEmpty {
+                        result.append(Section(id: "similar:\(home.id)", home: home,
+                                              content: .songs(home.similar,
+                                                              title: L.string("coda.likedRecommendations"))))
+                    }
+                case .albums:
+                    if !home.albums.isEmpty {
+                        result.append(Section(id: "albums:\(home.id)", home: home, content: .albums(home.albums)))
+                    }
+                case .artists:
+                    if !home.artists.isEmpty {
+                        result.append(Section(id: "artists:\(home.id)", home: home, content: .artists(home.artists)))
+                    }
+                case .discovery(let slot) where platform.showsSongRows(slot):
+                    if !songSlots.contains(slot) {
+                        continue
+                    } else if case .songs(let tracks) = home.contents[slot], !tracks.isEmpty {
+                        result.append(Section(id: "\(module.id):\(home.id)", home: home,
+                                              content: .songs(tracks, title: platform.homeTitle(for: slot))))
+                    } else if home.isLoading, home.contents[slot] == nil {
+                        result.append(Section(id: "\(module.id):\(home.id)", home: home,
+                                              content: .loading(title: platform.homeTitle(for: slot))))
+                    }
+                case .discovery(let slot):
+                    if let items = shelves[slot], !items.isEmpty {
+                        result.append(Section(id: "\(module.id):\(home.id)", home: home,
+                                              content: .playlists(items, slot: slot)))
+                    }
+                }
+            }
+            if !home.failedSlots.isEmpty, !home.isLoading, home.contents.isEmpty {
+                result.append(Section(id: "failed:\(home.id)", home: home,
+                                      content: .failure(title: L.string("coda.recommend"),
+                                                        message: L.string("coda.recommendFailed"))))
+            }
+            return result
+        }
+        return (1...4).flatMap { group in all.filter { $0.group == group } }
+    }
+
+    @ViewBuilder
+    private func sectionView(_ section: Section) -> some View {
+        let platform = section.home.platform
+        // AggregateSectionView (AggregateHomeView.swift:313-405):
+        // cover shelves headerSpacing=16, song/failure/loading
+        // songHeaderSpacing=4 (HomeView.swift:6-9).
+        let isSongLike: Bool = switch section.content {
+        case .failure, .loading, .songs: true
+        case .playlists, .albums, .artists: false
+        }
+        VStack(alignment: .leading, spacing: isSongLike ? 4 : 16) {
+            switch section.content {
+            case .failure(let title, let message):
+                header(platform, title)
+                HStack(spacing: 12) {
+                    Text(message).foregroundStyle(.secondary).lineLimit(2)
+                    Button(L.string("coda.retry")) {
+                        Task { await model.load(platforms: platforms, force: true) }
+                    }
+                }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                .padding(.horizontal, inset)
+            case .loading(let title):
+                header(platform, title)
+                songShelfSkeleton
+            case .songs(let tracks, let title):
+                header(platform, title, route: .songs(AlohaSongsPageRequest(
+                    title: title, platform: platform, songs: tracks)))
+                songShelf(tracks, title: title)
+            case .playlists(let playlists, let slot):
+                header(platform, platform.homeTitle(for: slot),
+                       route: .aggregateGrid(.playlists(
+                           playlists, provider: platform.provider,
+                           title: platform.homeTitle(for: slot))))
+                coverShelf(count: playlists.count) { index in
+                    let playlist = playlists[index]
+                    NavigationLink(value: AlohaBrowseRoute.playlist(
+                        playlist, provider: platform.provider, current: .recommend)) {
+                        AlohaPluginPlaylistCard(
+                            playlist: playlist,
+                            subtitle: slot == "radios"
+                                ? playlist.data[AlohaPluginModels.copywriterKey]?.string
+                                    ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string
+                                : nil,
+                            width: 178, showsPlayCount: true, codaCover: true, placeholderAccent: accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+            case .albums(let albums):
+                header(platform, L.string("coda.newAlbums"),
+                       route: .aggregateGrid(.albums(
+                           albums, provider: platform.provider,
+                           title: L.string("coda.newAlbums"))))
+                coverShelf(count: albums.count) { index in
+                    let album = albums[index]
+                    NavigationLink(value: AlohaBrowseRoute.album(
+                        album, provider: platform.provider, current: .recommend)) {
+                        AlohaPluginPlaylistCard(
+                            playlist: AlohaPluginPlaylist(
+                                id: album.id, title: album.title, coverURL: album.coverURL,
+                                trackCount: album.trackCount ?? 0, ownerID: nil,
+                                isOwned: nil, isSubscribed: nil, data: [:], provider: album.provider),
+                            subtitle: album.artistName, width: 178, codaCover: true, placeholderAccent: accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+            case .artists(let artists):
+                header(platform, L.string("coda.recommendedArtists"),
+                       route: .aggregateGrid(.artists(
+                           artists, provider: platform.provider,
+                           title: L.string("coda.recommendedArtists"))))
+                artistShelf(artists, platform: platform)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func header(_ platform: AlohaScriptPlatform, _ title: String,
+                        route: AlohaBrowseRoute? = nil) -> some View {
+        AlohaPluginSectionHeader(platform: platform, title: title,
+                                 codaStyle: true, accent: accent, route: route)
+            .padding(.horizontal, inset)
+    }
+
+    /// HomeCoverShelf (HomeCoverShelf.swift:4-27): two rows,
+    /// column-major, LazyHStack spacing component=16, column
+    /// VStack spacing group=24, inset inside the scroller.
+    private func coverShelf<Card: View>(count: Int,
+                                        @ViewBuilder card: @escaping (Int) -> Card) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 16) {
+                ForEach(0..<((count + 1) / 2), id: \.self) { column in
+                    VStack(alignment: .leading, spacing: 24) {
+                        ForEach(column * 2..<min(column * 2 + 2, count), id: \.self) { card($0) }
+                    }
+                }
+            }
+            .padding(.horizontal, inset)
+        }
+        .scrollClipDisabled()
+    }
+
+    /// ProfileDetailCoverShelf + ProfileDetailArtistCardBody
+    /// (ProfileDetailLayout.swift:39-94): single row, spacing
+    /// component=16; cover 80 compact / 100 regular, radius
+    /// artist=12, name headline one line, no subtitle.
+    private func artistShelf(_ artists: [AlohaPluginArtist],
+                             platform: AlohaScriptPlatform) -> some View {
+        let side: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 80 : 100
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(artists) { artist in
+                    NavigationLink(value: AlohaBrowseRoute.artist(
+                        artist, provider: platform.provider)) {
+                        VStack(spacing: 8) {
+                            Group {
+                                if let cover = artist.coverURL {
+                                    CachedCoverImage(url: cover) { image in
+                                        image.resizable().scaledToFill()
+                                    } placeholder: {
+                                        settingsStore.settings.themePanel.opacity(0.5)
+                                    }
+                                } else {
+                                    ZStack {
+                                        settingsStore.settings.themePanel.opacity(0.5)
+                                        Image(systemName: "music.note")
+                                            .font(.system(size: 20, weight: .medium))
+                                            .foregroundStyle(.quaternary)
+                                    }
+                                }
+                            }
+                            .frame(width: side, height: side)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            Text(AlohaContentText.display(artist.name)).font(.headline)
+                                .foregroundStyle(.primary).lineLimit(1)
+                        }
+                        .frame(width: side)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, inset)
+        }
+        .scrollClipDisabled()
+    }
+
+    /// MusicTrackPanel horizontal (TrackListScrollView.swift:
+    /// 161-285, AggregateHomeView.swift:387-395): 3 dense rows
+    /// (56, artwork 44), column 357 capped by available-20 peek,
+    /// column spacing group=24, inset trackListInset=inset-12,
+    /// no panel, no separators.
+    private func songShelf(_ tracks: [AlohaPluginSong], title: String) -> some View {
+        GeometryReader { geometry in
+            let trackInset = inset - 12
+            let available = max(1, geometry.size.width - 2 * trackInset)
+            let peek: CGFloat = UIDevice.current.userInterfaceIdiom == .phone && tracks.count > 3 ? 20 : 0
+            let columnWidth = max(1, min(357, available - peek))
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 24) {
+                    ForEach(0..<((tracks.count + 2) / 3), id: \.self) { column in
+                        VStack(spacing: 1) {
+                            ForEach(column * 3..<min(column * 3 + 3, tracks.count), id: \.self) { index in
+                                Button {
+                                    alohaPlayPluginSongs(tracks, at: index, title: title,
+                                                         viewModel: viewModel)
+                                } label: {
+                                    AlohaPluginSongRow(song: tracks[index], accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == tracks[index].playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, dense: true)
+                                        .frame(width: columnWidth, height: 56)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, trackInset)
+            }
+            .scrollClipDisabled()
+        }
+        .frame(height: 3 * 56 + 2)
+    }
+
+    /// MusicLibraryLoadingView horizontal 3 rows
+    /// (TrackListScrollView.swift:69-160): same column rule,
+    /// dense row 56, artwork 44 radius 6, skeleton lines.
+    private var songShelfSkeleton: some View {
+        GeometryReader { geometry in
+            let trackInset = inset - 12
+            let available = max(1, geometry.size.width - 2 * trackInset)
+            let columnWidth = max(1, min(357, available - (UIDevice.current.userInterfaceIdiom == .phone ? 20 : 0)))
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHGrid(rows: Array(repeating: GridItem(.fixed(56), spacing: 1), count: 3),
+                          spacing: 24) {
+                    ForEach(0..<12, id: \.self) { _ in
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(accent.opacity(0.16))
+                                .frame(width: 44, height: 44)
+                            VStack(alignment: .leading, spacing: 4) {
+                                RoundedRectangle(cornerRadius: 4).fill(accent.opacity(0.16))
+                                    .frame(height: 20)
+                                RoundedRectangle(cornerRadius: 4).fill(accent.opacity(0.16))
+                                    .frame(maxWidth: 140).frame(height: 16)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            RoundedRectangle(cornerRadius: 3).fill(accent.opacity(0.16))
+                                .frame(width: 30, height: 10)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(width: columnWidth, height: 56)
+                    }
+                }
+                .padding(.horizontal, trackInset)
+            }
+            .scrollClipDisabled()
+        }
+        .frame(height: 3 * 56 + 2)
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - 探索 page (SearchView + ExploreShelves)
+
+struct AlohaExploreCategory: Identifiable, Hashable {
+    struct Source: Hashable {
+        let platform: AlohaScriptPlatform
+        let feed: String
+        static func == (lhs: Source, rhs: Source) -> Bool {
+            lhs.platform === rhs.platform && lhs.feed == rhs.feed
+        }
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(ObjectIdentifier(platform)); hasher.combine(feed)
+        }
+    }
+    let title: String
+    var sources: [Source]
+    var id: String { title }
+
+    /// ExploreCategory.all (AggregateExplore.swift:21-41).
+    @MainActor
+    static func all(of platforms: [AlohaScriptPlatform]) -> [AlohaExploreCategory] {
+        let aliases = ["国语": "华语", "电音": "电子", "嘻哈": "说唱",
+                       "动漫": "ACG", "老歌": "怀旧", "官方歌单": "官方"]
+        let shelves = platforms.flatMap { platform in platform.exploreShelves.map { (platform, $0) } }
+        var result: [AlohaExploreCategory] = []
+        for tier in [AlohaExploreTier.recommended, .popular, .curated, .styles] {
+            for (platform, shelf) in shelves where shelf.tier == tier {
+                let title = aliases[shelf.title] ?? shelf.title
+                let source = Source(platform: platform, feed: shelf.feed)
+                if let index = result.firstIndex(where: { $0.title == title }) {
+                    if !result[index].sources.contains(where: { $0.platform === platform }) {
+                        result[index].sources.append(source)
+                    }
+                } else {
+                    result.append(AlohaExploreCategory(title: title, sources: [source]))
+                }
+            }
+        }
+        return result
+    }
+}
+
+@MainActor
+final class AlohaExploreCategoryModel: ObservableObject {
+    struct Item: Identifiable {
+        let playlist: AlohaPluginPlaylist
+        let platform: AlohaScriptPlatform
+        var id: String { playlist.provider + ":" + playlist.id }
+    }
+
+    @Published private(set) var items: [Item] = []
+    @Published private(set) var isLoading = false
+    /// Whether the category has answered once, successfully
+    /// or not (AggregateExplore.swift:97-98).
+    @Published private(set) var isSettled = false
+    @Published private var states: [String: State] = [:]
+
+    private struct State {
+        var nextOffset: Int? = 0
+        var error: String?
+    }
+
+    private var keys: [String] = []
+    private var sourcesByKey: [String: AlohaExploreCategory.Source] = [:]
+    /// Each round holds one page of every platform that still
+    /// has one, so later pages never move the cards already
+    /// shown (AggregateExplore.swift:110-113).
+    private var rounds: [[String: [Item]]] = []
+    private var generation = UUID()
+    private var loadedKey = ""
+    /// PanelRefreshGate (PanelRefresh.swift:7-32): a successful
+    /// load answers for 900s; failure is never cached, force
+    /// always reloads.
+    private var successfulKey: String?
+    private var successfulAt: Date?
+
+    /// A shelf and the page behind its header share what is
+    /// already loaded (AggregateExplore.swift:118-124).
+    private static var models: [String: AlohaExploreCategoryModel] = [:]
+    static func shared(_ title: String) -> AlohaExploreCategoryModel {
+        if let model = models[title] { return model }
+        let model = AlohaExploreCategoryModel()
+        models[title] = model
+        return model
+    }
+
+    private var eligible: [String] { keys.filter { states[$0]?.nextOffset != nil && states[$0]?.error == nil } }
+    private var failed: [String] { keys.filter { states[$0]?.error != nil } }
+    var hasMore: Bool { !eligible.isEmpty }
+    /// A failed platform only interrupts once the others have
+    /// nothing left (AggregateExplore.swift:126-130).
+    var errorMessage: String? {
+        !isLoading && eligible.isEmpty ? failed.first.flatMap { states[$0]?.error } : nil
+    }
+    private(set) var revision = 0
+
+    private func key(_ source: AlohaExploreCategory.Source) -> String {
+        source.platform.provider + "\u{1}" + source.feed + "\u{1}" + source.platform.activeUserID
+    }
+
+    func refresh(_ category: AlohaExploreCategory, force: Bool = false) async {
+        let loadKey = category.sources.map(key).joined(separator: "|")
+        if !force {
+            guard !(isLoading && loadKey == loadedKey) else { return }
+            if successfulKey == loadKey, let successfulAt,
+               Date().timeIntervalSince(successfulAt) < 900 { return }
+        }
+        guard !(isLoading && loadKey == loadedKey) || force else { return }
+        loadedKey = loadKey
+        keys = category.sources.map(key)
+        sourcesByKey = Dictionary(uniqueKeysWithValues: zip(keys, category.sources))
+        generation = UUID()
+        states = Dictionary(uniqueKeysWithValues: keys.map { ($0, State()) })
+        // The first cards stay until their platform answers
+        // again (AggregateExplore.swift:144-146).
+        rounds = [(rounds.first ?? [:]).filter { keys.contains($0.key) }]
+        mix()
+        await run(keys, round: 0)
+        if failed.isEmpty {
+            successfulKey = loadKey
+            successfulAt = Date()
+        }
+    }
+
+    func loadMore(_ category: AlohaExploreCategory) async {
+        guard !isLoading else { return }
+        let targets = eligible.isEmpty ? failed : eligible
+        guard !targets.isEmpty else { return }
+        rounds.append([:])
+        await run(targets, round: rounds.count - 1)
+    }
+
+    private func run(_ targets: [String], round: Int) async {
+        let request = generation
+        isLoading = true
+        for target in targets { states[target]?.error = nil }
+        await withTaskGroup(of: (String, [Item]?, Bool, String?).self) { group in
+            for target in targets {
+                guard let source = sourcesByKey[target] else { continue }
+                let offset = states[target]?.nextOffset ?? 0
+                group.addTask { @MainActor in
+                    do {
+                        let page = try await source.platform.explorePage(feed: source.feed, offset: offset)
+                        return (target,
+                                page.playlists.map { Item(playlist: $0, platform: source.platform) },
+                                page.hasMore, nil)
+                    } catch {
+                        return (target, nil, false, error.localizedDescription)
+                    }
+                }
+            }
+            for await (target, pageItems, hasMore, failure) in group {
+                guard generation == request else { continue }
+                if let pageItems {
+                    if rounds.indices.contains(round) { rounds[round][target] = pageItems }
+                    // Cursor advances by the page size
+                    // (ScriptPlatform+Capabilities.swift:672-680).
+                    states[target]?.nextOffset = hasMore ? (states[target]?.nextOffset ?? 0) + 50 : nil
+                    mix()
+                } else if let failure {
+                    states[target]?.error = failure
+                }
+            }
+        }
+        guard generation == request else { return }
+        revision += 1
+        isSettled = true
+        isLoading = false
+    }
+
+    /// Platforms take turns, so each appears near the start
+    /// (AggregateExplore.swift:191-201).
+    private func mix() {
+        var seen = Set<String>()
+        items = rounds.flatMap { round -> [Item] in
+            let groups = keys.map { round[$0] ?? [] }
+            return (0..<(groups.map(\.count).max() ?? 0)).flatMap { index in
+                groups.compactMap { $0.indices.contains(index) ? $0[index] : nil }
+            }
+        }.filter { seen.insert($0.id).inserted }
+    }
+}
+
+// MARK: - Explore shared pieces (Coda metrics, Aloha theme)
+
+/// Coda page metrics are idiom-based, not size-class-based:
+/// `Theme.Layout.contentInset` is phonePage=20 on phone,
+/// page=24 otherwise (Theme.swift:97-104), and
+/// `PhonePageLayout.isEnabled` is phone idiom (or a compact
+/// window <760pt, GlassTabBar.swift:29-63) — so Duo's wide
+/// inner screen keeps the 20pt inset and the 20pt song-shelf
+/// peek (TrackListScrollView.swift:190,242;
+/// HomeView.swift:433-435), where a size-class read gave
+/// 24pt / no peek (and can be stale across a fold).
+/// `trackListInset` = contentInset - row inset 12
+/// (Theme.swift:112-115).
+private enum AlohaExploreLayout {
+    static var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    static var contentInset: CGFloat { isPhone ? 20 : 24 }
+    static var trackInset: CGFloat { contentInset - 12 }
+}
+
+/// One explore shelf exactly as Coda builds it
+/// (HorizontalPagingScrollView.swift:83-99): a plain
+/// horizontal scroll view, the content inset inside the
+/// stack, no edge fade. Aloha's Yingxia `ScrollStrip`
+/// (GlassKit.swift:106-132) masks 20/28pt fades over both
+/// ends, which dissolved the first/last covers on explore
+/// (Jack 2026-12-13 screenshot: covers cut at the edges) —
+/// Coda has no such mask. No page-level sidebar clearance:
+/// the invented safe-area give-back added the sidebar
+/// width a second time on Duo outer landscape (the page
+/// already sits inside that safe area), pushing the first
+/// card a sidebar-width right (Jack dev196, 探索 still
+/// misaligned). The sidebar form itself is removed at
+/// the root while the chrome bar is up
+/// (`AlohaTabFormModifier`), so Coda's shelf stands as-is:
+/// content inset 20 inside the stack, nothing added.
+private struct AlohaExploreStrip<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            content
+        }
+        .scrollClipDisabled()
+    }
+}
+
+/// Explore page canvas: 沉浸 (Coda mini bar) follows Coda —
+/// the system background (white in light mode; Coda paints
+/// no canvas of its own, SearchView.swift:432-482 over the
+/// window background) — while 经典 keeps Aloha's colour
+/// theme canvas. Same split as the detail pages' artwork
+/// rule (Jack 2026-12-13: purple theme canvas on explore
+/// was wrong against Coda). The accent stays the colour
+/// theme's in both modes (chips, chevrons).
+private struct AlohaExploreBackdrop: View {
+    let immersive: Bool
+    let settings: PluginSettings
+
+    var body: some View {
+        // Jack 2026-12-13: purple screenshot is our colour theme;
+        // keep theme background in both modes, never white.
+        ThemeBackdrop(settings: settings)
+    }
+}
+
+/// SectionHeader (Components.swift:113-145): title2 semibold,
+/// chevron 13 semibold accent (theme), spacing tight=4,
+/// firstTextBaseline, minHeight headerHeight=44
+/// (HomeView.swift:7), zIndex above the horizontal shelf.
+/// 排行榜 is its own header (HomeView.swift:429-438): bold,
+/// spacing small=8, centre-aligned HStack.
+private struct AlohaExploreHeader: View {
+    let title: String
+    var bold = false
+    let accent: Color
+
+    var body: some View {
+        HStack(alignment: bold ? .center : .firstTextBaseline, spacing: bold ? 8 : 4) {
+            Text(AlohaContentText.display(title))
+                .font(.title2.weight(bold ? .bold : .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(accent)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(.rect)
+        .accessibilityAddTraits(.isHeader)
+        .zIndex(1)
+    }
+}
+
+/// HorizontalCardLoadingColumn (HorizontalPagingScrollView
+/// .swift:148-165): skeleton cover + title/subtitle bars,
+/// spacing small=8, column spacing group=24.
+private struct AlohaExploreSkeletonColumn: View {
+    var rows = 2
+    var width: CGFloat = 178
+    var accent: Color = .secondary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            ForEach(0..<rows, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 8) {
+                    AlohaExploreSkeletonShape(cornerRadius: 22, accent: accent)
+                        .frame(width: width, height: width)
+                    AlohaExploreSkeletonShape(accent: accent)
+                        .frame(width: width * 0.8, height: 16)
+                    AlohaExploreSkeletonShape(accent: accent)
+                        .frame(width: width * 0.6, height: 12)
+                }
+            }
+        }
+        .frame(width: width)
+        .accessibilityHidden(true)
+    }
+}
+
+/// ErrorStateView (Cards.swift:169-193), accent = theme.
+private struct AlohaExploreErrorState: View {
+    let message: String
+    let accent: Color
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 40))
+                .foregroundStyle(accent.opacity(0.6))
+            VStack(spacing: 8) {
+                Text(L.string("coda.loadFailed")).font(.headline)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Button(L.string("coda.retry"), action: retry)
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(40)
+    }
+}
+
+/// EmptyStateView (Cards.swift:195-217).
+private struct AlohaExploreEmptyState: View {
+    let icon: String
+    let title: String
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: icon)
+                .font(.system(size: 40))
+                .foregroundStyle(.tertiary)
+            Text(title).font(.headline)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// CardGrid (Cards.swift:138-165): compact two flexible
+/// columns, otherwise fixed 178 columns; column spacing
+/// component=16, row spacing group=24. This is Coda's one
+/// size-class branch on the explore pages, so it reads the
+/// live window trait (LiveScene.swift): Duo inner (regular)
+/// gets fixed 178 columns even if SwiftUI's environment
+/// class is still the outer screen's compact, which would
+/// stretch two flexible columns across the inner width.
+private struct AlohaExploreCardGrid<Content: View>: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var liveHorizontal: UserInterfaceSizeClass?
+    @ViewBuilder let content: Content
+
+    private var isCompact: Bool {
+        (liveHorizontal ?? horizontalSizeClass) == .compact
+    }
+
+    private var columns: [GridItem] {
+        isCompact
+            ? [GridItem(.flexible(), spacing: 16, alignment: .top),
+               GridItem(.flexible(), spacing: 16, alignment: .top)]
+            : [GridItem(.adaptive(minimum: 178, maximum: 178), spacing: 16, alignment: .top)]
+    }
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+            content
+        }
+        .background {
+            LiveTraitsReader { horizontal, _ in
+                liveHorizontal = horizontal
+            }
+        }
+    }
+}
+
+
+/// Press feedback (ButtonStyles.swift:68-206): card scale
+/// 0.96 / dim 0.85, header 0.97 / 0.5 leading, row highlight
+/// primary 0.08; a quick tap pulses 110ms, opening waits 90ms
+/// so the dip is seen. Reduce Motion keeps only the dimming.
+private struct AlohaExplorePressStyle: PrimitiveButtonStyle {
+    var scale: CGFloat = 0.96
+    var dimming: Double = 0.85
+    var anchor: UnitPoint = .center
+    var rowHighlight = false
+    var delay = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        AlohaExplorePressButton(configuration: configuration, scale: scale,
+                                dimming: dimming, anchor: anchor,
+                                rowHighlight: rowHighlight, delay: delay)
+    }
+}
+
+private struct AlohaExplorePressButton: View {
+    let configuration: PrimitiveButtonStyleConfiguration
+    let scale: CGFloat
+    let dimming: Double
+    let anchor: UnitPoint
+    let rowHighlight: Bool
+    let delay: Bool
+    @State private var pulsing = false
+    @State private var pulseTask: Task<Void, Never>?
+    @State private var actionPending = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(role: configuration.role, action: tap) { configuration.label }
+            .buttonStyle(AlohaExplorePressReader(scale: scale, dimming: dimming,
+                                                 anchor: anchor, rowHighlight: rowHighlight,
+                                                 pulsing: pulsing, reduceMotion: reduceMotion))
+            .onDisappear {
+                pulseTask?.cancel()
+                pulseTask = nil
+                pulsing = false
+                actionPending = false
+            }
+    }
+
+    private func tap() {
+        guard !actionPending else { return }
+        pulseTask?.cancel()
+        pulsing = true
+        let trigger = configuration.trigger
+        let openDelay: Duration = delay ? .milliseconds(90) : .zero
+        if openDelay > .zero {
+            actionPending = true
+        } else {
+            trigger()
+        }
+        pulseTask = Task { @MainActor in
+            if openDelay > .zero {
+                try? await Task.sleep(for: openDelay)
+                actionPending = false
+                if !Task.isCancelled { trigger() }
+            }
+            let remaining = Duration.milliseconds(110) - openDelay
+            if remaining > .zero {
+                do { try await Task.sleep(for: remaining) } catch { return }
+            }
+            pulsing = false
+        }
+    }
+}
+
+private struct AlohaExplorePressReader: ButtonStyle {
+    let scale: CGFloat
+    let dimming: Double
+    let anchor: UnitPoint
+    let rowHighlight: Bool
+    let pulsing: Bool
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed || pulsing
+        if rowHighlight {
+            configuration.label
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(.primary.opacity(pressed ? 0.08 : 0))
+                )
+                .animation(pressed ? .easeOut(duration: 0.08) : .easeOut(duration: 0.35),
+                           value: pressed)
+        } else {
+            configuration.label
+                .scaleEffect(pressed && !reduceMotion ? scale : 1, anchor: anchor)
+                .opacity(pressed ? dimming : 1)
+                .animation(pressed ? .easeOut(duration: 0.12)
+                                   : (reduceMotion ? .easeOut(duration: 0.15)
+                                                   : .spring(response: 0.35, dampingFraction: 0.7)),
+                           value: pressed)
+        }
+    }
+}
+
+/// Page loading on 推荐/探索： Aloha's loading animation
+/// (Jack 2026-12-14), not the system spinner — the
+/// breathing dots (Yingxia `BreathingDots`, HeroDots.swift)
+/// in the colour theme's accent, Classic style keeping a
+/// spinner tinted the same way (`LoadingStyle.isClassic`,
+/// as the player skins do, MusicPlayerSkins.swift:745-750).
+/// Observes the style key so a Settings change applies at
+/// once.
+private struct AlohaBrowseLoading: View {
+    let accent: Color
+    var label: String?
+    var minHeight: CGFloat = 120
+    var small = false
+    @AppStorage(LoadingStyle.key) private var loadingStyle = LoadingStyle.dots.rawValue
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if LoadingStyle.isClassic {
+                ProgressView().tint(accent)
+            } else {
+                BreathingDots(size: small ? 28 : 44, color: accent)
+            }
+            if let label {
+                Text(label).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label ?? L.string("lyrics.loadingShort"))
+    }
+}
+
+/// SkeletonView + SkeletonShimmer (Components.swift:19-66):
+/// shape and 1.5s sweep in the colour theme's accent
+/// (Jack 2026-12-14), off under Reduce Motion.
+private struct AlohaExploreSkeletonShape: View {
+    var cornerRadius: CGFloat = 4
+    var accent: Color = .secondary
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sweeping = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(accent.opacity(0.16))
+            .overlay {
+                if !reduceMotion {
+                    GeometryReader { geo in
+                        LinearGradient(colors: [.clear, accent.opacity(0.22), .clear],
+                                       startPoint: .leading, endPoint: .trailing)
+                            .frame(width: geo.size.width * 0.6)
+                            .offset(x: sweeping ? geo.size.width : -geo.size.width * 0.6)
+                            .animation(.linear(duration: 1.5).repeatForever(autoreverses: false),
+                                       value: sweeping)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onAppear {
+                DispatchQueue.main.async { sweeping = true }
+            }
+    }
+}
+
+/// Dense song-row skeletons (MusicLibraryLoadingView
+/// horizontal shelf, TrackListScrollView.swift:114-132 +
+/// MusicLibraryLoadingRow :136-157): columns of `rows`
+/// dense rows (56, artwork 44 radius 6, spacing 1), column
+/// width songShelfColumnWidth=357 capped by available-peek
+/// 20 on phone, column spacing group=24, inset
+/// trackListInset; title bar full text width h20, subtitle
+/// bar maxWidth 140 h16, spacing tight=4, trailing 30x10.
+private struct AlohaExploreSongSkeletonRows: View {
+    let rows: Int
+    let horizontalPadding: CGFloat
+    var accent: Color = .secondary
+
+    var body: some View {
+        GeometryReader { geometry in
+            let available = max(1, geometry.size.width - 2 * horizontalPadding)
+            let peek: CGFloat = AlohaExploreLayout.isPhone ? 20 : 0
+            let columnWidth = max(1, min(357, available - peek))
+            let visibleColumns = max(1, Int(ceil(available / (columnWidth + 24))))
+            AlohaExploreStrip {
+                LazyHStack(alignment: .top, spacing: 24) {
+                    ForEach(0..<(visibleColumns + 1), id: \.self) { _ in
+                        column.frame(width: columnWidth)
+                    }
+                }
+                .padding(.horizontal, horizontalPadding)
+            }
+        }
+        .frame(height: CGFloat(rows) * 56 + CGFloat(max(0, rows - 1)))
+        .accessibilityHidden(true)
+    }
+
+    private var column: some View {
+        VStack(spacing: 1) {
+            ForEach(0..<rows, id: \.self) { _ in
+                HStack(spacing: 12) {
+                    AlohaExploreSkeletonShape(cornerRadius: 6, accent: accent)
+                        .frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 4) {
+                        AlohaExploreSkeletonShape(accent: accent)
+                            .frame(maxWidth: .infinity).frame(height: 20)
+                        AlohaExploreSkeletonShape(accent: accent)
+                            .frame(maxWidth: 140).frame(height: 16)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    AlohaExploreSkeletonShape(cornerRadius: 3, accent: accent).frame(width: 30, height: 10)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 56)
+            }
+        }
+    }
+}
+
+/// StaggeredAppearanceModifier (Components.swift:81-109):
+/// opacity + offsetY 16, snappy spring delayed by index,
+/// once per item, off under Reduce Motion.
+private struct AlohaExploreStaggered: ViewModifier {
+    let index: Int
+    let id: String
+    @State private var isVisible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    nonisolated(unsafe) private static var animated: Set<String> = []
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isVisible ? 1 : 0)
+            .offset(y: isVisible ? 0 : 16)
+            .onAppear {
+                if reduceMotion || Self.animated.contains(id) {
+                    isVisible = true
+                    return
+                }
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)
+                    .delay(min(Double(index) * 0.04, 0.32))) {
+                    isVisible = true
+                }
+                if Self.animated.count > 600 { Self.animated.removeAll() }
+                Self.animated.insert(id)
+            }
+    }
+}
+
+extension View {
+    fileprivate func alohaExploreStaggered(index: Int, id: String) -> some View {
+        modifier(AlohaExploreStaggered(index: index, id: id))
+    }
+}
+
+/// Shared charts model (HomeViewModel.aggregateToplists,
+/// HomeView.swift:20,161-232): one static model for the
+/// explore shelf, 排行榜 and provider pages; parallel load
+/// mixing incrementally as platforms answer, 1800s gate
+/// (force bypasses, failure not cached), preview cache
+/// 1800s shared the same way.
+@MainActor
+final class AlohaToplistsModel: ObservableObject {
+    static let shared = AlohaToplistsModel()
+
+    struct Entry: Identifiable {
+        let platform: AlohaScriptPlatform
+        let chart: AlohaPluginPlaylist
+        var id: String { chart.provider + ":" + chart.id }
+    }
+
+    @Published private(set) var charts: [Entry] = []
+    @Published private(set) var chartsByProvider: [String: [AlohaPluginPlaylist]] = [:]
+    @Published private(set) var failedProviders: Set<String> = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var previews: [String: [AlohaChartPreviewRow]] = [:]
+    @Published private(set) var failedPreviews: Set<String> = []
+
+    private var previewFetchedAt: [String: Date] = [:]
+    private var previewRequests: Set<String> = []
+    private var successfulKey: String?
+    private var successfulAt: Date?
+    private var inFlightKey: String?
+    private var generation = UUID()
+
+    func load(platforms: [AlohaScriptPlatform], force: Bool = false) async {
+        let targets = platforms.filter { $0.descriptor.supports("toplists") }
+        let key = targets.map { $0.provider + "\u{1}" + $0.activeUserID }.joined(separator: "|")
+        if !force {
+            if inFlightKey == key { return }
+            if successfulKey == key, let successfulAt,
+               Date().timeIntervalSince(successfulAt) < 1800 { return }
+        }
+        generation = UUID()
+        let request = generation
+        inFlightKey = key
+        isLoading = true
+        chartsByProvider = chartsByProvider.filter { entry in
+            targets.contains { $0.provider == entry.key }
+        }
+        failedProviders = []
+        mix(targets)
+        await withTaskGroup(of: (String, [AlohaPluginPlaylist]?).self) { group in
+            for platform in targets {
+                group.addTask { @MainActor in
+                    (platform.provider, try? await platform.toplists())
+                }
+            }
+            for await (provider, list) in group {
+                guard generation == request else { continue }
+                if let list {
+                    chartsByProvider[provider] = list
+                    failedProviders.remove(provider)
+                } else {
+                    failedProviders.insert(provider)
+                }
+                mix(targets)
+            }
+        }
+        guard generation == request else { return }
+        isLoading = false
+        inFlightKey = nil
+        if failedProviders.isEmpty {
+            successfulKey = key
+            successfulAt = Date()
+        }
+    }
+
+    /// Charts take turns by platform (mixToplists,
+    /// HomeView.swift:205-213).
+    private func mix(_ targets: [AlohaScriptPlatform]) {
+        let groups = targets.map { platform in
+            (chartsByProvider[platform.provider] ?? []).map {
+                Entry(platform: platform, chart: $0)
+            }
+        }
+        charts = (0..<(groups.map(\.count).max() ?? 0)).flatMap { index in
+            groups.compactMap { $0.indices.contains(index) ? $0[index] : nil }
+        }
+    }
+
+    func loadPreview(_ platform: AlohaScriptPlatform, _ chart: AlohaPluginPlaylist,
+                     force: Bool = false) async {
+        let key = chart.provider + ":" + chart.id
+        if !force {
+            guard !previewRequests.contains(key), !failedPreviews.contains(key) else { return }
+            if let fetchedAt = previewFetchedAt[key],
+               Date().timeIntervalSince(fetchedAt) < 1800 { return }
+        }
+        previewRequests.insert(key)
+        defer { previewRequests.remove(key) }
+        do {
+            let rows = try await platform.toplistPreview(chart)
+            previews[key] = rows
+            previewFetchedAt[key] = Date()
+            failedPreviews.remove(key)
+            AlohaPluginSongRegistry.shared.remember(rows.map(\.song))
+        } catch {
+            failedPreviews.insert(key)
+        }
+    }
+
+    func retryPreview(_ platform: AlohaScriptPlatform, _ chart: AlohaPluginPlaylist) async {
+        failedPreviews.remove(chart.provider + ":" + chart.id)
+        await loadPreview(platform, chart, force: true)
+    }
+}
+
+/// One search hit with the platform that served it, so cards
+/// open on their own platform (SearchView.swift:714-863).
+struct AlohaSearchSongHit: Identifiable {
+    let song: AlohaPluginSong
+    let platform: AlohaScriptPlatform
+    var id: String { song.provider + ":" + song.id }
+}
+
+struct AlohaSearchArtistHit: Identifiable {
+    let artist: AlohaPluginArtist
+    let platform: AlohaScriptPlatform
+    var id: String { artist.provider + ":" + artist.id }
+}
+
+struct AlohaSearchAlbumHit: Identifiable {
+    let album: AlohaPluginAlbum
+    let platform: AlohaScriptPlatform
+    var id: String { album.provider + ":" + album.id }
+}
+
+struct AlohaSearchPlaylistHit: Identifiable {
+    let playlist: AlohaPluginPlaylist
+    let platform: AlohaScriptPlatform
+    var id: String { playlist.provider + ":" + playlist.id }
+}
+
+
+/// Explore page shell (SearchView.swift:325-501): search
+/// field, keyword chips, scope picker and mixed results over
+/// the 精选 shelves; 沉浸 paints Coda's system background,
+/// 经典 the colour-theme canvas (AlohaExploreBackdrop),
+/// no plugin → 「无内容」.
+
+/// 探索 search state, shared like Coda's SearchViewModel:
+/// rotation rebuilds the tab container, and page @State
+/// took the query and results with it, so 探索 refreshed
+/// back to its home (Jack 2026-12-14).
+@MainActor
+final class AlohaExploreSearchState: ObservableObject {
+    static let shared = AlohaExploreSearchState()
+    @Published var searchText = ""
+    @Published var searchKeywords: [String] = []
+    @Published var scopeProvider = ""
+    @Published var songHits: [AlohaSearchSongHit] = []
+    @Published var artistHits: [AlohaSearchArtistHit] = []
+    @Published var albumHits: [AlohaSearchAlbumHit] = []
+    @Published var playlistHits: [AlohaSearchPlaylistHit] = []
+    @Published var failedNames: [String] = []
+    @Published var searchError: String?
+    @Published var searching = false
+    @Published var hasSearched = false
+    @Published var searchGeneration = 0
+    @Published var searchNonce = 0
+    @Published var immediateSearch = false
+}
+
+struct AlohaExploreView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    /// Observed directly so a colour-theme change recolours
+    /// this page at once (Jack 2026-12-13), like 音乐库.
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var accent: Color { settingsStore.settings.themeAccent }
+    /// Theme.Layout.contentInset (Theme.swift:97-104):
+    /// idiom-based, phone 20 even on Duo's wide inner screen.
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
+    /// Theme.Layout.trackListInset: inset - row inset 12.
+    private var trackInset: CGFloat { inset - 12 }
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var aggregate = AlohaAggregateMode.shared
+    @ObservedObject private var state = AlohaExploreSearchState.shared
+    @FocusState private var searchFocused: Bool
+    private var searchText: String {
+        get { state.searchText } nonmutating set { state.searchText = newValue }
+    }
+    private var searchKeywords: [String] {
+        get { state.searchKeywords } nonmutating set { state.searchKeywords = newValue }
+    }
+    /// Scope: "" = 综合， otherwise a provider id
+    /// (SearchSession.Scope, SearchView.swift:265-283).
+    private var scopeProvider: String {
+        get { state.scopeProvider } nonmutating set { state.scopeProvider = newValue }
+    }
+    private var songHits: [AlohaSearchSongHit] {
+        get { state.songHits } nonmutating set { state.songHits = newValue }
+    }
+    private var artistHits: [AlohaSearchArtistHit] {
+        get { state.artistHits } nonmutating set { state.artistHits = newValue }
+    }
+    private var albumHits: [AlohaSearchAlbumHit] {
+        get { state.albumHits } nonmutating set { state.albumHits = newValue }
+    }
+    private var playlistHits: [AlohaSearchPlaylistHit] {
+        get { state.playlistHits } nonmutating set { state.playlistHits = newValue }
+    }
+    private var failedNames: [String] {
+        get { state.failedNames } nonmutating set { state.failedNames = newValue }
+    }
+    private var searchError: String? {
+        get { state.searchError } nonmutating set { state.searchError = newValue }
+    }
+    private var searching: Bool {
+        get { state.searching } nonmutating set { state.searching = newValue }
+    }
+    private var hasSearched: Bool {
+        get { state.hasSearched } nonmutating set { state.hasSearched = newValue }
+    }
+    private var searchGeneration: Int {
+        get { state.searchGeneration } nonmutating set { state.searchGeneration = newValue }
+    }
+    private var searchNonce: Int {
+        get { state.searchNonce } nonmutating set { state.searchNonce = newValue }
+    }
+    private var immediateSearch: Bool {
+        get { state.immediateSearch } nonmutating set { state.immediateSearch = newValue }
+    }
+
+    private var platforms: [AlohaScriptPlatform] { manager.browsingPlatforms }
+    @MainActor
+    private var categories: [AlohaExploreCategory] { AlohaExploreCategory.all(of: platforms) }
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var platformsKey: String { platforms.map(\.provider).joined(separator: "|") }
+    private var hasSuggestions: Bool {
+        platforms.contains { $0.has("search@1", "suggestions") }
+    }
+    private var resultsEmpty: Bool {
+        songHits.isEmpty && artistHits.isEmpty && albumHits.isEmpty && playlistHits.isEmpty
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                searchField
+                    .padding(.horizontal, inset)
+                if hasSuggestions {
+                    keywordChips
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("searchKeywordChips")
+                        .accessibilityLabel(searchText.isEmpty
+                                            ? L.string("coda.search.hot")
+                                            : L.string("coda.search.suggestions"))
+                        .accessibilityHidden(searchKeywords.isEmpty)
+                }
+                if !trimmedQuery.isEmpty {
+                    if !platforms.isEmpty { scopePicker }
+                    searchResults
+                } else if platforms.isEmpty {
+                    EmptyView()
+                } else {
+                    // ExploreShelves (ExploreShelves.swift:5-22):
+                    // LazyVStack spacing sectionSpacing=32.
+                    LazyVStack(alignment: .leading, spacing: 32) {
+                        if platforms.contains(where: { $0.descriptor.supports("toplists") }) {
+                            AlohaExploreToplists(platforms: platforms, viewModel: viewModel,
+                                                 accent: accent, inset: inset)
+                        }
+                        ForEach(categories) { category in
+                            AlohaExploreCategoryShelf(category: category, viewModel: viewModel,
+                                                      accent: accent, inset: inset)
+                        }
+                    }
+                }
+                Color.clear.frame(height: 8)
+            }
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
+        .tint(accent)
+        // Dynamic title (SearchView.swift:357-359).
+        .navigationTitle(trimmedQuery.isEmpty
+                         ? L.string("coda.explore")
+                         : String(format: L.string("coda.search.titleFormat"), searchText))
+        .navigationBarTitleDisplayMode(.large)
+        .alohaPlayerInset(player: viewModel.player)
+        .task(id: platformsKey) {
+            // ExploreCatalog.load (AggregateExplore.swift:64-77):
+            // dynamic shelves arrive per platform; categories
+            // recompute from browsingPlatforms, no page rebuild.
+            // Deferred past the page push: cached shelves show
+            // at once, the refresh must not compete with the
+            // switch animation (Jack 2026-12-13: switching
+            // laggier than before).
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            for platform in platforms {
+                _ = await platform.refreshExploreShelves()
+            }
+        }
+        .task(id: platformsKey + "\u{1}" + searchText) {
+            await loadKeywords()
+        }
+        .task(id: searchTaskKey) {
+            guard !trimmedQuery.isEmpty else { return }
+            // Input-as-you-type debounce 400ms
+            // (SearchView.swift:654-659); chip/submit/retry
+            // search immediately.
+            if immediateSearch {
+                immediateSearch = false
+            } else {
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            }
+            await performSearch()
+        }
+        .onChange(of: searchText) { _, _ in
+            // Clear resets everything (SearchViewModel.reset).
+            searchGeneration += 1
+            clearResults()
+            if trimmedQuery.isEmpty { scopeProvider = "" }
+            searching = !trimmedQuery.isEmpty
+        }
+        .onChange(of: scopeProvider) { _, _ in
+            searchGeneration += 1
+            clearResults()
+            searching = !trimmedQuery.isEmpty
+        }
+        .onChange(of: platformsKey) { _, _ in
+            if !scopeProvider.isEmpty,
+               !platforms.contains(where: { $0.provider == scopeProvider }) {
+                scopeProvider = ""
+            }
+        }
+    }
+
+    private var searchTaskKey: String {
+        platformsKey + "\u{1}" + searchText + "\u{1}" + scopeProvider + "\u{1}" + String(searchNonce)
+    }
+
+    private func clearResults() {
+        songHits = []
+        artistHits = []
+        albumHits = []
+        playlistHits = []
+        failedNames = []
+        searchError = nil
+        hasSearched = false
+    }
+
+    /// Inline search field (SearchView.swift:398-430):
+    /// spacing small=8, leading component=16, trailing 16/4,
+    /// minHeight 48, primary 0.06 radius 12, clear 44.
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(L.string("coda.searchPrompt"), text: $state.searchText)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onSubmit {
+                    searchFocused = false
+                    immediateSearch = true
+                    searchNonce += 1
+                }
+                .accessibilityLabel(L.string("coda.searchPrompt"))
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(AlohaExplorePressStyle(scale: 0.9, dimming: 0.7, delay: false))
+                .accessibilityLabel(L.string("coda.clearSearch"))
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, searchText.isEmpty ? 16 : 4)
+        .frame(minHeight: 48)
+        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("iPadSearchBar")
+        .zIndex(1)
+    }
+
+    /// Keyword chips (SearchView.swift:486-510): the row
+    /// always keeps one chip's height, bordered chips
+    /// minWidth 52, spacing 12, content inset. Coda's chips
+    /// are all tinted by the app accent (CodaApp.swift:23
+    /// `.tint(Theme.accent)` over `.bordered`); here the
+    /// tint is the colour theme's accent, put on every chip
+    /// itself so no chip falls back to untinted grey.
+    private var keywordChips: some View {
+        ZStack(alignment: .leading) {
+            Button(L.string("coda.search.hot")) {}
+                .buttonStyle(.bordered).tint(accent).hidden()
+            AlohaExploreStrip {
+                HStack(spacing: 12) {
+                    ForEach(searchKeywords, id: \.self) { keyword in
+                        Button { applyKeyword(keyword) } label: {
+                            Text(keyword).frame(minWidth: 52)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(accent)
+                    }
+                }
+                .padding(.horizontal, inset)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .animation(.easeOut(duration: 0.2), value: searchKeywords)
+    }
+
+    /// End text input before replacing the query, then search
+    /// at once (SearchView.swift:518-522).
+    private func applyKeyword(_ keyword: String) {
+        searchFocused = false
+        immediateSearch = true
+        searchText = keyword
+        searchNonce += 1
+    }
+
+    /// Debounce 250ms, limit 8, current word filtered out
+    /// (SearchView.swift:361-373).
+    private func loadKeywords() async {
+        searchKeywords = []
+        let keyword = trimmedQuery
+        let sources = platforms.filter { $0.has("search@1", "suggestions") }
+        guard !sources.isEmpty else { return }
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        // Coda reads one current provider's hot words
+        // (SearchView.swift:361-373); Aloha aggregates, so
+        // merge every browsing platform's words (deduped,
+        // first-seen order) up to the same 8 — returning the
+        // first platform's list alone left the row with a
+        // single chip when that platform suggested one word.
+        var merged: [String] = []
+        for platform in sources {
+            guard !Task.isCancelled, keyword == trimmedQuery else { return }
+            if let items = try? await platform.searchSuggestions(keyword: keyword, limit: 8) {
+                for word in items where word != keyword && !merged.contains(word) {
+                    merged.append(word)
+                }
+                if merged.count >= 8 { break }
+            }
+        }
+        guard !Task.isCancelled, keyword == trimmedQuery else { return }
+        searchKeywords = Array(merged.prefix(8))
+    }
+
+    /// Scope segmented picker (SearchView.swift:524-534):
+    /// 综合 + platform short names.
+    private var scopePicker: some View {
+        Picker("", selection: $state.scopeProvider) {
+            Text(L.string("coda.search.all")).tag("")
+            ForEach(platforms, id: \.provider) { platform in
+                Text(platform.descriptor.shortName).tag(platform.provider)
+            }
+        }
+        .pickerStyle(.segmented)
+        .tint(accent)
+        .labelsHidden()
+        .padding(.horizontal, inset)
+        .accessibilityIdentifier("searchScopePicker")
+    }
+
+    @ViewBuilder
+    private var searchResults: some View {
+        VStack(alignment: .leading, spacing: 32) {
+            if let searchError {
+                // All platforms failed (SearchView.swift:633-635).
+                AlohaExploreErrorState(message: searchError, accent: accent) {
+                    immediateSearch = true
+                    searchNonce += 1
+                }
+                .frame(minHeight: 300)
+                .padding(.horizontal, inset)
+            } else {
+                if !failedNames.isEmpty {
+                    // Partial failure keeps the results
+                    // (SearchView.swift:662-672).
+                    HStack(spacing: 12) {
+                        Text(String(format: L.string("coda.search.failedPlatforms"),
+                                    failedNames.joined(separator: "、")))
+                            .foregroundStyle(.secondary)
+                        Button(L.string("coda.retry")) {
+                            immediateSearch = true
+                            searchNonce += 1
+                        }
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, inset)
+                }
+                if searching, resultsEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        searchHeader(L.string("coda.search.songs"), kind: "songs", minHeight: 36)
+                        AlohaExploreSongSkeletonRows(rows: 5, horizontalPadding: trackInset, accent: accent)
+                    }
+                } else if resultsEmpty, hasSearched {
+                    AlohaExploreEmptyState(icon: "magnifyingglass",
+                                           title: L.string("coda.noResults"))
+                        .frame(minHeight: 300)
+                } else {
+                    if !songHits.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            searchHeader(L.string("coda.search.songs"), kind: "songs", minHeight: 36)
+                            songShelf
+                        }
+                    }
+                    if !artistHits.isEmpty {
+                        VStack(alignment: .leading, spacing: 16) {
+                            searchHeader(L.string("coda.search.artists"), kind: "artists")
+                            AlohaExploreStrip {
+                                LazyHStack(alignment: .top, spacing: 16) {
+                                    ForEach(artistHits) { hit in
+                                        NavigationLink(value: AlohaBrowseRoute.artist(
+                                            hit.artist, provider: hit.platform.provider)) {
+                                            AlohaExploreArtistCard(artist: hit.artist,
+                                                                   side: 128, accent: accent)
+                                        }
+                                        .buttonStyle(AlohaExplorePressStyle())
+                                    }
+                                }
+                                .padding(.horizontal, inset)
+                            }
+                        }
+                    }
+                    if !albumHits.isEmpty {
+                        VStack(alignment: .leading, spacing: 16) {
+                            searchHeader(L.string("coda.search.albums"), kind: "albums")
+                            AlohaExploreStrip {
+                                LazyHStack(alignment: .top, spacing: 16) {
+                                    ForEach(albumHits) { hit in
+                                        NavigationLink(value: AlohaBrowseRoute.album(
+                                            hit.album, provider: hit.platform.provider, current: .explore)) {
+                                            AlohaPluginPlaylistCard(
+                                                playlist: AlohaPluginPlaylist(
+                                                    id: hit.album.id, title: hit.album.title,
+                                                    coverURL: hit.album.coverURL,
+                                                    trackCount: hit.album.trackCount ?? 0,
+                                                    ownerID: nil, isOwned: nil,
+                                                    isSubscribed: nil, data: [:],
+                                                    provider: hit.album.provider),
+                                                subtitle: hit.album.artistName,
+                                                width: 178, codaCover: true,
+                                                reservesTitleSpace: false, placeholderAccent: accent)
+                                        }
+                                        .buttonStyle(AlohaExplorePressStyle())
+                                    }
+                                }
+                                .padding(.horizontal, inset)
+                            }
+                        }
+                    }
+                    if !playlistHits.isEmpty {
+                        VStack(alignment: .leading, spacing: 16) {
+                            searchHeader(L.string("coda.search.playlists"), kind: "playlists")
+                            AlohaExploreStrip {
+                                LazyHStack(alignment: .top, spacing: 16) {
+                                    ForEach(playlistHits) { hit in
+                                        NavigationLink(value: AlohaBrowseRoute.playlist(
+                                            hit.playlist, provider: hit.platform.provider, current: .explore)) {
+                                            AlohaPluginPlaylistCard(
+                                                playlist: hit.playlist, width: 178,
+                                                badgePlatform: scopeProvider.isEmpty ? hit.platform : nil,
+                                                showsPlayCount: true, codaCover: scopeProvider.isEmpty ? false : true, placeholderAccent: accent)
+                                        }
+                                        .buttonStyle(AlohaExplorePressStyle())
+                                    }
+                                }
+                                .padding(.horizontal, inset)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Song results are a horizontal shelf, not a list
+    /// (MusicTrackPanel scrollsHorizontally, SearchView
+    /// .swift:750-756 + TrackListScrollView.swift:219-260):
+    /// 5 dense rows per column (SearchLayout.songRows=5,
+    /// SearchView.swift:860-863), row spacing 1, column
+    /// width 357 capped by available-peek 20 on phone,
+    /// column spacing group=24, inset trackListInset,
+    /// no panel padding (showsHorizontalPanel false).
+    private var songShelf: some View {
+        GeometryReader { geometry in
+            let rows = min(5, songHits.count)
+            let available = max(1, geometry.size.width - 2 * trackInset)
+            let peek: CGFloat = AlohaExploreLayout.isPhone && songHits.count > rows ? 20 : 0
+            let columnWidth = max(1, min(357, available - peek))
+            AlohaExploreStrip {
+                LazyHStack(alignment: .top, spacing: 24) {
+                    ForEach(0..<((songHits.count + rows - 1) / rows), id: \.self) { column in
+                        VStack(spacing: 1) {
+                            ForEach(column * rows..<min(column * rows + rows, songHits.count),
+                                    id: \.self) { index in
+                                Button {
+                                    alohaPlayPluginSongs(songHits.map(\.song), at: index,
+                                                         title: trimmedQuery, viewModel: viewModel)
+                                } label: {
+                                    AlohaPluginSongRow(song: songHits[index].song,
+                                                       accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == songHits[index].song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, dense: true)
+                                }
+                                .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
+                            }
+                        }
+                        .frame(width: columnWidth)
+                    }
+                }
+                .padding(.horizontal, trackInset)
+            }
+        }
+        .frame(height: CGFloat(min(5, songHits.count)) * 56
+               + CGFloat(max(0, min(5, songHits.count) - 1)))
+    }
+
+    /// Section header: title2 semibold (SectionHeader,
+    /// Components.swift:113-151), firstTextBaseline, isHeader.
+    /// Only the songs header reserves songHeaderHeight=36
+    /// (SearchView.swift:698-702); the Shelf headers
+    /// (歌手/专辑/歌单, Cards.swift:97-109) take their
+    /// natural title height.
+    private func searchHeader(_ title: String, kind: String? = nil,
+                              minHeight: CGFloat? = nil) -> some View {
+        // SectionHeader with action (Components.swift:113-151):
+        // chevron 13 semibold accent, spacing tight=4.
+        Group {
+            if let kind {
+                NavigationLink(value: AlohaBrowseRoute.searchKind(
+                    kind: kind, query: trimmedQuery, scope: scopeProvider)) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(title).font(.title2.weight(.semibold))
+                            .foregroundStyle(.primary).lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .accessibilityHidden(true)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(AlohaExplorePressStyle(scale: 0.97, dimming: 0.5, anchor: .leading))
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title).font(.title2.weight(.semibold))
+                        .foregroundStyle(.primary).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+        .padding(.horizontal, inset)
+        .accessibilityAddTraits(.isHeader)
+        .zIndex(1)
+    }
+
+    private struct PlatformSearchResult {
+        let platform: AlohaScriptPlatform
+        var songs: [AlohaSearchSongHit] = []
+        var artists: [AlohaSearchArtistHit] = []
+        var albums: [AlohaSearchAlbumHit] = []
+        var playlists: [AlohaSearchPlaylistHit] = []
+        var attempted = false
+        var failed = false
+        var message: String?
+    }
+
+    /// 综合 search (SearchView.swift:132-145): songs 28 /
+    /// artists 10 / albums 10 / playlists 10 per platform in
+    /// parallel, kinds only where the plugin offers them,
+    /// dedupe provider:id, scope filters to one platform.
+    /// Generation guard: a stale answer never overwrites.
+    private func performSearch() async {
+        let keyword = trimmedQuery
+        let scope = scopeProvider
+        let generation = searchGeneration
+        guard !keyword.isEmpty else { return }
+        searching = true
+        let targets = scope.isEmpty ? platforms
+            : platforms.filter { $0.provider == scope }
+        var byProvider: [String: PlatformSearchResult] = [:]
+        await withTaskGroup(of: PlatformSearchResult.self) { group in
+            for platform in targets {
+                group.addTask { @MainActor in
+                    await Self.searchPlatform(platform, keyword: keyword)
+                }
+            }
+            for await result in group {
+                byProvider[result.platform.provider] = result
+            }
+        }
+        guard generation == searchGeneration, keyword == trimmedQuery,
+              scope == scopeProvider else { return }
+        let ordered = targets.compactMap { byProvider[$0.provider] }
+        var seenSongs = Set<String>()
+        songHits = ordered.flatMap(\.songs).filter { seenSongs.insert($0.id).inserted }
+        var seenArtists = Set<String>()
+        artistHits = ordered.flatMap(\.artists).filter { seenArtists.insert($0.id).inserted }
+        var seenAlbums = Set<String>()
+        albumHits = ordered.flatMap(\.albums).filter { seenAlbums.insert($0.id).inserted }
+        var seenPlaylists = Set<String>()
+        playlistHits = ordered.flatMap(\.playlists).filter { seenPlaylists.insert($0.id).inserted }
+        let failed = ordered.filter { $0.attempted && $0.failed }
+        let attempted = ordered.filter(\.attempted)
+        if !attempted.isEmpty, failed.count == attempted.count, resultsEmpty {
+            searchError = failed.first?.message ?? L.string("coda.networkFailed")
+            failedNames = []
+        } else {
+            searchError = nil
+            failedNames = failed.map { $0.platform.descriptor.shortName }
+        }
+        AlohaPluginSongRegistry.shared.remember(songHits.map(\.song))
+        searching = false
+        hasSearched = true
+    }
+
+    @MainActor
+    private static func searchPlatform(_ platform: AlohaScriptPlatform,
+                                       keyword: String) async -> PlatformSearchResult {
+        var result = PlatformSearchResult(platform: platform)
+        if platform.has("search@1", "searchSongs") {
+            result.attempted = true
+            do {
+                result.songs = try await platform.searchSongs(keyword: keyword, limit: 28)
+                    .map { AlohaSearchSongHit(song: $0, platform: platform) }
+            } catch {
+                result.failed = true
+                result.message = error.localizedDescription
+            }
+        }
+        if platform.has("search@1", "searchArtists") {
+            result.attempted = true
+            do {
+                result.artists = try await platform.searchArtists(keyword: keyword, limit: 10)
+                    .map { AlohaSearchArtistHit(artist: $0, platform: platform) }
+            } catch {
+                result.failed = true
+                result.message = error.localizedDescription
+            }
+        }
+        if platform.has("search@1", "searchAlbums") {
+            result.attempted = true
+            do {
+                result.albums = try await platform.searchAlbums(keyword: keyword, limit: 10)
+                    .map { AlohaSearchAlbumHit(album: $0, platform: platform) }
+            } catch {
+                result.failed = true
+                result.message = error.localizedDescription
+            }
+        }
+        if platform.has("search@1", "searchPlaylists") {
+            result.attempted = true
+            do {
+                result.playlists = try await platform.searchPlaylists(keyword: keyword, limit: 10)
+                    .map { AlohaSearchPlaylistHit(playlist: $0, platform: platform) }
+            } catch {
+                result.failed = true
+                result.message = error.localizedDescription
+            }
+        }
+        return result
+    }
+}
+
+/// Artist card (SearchView.swift:805-824): cover side
+/// SearchLayout.artistSize=128 at every width, radius
+/// artist=12, spacing small=8, body-medium name.
+private struct AlohaExploreArtistCard: View {
+    let artist: AlohaPluginArtist
+    let side: CGFloat
+    var accent: Color = .secondary
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Group {
+                if let cover = artist.coverURL {
+                    CachedCoverImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        accent.opacity(0.18)
+                    }
+                } else {
+                    ZStack {
+                        accent.opacity(0.18)
+                        Image(systemName: "music.note")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(accent)
+                    }
+                }
+            }
+            .frame(width: side, height: side)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            Text(AlohaContentText.display(artist.name)).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+        }
+        .frame(width: side)
+        .contentShape(.rect)
+    }
+}
+
+/// Charts shelf on explore (ExploreShelves.swift:25-52 +
+/// HomeToplistsSection, HomeView.swift:390-465): header
+/// spacing headerSpacing=16, column width
+/// songShelfColumnWidth=357 capped by available-peek 20,
+/// strip spacing group=24, track inset = inset-12, dense
+/// rows 56/artwork 44. Shared AlohaToplistsModel.
+private struct AlohaExploreToplists: View {
+    let platforms: [AlohaScriptPlatform]
+    @ObservedObject var viewModel: AlohaViewModel
+    let accent: Color
+    let inset: CGFloat
+    @ObservedObject private var model = AlohaToplistsModel.shared
+
+    /// toplistHeight: header row 56 + gap 4 + 10 rows 56 + 9
+    /// (HomeView.swift:405-408).
+    private let toplistHeight: CGFloat = 56 + 4 + 56 * 10 + 9
+    private var contentMinHeight: CGFloat { toplistHeight - 56 - 4 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            NavigationLink(value: AlohaBrowseRoute.toplists) {
+                AlohaExploreHeader(title: L.string("coda.toplists"), bold: true, accent: accent)
+            }
+            .buttonStyle(AlohaExplorePressStyle(scale: 0.97, dimming: 0.5, anchor: .leading))
+            .padding(.horizontal, inset)
+            if model.isLoading, model.charts.isEmpty {
+                // First load: skeleton rows, not a spinner
+                // (HomeView.swift:423-426).
+                AlohaExploreSongSkeletonRows(rows: 10, horizontalPadding: inset - 12, accent: accent)
+            } else if model.charts.isEmpty {
+                // ExploreShelves.swift:38-46.
+                HStack(spacing: 12) {
+                    Text(L.string("coda.noContentShort")).foregroundStyle(.secondary)
+                    Button(L.string("coda.retry")) {
+                        Task { await model.load(platforms: platforms, force: true) }
+                    }
+                }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, minHeight: 64)
+            } else {
+                GeometryReader { geometry in
+                    let trackInset = inset - 12
+                    // Column width from the proposed width
+                    // (TrackListScrollView.swift:228-232).
+                    let available = geometry.size.width - 2 * trackInset
+                    let peek: CGFloat = AlohaExploreLayout.isPhone && model.charts.count > 1 ? 20 : 0
+                    let width = max(1, min(357, available - peek))
+                    AlohaExploreStrip {
+                        LazyHStack(alignment: .top, spacing: 24) {
+                            ForEach(model.charts) { entry in
+                                chartColumn(entry.platform, entry.chart)
+                                    .frame(width: width)
+                                    .task { await model.loadPreview(entry.platform, entry.chart) }
+                            }
+                        }
+                        .padding(.horizontal, trackInset)
+                    }
+                }
+                .frame(height: toplistHeight)
+            }
+        }
+        .accessibilityIdentifier("exploreToplists")
+        .task(id: platforms.map(\.provider).joined(separator: "|")) {
+            await model.load(platforms: platforms)
+        }
+    }
+
+    private func chartColumn(_ platform: AlohaScriptPlatform, _ chart: AlohaPluginPlaylist) -> some View {
+        let key = chart.provider + ":" + chart.id
+        let rows = model.previews[key]
+        return VStack(alignment: .leading, spacing: 0) {
+            // Chart header laid out exactly like a dense song
+            // row (HomeView.swift:492-545).
+            NavigationLink(value: AlohaBrowseRoute.playlist(
+                chart, provider: platform.provider, current: .explore)) {
+                HStack(spacing: 12) {
+                    Group {
+                        if let cover = chart.coverURL {
+                            CachedCoverImage(url: cover) { image in image.resizable().scaledToFill() }
+                                placeholder: { accent.opacity(0.18) }
+                        } else {
+                            ZStack {
+                                accent.opacity(0.18)
+                                Image(systemName: "music.note").foregroundStyle(accent)
+                            }
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 4) {
+                            AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
+                                              shortName: platform.descriptor.shortName,
+                                              name: platform.descriptor.name, size: 16)
+                            Text(AlohaContentText.display(chart.title)).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                        }
+                        // Coda subtitle is provider · updateFrequency
+                        // (HomeView.swift:486-488); plugin playlists
+                        // carry no updateFrequency, provider only.
+                        Text(platform.descriptor.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 52)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 56)
+                .contentShape(.rect)
+            }
+            .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
+            .padding(.bottom, 4)
+            if let rows, !rows.isEmpty {
+                VStack(spacing: 1) {
+                    ForEach(Array(rows.prefix(10).enumerated()), id: \.offset) { index, row in
+                        Button {
+                            // Queue is every preview song, rows
+                            // show ten (HomeView.swift:547-556).
+                            alohaPlayPluginSongs(rows.map(\.song), at: index, title: chart.title, viewModel: viewModel)
+                        } label: {
+                            AlohaPluginSongRow(song: row.song, chartRank: index + 1,
+                                               previousChartRank: row.previousRank,
+                                               chartGrowthRatio: row.growthRatio,
+                                               accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == row.song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, dense: true)
+                        }
+                        .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
+                        .accessibilityLabel(String(format: L.string("coda.search.chartRankLabel"),
+                                                   index + 1, AlohaContentText.display(row.song.title), AlohaContentText.display(row.song.artists)))
+                    }
+                }
+            } else if model.failedPreviews.contains(key) {
+                // HomeView.swift:562-568.
+                VStack(spacing: 12) {
+                    Text(L.string("coda.chartFailed")).foregroundStyle(.secondary)
+                    Button(L.string("coda.retry")) {
+                        Task { await model.retryPreview(platform, chart) }
+                    }
+                    .frame(minHeight: 44)
+                }
+                .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+            } else if rows != nil {
+                Text(L.string("coda.noChartSongs")).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+            } else {
+                AlohaBrowseLoading(accent: accent,
+                                   label: L.string("coda.search.loadingChart"),
+                                   minHeight: contentMinHeight)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: toplistHeight, alignment: .topLeading)
+    }
+}
+
+/// One category shelf (ExploreShelves.swift:54-106):
+/// headerSpacing=16, header minHeight 44, two-row cover
+/// shelf (LazyHStack spacing component=16, column VStack
+/// spacing group=24), cardWidth coverSize=178, inset
+/// adaptive. Auto loadMore only hasMore && !isLoading &&
+/// error == nil (HorizontalPagingScrollView.swift:84-129);
+/// the error button retries by hand.
+private struct AlohaExploreCategoryShelf: View {
+    let category: AlohaExploreCategory
+    @ObservedObject var viewModel: AlohaViewModel
+    let accent: Color
+    let inset: CGFloat
+    @ObservedObject private var model: AlohaExploreCategoryModel
+
+    init(category: AlohaExploreCategory, viewModel: AlohaViewModel, accent: Color, inset: CGFloat) {
+        self.category = category
+        self.viewModel = viewModel
+        self.accent = accent
+        self.inset = inset
+        _model = ObservedObject(wrappedValue: AlohaExploreCategoryModel.shared(category.title))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            NavigationLink(value: AlohaBrowseRoute.category(category)) {
+                AlohaExploreHeader(title: category.title, accent: accent)
+            }
+            .buttonStyle(AlohaExplorePressStyle(scale: 0.97, dimming: 0.5, anchor: .leading))
+            .padding(.horizontal, inset)
+
+            if model.items.isEmpty, let error = model.errorMessage {
+                HStack(spacing: 12) {
+                    Text(error).foregroundStyle(.secondary).lineLimit(2)
+                    Button(L.string("coda.retry")) { Task { await model.refresh(category, force: true) } }
+                }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, minHeight: 64)
+                .padding(.horizontal, inset)
+            } else if model.items.isEmpty, !model.isLoading, model.isSettled {
+                Text(L.string("coda.noPlaylists")).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                AlohaExploreStrip {
+                    LazyHStack(alignment: .top, spacing: 16) {
+                        if model.items.isEmpty, model.isLoading {
+                            // First column sits at the content
+                            // inset like the first card; Coda's
+                            // placeholder leading spacing
+                            // (HorizontalPagingScrollView.swift:
+                            // 101-107) is only for a column
+                            // appended after content, which the
+                            // stack spacing already gives.
+                            AlohaExploreSkeletonColumn(rows: 2, width: 178, accent: accent)
+                        }
+                        ForEach(0..<((model.items.count + 1) / 2), id: \.self) { column in
+                            VStack(alignment: .leading, spacing: 24) {
+                                ForEach(column * 2..<min(column * 2 + 2, model.items.count),
+                                        id: \.self) { index in
+                                    let item = model.items[index]
+                                    NavigationLink(value: AlohaBrowseRoute.playlist(
+                                        item.playlist, provider: item.platform.provider, current: .explore)) {
+                                        AlohaPluginPlaylistCard(playlist: item.playlist,
+                                                                width: 178,
+                                                                badgePlatform: item.platform, placeholderAccent: accent)
+                                    }
+                                    .buttonStyle(AlohaExplorePressStyle())
+                                }
+                            }
+                            .onAppear {
+                                if column >= (model.items.count + 1) / 2 - 1,
+                                   model.hasMore, !model.isLoading,
+                                   model.errorMessage == nil {
+                                    Task { await model.loadMore(category) }
+                                }
+                            }
+                        }
+                        if model.isLoading, !model.items.isEmpty {
+                            AlohaExploreSkeletonColumn(rows: 2, width: 178, accent: accent)
+                        } else if model.errorMessage != nil, !model.items.isEmpty {
+                            Button(L.string("coda.loadMoreFailed")) {
+                                Task { await model.loadMore(category) }
+                            }
+                            .frame(minHeight: 44)
+                        }
+                    }
+                    .padding(.horizontal, inset)
+                }
+            }
+        }
+        .accessibilityIdentifier("exploreShelf-\(category.title)")
+        .task(id: category.sources.map { $0.platform.provider + ":" + $0.feed + ":" + $0.platform.activeUserID }.joined(separator: "|")) {
+            await model.refresh(category)
+        }
+    }
+}
+
+/// Category grid page (ExploreShelves.swift:109-160):
+/// LazyVStack spacing section=20, CardGrid adaptive inset
+/// top 8, staggered cards, loading small + vertical 20,
+/// error ErrorState, empty EmptyState music.note.list.
+struct AlohaExploreCategoryView: View {
+    let category: AlohaExploreCategory
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
+    @ObservedObject private var model: AlohaExploreCategoryModel
+
+    init(category: AlohaExploreCategory, viewModel: AlohaViewModel) {
+        self.category = category
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+        _model = ObservedObject(wrappedValue: AlohaExploreCategoryModel.shared(category.title))
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                AlohaExploreCardGrid {
+                    ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                        NavigationLink(value: AlohaBrowseRoute.playlist(
+                            item.playlist, provider: item.platform.provider, current: .explore)) {
+                            AlohaPluginPlaylistCard(playlist: item.playlist,
+                                                    width: nil, badgePlatform: item.platform, placeholderAccent: accent)
+                        }
+                        .buttonStyle(AlohaExplorePressStyle())
+                        .alohaExploreStaggered(index: index % 10,
+                                               id: "explore-category-\(item.id)")
+                    }
+                }
+                .padding(.horizontal, inset)
+                .padding(.top, 8)
+
+                if model.isLoading {
+                    AlohaBrowseLoading(accent: accent, minHeight: 28, small: true)
+                        .padding(.vertical, 20)
+                } else if let error = model.errorMessage {
+                    AlohaExploreErrorState(message: error, accent: accent) {
+                        Task { await model.loadMore(category) }
+                    }
+                } else if model.hasMore, !model.isLoading, model.errorMessage == nil {
+                    Color.clear.frame(height: 1)
+                        .onAppear { Task { await model.loadMore(category) } }
+                } else if model.items.isEmpty, model.isSettled {
+                    AlohaExploreEmptyState(icon: "music.note.list",
+                                           title: L.string("coda.noPlaylists"))
+                        .padding(.vertical, 20)
+                }
+                Color.clear.frame(height: 8)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
+        .tint(accent)
+        .navigationTitle(AlohaContentText.display(category.title))
+        .alohaPlayerInset(player: viewModel.player)
+        .task(id: category.sources.map { $0.platform.provider + ":" + $0.feed + ":" + $0.platform.activeUserID }.joined(separator: "|")) {
+            await model.refresh(category)
+        }
+    }
+}
+
+/// 排行榜 page (ExploreView.swift:3-55): LazyVStack spacing
+/// sectionSpacing=32, top inset, per platform
+/// headerSpacing=16, section header (mark 24, minHeight 36)
+/// opening the platform page, two-row shelf card 178
+/// radius 22. Shared AlohaToplistsModel.
+struct AlohaToplistsView: View {
+    let platforms: [AlohaScriptPlatform]
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
+    @ObservedObject private var model = AlohaToplistsModel.shared
+
+    init(platforms: [AlohaScriptPlatform], viewModel: AlohaViewModel) {
+        self.platforms = platforms
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 32) {
+                ForEach(platforms.filter { $0.descriptor.supports("toplists") }, id: \.provider) { platform in
+                    VStack(alignment: .leading, spacing: 16) {
+                        NavigationLink(value: AlohaBrowseRoute.providerToplists(
+                            provider: platform.provider)) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
+                                                  shortName: platform.descriptor.shortName,
+                                                  name: platform.descriptor.name, size: 24)
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Text(platform.descriptor.name)
+                                        .font(.title2.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(accent)
+                                        .accessibilityHidden(true)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                            .contentShape(.rect)
+                            .zIndex(1)
+                        }
+                        .buttonStyle(AlohaExplorePressStyle(scale: 0.97, dimming: 0.5, anchor: .leading))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, inset)
+                        if let charts = model.chartsByProvider[platform.provider], !charts.isEmpty {
+                            AlohaExploreStrip {
+                                LazyHStack(alignment: .top, spacing: 16) {
+                                    ForEach(0..<((charts.count + 1) / 2), id: \.self) { column in
+                                        VStack(alignment: .leading, spacing: 24) {
+                                            ForEach(column * 2..<min(column * 2 + 2, charts.count),
+                                                    id: \.self) { index in
+                                                NavigationLink(value: AlohaBrowseRoute.playlist(
+                                                    charts[index], provider: platform.provider, current: .explore)) {
+                                                    // ToplistCoverCard (ExploreView
+                                                    // .swift:58-68): subtitle is
+                                                    // updateFrequency (not carried
+                                                    // by plugin playlists), no badge.
+                                                    AlohaPluginPlaylistCard(playlist: charts[index],
+                                                                            width: 178,
+                                                                            codaCover: true, placeholderAccent: accent)
+                                                }
+                                                .buttonStyle(AlohaExplorePressStyle())
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, inset)
+                            }
+                        } else if model.failedProviders.contains(platform.provider) {
+                            AlohaExploreErrorState(message: L.string("coda.networkFailed"),
+                                                   accent: accent) {
+                                Task { await model.load(platforms: platforms, force: true) }
+                            }
+                            .padding(.horizontal, inset)
+                        } else if model.isLoading || model.chartsByProvider[platform.provider] == nil {
+                            AlohaBrowseLoading(accent: accent, minHeight: 120)
+                        } else {
+                            Text(L.string("coda.noContentShort")).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, minHeight: 120)
+                        }
+                    }
+                }
+                Color.clear.frame(height: 8)
+            }
+            .padding(.top, inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
+        .tint(accent)
+        .navigationTitle(L.string("coda.toplists"))
+        .alohaPlayerInset(player: viewModel.player)
+        .refreshable { await model.load(platforms: platforms, force: true) }
+        .task(id: platforms.map(\.provider).joined(separator: "|")) {
+            await model.load(platforms: platforms)
+        }
+    }
+}
+
+/// All charts of one platform (ExploreView.swift:71-109):
+/// VStack spacing component=16, header mark 32 + detailTitle
+/// title2 bold spacing control=12, CardGrid, inset/top
+/// adaptive. Shared model; retry reloads every platform.
+private struct AlohaProviderToplistsView: View {
+    let platform: AlohaScriptPlatform
+    let platforms: [AlohaScriptPlatform]
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
+    @ObservedObject private var model = AlohaToplistsModel.shared
+
+    init(platform: AlohaScriptPlatform, platforms: [AlohaScriptPlatform],
+         viewModel: AlohaViewModel) {
+        self.platform = platform
+        self.platforms = platforms
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+
+    private var charts: [AlohaPluginPlaylist] {
+        model.chartsByProvider[platform.provider] ?? []
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
+                                      shortName: platform.descriptor.shortName,
+                                      name: platform.descriptor.name, size: 32)
+                    Text(platform.descriptor.name).font(.title2.bold()).lineLimit(1)
+                }
+                .accessibilityAddTraits(.isHeader)
+                if !charts.isEmpty {
+                    AlohaExploreCardGrid {
+                        ForEach(charts) { chart in
+                            NavigationLink(value: AlohaBrowseRoute.playlist(
+                                chart, provider: platform.provider, current: .explore)) {
+                                AlohaPluginPlaylistCard(playlist: chart, width: nil, codaCover: true, placeholderAccent: accent)
+                            }
+                            .buttonStyle(AlohaExplorePressStyle())
+                        }
+                    }
+                } else if model.failedProviders.contains(platform.provider) {
+                    AlohaExploreErrorState(message: L.string("coda.networkFailed"),
+                                           accent: accent) {
+                        Task { await model.load(platforms: platforms, force: true) }
+                    }
+                } else {
+                    AlohaBrowseLoading(accent: accent, minHeight: 120)
+                }
+                Color.clear.frame(height: 8)
+            }
+            .padding(.horizontal, inset)
+            .padding(.top, inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
+        .tint(accent)
+        .navigationTitle(platform.descriptor.name)
+        .alohaPlayerInset(player: viewModel.player)
+        .task(id: platforms.map(\.provider).joined(separator: "|")) {
+            await model.load(platforms: platforms)
+        }
+    }
+}
+
+
+/// AggregatePageView grid (AggregateHomeView.swift:484-527):
+/// mark 32 + detailTitle, CardGrid, spacing component=16,
+/// inset horizontal/top. Snapshot payload (route value).
+private struct AlohaAggregateGridView: View {
+    let grid: AlohaAggregateGrid
+    let platform: AlohaScriptPlatform
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
+
+    init(grid: AlohaAggregateGrid, platform: AlohaScriptPlatform,
+         viewModel: AlohaViewModel) {
+        self.grid = grid
+        self.platform = platform
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    AlohaPlatformMark(provider: platform.provider,
+                                      glyph: platform.descriptor.glyph,
+                                      shortName: platform.descriptor.shortName,
+                                      name: platform.descriptor.name, size: 32)
+                    Text(AlohaContentText.display(grid.title)).font(.title2.bold())
+                        .foregroundStyle(.primary).lineLimit(1)
+                }
+                .accessibilityAddTraits(.isHeader)
+                AlohaExploreCardGrid { cards }
+                Color.clear.frame(height: 8)
+            }
+            .padding(.horizontal, inset)
+            .padding(.top, inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
+        .tint(accent)
+        .navigationTitle(AlohaContentText.display(grid.title))
+        .alohaPlayerInset(player: viewModel.player)
+    }
+
+    @ViewBuilder
+    private var cards: some View {
+        switch grid {
+        case .playlists(let playlists, _, _):
+            ForEach(playlists) { playlist in
+                NavigationLink(value: AlohaBrowseRoute.playlist(
+                    playlist, provider: platform.provider, current: .recommend)) {
+                    AlohaPluginPlaylistCard(
+                        playlist: playlist,
+                        subtitle: playlist.data[AlohaPluginModels.copywriterKey]?.string
+                            ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string,
+                        width: nil, showsPlayCount: true, codaCover: true, placeholderAccent: accent)
+                }
+                .buttonStyle(AlohaExplorePressStyle())
+            }
+        case .albums(let albums, _, _):
+            ForEach(albums) { album in
+                NavigationLink(value: AlohaBrowseRoute.album(
+                    album, provider: platform.provider, current: .recommend)) {
+                    AlohaPluginPlaylistCard(
+                        playlist: AlohaPluginPlaylist(
+                            id: album.id, title: album.title, coverURL: album.coverURL,
+                            trackCount: album.trackCount ?? 0, ownerID: nil,
+                            isOwned: nil, isSubscribed: nil, data: [:],
+                            provider: album.provider),
+                        subtitle: album.artistName, width: nil, codaCover: true,
+                        reservesTitleSpace: false, placeholderAccent: accent)
+                }
+                .buttonStyle(AlohaExplorePressStyle())
+            }
+        case .artists(let artists, _, _):
+            ForEach(artists) { artist in
+                NavigationLink(value: AlohaBrowseRoute.artist(
+                    artist, provider: platform.provider)) {
+                    // ProfileDetailArtistCardBody
+                    // (ProfileDetailLayout.swift:73-94).
+                    VStack(spacing: 8) {
+                        Group {
+                            if let cover = artist.coverURL {
+                                CachedCoverImage(url: cover) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: { accent.opacity(0.18) }
+                            } else {
+                                ZStack {
+                                    accent.opacity(0.18)
+                                    Image(systemName: "music.note")
+                                        .font(.system(size: 20, weight: .medium))
+                                        .foregroundStyle(accent)
+                                }
+                            }
+                        }
+                        .aspectRatio(1, contentMode: .fit)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        Text(AlohaContentText.display(artist.name)).font(.headline)
+                            .foregroundStyle(.primary).lineLimit(1)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(AlohaExplorePressStyle())
+            }
+        }
+    }
+}
+
+/// SearchKindView (SearchView.swift:585-614,740-795): one
+/// kind in full; songs 100/page with 加载更多, cards 50
+/// (SearchView.swift:147-161). Merged across browsing
+/// platforms unless scoped; badge only when merged.
+struct AlohaSearchKindView: View {
+    let kind: String
+    let query: String
+    let scope: String
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var inset: CGFloat { AlohaExploreLayout.contentInset }
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @State private var songs: [AlohaSearchSongHit] = []
+    @State private var artists: [AlohaSearchArtistHit] = []
+    @State private var albums: [AlohaSearchAlbumHit] = []
+    @State private var playlists: [AlohaSearchPlaylistHit] = []
+    @State private var offset = 0
+    @State private var hasMore = false
+    @State private var loading = true
+    @State private var error: String?
+
+    init(kind: String, query: String, scope: String, viewModel: AlohaViewModel) {
+        self.kind = kind
+        self.query = query
+        self.scope = scope
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+
+    private var title: String {
+        switch kind {
+        case "artists": L.string("coda.search.artists")
+        case "albums": L.string("coda.search.albums")
+        case "playlists": L.string("coda.search.playlists")
+        default: L.string("coda.search.songs")
+        }
+    }
+    private var isEmpty: Bool {
+        songs.isEmpty && artists.isEmpty && albums.isEmpty && playlists.isEmpty
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if loading, isEmpty {
+                    AlohaBrowseLoading(accent: accent, minHeight: 300)
+                } else if let error, isEmpty {
+                    AlohaExploreErrorState(message: error, accent: accent) {
+                        Task { await load(reset: true) }
+                    }
+                    .frame(minHeight: 300)
+                    .padding(.horizontal, inset)
+                } else if isEmpty {
+                    AlohaExploreEmptyState(icon: "magnifyingglass",
+                                           title: L.string("coda.noResults"))
+                        .frame(minHeight: 300)
+                } else {
+                    content
+                }
+                if kind == "songs", hasMore, !loading {
+                    Button(L.string("coda.comments.loadMore")) {
+                        Task { await load(reset: false) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                Color.clear.frame(height: 8)
+            }
+            .padding(.top, inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
+        .tint(accent)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .alohaPlayerInset(player: viewModel.player)
+        .task { await load(reset: true) }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch kind {
+        case "artists":
+            AlohaExploreCardGrid {
+                ForEach(artists) { hit in
+                    NavigationLink(value: AlohaBrowseRoute.artist(
+                        hit.artist, provider: hit.platform.provider)) {
+                        AlohaExploreArtistCard(artist: hit.artist, side: 128, accent: accent)
+                    }
+                    .buttonStyle(AlohaExplorePressStyle())
+                }
+            }
+            .padding(.horizontal, inset)
+        case "albums":
+            AlohaExploreCardGrid {
+                ForEach(albums) { hit in
+                    NavigationLink(value: AlohaBrowseRoute.album(
+                        hit.album, provider: hit.platform.provider, current: .explore)) {
+                        AlohaPluginPlaylistCard(
+                            playlist: AlohaPluginPlaylist(
+                                id: hit.album.id, title: hit.album.title,
+                                coverURL: hit.album.coverURL,
+                                trackCount: hit.album.trackCount ?? 0,
+                                ownerID: nil, isOwned: nil, isSubscribed: nil,
+                                data: [:], provider: hit.album.provider),
+                            subtitle: hit.album.artistName, width: nil,
+                            codaCover: true, reservesTitleSpace: false, placeholderAccent: accent)
+                    }
+                    .buttonStyle(AlohaExplorePressStyle())
+                }
+            }
+            .padding(.horizontal, inset)
+        case "playlists":
+            AlohaExploreCardGrid {
+                ForEach(playlists) { hit in
+                    NavigationLink(value: AlohaBrowseRoute.playlist(
+                        hit.playlist, provider: hit.platform.provider, current: .explore)) {
+                        AlohaPluginPlaylistCard(
+                            playlist: hit.playlist, width: nil,
+                            badgePlatform: scope.isEmpty ? hit.platform : nil,
+                            showsPlayCount: true,
+                            codaCover: scope.isEmpty ? false : true, placeholderAccent: accent)
+                    }
+                    .buttonStyle(AlohaExplorePressStyle())
+                }
+            }
+            .padding(.horizontal, inset)
+        default:
+            VStack(spacing: 0) {
+                ForEach(Array(songs.enumerated()), id: \.element.id) { index, hit in
+                    Button {
+                        alohaPlayPluginSongs(songs.map(\.song), at: index,
+                                             title: query, viewModel: viewModel)
+                    } label: {
+                        AlohaPluginSongRow(song: hit.song, accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == hit.song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, detail: true)
+                    }
+                    .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
+                }
+            }
+            .padding(.horizontal, inset - 12)
+        }
+    }
+
+    @MainActor
+    private func load(reset: Bool) async {
+        if reset { offset = 0 }
+        loading = true
+        defer { loading = false }
+        let limit = kind == "songs" ? 100 : 50
+        let targets = manager.browsingPlatforms.filter {
+            scope.isEmpty || $0.provider == scope
+        }
+        var newSongs: [AlohaSearchSongHit] = []
+        var newArtists: [AlohaSearchArtistHit] = []
+        var newAlbums: [AlohaSearchAlbumHit] = []
+        var newPlaylists: [AlohaSearchPlaylistHit] = []
+        var firstError: String?
+        for platform in targets {
+            do {
+                switch kind {
+                case "artists" where platform.has("search@1", "searchArtists"):
+                    newArtists += try await platform.searchArtists(
+                        keyword: query, offset: offset, limit: limit)
+                        .map { AlohaSearchArtistHit(artist: $0, platform: platform) }
+                case "albums" where platform.has("search@1", "searchAlbums"):
+                    newAlbums += try await platform.searchAlbums(
+                        keyword: query, offset: offset, limit: limit)
+                        .map { AlohaSearchAlbumHit(album: $0, platform: platform) }
+                case "playlists" where platform.has("search@1", "searchPlaylists"):
+                    newPlaylists += try await platform.searchPlaylists(
+                        keyword: query, offset: offset, limit: limit)
+                        .map { AlohaSearchPlaylistHit(playlist: $0, platform: platform) }
+                case "songs" where platform.has("search@1", "searchSongs"):
+                    newSongs += try await platform.searchSongs(
+                        keyword: query, offset: offset, limit: limit)
+                        .map { AlohaSearchSongHit(song: $0, platform: platform) }
+                default:
+                    break
+                }
+            } catch {
+                if firstError == nil { firstError = error.localizedDescription }
+            }
+        }
+        let fetched = max(newSongs.count, newArtists.count,
+                          newAlbums.count, newPlaylists.count)
+        if reset {
+            songs = []; artists = []; albums = []; playlists = []
+        }
+        var seen = Set(songs.map(\.id))
+        songs += newSongs.filter { seen.insert($0.id).inserted }
+        seen = Set(artists.map(\.id))
+        artists += newArtists.filter { seen.insert($0.id).inserted }
+        seen = Set(albums.map(\.id))
+        albums += newAlbums.filter { seen.insert($0.id).inserted }
+        seen = Set(playlists.map(\.id))
+        playlists += newPlaylists.filter { seen.insert($0.id).inserted }
+        offset += limit
+        hasMore = fetched >= limit
+        error = isEmpty ? firstError : nil
+        AlohaPluginSongRegistry.shared.remember(songs.map(\.song))
+    }
+}
+
+// MARK: - Detail pages (playlist / album / artist / song list)
+
+struct AlohaSongsPageRequest: Identifiable, Hashable {
+    let title: String
+    let platform: AlohaScriptPlatform
+    let songs: [AlohaPluginSong]
+    /// The landscape shortcut this list belongs to (its
+    /// Cover Flow row's mark); 云盘 lists mark .cloud.
+    var current: AlohaCoverFlowShortcut = .recommend
+    var id: String { platform.provider + ":" + title }
+
+    static func == (lhs: AlohaSongsPageRequest, rhs: AlohaSongsPageRequest) -> Bool {
+        lhs.platform === rhs.platform && lhs.title == rhs.title && lhs.songs == rhs.songs
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(ObjectIdentifier(platform))
+        hasher.combine(title)
+        hasher.combine(songs)
+    }
+}
+
+/// A recommended song list (AggregateSongsPage,
+/// AggregateHomeView.swift:529-643, Aloha-shaped).
+struct AlohaPluginSongsView: View {
+    let request: AlohaSongsPageRequest
+    @ObservedObject var viewModel: AlohaViewModel
+
+    var body: some View {
+        AlohaPluginSongListPage(
+            title: request.title, subtitle: request.platform.descriptor.name,
+            coverURL: request.songs.first?.coverURL, songs: request.songs,
+            isLoading: false, error: nil, viewModel: viewModel,
+            searchPlaceholderKey: "coda.searchInList", current: request.current)
+    }
+}
+
+struct AlohaPluginPlaylistView: View {
+    let playlist: AlohaPluginPlaylist
+    let platform: AlohaScriptPlatform
+    @ObservedObject var viewModel: AlohaViewModel
+    var current: AlohaCoverFlowShortcut = .recommend
+    @State private var songs: [AlohaPluginSong] = []
+    @State private var loading = true
+    @State private var error: String?
+
+    @State private var detail: AlohaPluginPlaylist?
+
+    var body: some View {
+        AlohaPluginSongListPage(
+            title: detail?.title ?? playlist.title,
+            subtitle: detail?.data[AlohaPluginModels.creatorNameKey]?.string ?? platform.descriptor.name,
+            coverURL: detail?.coverURL ?? playlist.coverURL, songs: songs,
+            isLoading: loading, error: error, viewModel: viewModel,
+            searchPlaceholderKey: "coda.searchInPlaylist", current: current,
+            platform: platform, playlist: detail ?? playlist,
+            reload: { await load(force: true) })
+        .task { await load() }
+    }
+
+    private func load(force: Bool = false) async {
+        guard force || songs.isEmpty else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let result = try await platform.playlistDetail(playlist)
+            detail = result.playlist
+            songs = result.songs
+            error = nil
+            AlohaPluginSongRegistry.shared.remember(songs)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct AlohaPluginAlbumView: View {
+    let album: AlohaPluginAlbum
+    let platform: AlohaScriptPlatform
+    @ObservedObject var viewModel: AlohaViewModel
+    var current: AlohaCoverFlowShortcut = .recommend
+    @State private var songs: [AlohaPluginSong] = []
+    @State private var loading = true
+    @State private var error: String?
+
+    @State private var detail: AlohaPluginAlbum?
+    @State private var otherAlbums: [AlohaPluginAlbum] = []
+
+    var body: some View {
+        AlohaPluginSongListPage(
+            title: detail?.title ?? album.title,
+            subtitle: (detail?.artistName.isEmpty == false ? detail!.artistName : album.artistName),
+            coverURL: detail?.coverURL ?? album.coverURL, songs: songs,
+            isLoading: loading, error: error, viewModel: viewModel,
+            searchPlaceholderKey: "coda.searchInAlbum", current: current,
+            platform: platform, album: detail ?? album,
+            otherAlbums: otherAlbums,
+            reload: { await load(force: true) })
+        .task { await load() }
+    }
+
+    private func load(force: Bool = false) async {
+        guard force || songs.isEmpty else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let result = try await platform.albumDetail(album)
+            detail = result.album
+            songs = result.songs
+            error = nil
+            AlohaPluginSongRegistry.shared.remember(songs)
+            // 该歌手的其他专辑 (AlbumDetailView.swift:104-122).
+            if let artistID = (detail ?? album).artistID {
+                let artist = AlohaPluginArtist(
+                    id: artistID, name: (detail ?? album).artistName,
+                    coverURL: (detail ?? album).artistAvatarURL, provider: platform.provider)
+                otherAlbums = (try? await platform.artistAlbums(artist))?
+                    .filter { $0.id != album.id } ?? []
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct AlohaPluginArtistView: View {
+    let artist: AlohaPluginArtist
+    let platform: AlohaScriptPlatform
+    @ObservedObject var viewModel: AlohaViewModel
+    @State private var songs: [AlohaPluginSong] = []
+    @State private var loading = true
+    @State private var error: String?
+
+    @State private var detail: AlohaPluginArtist?
+    @State private var albums: [AlohaPluginAlbum] = []
+    @State private var similar: [AlohaPluginArtist] = []
+
+    var body: some View {
+        AlohaPluginSongListPage(
+            title: detail?.name ?? artist.name, subtitle: L.string("coda.search.artists"),
+            coverURL: detail?.coverURL ?? artist.coverURL, songs: songs,
+            isLoading: loading, error: error, viewModel: viewModel,
+            searchPlaceholderKey: "coda.searchInArtist", current: .recommend,
+            platform: platform, artist: detail ?? artist,
+            artistAlbums: albums, similarArtists: similar,
+            reload: { await load(force: true) })
+        .task { await load() }
+    }
+
+    private func load(force: Bool = false) async {
+        guard force || songs.isEmpty else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let result = try await platform.artistDetail(artist)
+            detail = result.artist
+            songs = result.songs
+            error = nil
+            AlohaPluginSongRegistry.shared.remember(songs)
+            albums = (try? await platform.artistAlbums(detail ?? artist, limit: 60)) ?? []
+            // ArtistDetailView.swift:189-195: similar only
+            // when signed in and the platform supports it.
+            if platform.isSignedIn, platform.descriptor.supports("similarArtists") {
+                similar = (try? await platform.similarArtists(detail ?? artist)) ?? []
+            } else {
+                similar = []
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Album / playlist / artist / chart detail, Coda phone
+/// shape exact (Jack 2026-12-13: 专辑页也不是按 Coda 的):
+/// PlaylistHeader search capsule + PlaylistDetailHero
+/// (PlaylistDetailHero.swift:29-68,253-388), primary
+/// actions (:445-527), SongCollectionSplitPage phone
+/// scroll (SongCollectionSplitPage.swift:55-65), track
+/// panel rows 64 / cover 48 (Theme.swift:108-115,
+/// TrackListScrollView.swift:161-217). Only colour is
+/// Aloha's canvas/theme; the play capsule is Coda's
+/// black/white. Action row is Coda's full
+/// PlaylistPrimaryActions (:436-517): star save (plugin
+/// subscribe when supported+signed in, else Aloha local
+/// collection favourite where the platform maps), play
+/// capsule, … menu (PlaylistMoreLabel :520-540) with
+/// Coda's items as data allows — 查看歌手 / 简介 / 心动 /
+/// 重命名 / 删除 / 排序方式 / 下载 — plus Aloha's
+/// 随机播放 / 添加到待播 / 分享. 沉浸: Coda artwork
+/// backdrop + primary elements; 经典: theme canvas +
+/// accent. Gaps: no 切换平台 (no cross-platform page
+/// matching in Aloha), no offline downloaded-
+/// collection fallback.
+private struct AlohaPluginSongListPage: View {
+    let title: String
+    let subtitle: String
+    let coverURL: URL?
+    let songs: [AlohaPluginSong]
+    let isLoading: Bool
+    let error: String?
+    @ObservedObject var viewModel: AlohaViewModel
+    let searchPlaceholderKey: String
+    let current: AlohaCoverFlowShortcut
+    var circularArtwork = false
+    /// Detail identity for Coda's star / … menu / metadata
+    /// (PlaylistDetailView / AlbumDetailView); nil on plain
+    /// song lists, where the row is play + … only.
+    var platform: AlohaScriptPlatform?
+    var playlist: AlohaPluginPlaylist?
+    var album: AlohaPluginAlbum?
+    var artist: AlohaPluginArtist?
+    var otherAlbums: [AlohaPluginAlbum] = []
+    var artistAlbums: [AlohaPluginAlbum] = []
+    var similarArtists: [AlohaPluginArtist] = []
+    var reload: (() async -> Void)?
+    /// Observed directly so a colour-theme change recolours
+    /// this page at once (Jack 2026-12-13), like 音乐库.
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var accent: Color { immersive ? .primary : settingsStore.settings.themeAccent }
+    /// Highlight positions keep the colour theme even in
+    /// 沉浸 (Jack 2026-12-14: 应该高亮色的地方没有): Coda's
+    /// accent is root tint (CodaApp.swift:23) plus explicit
+    /// current-song/chart/retry accents (TrackList.swift:444,
+    /// :469-495, Cards.swift:187); only the artwork canvas
+    /// and primary elements stay primary in 沉浸.
+    private var highlight: Color { settingsStore.settings.themeAccent }
+    @State private var filter = ""
+    @State private var sortOrder: AlohaDetailSort = .addedNewestFirst
+    @State private var showDescription = false
+    @State private var subscribed: Bool?
+    @State private var saving = false
+    @State private var caching = false
+    @State private var actionError: String?
+    @State private var showRename = false
+    @State private var renameText = ""
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var searchFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(title: String, subtitle: String, coverURL: URL?,
+         songs: [AlohaPluginSong], isLoading: Bool, error: String?,
+         viewModel: AlohaViewModel, searchPlaceholderKey: String,
+         current: AlohaCoverFlowShortcut, circularArtwork: Bool = false,
+         platform: AlohaScriptPlatform? = nil,
+         playlist: AlohaPluginPlaylist? = nil,
+         album: AlohaPluginAlbum? = nil,
+         artist: AlohaPluginArtist? = nil,
+         otherAlbums: [AlohaPluginAlbum] = [],
+         artistAlbums: [AlohaPluginAlbum] = [],
+         similarArtists: [AlohaPluginArtist] = [],
+         reload: (() async -> Void)? = nil) {
+        self.title = title
+        self.subtitle = subtitle
+        self.coverURL = coverURL
+        self.songs = songs
+        self.isLoading = isLoading
+        self.error = error
+        self.viewModel = viewModel
+        self.searchPlaceholderKey = searchPlaceholderKey
+        self.current = current
+        self.circularArtwork = circularArtwork
+        self.platform = platform
+        self.playlist = playlist
+        self.album = album
+        self.artist = artist
+        self.otherAlbums = otherAlbums
+        self.artistAlbums = artistAlbums
+        self.similarArtists = similarArtists
+        self.reload = reload
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+
+    private var displayed: [AlohaPluginSong] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = query.isEmpty ? songs : songs.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+                || $0.artists.localizedCaseInsensitiveContains(query)
+                || $0.album.localizedCaseInsensitiveContains(query)
+        }
+        return sortOrder.sorted(filtered)
+    }
+
+    /// AlbumDetailView.swift:139 metadata: "N 首歌曲 · 时长"
+    /// (Formatters.longDuration, Models.swift:607-613).
+    private var metadataText: String {
+        let count = String(format: L.string("coda.songCount"), songs.count)
+        if album != nil {
+            let total = Int(songs.reduce(0) { $0 + $1.duration })
+            guard total > 0 else { return count }
+            let duration = total >= 3600
+                ? String(format: L.string("coda.longDurationHours"),
+                         total / 3600, (total % 3600) / 60)
+                : String(format: L.string("coda.longDurationMinutes"), total / 60)
+            var text = "\(count) · \(duration)"
+            if let ms = album?.releaseDateMS, ms > 0 {
+                let formatter = DateFormatter()
+                formatter.dateStyle = .medium
+                text += " · " + formatter.string(
+                    from: Date(timeIntervalSince1970: Double(ms) / 1000))
+            }
+            return text
+        }
+        if let playCount = playlist?.data[AlohaPluginModels.playCountKey]?.int,
+           playCount > 0 {
+            return count + " · " + String(
+                format: L.string("coda.playCount"), playCount)
+        }
+        return count
+    }
+
+    var body: some View {
+        // SongCollectionSplitPage phone: one scroll, VStack
+        // spacing section=20, player clearance at the end.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                    .padding(.bottom, artist != nil ? 8 : -8)
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { await reload?() }
+        .sheet(isPresented: $showDescription) { descriptionSheet }
+        .alert(L.string("coda.renamePlaylist"), isPresented: $showRename) {
+            TextField(L.string("coda.playlistName"), text: $renameText)
+            Button(L.string("coda.save")) { renamePlaylist() }
+            Button(L.string("coda.cancel"), role: .cancel) {}
+        }
+        .confirmationDialog(L.string("coda.deletePlaylistConfirm"),
+                            isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button(L.string("coda.deletePlaylist"), role: .destructive) { deletePlaylist() }
+            Button(L.string("coda.cancel"), role: .cancel) {}
+        } message: { Text(L.string("coda.deletePlaylistMessage")) }
+        .alert(L.string("coda.actionFailed"), isPresented: Binding(
+            get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button(L.string("coda.done")) { actionError = nil }
+        } message: { Text(actionError ?? "") }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
+        }
+        .modifier(AlohaDetailArtworkBackground(artworkURL: coverURL, enabled: immersive))
+        .tint(highlight)
+        .navigationTitle(AlohaContentText.display(title))
+        .navigationBarTitleDisplayMode(.inline)
+        .alohaPlayerInset(player: viewModel.player)
+        .alohaPhoneCoverFlow(
+            title: title,
+            items: displayed.enumerated().map { index, song in
+                AlohaCoverFlowItem(id: "\(index)-\(song.provider)-\(song.id)",
+                                   coverURL: song.coverURL ?? coverURL,
+                                   title: song.title, subtitle: song.artists)
+            },
+            isLoading: isLoading,
+            settings: settingsStore.settings,
+            player: viewModel.player, current: current,
+            // AlbumDetailView.swift:58 / PlaylistDetailView
+            // .swift:142 publish unconditionally (isDetail);
+            // the aggregate song list publishes as a plain
+            // page (AggregateHomeView.swift:600, source
+            // .none). ArtistDetailView.swift has no
+            // `phoneCoverFlow` at all and Page init returns
+            // nil for it (PhoneCoverFlow.swift:157-176), so
+            // the artist page publishes no row.
+            isDetail: album != nil || playlist != nil,
+            hasRow: artist == nil,
+            onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })
+    }
+
+    /// PlaylistHeader phone (PlaylistDetailHero.swift:
+    /// 44-62): search capsule inset 20 / top small=8, hero
+    /// below; the header pulls rows up by small=8.
+    private var header: some View {
+        VStack(spacing: 0) {
+            if artist == nil {
+                searchBar
+                    .disabled(isLoading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
+            hero
+        }
+    }
+
+    /// PlaylistSearchBar (:208-239): magnifier title3
+    /// secondary, spacing small=8, horizontal component=16,
+    /// height controlHeight=44, glass capsule.
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+            TextField(L.string(searchPlaceholderKey), text: $filter)
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+            if !filter.isEmpty {
+                Button { filter = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("coda.clearSearch"))
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .glassSurface(.regular.interactive(), in: Capsule())
+    }
+
+    /// PlaylistDetailHero phoneHero (:287-388): artwork
+    /// min(width*0.68, 300) r12 shadow black 0.18/r18/y10,
+    /// title detailTitle (title2 bold) centred 2 lines at
+    /// top page=24, avatar 24 + subtitle subheadline at
+    /// top small=8, metadata subheadline medium secondary
+    /// at top small=8, actions at top component=16; hero
+    /// top section=20, bottom 0 in the header.
+    private var hero: some View {
+        let size = min(pageWidth * 0.68, 300)
+        return VStack(spacing: 0) {
+                Group {
+                    if let coverURL {
+                        CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
+                            placeholder: { artworkPlaceholder }
+                    } else {
+                        artworkPlaceholder
+                    }
+                }
+                .frame(width: size, height: size)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: circularArtwork ? size / 2 : 12,
+                                            style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
+                .accessibilityHidden(true)
+
+                Text(AlohaContentText.display(title))
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, 24)
+                    .padding(.horizontal, 20)
+
+                HStack(spacing: 8) {
+                    if artist == nil {
+                    Group {
+                        if let avatarURL {
+                            CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
+                                placeholder: { avatarPlaceholder }
+                        } else {
+                            avatarPlaceholder
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+                    }
+                    Text(AlohaContentText.display(subtitle))
+                        .font(.subheadline)
+                        .lineLimit(1)
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 20)
+
+                Text(metadataText)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.top, 8)
+                    .padding(.horizontal, 20)
+
+            actionRow
+                .padding(.top, 16)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 20)
+    }
+
+    /// Page width for the hero artwork (PlaylistDetailHero
+    /// measures its own width, :359-367).
+    @State private var pageWidth: CGFloat = 393
+
+    private var artworkPlaceholder: some View {
+        ZStack {
+            Color.secondary.opacity(0.2)
+            Image(systemName: "music.note.list").font(.title).foregroundStyle(.secondary)
+        }
+    }
+
+    private var avatarPlaceholder: some View {
+        Image(systemName: "person.crop.circle.fill")
+            .resizable()
+            .foregroundStyle(.secondary)
+    }
+
+    /// Creator / artist avatar (PlaylistDetailHero.swift:
+    /// 319-333): playlist creatorAvatar, album artist credit.
+    private var avatarURL: URL? {
+        if let text = playlist?.data[AlohaPluginModels.creatorAvatarKey]?.string {
+            return URL(string: text)
+        }
+        return album?.artistAvatarURL
+    }
+
+    private var descriptionText: String? {
+        playlist?.description ?? album?.description ?? artist?.description
+    }
+
+    private var isOwnPlaylist: Bool { playlist?.isOwned == true }
+    private var isLikedPlaylist: Bool { playlist?.data[AlohaPluginModels.likedKey]?.bool == true }
+
+    /// Local collection identity for Aloha's own favourite
+    /// star, where the plugin platform maps to a channel.
+    private var localCollection: MusicCollection? {
+        guard let provider = platform?.provider else { return nil }
+        let channel = provider.hasPrefix("aloha-") ? String(provider.dropFirst(6)) : provider
+        guard let musicPlatform = MusicPlatform(rawValue: channel),
+              musicPlatform != .ext, musicPlatform != .server, musicPlatform != .local else { return nil }
+        if let playlist {
+            return MusicCollection(kind: .playlist, platform: musicPlatform,
+                                   collectionID: playlist.id, title: title, subtitle: subtitle,
+                                   artworkURLString: coverURL?.absoluteString,
+                                   trackCount: songs.count)
+        }
+        if let album {
+            return MusicCollection(kind: .album, platform: musicPlatform,
+                                   collectionID: album.id, title: title, subtitle: subtitle,
+                                   artworkURLString: coverURL?.absoluteString,
+                                   trackCount: songs.count)
+        }
+        return nil
+    }
+
+    private var canPluginSave: Bool {
+        guard let platform, platform.isSignedIn, !isOwnPlaylist else { return false }
+        if playlist != nil { return platform.descriptor.supports("playlistSubscriptions") }
+        if album != nil { return platform.has("mutations@1", "subscribeAlbum") }
+        return false
+    }
+
+    private var isSaved: Bool {
+        if canPluginSave { return subscribed ?? playlist?.isSubscribed ?? false }
+        if let localCollection { return viewModel.isLikedSync(collection: localCollection) }
+        return subscribed ?? playlist?.isSubscribed ?? false
+    }
+
+    private var canSave: Bool {
+        (playlist != nil || album != nil) && (canPluginSave || localCollection != nil) && !isLoading
+    }
+
+    /// PlaylistPrimaryActions (PlaylistDetailHero.swift:
+    /// 436-517): star 56 glass circle, play capsule
+    /// minWidth 116 / height 56 black-white, … 56 glass
+    /// circle (PlaylistMoreLabel :520-540, title2 semibold
+    /// ellipsis + contentShape), spacing control=12,
+    /// row maxWidth 328, horizontal inset 20.
+    private var actionRow: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            if playlist != nil || album != nil || artist != nil {
+                Button { toggleSaved() } label: {
+                    // CollectionStarIcon (Components.swift:
+                    // 485-499): checkmark when selected, else
+                    // the CollectionStar asset at 24; loaded
+                    // from the owning bundle (KubaiIcons.swift:
+                    // 79-86) so the plugin framework renders.
+                    Group {
+                        if isSaved {
+                            Image(systemName: "checkmark")
+                        } else {
+                            IconStyle.image("CollectionStar")
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 24, height: 24)
+                        }
+                    }
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(isSaved ? accent : Color.primary)
+                        .frame(width: 56, height: 56)
+                        .glassSurface(.regular.interactive(), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSave || saving)
+                .opacity(canSave ? 1 : 0.4)
+                .accessibilityLabel(L.string(
+                    album != nil
+                        ? (isSaved ? "coda.unfavoriteAlbum" : "coda.favoriteAlbum")
+                        : (isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist")))
+            }
+
+            Button {
+                alohaPlayPluginSongs(displayed, at: 0, title: title, viewModel: viewModel)
+            } label: {
+                Label(L.string("player.play"), systemImage: "play.fill")
+                    .font(.headline)
+                    .frame(minWidth: 116, maxWidth: .infinity)
+                    .frame(height: 56)
+                    .foregroundStyle(colorScheme == .dark ? .black : .white)
+                    .background(colorScheme == .dark ? Color.white : Color.black, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(displayed.isEmpty)
+            .opacity(displayed.isEmpty ? 0.4 : 1)
+
+            moreMenu
+        }
+        // Coda PlaylistPrimaryActions puts .buttonStyle(.plain)
+        // on the whole row (PlaylistDetailHero.swift:512); without
+        // it the … Menu keeps the default style and its pressed
+        // highlight is a square over the glass circle.
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .frame(maxWidth: 328)
+        .padding(.horizontal, 20)
+    }
+
+    /// Coda's … menu: album (AlbumDetailView.swift:240-254)
+    /// 查看歌手 / 专辑简介 / 下载； playlist
+    /// (PlaylistDetailView.swift:348-390) 简介 / 心动 /
+    /// 重命名 / 删除 / 排序方式 / 下载. Items with no data
+    /// behind them are omitted, never dead.
+    private var moreMenu: some View {
+        Menu {
+            if let album, let artistID = album.artistID, let platform {
+                NavigationLink(value: AlohaBrowseRoute.artist(
+                    AlohaPluginArtist(id: artistID, name: album.artistName,
+                                      coverURL: album.artistAvatarURL,
+                                      provider: platform.provider),
+                    provider: platform.provider)) {
+                    Label(L.string("coda.viewArtist"), systemImage: "person.fill")
+                }
+            }
+            if descriptionText != nil, artist == nil {
+                Button { showDescription = true } label: {
+                    Label(L.string(album != nil ? "coda.albumDescription"
+                                   : "coda.playlistDescription"),
+                          systemImage: "text.alignleft")
+                }
+            }
+            if isLikedPlaylist, let platform,
+               platform.descriptor.supports("intelligenceList") {
+                Button { startHeartbeat() } label: {
+                    Label(L.string("coda.heartbeat"), systemImage: "waveform.path.ecg")
+                }
+                .disabled(displayed.isEmpty)
+            }
+            if isOwnPlaylist, !isLikedPlaylist, let platform,
+               platform.descriptor.renamesPlaylists {
+                Button(L.string("coda.renamePlaylist")) {
+                    renameText = title
+                    showRename = true
+                }
+            }
+            if isOwnPlaylist, !isLikedPlaylist, let platform,
+               platform.descriptor.supports("playlistDeletion") {
+                Button(L.string("coda.deletePlaylist"), role: .destructive) {
+                    confirmDelete = true
+                }
+            }
+            if album == nil, artist == nil {
+                Menu {
+                    Picker(L.string("coda.sort"), selection: $sortOrder) {
+                        ForEach(AlohaDetailSort.allCases, id: \.self) { order in
+                            Text(L.string(order.labelKey)).tag(order)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    Label(L.string("coda.sort"), systemImage: "arrow.up.arrow.down")
+                }
+            }
+            Button { cacheAll() } label: {
+                Label(L.string(caching ? "downloads.caching" : "collection.download"),
+                      systemImage: caching ? "arrow.down.circle.dotted" : "arrow.down.circle")
+            }
+            .disabled(displayed.isEmpty || caching)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.title2.weight(.semibold))
+                .frame(width: 56, height: 56)
+                .glassSurface(.regular.interactive(), in: Circle())
+                .clipShape(Circle())
+                .contentShape(Circle())
+        }
+        .accessibilityLabel(L.string("coda.moreActions"))
+    }
+
+    private func toggleSaved() {
+        guard canSave, !saving else { return }
+        if canPluginSave, let platform {
+            saving = true
+            let target = !isSaved
+            Task {
+                defer { saving = false }
+                do {
+                    if let playlist {
+                        _ = try await platform.call(
+                            "mutations@1", "subscribePlaylist",
+                            AlohaPluginModels.json(playlist), .bool(target))
+                    } else if let album {
+                        _ = try await platform.call(
+                            "mutations@1", "subscribeAlbum",
+                            AlohaPluginModels.json(album), .bool(target))
+                    }
+                    subscribed = target
+                } catch { actionError = error.localizedDescription }
+            }
+        } else if let localCollection {
+            Task { await viewModel.toggleLike(collection: localCollection) }
+        }
+    }
+
+    /// DownloadCollectionButton menu item
+    /// (DownloadedMusicView.swift:438-530): cache every
+    /// shown song, skipping none — the queue dedupes.
+    private func cacheAll() {
+        guard !caching, !displayed.isEmpty else { return }
+        caching = true
+        AlohaPluginSongRegistry.shared.remember(displayed)
+        let tracks = displayed.map(\.playlistTrack)
+        Task {
+            for track in tracks { await viewModel.player.download(track: track) }
+            caching = false
+        }
+    }
+
+    /// 心动 (PlaylistDetailView.swift:405-423).
+    private func startHeartbeat() {
+        guard let platform, let seed = displayed.randomElement() else { return }
+        Task {
+            do {
+                let value = try await platform.call(
+                    "recommendations@1", "getIntelligenceList",
+                    AlohaPluginModels.json(seed),
+                    playlist.map { AlohaPluginModels.json($0) } ?? .null)
+                let songs = AlohaPluginModels.songs(value, provider: platform.provider)
+                guard !songs.isEmpty else {
+                    actionError = L.string("coda.actionFailed")
+                    return
+                }
+                alohaPlayPluginSongs(songs, at: 0, title: title, viewModel: viewModel)
+            } catch { actionError = error.localizedDescription }
+        }
+    }
+
+    private func renamePlaylist() {
+        guard let platform, let playlist else { return }
+        let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != title else { return }
+        Task {
+            do {
+                _ = try await platform.call(
+                    "mutations@1", "renamePlaylist",
+                    AlohaPluginModels.json(playlist), .string(name))
+                await reload?()
+            } catch { actionError = error.localizedDescription }
+        }
+    }
+
+    private func deletePlaylist() {
+        guard let platform, let playlist else { return }
+        Task {
+            do {
+                _ = try await platform.call(
+                    "mutations@1", "deletePlaylist", AlohaPluginModels.json(playlist))
+                dismiss()
+            } catch { actionError = error.localizedDescription }
+        }
+    }
+
+    /// Description sheet (AlbumDetailView.swift:257-272 /
+    /// PlaylistDetailView.swift:392-401).
+    private var descriptionSheet: some View {
+        NavigationStack {
+            ScrollView {
+                Text(AlohaContentText.display(descriptionText ?? ""))
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle(L.string(album != nil ? "coda.albumDescription"
+                                      : artist != nil ? "coda.artistDescription"
+                                      : "coda.playlistDescription"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("coda.done")) { showDescription = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        // Search match count (PlaylistDetailView.swift:
+        // 233-246): count + clear while filtering.
+        if playlist != nil,
+           !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isLoading {
+            HStack {
+                Text(String(format: L.string("coda.matchedSongs"), displayed.count))
+                Spacer()
+                Button(L.string("coda.clearSearchAction")) { filter = "" }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 20)
+        }
+        if isLoading {
+            // MusicLibraryLoadingView skeleton rows
+            // (TrackListScrollView.swift:69-160 shape).
+            VStack(spacing: 0) {
+                ForEach(0..<6, id: \.self) { _ in
+                    HStack(spacing: 12) {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(accent.opacity(0.16))
+                            .frame(width: 48, height: 48)
+                        VStack(alignment: .leading, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(accent.opacity(0.16))
+                                .frame(width: 160, height: 14)
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(accent.opacity(0.10))
+                                .frame(width: 100, height: 12)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 64)
+                }
+            }
+            .padding(.horizontal, 8)
+            .accessibilityHidden(true)
+        } else if songs.isEmpty, let error {
+            AlohaExploreErrorState(message: error, accent: highlight) {
+                Task { await reload?() }
+            }
+            .frame(minHeight: 300)
+            .padding(.horizontal, 20)
+        } else if songs.isEmpty {
+            AlohaExploreEmptyState(icon: "music.note.list",
+                                   title: L.string("coda.noSongs"))
+                .frame(minHeight: 300)
+        } else if displayed.isEmpty {
+            // AlbumDetailView.swift:98-102 empty filter state.
+            VStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 40, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                Text(L.string("coda.noMatchingSongs"))
+                    .font(.headline)
+                Text(L.string("coda.noMatchingSongsHint"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 180)
+        } else {
+            // MusicTrackPanel vertical: rows inset
+            // trackListInset=8 (contentInset 20 - row inset
+            // control=12), row height 64, cover 48.
+            if artist != nil {
+                artistShelves
+            } else {
+            VStack(spacing: 1) {
+                ForEach(Array(displayed.enumerated()), id: \.offset) { index, song in
+                    Button {
+                        alohaPlayPluginSongs(displayed, at: index, title: title, viewModel: viewModel)
+                    } label: {
+                        AlohaPluginSongRow(song: song, rank: index + 1,
+                                           accent: highlight, isCurrent: viewModel.player.currentTrack?.videoId == song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, detail: true)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu { rowMenu(song, index: index) }
+                    .overlay(alignment: .bottom) {
+                        if index + 1 < displayed.count {
+                            Rectangle().fill(Color.primary.opacity(0.06))
+                                .frame(height: 0.5)
+                                .padding(.leading, 72)
+                                .padding(.trailing, 12)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            }
+        }
+        // 该歌手的其他专辑 (AlbumDetailView.swift:104-122).
+        if !otherAlbums.isEmpty, let platform {
+            VStack(alignment: .leading, spacing: 20) {
+                Text(L.string("coda.otherAlbums"))
+                    .font(.title2.weight(.semibold))
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 16) {
+                        ForEach(otherAlbums) { other in
+                            NavigationLink(value: AlohaBrowseRoute.album(
+                                other, provider: platform.provider, current: current)) {
+                                AlohaPluginPlaylistCard(
+                                    playlist: AlohaPluginPlaylist(
+                                        id: other.id, title: other.title, coverURL: other.coverURL,
+                                        trackCount: other.trackCount ?? 0, ownerID: nil,
+                                        isOwned: nil, isSubscribed: nil, data: [:],
+                                        provider: other.provider),
+                                    subtitle: other.releaseDateMS.map {
+                                        DateFormatter.localizedString(
+                                            from: Date(timeIntervalSince1970: Double($0) / 1000),
+                                            dateStyle: .medium, timeStyle: .none)
+                                    },
+                                    width: 178, codaCover: true,
+                                    reservesTitleSpace: false, placeholderAccent: accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+
+    /// Artist shelves (ArtistDetailView.swift:41-49,92-125):
+    /// 热门单曲 header + hot songs horizontal panel (7 rows,
+    /// row 64/artwork 48, inset trackListInset=8), then
+    /// 专辑 / EP 与单曲 shelves of 178 cards, subtitle
+    /// publish year, then 相似歌手 when data exists.
+    /// Headers are SectionHeader's plain form
+    /// (Components.swift:113-147, title2 semibold, inset
+    /// 20); Coda's chevron action opens artist section
+    /// pages Aloha has no destination for yet (stated gap),
+    /// so no chevron. 专辑 reuses the search key.
+    @ViewBuilder
+    private var artistShelves: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if !displayed.isEmpty {
+              VStack(alignment: .leading, spacing: 16) {
+                Text(L.string("coda.artist.hotSongs"))
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 20)
+                    .accessibilityAddTraits(.isHeader)
+                    .zIndex(1)
+                GeometryReader { geometry in
+                    let rows = min(7, displayed.count)
+                    let available = max(1, geometry.size.width - 16)
+                    let peek: CGFloat = UIDevice.current.userInterfaceIdiom == .phone
+                        && displayed.count > rows ? 20 : 0
+                    let columnWidth = max(1, min(357, available - peek))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 24) {
+                            ForEach(0..<((displayed.count + rows - 1) / rows),
+                                    id: \.self) { column in
+                                VStack(spacing: 1) {
+                                    ForEach(column * rows..<min(column * rows + rows,
+                                                                 displayed.count),
+                                            id: \.self) { index in
+                                        Button {
+                                            alohaPlayPluginSongs(
+                                                displayed, at: index, title: title,
+                                                viewModel: viewModel)
+                                        } label: {
+                                            AlohaPluginSongRow(
+                                                song: displayed[index],
+                                                accent: highlight, isCurrent: viewModel.player.currentTrack?.videoId == displayed[index].playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, detail: true)
+                                                .frame(width: columnWidth, height: 64)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .contextMenu { rowMenu(displayed[index], index: index) }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                    }
+                    .scrollClipDisabled()
+                }
+                .frame(height: CGFloat(min(7, displayed.count)) * 64
+                       + CGFloat(max(0, min(7, displayed.count) - 1)))
+              }
+            }
+            artistAlbumShelf(title: L.string("coda.search.albums"),
+                             albums: artistAlbums.filter { !Self.isEPOrSingle($0) })
+            artistAlbumShelf(title: L.string("coda.artist.epsAndSingles"),
+                             albums: artistAlbums.filter { Self.isEPOrSingle($0) })
+            similarArtistShelf
+        }
+    }
+
+    /// 相似歌手 (ArtistDetailView.swift:111-124): only when
+    /// the platform returned artists; card is
+    /// ProfileDetailArtistCardBody (ProfileDetailLayout
+    /// .swift:74-94) — cover 80 phone / 100 regular,
+    /// radius artist=12, name headline one line, spacing
+    /// small=8, shelf spacing component=16, inset 20.
+    @ViewBuilder
+    private var similarArtistShelf: some View {
+        if !similarArtists.isEmpty, let platform {
+            let side: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 80 : 100
+            VStack(alignment: .leading, spacing: 16) {
+                Text(L.string("coda.artist.similarArtists"))
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 20)
+                    .accessibilityAddTraits(.isHeader)
+                    .zIndex(1)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 16) {
+                        ForEach(similarArtists) { similar in
+                            NavigationLink(value: AlohaBrowseRoute.artist(
+                                similar, provider: platform.provider)) {
+                                VStack(spacing: 8) {
+                                    Group {
+                                        if let cover = similar.coverURL {
+                                            CachedCoverImage(url: cover) { image in
+                                                image.resizable().scaledToFill()
+                                            } placeholder: {
+                                                settingsStore.settings.themePanel.opacity(0.5)
+                                            }
+                                        } else {
+                                            ZStack {
+                                                settingsStore.settings.themePanel.opacity(0.5)
+                                                Image(systemName: "music.note")
+                                                    .font(.system(size: 20, weight: .medium))
+                                                    .foregroundStyle(.quaternary)
+                                            }
+                                        }
+                                    }
+                                    .frame(width: side, height: side)
+                                    .clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                                style: .continuous))
+                                    Text(AlohaContentText.display(similar.name)).font(.headline)
+                                        .foregroundStyle(.primary).lineLimit(1)
+                                }
+                                .frame(width: side)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    private static func isEPOrSingle(_ album: AlohaPluginAlbum) -> Bool {
+        let type = album.releaseType?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if type.contains("ep") || type.contains("single") || type.contains("单曲") {
+            return true
+        }
+        if type.contains("专辑") || type.contains("album") { return false }
+        return album.trackCount == 1
+    }
+
+    @ViewBuilder
+    private func artistAlbumShelf(title: String?,
+                                  albums: [AlohaPluginAlbum]) -> some View {
+        if !albums.isEmpty, let platform {
+            VStack(alignment: .leading, spacing: 16) {
+                if let title {
+                    Text(title).font(.title2.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 20)
+                        .accessibilityAddTraits(.isHeader)
+                        .zIndex(1)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 16) {
+                        ForEach(albums) { album in
+                            NavigationLink(value: AlohaBrowseRoute.album(
+                                album, provider: platform.provider, current: current)) {
+                                AlohaPluginPlaylistCard(
+                                    playlist: AlohaPluginPlaylist(
+                                        id: album.id, title: album.title,
+                                        coverURL: album.coverURL,
+                                        trackCount: album.trackCount ?? 0,
+                                        ownerID: nil, isOwned: nil,
+                                        isSubscribed: nil, data: [:],
+                                        provider: album.provider),
+                                    subtitle: album.releaseDateMS.map {
+                                        String(Calendar.current.component(
+                                            .year,
+                                            from: Date(timeIntervalSince1970:
+                                                        Double($0) / 1000)))
+                                    },
+                                    width: 178, codaCover: true,
+                                    reservesTitleSpace: false, placeholderAccent: accent)
+                            }
+                            .buttonStyle(AlohaExplorePressStyle())
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    /// Track row menu (TrackList.swift:545-622): play, play next, collect, cache.
+    @ViewBuilder
+    private func rowMenu(_ song: AlohaPluginSong, index: Int) -> some View {
+        let track = song.playlistTrack
+        Button(L.string("player.play")) {
+            alohaPlayPluginSongs(displayed, at: index, title: title, viewModel: viewModel)
+        }
+        Button(L.string("search.playNext")) {
+            AlohaPluginSongRegistry.shared.remember([song])
+            viewModel.player.enqueue(tracks: [track])
+        }
+        Divider()
+        Button { viewModel.addToPlaylistTrack = track } label: {
+            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+        }
+        Button {
+            AlohaPluginSongRegistry.shared.remember([song])
+            Task { await viewModel.player.download(track: track) }
+        } label: {
+            Label(L.string("collection.download"), systemImage: "arrow.down.circle")
+        }
+    }
+}
+
+/// PlaylistTrackSort (PlaylistTrackSort.swift:3-26).
+private enum AlohaDetailSort: String, CaseIterable {
+    case addedNewestFirst, addedOldestFirst, songName, albumName, artistName
+
+    var labelKey: String {
+        switch self {
+        case .addedNewestFirst: "coda.sort.addedNewest"
+        case .addedOldestFirst: "coda.sort.addedOldest"
+        case .songName: "coda.sort.songName"
+        case .albumName: "coda.sort.albumName"
+        case .artistName: "coda.sort.artistName"
+        }
+    }
+
+    func sorted(_ songs: [AlohaPluginSong]) -> [AlohaPluginSong] {
+        let name: (AlohaPluginSong) -> String
+        switch self {
+        case .addedNewestFirst: return songs
+        case .addedOldestFirst: return Array(songs.reversed())
+        case .songName: name = { $0.title }
+        case .albumName: name = { $0.album }
+        case .artistName: name = { $0.artists }
+        }
+        return songs.enumerated().sorted {
+            let comparison = name($0.element).localizedStandardCompare(name($1.element))
+            return comparison == .orderedSame ? $0.offset < $1.offset : comparison == .orderedAscending
+        }.map(\.element)
+    }
+}
+
+// MARK: - Plugin home shelves on the music home page
+// Enabled+used plugins with coda.home@1 feed the home page
+// directly (Jack 2026-12-12: enabled 原始/youtube must show
+// content on 音乐, not only in 推荐). Official-source shelves
+// render above these when present.
+struct AlohaPluginHomeShelves: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var aggregate = AlohaAggregateMode.shared
+    @State private var feeds: [String: [String: AlohaHomeContent]] = [:]
+    @State private var loading = false
+
+    private var platforms: [AlohaScriptPlatform] {
+        manager.browsingPlatforms.filter { !$0.homeBlocks.isEmpty }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            ForEach(platforms, id: \.provider) { platform in
+                ForEach(platform.homeBlocks, id: \.slot) { block in
+                    shelf(platform: platform, block: block)
+                }
+            }
+            if loading && feeds.isEmpty {
+                AlohaBrowseLoading(
+                    accent: viewModel.settingsStore.settings.themeAccent,
+                    minHeight: 120)
+            }
+        }
+        .task(id: platforms.map(\.provider).joined(separator: "|")) { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        for platform in platforms {
+            if let feed = try? await platform.homeFeed(refresh: false), !feed.isEmpty {
+                feeds[platform.provider] = feed
+            }
+        }
+        loading = false
+    }
+
+    @ViewBuilder
+    private func shelf(platform: AlohaScriptPlatform, block: AlohaHomeBlock) -> some View {
+        if let content = feeds[platform.provider]?[block.slot], !content.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                AlohaPluginSectionHeader(platform: platform, title: block.title)
+                switch content {
+                case .playlists(let playlists):
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(playlists) { playlist in
+                                NavigationLink(value: route(platform: platform, playlist: playlist)) {
+                                    AlohaPluginPlaylistCard(playlist: playlist, subtitle: platform.descriptor.name,
+                                                           placeholderAccent: viewModel.settingsStore.settings.themeAccent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 2)
+                    }
+                case .songs(let songs):
+                    VStack(spacing: 2) {
+                        ForEach(Array(songs.prefix(10).enumerated()), id: \.element.id) { index, song in
+                            Button {
+                                alohaPlayPluginSongs(songs, at: index, title: block.title, viewModel: viewModel)
+                            } label: { AlohaPluginSongRow(song: song, rank: index + 1, accent: viewModel.settingsStore.settings.themeAccent, isCurrent: viewModel.player.currentTrack?.videoId == song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying) }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func route(platform: AlohaScriptPlatform, playlist: AlohaPluginPlaylist) -> AlohaBrowseRoute {
+        let channel = platform.provider.hasPrefix("aloha-")
+            ? String(platform.provider.dropFirst(6)) : nil
+        if let channel, let musicPlatform = MusicPlatform(rawValue: channel) {
+            return .collection(MusicCollection(
+                kind: channel == "apple" ? .album : .playlist,
+                platform: musicPlatform, collectionID: playlist.id,
+                title: playlist.title, subtitle: platform.descriptor.name,
+                artworkURLString: playlist.coverURL?.absoluteString,
+                trackCount: playlist.trackCount > 0 ? playlist.trackCount : nil))
+        }
+        return .playlist(playlist, provider: platform.provider, current: .recommend)
+    }
+}
+
+// MARK: - Coda artwork backdrop (沉浸 detail pages)
+//
+// Port of Coda 0.1.7 `DetailArtworkBackground.swift`
+// (Features/Detail, whole file): average colour of the
+// cover mixed toward neutral (dark: weight 0.38 over
+// 0.055*0.62; light: 0.30 over 0.94*0.70), blurred cover
+// at 0.22 over it, black/white gradient 0.08/0.24/0.40
+// (dark) or 0.06/0.16/0.30 (light), foreground colour
+// scheme follows the artwork verdict (luminance < 0.52),
+// dissolve 0.4/0.55 timingCurve(0.25,0,0.2,1), outgoing
+// layer held opaque, Reduce Motion static, legacy bars
+// (<iOS 26) follow the scheme. Applied only while the
+// mini bar is 沉浸 (Jack 2026-12-13: 用 Coda 迷你条时
+// 专辑页元素也应该是 Coda 原本的，背景随封面变色);
+// 经典 keeps the Aloha theme canvas. Deviations, stated:
+// cover bytes come from Aloha's CoverImageCache (no
+// Coda ImageCache / resizedImageURL 160 variant — the
+// 160px downscale below is Coda's own), no
+// AppPageBackgroundKey preference (Aloha has no page-
+// background reader), no PhonePageLayout gate (the
+// 沉浸 pick is the gate).
+final class AlohaDetailArtworkAssets: @unchecked Sendable {
+    let red: Double
+    let green: Double
+    let blue: Double
+    let isDark: Bool
+    let blurredImage: CGImage?
+
+    init(red: Double, green: Double, blue: Double, isDark: Bool, blurredImage: CGImage?) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.isDark = isDark
+        self.blurredImage = blurredImage
+    }
+
+    static func fallback(dark: Bool) -> AlohaDetailArtworkAssets {
+        let value = dark ? 0.16 : 0.88
+        return AlohaDetailArtworkAssets(red: value, green: value, blue: value,
+                                        isDark: dark, blurredImage: nil)
+    }
+
+    var background: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: 1) }
+}
+
+actor AlohaDetailArtworkProvider {
+    static let shared = AlohaDetailArtworkProvider()
+    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private final class Box: NSObject {
+        let assets: AlohaDetailArtworkAssets
+        init(_ assets: AlohaDetailArtworkAssets) { self.assets = assets }
+    }
+    private let cache: NSCache<NSURL, Box> = {
+        let cache = NSCache<NSURL, Box>()
+        cache.countLimit = 80
+        cache.totalCostLimit = 12 * 1_024 * 1_024
+        return cache
+    }()
+
+    private var inflight: [URL: Task<AlohaDetailArtworkAssets?, Never>] = [:]
+
+    func cachedAssets(for url: URL) -> AlohaDetailArtworkAssets? {
+        cache.object(forKey: url as NSURL)?.assets
+    }
+
+    func assets(for url: URL) async -> AlohaDetailArtworkAssets? {
+        if let cached = cache.object(forKey: url as NSURL) { return cached.assets }
+        if let existing = inflight[url] { return await existing.value }
+        let task = Task<AlohaDetailArtworkAssets?, Never> {
+            await computeAssets(for: url)
+        }
+        inflight[url] = task
+        let result = await task.value
+        inflight[url] = nil
+        return result
+    }
+
+    private func computeAssets(for url: URL) async -> AlohaDetailArtworkAssets? {
+        guard let data = await CoverImageCache.shared.data(for: url),
+              !Task.isCancelled,
+              let cgImage = UIImage(data: data)?.cgImage else {
+            return nil
+        }
+        var image = CIImage(cgImage: cgImage)
+        let dimension = max(image.extent.width, image.extent.height)
+        if dimension > 160 {
+            let scale = CIFilter.lanczosScaleTransform()
+            scale.inputImage = image
+            scale.scale = Float(160 / dimension)
+            scale.aspectRatio = 1
+            image = scale.outputImage ?? image
+        }
+        let average = CIFilter.areaAverage()
+        average.inputImage = image
+        average.extent = image.extent
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let averageImage = average.outputImage else { return nil }
+        context.render(averageImage, toBitmap: &pixel, rowBytes: 4,
+                       bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                       format: .RGBA8, colorSpace: colorSpace)
+        let red = Double(pixel[0]) / 255
+        let green = Double(pixel[1]) / 255
+        let blue = Double(pixel[2]) / 255
+        let isDark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.52
+        let sourceWeight = isDark ? 0.38 : 0.30
+        let neutral = isDark ? 0.055 * 0.62 : 0.94 * 0.70
+        let blur = CIFilter.gaussianBlur()
+        blur.inputImage = image.clampedToExtent()
+        blur.radius = 18
+        let blurred = blur.outputImage.flatMap {
+            context.createCGImage($0.cropped(to: image.extent.integral), from: image.extent.integral,
+                                  format: .RGBA8, colorSpace: colorSpace)
+        }
+        let assets = AlohaDetailArtworkAssets(red: red * sourceWeight + neutral,
+                                              green: green * sourceWeight + neutral,
+                                              blue: blue * sourceWeight + neutral,
+                                              isDark: isDark, blurredImage: blurred)
+        cache.setObject(Box(assets), forKey: url as NSURL,
+                        cost: blurred.map { $0.width * $0.height * 4 } ?? 0)
+        return assets
+    }
+}
+
+/// Coda `DetailArtworkBackground` (:128-202) with the
+/// 沉浸 pick as `enabled`; disabled draws nothing (the
+/// caller keeps its theme canvas behind).
+struct AlohaDetailArtworkBackground: ViewModifier {
+    let artworkURL: URL?
+    var enabled = true
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var assets: AlohaDetailArtworkAssets?
+    @State private var backgroundID = 0
+    @State private var foregroundScheme: ColorScheme?
+
+    private var palette: AlohaDetailArtworkAssets {
+        assets ?? .fallback(dark: systemScheme == .dark)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if enabled {
+                    GeometryReader { geometry in
+                        ZStack {
+                            AlohaDetailArtworkAssets.fallback(dark: systemScheme == .dark).background
+                            artworkLayer(palette, size: geometry.size)
+                                .id(backgroundID)
+                                .transition(reduceMotion ? .identity : .asymmetric(
+                                    insertion: .opacity,
+                                    removal: .opacity.animation(.linear(duration: 0.001).delay(0.55))))
+                                .zIndex(Double(backgroundID))
+                        }
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                    }
+                    .ignoresSafeArea().accessibilityHidden(true)
+                }
+            }
+            .environment(\.colorScheme, enabled ? (foregroundScheme ?? systemScheme) : systemScheme)
+            .modifier(AlohaLegacyBarColorScheme(scheme: enabled ? (foregroundScheme ?? systemScheme) : systemScheme))
+            .task(id: "\(artworkURL?.absoluteString ?? ""):\(enabled)") {
+                guard enabled, let url = artworkURL else { return }
+                let provider = AlohaDetailArtworkProvider.shared
+                let cached = await provider.cachedAssets(for: url)
+                let loaded: AlohaDetailArtworkAssets?
+                if let cached { loaded = cached }
+                else { loaded = await provider.assets(for: url) }
+                guard !Task.isCancelled, let loaded else { return }
+                let duration = assets == nil ? 0.4 : 0.55
+                let animation: Animation? = reduceMotion || (assets == nil && cached != nil)
+                    ? nil : .timingCurve(0.25, 0, 0.2, 1, duration: duration)
+                withAnimation(animation) {
+                    assets = loaded
+                    backgroundID += 1
+                }
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    foregroundScheme = loaded.isDark ? .dark : .light
+                }
+            }
+    }
+
+    private func artworkLayer(_ palette: AlohaDetailArtworkAssets, size: CGSize) -> some View {
+        ZStack {
+            palette.background
+            if let image = palette.blurredImage {
+                Image(decorative: image, scale: 1)
+                    .resizable().scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .opacity(0.22)
+            }
+            LinearGradient(colors: palette.isDark
+                ? [.black.opacity(0.08), .black.opacity(0.24), .black.opacity(0.40)]
+                : [.white.opacity(0.06), .white.opacity(0.16), .white.opacity(0.30)],
+                startPoint: .top, endPoint: .bottom)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+    }
+}
+
+/// Coda `LegacyBarColorScheme` (DetailArtworkBackground
+/// .swift:205-227): before iOS 26 the bars follow the
+/// artwork verdict; Liquid Glass picks from beneath.
+private struct AlohaLegacyBarColorScheme: ViewModifier {
+    let scheme: ColorScheme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content.toolbarColorScheme(scheme, for: .navigationBar, .tabBar)
+        }
+    }
+}
