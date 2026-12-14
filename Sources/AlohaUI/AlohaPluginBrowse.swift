@@ -896,6 +896,9 @@ struct AlohaPluginSectionHeader: View {
     /// not a fixed colour); own music page leaves it nil.
     var accent: Color?
     var action: (() -> Void)?
+    /// Value push for the header chevron (Coda Destination,
+    /// Navigation.swift:148-174); wins over `action`.
+    var route: AlohaBrowseRoute?
 
     private var titleFont: Font {
         codaStyle ? .title2.weight(.semibold) : .title3.bold()
@@ -906,7 +909,21 @@ struct AlohaPluginSectionHeader: View {
             AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
                               shortName: platform.descriptor.shortName,
                               name: platform.descriptor.name, size: 24)
-            if let action {
+            if let route {
+                NavigationLink(value: route) {
+                    HStack(spacing: codaStyle ? 4 : 5) {
+                        Text(title).font(titleFont).lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(codaStyle ? .system(size: 13, weight: .semibold)
+                                            : .subheadline.weight(.bold))
+                            .foregroundStyle(accent ?? Color.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+            } else if let action {
                 Button(action: action) {
                     HStack(spacing: codaStyle ? 4 : 5) {
                         Text(title).font(titleFont).lineLimit(1)
@@ -1229,6 +1246,12 @@ func alohaPlayPluginSongs(_ songs: [AlohaPluginSong], at index: Int,
 
 @MainActor
 final class AlohaRecommendModel: ObservableObject {
+    /// Shared, as Coda's AggregateHomeModel is: rotation
+    /// rebuilds the tab container (tab-form switch), and a
+    /// page-owned @StateObject took the loaded shelves with
+    /// it, so 推荐 refreshed back to its home (Jack
+    /// 2026-12-14). `load` already no-ops on the same key.
+    static let shared = AlohaRecommendModel()
     struct PlatformHome: Identifiable {
         let platform: AlohaScriptPlatform
         var id: String { platform.provider }
@@ -1364,6 +1387,112 @@ final class AlohaRecommendModel: ObservableObject {
     }
 }
 
+
+// MARK: - Value navigation (Coda Destination)
+//
+// Coda keeps every pushed page as a value in the tab's path:
+// `Destination: Hashable` (Navigation.swift:148-174), paths
+// held at the window root (IOSMainWindow.swift:844-846),
+// `NavigationStack(path:)` per tab (:1334) and one
+// `navigationDestination(for: Destination.self)` registration
+// (Navigation.swift:203). Rotation only resizes; the path
+// survives. Aloha's recommend/explore subpages were anonymous
+// `NavigationLink { destination }` pushes (plus a `@State`
+// songs page), which are not in any path: Duo rotation flips
+// size class, the bar's section set changes (barSlots 4/7)
+// and the tab form switches sidebar/tab-bar-only, the stack
+// rebuilds, and every anonymous push fell back to the
+// recommend/explore home (Jack 2026-12-14). These routes are
+// the same pages as values; the platform travels as its
+// provider id and is resolved back at the destination, as
+// Coda's cases carry ids, not objects (:152-173).
+enum AlohaBrowseRoute: Hashable {
+    case playlist(AlohaPluginPlaylist, provider: String, current: AlohaCoverFlowShortcut)
+    case album(AlohaPluginAlbum, provider: String, current: AlohaCoverFlowShortcut)
+    case artist(AlohaPluginArtist, provider: String)
+    case songs(AlohaSongsPageRequest)
+    case toplists
+    case providerToplists(provider: String)
+    case category(AlohaExploreCategory)
+    case collection(MusicCollection)
+}
+
+extension View {
+    /// The one registration for `AlohaBrowseRoute`, mounted
+    /// once per stack root (Coda `DestinationsModifier`,
+    /// Navigation.swift:195-203): the app's tab stacks and
+    /// the plugin/home stack. A platform that is no longer
+    /// browsing (switched off since the push) shows Coda's
+    /// empty page text instead of a dead destination.
+    func alohaBrowseDestinations(viewModel: AlohaViewModel) -> some View {
+        navigationDestination(for: AlohaBrowseRoute.self) { route in
+            AlohaBrowseDestination(route: route, viewModel: viewModel)
+        }
+    }
+
+    /// Plugin build only: the app registers the same
+    /// destinations once per tab stack, and a second
+    /// registration in its home stack would shadow it.
+    @ViewBuilder
+    func alohaBrowseDestinationsInPlugin(viewModel: AlohaViewModel) -> some View {
+        #if ALOHA_APP
+        self
+        #else
+        alohaBrowseDestinations(viewModel: viewModel)
+        #endif
+    }
+}
+
+private struct AlohaBrowseDestination: View {
+    let route: AlohaBrowseRoute
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var manager = AlohaPluginManager.shared
+
+    private func platform(_ provider: String) -> AlohaScriptPlatform? {
+        manager.browsingPlatforms.first { $0.provider == provider }
+    }
+
+    @ViewBuilder
+    var body: some View {
+        switch route {
+        case .playlist(let playlist, let provider, let current):
+            if let platform = platform(provider) {
+                AlohaPluginPlaylistView(playlist: playlist, platform: platform,
+                                        viewModel: viewModel, current: current)
+            } else { empty }
+        case .album(let album, let provider, let current):
+            if let platform = platform(provider) {
+                AlohaPluginAlbumView(album: album, platform: platform,
+                                     viewModel: viewModel, current: current)
+            } else { empty }
+        case .artist(let artist, let provider):
+            if let platform = platform(provider) {
+                AlohaPluginArtistView(artist: artist, platform: platform, viewModel: viewModel)
+            } else { empty }
+        case .songs(let request):
+            AlohaPluginSongsView(request: request, viewModel: viewModel)
+        case .toplists:
+            AlohaToplistsView(platforms: manager.browsingPlatforms, viewModel: viewModel)
+        case .providerToplists(let provider):
+            if let platform = platform(provider) {
+                AlohaProviderToplistsView(platform: platform,
+                                          platforms: manager.browsingPlatforms,
+                                          viewModel: viewModel)
+            } else { empty }
+        case .category(let category):
+            AlohaExploreCategoryView(category: category, viewModel: viewModel)
+        case .collection(let collection):
+            MusicCollectionView(collection: collection, viewModel: viewModel)
+        }
+    }
+
+    private var empty: some View {
+        Text(L.string("coda.noContent"))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 struct AlohaRecommendView: View {
     @ObservedObject var viewModel: AlohaViewModel
     /// Observed directly so a colour-theme change recolours
@@ -1382,8 +1511,7 @@ struct AlohaRecommendView: View {
     }
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
-    @StateObject private var model = AlohaRecommendModel()
-    @State private var songsPage: AlohaSongsPageRequest?
+    @ObservedObject private var model = AlohaRecommendModel.shared
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// PhonePageLayout.contentInset (GlassTabBar.swift:30-38):
     /// phone idiom 20 even on Duo's regular-width outer
@@ -1439,9 +1567,6 @@ struct AlohaRecommendView: View {
         .refreshable { await model.load(platforms: platforms, force: true) }
         .task(id: platforms.map(\.provider).joined(separator: "|")) {
             await model.load(platforms: platforms)
-        }
-        .navigationDestination(item: $songsPage) { request in
-            AlohaPluginSongsView(request: request, viewModel: viewModel)
         }
     }
 
@@ -1558,26 +1683,29 @@ struct AlohaRecommendView: View {
 
     private func featureCard(_ feature: Feature) -> some View {
         Button {
-            switch feature.action {
-            case .daily:
-                songsPage = AlohaSongsPageRequest(
-                    title: feature.headline, platform: feature.platform, songs: feature.tracks)
-            case .mix:
+            if case .mix = feature.action {
                 Task { await playMix(feature) }
-            case .playlist:
-                break
             }
         } label: {
             featuredCardBody(feature)
         }
         .buttonStyle(.plain)
         .overlay {
-            if case .playlist(let playlist) = feature.action {
-                NavigationLink {
-                    AlohaPluginPlaylistView(playlist: playlist, platform: feature.platform,
-                                            viewModel: viewModel)
-                } label: { Color.clear }
+            switch feature.action {
+            case .daily:
+                NavigationLink(value: AlohaBrowseRoute.songs(AlohaSongsPageRequest(
+                    title: feature.headline, platform: feature.platform, songs: feature.tracks))) {
+                    Color.clear
+                }
                 .buttonStyle(.plain)
+            case .playlist(let playlist):
+                NavigationLink(value: AlohaBrowseRoute.playlist(
+                    playlist, provider: feature.platform.provider, current: .recommend)) {
+                    Color.clear
+                }
+                .buttonStyle(.plain)
+            case .mix:
+                EmptyView()
             }
         }
     }
@@ -1755,18 +1883,15 @@ struct AlohaRecommendView: View {
                 header(platform, title)
                 songShelfSkeleton
             case .songs(let tracks, let title):
-                header(platform, title) {
-                    songsPage = AlohaSongsPageRequest(title: title, platform: platform, songs: tracks)
-                }
+                header(platform, title, route: .songs(AlohaSongsPageRequest(
+                    title: title, platform: platform, songs: tracks)))
                 songShelf(tracks, title: title)
             case .playlists(let playlists, let slot):
-                header(platform, platform.homeTitle(for: slot)) { songsPage = nil }
+                header(platform, platform.homeTitle(for: slot))
                 coverShelf(count: playlists.count) { index in
                     let playlist = playlists[index]
-                    NavigationLink {
-                        AlohaPluginPlaylistView(playlist: playlist, platform: platform,
-                                                viewModel: viewModel)
-                    } label: {
+                    NavigationLink(value: AlohaBrowseRoute.playlist(
+                        playlist, provider: platform.provider, current: .recommend)) {
                         AlohaPluginPlaylistCard(
                             playlist: playlist,
                             subtitle: slot == "radios"
@@ -1781,9 +1906,8 @@ struct AlohaRecommendView: View {
                 header(platform, L.string("coda.newAlbums"))
                 coverShelf(count: albums.count) { index in
                     let album = albums[index]
-                    NavigationLink {
-                        AlohaPluginAlbumView(album: album, platform: platform, viewModel: viewModel)
-                    } label: {
+                    NavigationLink(value: AlohaBrowseRoute.album(
+                        album, provider: platform.provider, current: .recommend)) {
                         AlohaPluginPlaylistCard(
                             playlist: AlohaPluginPlaylist(
                                 id: album.id, title: album.title, coverURL: album.coverURL,
@@ -1802,9 +1926,9 @@ struct AlohaRecommendView: View {
     }
 
     private func header(_ platform: AlohaScriptPlatform, _ title: String,
-                        action: (() -> Void)? = nil) -> some View {
+                        route: AlohaBrowseRoute? = nil) -> some View {
         AlohaPluginSectionHeader(platform: platform, title: title,
-                                 codaStyle: true, accent: accent, action: action)
+                                 codaStyle: true, accent: accent, route: route)
             .padding(.horizontal, inset)
     }
 
@@ -1836,9 +1960,8 @@ struct AlohaRecommendView: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 16) {
                 ForEach(artists) { artist in
-                    NavigationLink {
-                        AlohaPluginArtistView(artist: artist, platform: platform, viewModel: viewModel)
-                    } label: {
+                    NavigationLink(value: AlohaBrowseRoute.artist(
+                        artist, provider: platform.provider)) {
                         VStack(spacing: 8) {
                             Group {
                                 if let cover = artist.coverURL {
@@ -1949,7 +2072,7 @@ struct AlohaRecommendView: View {
 
 // MARK: - 探索 page (SearchView + ExploreShelves)
 
-struct AlohaExploreCategory: Identifiable {
+struct AlohaExploreCategory: Identifiable, Hashable {
     struct Source: Hashable {
         let platform: AlohaScriptPlatform
         let feed: String
@@ -2697,6 +2820,30 @@ private struct AlohaSearchPlaylistHit: Identifiable {
 /// the 精选 shelves; 沉浸 paints Coda's system background,
 /// 经典 the colour-theme canvas (AlohaExploreBackdrop),
 /// no plugin → 「无内容」.
+
+/// 探索 search state, shared like Coda's SearchViewModel:
+/// rotation rebuilds the tab container, and page @State
+/// took the query and results with it, so 探索 refreshed
+/// back to its home (Jack 2026-12-14).
+@MainActor
+final class AlohaExploreSearchState: ObservableObject {
+    static let shared = AlohaExploreSearchState()
+    @Published var searchText = ""
+    @Published var searchKeywords: [String] = []
+    @Published var scopeProvider = ""
+    @Published var songHits: [AlohaSearchSongHit] = []
+    @Published var artistHits: [AlohaSearchArtistHit] = []
+    @Published var albumHits: [AlohaSearchAlbumHit] = []
+    @Published var playlistHits: [AlohaSearchPlaylistHit] = []
+    @Published var failedNames: [String] = []
+    @Published var searchError: String?
+    @Published var searching = false
+    @Published var hasSearched = false
+    @Published var searchGeneration = 0
+    @Published var searchNonce = 0
+    @Published var immediateSearch = false
+}
+
 struct AlohaExploreView: View {
     @ObservedObject var viewModel: AlohaViewModel
     /// Observed directly so a colour-theme change recolours
@@ -2717,23 +2864,52 @@ struct AlohaExploreView: View {
     }
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
-    @State private var searchText = ""
-    @State private var searchKeywords: [String] = []
+    @ObservedObject private var state = AlohaExploreSearchState.shared
+    @FocusState private var searchFocused: Bool
+    private var searchText: String {
+        get { state.searchText } nonmutating set { state.searchText = newValue }
+    }
+    private var searchKeywords: [String] {
+        get { state.searchKeywords } nonmutating set { state.searchKeywords = newValue }
+    }
     /// Scope: "" = 综合， otherwise a provider id
     /// (SearchSession.Scope, SearchView.swift:265-283).
-    @State private var scopeProvider = ""
-    @FocusState private var searchFocused: Bool
-    @State private var songHits: [AlohaSearchSongHit] = []
-    @State private var artistHits: [AlohaSearchArtistHit] = []
-    @State private var albumHits: [AlohaSearchAlbumHit] = []
-    @State private var playlistHits: [AlohaSearchPlaylistHit] = []
-    @State private var failedNames: [String] = []
-    @State private var searchError: String?
-    @State private var searching = false
-    @State private var hasSearched = false
-    @State private var searchGeneration = 0
-    @State private var searchNonce = 0
-    @State private var immediateSearch = false
+    private var scopeProvider: String {
+        get { state.scopeProvider } nonmutating set { state.scopeProvider = newValue }
+    }
+    private var songHits: [AlohaSearchSongHit] {
+        get { state.songHits } nonmutating set { state.songHits = newValue }
+    }
+    private var artistHits: [AlohaSearchArtistHit] {
+        get { state.artistHits } nonmutating set { state.artistHits = newValue }
+    }
+    private var albumHits: [AlohaSearchAlbumHit] {
+        get { state.albumHits } nonmutating set { state.albumHits = newValue }
+    }
+    private var playlistHits: [AlohaSearchPlaylistHit] {
+        get { state.playlistHits } nonmutating set { state.playlistHits = newValue }
+    }
+    private var failedNames: [String] {
+        get { state.failedNames } nonmutating set { state.failedNames = newValue }
+    }
+    private var searchError: String? {
+        get { state.searchError } nonmutating set { state.searchError = newValue }
+    }
+    private var searching: Bool {
+        get { state.searching } nonmutating set { state.searching = newValue }
+    }
+    private var hasSearched: Bool {
+        get { state.hasSearched } nonmutating set { state.hasSearched = newValue }
+    }
+    private var searchGeneration: Int {
+        get { state.searchGeneration } nonmutating set { state.searchGeneration = newValue }
+    }
+    private var searchNonce: Int {
+        get { state.searchNonce } nonmutating set { state.searchNonce = newValue }
+    }
+    private var immediateSearch: Bool {
+        get { state.immediateSearch } nonmutating set { state.immediateSearch = newValue }
+    }
 
     private var platforms: [AlohaScriptPlatform] { manager.browsingPlatforms }
     @MainActor
@@ -2867,7 +3043,7 @@ struct AlohaExploreView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(L.string("coda.searchPrompt"), text: $searchText)
+            TextField(L.string("coda.searchPrompt"), text: $state.searchText)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .submitLabel(.search)
@@ -2966,7 +3142,7 @@ struct AlohaExploreView: View {
     /// Scope segmented picker (SearchView.swift:524-534):
     /// 综合 + platform short names.
     private var scopePicker: some View {
-        Picker("", selection: $scopeProvider) {
+        Picker("", selection: $state.scopeProvider) {
             Text(L.string("coda.search.all")).tag("")
             ForEach(platforms, id: \.provider) { platform in
                 Text(platform.descriptor.shortName).tag(platform.provider)
@@ -3027,11 +3203,8 @@ struct AlohaExploreView: View {
                             AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(artistHits) { hit in
-                                        NavigationLink {
-                                            AlohaPluginArtistView(artist: hit.artist,
-                                                                  platform: hit.platform,
-                                                                  viewModel: viewModel)
-                                        } label: {
+                                        NavigationLink(value: AlohaBrowseRoute.artist(
+                                            hit.artist, provider: hit.platform.provider)) {
                                             AlohaExploreArtistCard(artist: hit.artist,
                                                                    side: 128)
                                         }
@@ -3048,11 +3221,8 @@ struct AlohaExploreView: View {
                             AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(albumHits) { hit in
-                                        NavigationLink {
-                                            AlohaPluginAlbumView(album: hit.album,
-                                                                 platform: hit.platform,
-                                                                 viewModel: viewModel, current: .explore)
-                                        } label: {
+                                        NavigationLink(value: AlohaBrowseRoute.album(
+                                            hit.album, provider: hit.platform.provider, current: .explore)) {
                                             AlohaPluginPlaylistCard(
                                                 playlist: AlohaPluginPlaylist(
                                                     id: hit.album.id, title: hit.album.title,
@@ -3077,11 +3247,8 @@ struct AlohaExploreView: View {
                             AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(playlistHits) { hit in
-                                        NavigationLink {
-                                            AlohaPluginPlaylistView(playlist: hit.playlist,
-                                                                    platform: hit.platform,
-                                                                    viewModel: viewModel, current: .explore)
-                                        } label: {
+                                        NavigationLink(value: AlohaBrowseRoute.playlist(
+                                            hit.playlist, provider: hit.platform.provider, current: .explore)) {
                                             AlohaPluginPlaylistCard(playlist: hit.playlist,
                                                                     width: 178,
                                                                     badgePlatform: hit.platform)
@@ -3323,9 +3490,7 @@ private struct AlohaExploreToplists: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            NavigationLink {
-                AlohaToplistsView(platforms: platforms, viewModel: viewModel)
-            } label: {
+            NavigationLink(value: AlohaBrowseRoute.toplists) {
                 AlohaExploreHeader(title: L.string("coda.toplists"), bold: true, accent: accent)
             }
             .buttonStyle(AlohaExplorePressStyle(scale: 0.97, dimming: 0.5, anchor: .leading))
@@ -3385,9 +3550,8 @@ private struct AlohaExploreToplists: View {
         return VStack(alignment: .leading, spacing: 0) {
             // Chart header laid out exactly like a dense song
             // row (HomeView.swift:492-545).
-            NavigationLink {
-                AlohaPluginPlaylistView(playlist: chart, platform: platform, viewModel: viewModel, current: .explore)
-            } label: {
+            NavigationLink(value: AlohaBrowseRoute.playlist(
+                chart, provider: platform.provider, current: .explore)) {
                 HStack(spacing: 12) {
                     Group {
                         if let cover = chart.coverURL {
@@ -3492,9 +3656,7 @@ private struct AlohaExploreCategoryShelf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            NavigationLink {
-                AlohaExploreCategoryView(category: category, viewModel: viewModel)
-            } label: {
+            NavigationLink(value: AlohaBrowseRoute.category(category)) {
                 AlohaExploreHeader(title: category.title, accent: accent)
             }
             .buttonStyle(AlohaExplorePressStyle(scale: 0.97, dimming: 0.5, anchor: .leading))
@@ -3529,11 +3691,8 @@ private struct AlohaExploreCategoryShelf: View {
                                 ForEach(column * 2..<min(column * 2 + 2, model.items.count),
                                         id: \.self) { index in
                                     let item = model.items[index]
-                                    NavigationLink {
-                                        AlohaPluginPlaylistView(playlist: item.playlist,
-                                                                platform: item.platform,
-                                                                viewModel: viewModel, current: .explore)
-                                    } label: {
+                                    NavigationLink(value: AlohaBrowseRoute.playlist(
+                                        item.playlist, provider: item.platform.provider, current: .explore)) {
                                         AlohaPluginPlaylistCard(playlist: item.playlist,
                                                                 width: 178,
                                                                 badgePlatform: item.platform)
@@ -3595,10 +3754,8 @@ struct AlohaExploreCategoryView: View {
             LazyVStack(alignment: .leading, spacing: 20) {
                 AlohaExploreCardGrid {
                     ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                        NavigationLink {
-                            AlohaPluginPlaylistView(playlist: item.playlist, platform: item.platform,
-                                                    viewModel: viewModel, current: .explore)
-                        } label: {
+                        NavigationLink(value: AlohaBrowseRoute.playlist(
+                            item.playlist, provider: item.platform.provider, current: .explore)) {
                             AlohaPluginPlaylistCard(playlist: item.playlist,
                                                     width: nil, badgePlatform: item.platform)
                         }
@@ -3666,11 +3823,8 @@ struct AlohaToplistsView: View {
             LazyVStack(alignment: .leading, spacing: 32) {
                 ForEach(platforms.filter { $0.descriptor.supports("toplists") }, id: \.provider) { platform in
                     VStack(alignment: .leading, spacing: 16) {
-                        NavigationLink {
-                            AlohaProviderToplistsView(platform: platform,
-                                                      platforms: platforms,
-                                                      viewModel: viewModel)
-                        } label: {
+                        NavigationLink(value: AlohaBrowseRoute.providerToplists(
+                            provider: platform.provider)) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
                                                   shortName: platform.descriptor.shortName,
@@ -3701,11 +3855,8 @@ struct AlohaToplistsView: View {
                                         VStack(alignment: .leading, spacing: 24) {
                                             ForEach(column * 2..<min(column * 2 + 2, charts.count),
                                                     id: \.self) { index in
-                                                NavigationLink {
-                                                    AlohaPluginPlaylistView(playlist: charts[index],
-                                                                            platform: platform,
-                                                                            viewModel: viewModel, current: .explore)
-                                                } label: {
+                                                NavigationLink(value: AlohaBrowseRoute.playlist(
+                                                    charts[index], provider: platform.provider, current: .explore)) {
                                                     // ToplistCoverCard (ExploreView
                                                     // .swift:58-68): subtitle is
                                                     // updateFrequency (not carried
@@ -3792,10 +3943,8 @@ private struct AlohaProviderToplistsView: View {
                 if !charts.isEmpty {
                     AlohaExploreCardGrid {
                         ForEach(charts) { chart in
-                            NavigationLink {
-                                AlohaPluginPlaylistView(playlist: chart, platform: platform,
-                                                        viewModel: viewModel, current: .explore)
-                            } label: {
+                            NavigationLink(value: AlohaBrowseRoute.playlist(
+                                chart, provider: platform.provider, current: .explore)) {
                                 AlohaPluginPlaylistCard(playlist: chart, width: nil, codaCover: true)
                             }
                             .buttonStyle(AlohaExplorePressStyle())
@@ -4406,13 +4555,11 @@ private struct AlohaPluginSongListPage: View {
     private var moreMenu: some View {
         Menu {
             if let album, let artistID = album.artistID, let platform {
-                NavigationLink {
-                    AlohaPluginArtistView(
-                        artist: AlohaPluginArtist(id: artistID, name: album.artistName,
-                                                  coverURL: album.artistAvatarURL,
-                                                  provider: platform.provider),
-                        platform: platform, viewModel: viewModel)
-                } label: {
+                NavigationLink(value: AlohaBrowseRoute.artist(
+                    AlohaPluginArtist(id: artistID, name: album.artistName,
+                                      coverURL: album.artistAvatarURL,
+                                      provider: platform.provider),
+                    provider: platform.provider)) {
                     Label(L.string("coda.viewArtist"), systemImage: "person.fill")
                 }
             }
@@ -4709,10 +4856,8 @@ private struct AlohaPluginSongListPage: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 16) {
                         ForEach(otherAlbums) { other in
-                            NavigationLink {
-                                AlohaPluginAlbumView(album: other, platform: platform,
-                                                     viewModel: viewModel, current: current)
-                            } label: {
+                            NavigationLink(value: AlohaBrowseRoute.album(
+                                other, provider: platform.provider, current: current)) {
                                 AlohaPluginPlaylistCard(
                                     playlist: AlohaPluginPlaylist(
                                         id: other.id, title: other.title, coverURL: other.coverURL,
@@ -4837,9 +4982,7 @@ struct AlohaPluginHomeShelves: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(playlists) { playlist in
-                                NavigationLink {
-                                    destination(platform: platform, playlist: playlist)
-                                } label: {
+                                NavigationLink(value: route(platform: platform, playlist: playlist)) {
                                     AlohaPluginPlaylistCard(playlist: playlist, subtitle: platform.descriptor.name)
                                 }
                                 .buttonStyle(.plain)
@@ -4861,22 +5004,18 @@ struct AlohaPluginHomeShelves: View {
         }
     }
 
-    @ViewBuilder
-    private func destination(platform: AlohaScriptPlatform, playlist: AlohaPluginPlaylist) -> some View {
+    private func route(platform: AlohaScriptPlatform, playlist: AlohaPluginPlaylist) -> AlohaBrowseRoute {
         let channel = platform.provider.hasPrefix("aloha-")
             ? String(platform.provider.dropFirst(6)) : nil
         if let channel, let musicPlatform = MusicPlatform(rawValue: channel) {
-            MusicCollectionView(
-                collection: MusicCollection(
-                    kind: channel == "apple" ? .album : .playlist,
-                    platform: musicPlatform, collectionID: playlist.id,
-                    title: playlist.title, subtitle: platform.descriptor.name,
-                    artworkURLString: playlist.coverURL?.absoluteString,
-                    trackCount: playlist.trackCount > 0 ? playlist.trackCount : nil),
-                viewModel: viewModel)
-        } else {
-            AlohaPluginPlaylistView(playlist: playlist, platform: platform, viewModel: viewModel)
+            return .collection(MusicCollection(
+                kind: channel == "apple" ? .album : .playlist,
+                platform: musicPlatform, collectionID: playlist.id,
+                title: playlist.title, subtitle: platform.descriptor.name,
+                artworkURLString: playlist.coverURL?.absoluteString,
+                trackCount: playlist.trackCount > 0 ? playlist.trackCount : nil))
         }
+        return .playlist(playlist, provider: platform.provider, current: .recommend)
     }
 }
 

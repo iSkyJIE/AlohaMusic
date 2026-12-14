@@ -968,7 +968,7 @@ private struct AlohaPluginNavigationPage: View {
         ScrollView {
             LazyVStack(spacing: 2) {
                 ForEach(sections) { tab in
-                    NavigationLink { destination(tab) } label: {
+                    NavigationLink(value: tab) {
                         HStack(spacing: 12) {
                             GlyphTile(symbol: tab.kubai,
                                       tint: tab.glyphTint(viewModel.settingsStore.settings),
@@ -996,6 +996,10 @@ private struct AlohaPluginNavigationPage: View {
         .alohaPlayerInset(player: viewModel.player)
         .navigationTitle(L.string("nav.more"))
         .navigationBarTitleDisplayMode(.inline)
+        // Value destinations (Coda Navigation.swift:203):
+        // anonymous pushes are not in the path and rotation
+        // dropped recommend/explore back to this page.
+        .navigationDestination(for: AlohaMainTab.self) { destination($0) }
     }
 
     /// 项目设置 (project settings), not 音乐设置.
@@ -1051,6 +1055,14 @@ private struct AlohaPluginSearchPage: View {
 
 // MARK: - Home view
 
+
+/// Shared plugin navigation path (see AlohaHomeView).
+@MainActor
+final class AlohaPluginNavPathStore: ObservableObject {
+    static let shared = AlohaPluginNavPathStore()
+    @Published var path = NavigationPath()
+}
+
 struct AlohaHomeView: View {
     /// Owned by AlohaRootView; this view only reads it.
     @ObservedObject var viewModel: AlohaViewModel
@@ -1064,8 +1076,17 @@ struct AlohaHomeView: View {
     /// 首页 pops to root. The plugin passes nil and the stack
     /// keeps its own internal path — plugin behavior unchanged.
     var externalPath: Binding<NavigationPath>? = nil
-    @State private var internalPath = NavigationPath()
-    private var pathBinding: Binding<NavigationPath> { externalPath ?? $internalPath }
+    /// Plugin stack path lives in a shared store, not page
+    /// @State: the host rebuilds the root view on rotation,
+    /// and a page-owned path took every pushed subpage
+    /// (推荐/探索 included) back to the music home (Jack
+    /// 2026-12-14). Coda holds paths at the window root
+    /// (IOSMainWindow.swift:844-846).
+    @ObservedObject private var navPathStore = AlohaPluginNavPathStore.shared
+    private var pathBinding: Binding<NavigationPath> {
+        externalPath ?? Binding(get: { navPathStore.path },
+                                set: { navPathStore.path = $0 })
+    }
     @State private var searchQuery = ""
     /// Bumped when Return is pressed in the search field: the
     /// embedded search view runs its submit search (remember,
@@ -1314,6 +1335,11 @@ struct AlohaHomeView: View {
                     MusicSearchView(viewModel: viewModel, query: $searchQuery, submitToken: $searchSubmitToken)
                 }
             }
+            // Recommend/explore subpages as path values (Coda
+            // DestinationsModifier, Navigation.swift:195-203):
+            // the plugin reaches them through this stack, and
+            // rotation must restore the subpage, not the home.
+            .alohaBrowseDestinationsInPlugin(viewModel: viewModel)
             .navigationTitle(L.string("plugin.title"))
             // The search field floats as a glass capsule under
             // the navigation bar while the page scrolls (Yingxia
@@ -3738,9 +3764,6 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         // same clearance (52 + 12) under it.
                         Color.clear.frame(height: 52 + 12)
                     } else {
-                        // The bar pads itself (sideInset +
-                        // bottomInset, GlassTabBar.swift:
-                        // 416-426, 524-526); no padding here.
                         AlohaLandscapeChromeBar(
                             player: player, accent: player.themeAccent,
                             current: nil,
@@ -3749,6 +3772,8 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                                     AlohaCoverFlowChrome.shared.request(shortcut)
                                 }
                             })
+                            .padding(.horizontal, 52)
+                            .padding(.bottom, 12)
                     }
                 } else if miniBarStyle == .coda, chromeAtRoot,
                           #available(iOS 26.0, *) {

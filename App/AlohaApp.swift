@@ -556,6 +556,11 @@ private struct AlohaMainNavigation: View {
                 // 444-447) — the launch page folded into More
                 // opens this way.
                 .navigationDestination(for: MainTab.self) { moreDestination($0) }
+                // Recommend/explore subpages as path values
+                // (Coda DestinationsModifier, Navigation.swift:
+                // 195-203), so rotation rebuilding this stack
+                // restores them instead of the section home.
+                .alohaBrowseDestinations(viewModel: viewModel)
                 .navigationDestination(isPresented: Binding(
                     get: { viewModel.albumDestination != nil },
                     set: { if !$0 { viewModel.albumDestination = nil } }
@@ -703,7 +708,10 @@ private struct AppMorePage: View {
     /// included (no floating sheet).
     @ViewBuilder
     private func entryLink<Label: View>(_ entry: MainTab, @ViewBuilder label: () -> Label) -> some View {
-        NavigationLink { destination(entry) } label: { label() }
+        // Value push (Coda Destination, Navigation.swift:
+        // 148-174): an anonymous link is not in More's path
+        // and rotation dropped the section back to More.
+        NavigationLink(value: entry) { label() }
             .buttonStyle(LiftButtonStyle())
     }
 
