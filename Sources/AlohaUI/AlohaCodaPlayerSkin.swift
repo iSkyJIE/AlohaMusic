@@ -1,6 +1,6 @@
 // MARK: - Coda player skin (Jack 2026-12-13)
 //
-// Port of Coda's iOS Now Playing page (iSkyJIE/Coda 0.1.6,
+// Port of Coda's iOS Now Playing page (Wow-CaiCai/Coda 0.1.7,
 // Sources/Coda/Features/Player/NowPlayingView.swift) as a fifth
 // player style, selectable in the player's "…" menu beside
 // standard / glass / studio / turntable. Sizes and layout follow
@@ -163,25 +163,41 @@
 //   AVRoutePickerView covers the label instead.
 //
 // - Favorite star + add-to-playlist panel (PlayerBar.swift:
-//   733-823, NowPlayingAddToPlaylistColumn.swift) over Aloha's
-//   local playlists / favorites (no platform playlists: Aloha
-//   has no account playlist write path, so Coda's per-platform
-//   sections, cross-platform matching and platform creation
-//   are the stated gap); artist links
+//   733-823, NowPlayingAddToPlaylistColumn.swift): Coda's
+//   per-platform sections, cross-platform matching and
+//   platform creation over the plugins' library@1 /
+//   mutations@1, with Aloha's local playlists / favorites
+//   below them; artist links
 //   (NowPlayingTrackDestinationLinks.swift) through
 //   player.onViewArtist; queue panel
 //   (IOSPlaybackQueueView.swift, no PlaybackHandoffList —
 //   Aloha has no handoff); portraitPageBehindArtwork
 //   (NowPlayingView.swift:72,398,506-533).
 //
-// Gaps (stated, not invented): no audio-reactive spectrum
+// Gaps (stated, not invented): no motion cover (0.1.7
+// experimental, default off; NowPlayingView.swift:243-251,
+// NowPlayingMotionCover.swift — Aloha has no Apple Music
+// motion-cover source); no simulator in-app volume gain
+// (NowPlayingView.swift:1194-1212 — Aloha exposes no
+// player.volume, so the native MPVolumeView stands); no
+// offline / metered-download alerts on the player
+// (NowPlayingView.swift:128-132 — no Aloha data source in
+// this skin); landscape cover arrival has no easeIn 0.25
+// fade (NowPlayingView.swift:1313-1334 — host cached
+// SavedCoverImage instead of the loaded artwork image);
+// the "…" menu's tint / dark scheme / immersiveMoreMenu id
+// (NowPlayingView.swift:1641-1655) live in
+// NowPlayingMoreMenu (NowPlayingView.swift, Aloha tree),
+// outside this file. No audio-reactive spectrum
 // bands/onsets in the fluid backdrop (flow + cover crossfade
-// only); no platform playlists in the collect panel (above);
-// no handoff / FM / AutoMix (Aloha has none); lyrics use
-// Coda's column (AppleMusicLyricsColumn.swift) with its
-// MeloX cascade + scroll tracking, without the karaoke
-// glyph renderer / romaji / background vocals (Aloha has
-// no furigana/romaji/background data or verbatim setting);
+// only); no handoff / FM / AutoMix (Aloha has no
+// beat-matched hand-over or transition status; its crossfade
+// is the sound setting); lyrics use
+// Coda's column (AppleMusicLyricsColumn.swift, audited
+// against Wow-CaiCai/Coda 0.1.7) with its MeloX cascade,
+// scroll tracking and karaoke glyph renderer over Aloha's
+// word timings, without romaji / furigana / background
+// vocals (Aloha lines carry none of that data);
 // no motion cover (Aloha has no motion-cover video source,
 // NowPlayingMotionCover.swift); (SF "translate" for Coda's LyricsLanguages
 // asset, and no initial-focus
@@ -197,8 +213,10 @@
 import AVKit
 import Combine
 import CoreImage
+import CoreText
 import MediaPlayer
 import MetalKit
+import NaturalLanguage
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -271,6 +289,7 @@ struct CodaPlayerSkinView: View {
     @State private var showsSourcePicker = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var scenePhase
 
     private var accent: Color { player.themeAccent }
     private var showsArtwork: Bool { !showsLyrics && panel == .lyrics }
@@ -405,6 +424,14 @@ struct CodaPlayerSkinView: View {
                             initialSource: request.source,
                             addsAccount: true, session: loginSession)
         }
+        // LyricBlurGate (AppleMusicLyricsColumn.swift:755-803):
+        // rows render sharp while the player zooms in and while
+        // the app is inactive (switcher scaling).
+        .onAppear { AlohaLyricBlurGate.shared.beginTransition() }
+        .onDisappear { AlohaLyricBlurGate.shared.beginTransition() }
+        .onChange(of: scenePhase) { phase in
+            AlohaLyricBlurGate.shared.setInactive(phase != .active)
+        }
         .onChange(of: loginSession.isFinished) { finished in
             if finished {
                 loginRequest = nil
@@ -457,9 +484,15 @@ struct CodaPlayerSkinView: View {
 
     /// The playback controls float over the lyrics and fade out
     /// after 3s of inactivity while playing; shared by portrait
-    /// and phone landscape (NowPlayingView.swift:347-384). The
-    /// iPad split column's controls are always visible
-    /// (:1100-1142), so `autoHide` is off there.
+    /// and phone landscape (portraitControlsAutoHide,
+    /// NowPlayingView.swift:394-429; phoneRegularLayout
+    /// returns it at :975). The iPad split layout mounts no
+    /// such wrapper (iPadRegularLayout, :875-913;
+    /// playbackControlColumn, :1150-1192): its controls are
+    /// always visible and a
+    /// collapse remembered from portrait stays remembered, so
+    /// with `autoHide` off every activity handler below is
+    /// inert and only the height measurement runs.
     private func controlsAutoHide<Content: View>(_ content: Content,
                                                  showsArtwork: Bool,
                                                  autoHide: Bool) -> some View {
@@ -471,14 +504,16 @@ struct CodaPlayerSkinView: View {
             // remembered collapse state and only restart the
             // idle timer. Artwork mode always shows them.
             .onAppear {
+                guard autoHide else { return }
                 if showsArtwork { registerActivity() } else { restartIdleTimer() }
                 if lyricsInterface { preparedLyricsTrackID = player.currentTrack?.videoId }
             }
             .onChange(of: player.nowPlayingPresented) { shown in
-                if shown { registerActivity() }
+                if autoHide, shown { registerActivity() }
             }
-            .onChange(of: panel) { _ in registerActivity() }
+            .onChange(of: panel) { _ in if autoHide { registerActivity() } }
             .onChange(of: lyricsInterface) { usesLyrics in
+                guard autoHide else { return }
                 if usesLyrics { preparedLyricsTrackID = player.currentTrack?.videoId }
                 // A track change clears lyrics while the next
                 // ones load; keep collapsed controls hidden
@@ -489,9 +524,15 @@ struct CodaPlayerSkinView: View {
                     registerActivity()
                 }
             }
-            .onChange(of: player.currentTrack?.videoId) { _ in restartIdleTimer() }
-            .onChange(of: player.isPlaying) { _ in registerActivity() }
-            .onChange(of: voiceOver) { _ in registerActivity() }
+            .onChange(of: player.currentTrack?.videoId) { _ in
+                if autoHide { restartIdleTimer() }
+            }
+            .onChange(of: player.isPlaying) { _ in
+                if autoHide { registerActivity() }
+            }
+            .onChange(of: voiceOver) { _ in
+                if autoHide { registerActivity() }
+            }
             .task(id: controlsGeneration) {
                 guard autoHide, !showsArtwork, player.isPlaying, lyricsInterface,
                       !controlsCollapsed, !voiceOver,
@@ -601,7 +642,8 @@ struct CodaPlayerSkinView: View {
                 // screen; a page chosen from the artwork is in
                 // place before the panel appears (:412-415).
                 panelContent(page: displayedPage,
-                             animated: !showsArtwork && !artworkWasShown)
+                             animated: !showsArtwork && !artworkWasShown,
+                             lyricsPresented: !showsArtwork)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.bottom, lyricsInterface ? 0 : controlsHeight)
                     // Annotation buttons over the panel's
@@ -791,6 +833,7 @@ struct CodaPlayerSkinView: View {
                 trackInfoRow(width: controlsWidth)
                     .frame(width: controlsWidth, alignment: .leading)
                     .frame(minHeight: metadataHeight)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 20)
                     .padding(.bottom, 12)
                 Color.clear.frame(height: metrics.totalHeight)
@@ -1135,7 +1178,12 @@ struct CodaPlayerSkinView: View {
                     artistLinks(track, font: subtitleFont)
                 }
             }
-            .frame(width: max(0, width - 88 - 16), alignment: .leading)
+            // Actions reserve (88 + 2*8) only while a track is
+            // present (portraitMetadataActionsWidth,
+            // NowPlayingView.swift:680-682); no track, the
+            // metadata takes the whole row.
+            .frame(width: max(0, width - (player.currentTrack == nil ? 0 : 88 + 16)),
+                   alignment: .leading)
             .clipped()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("immersiveTrackMetadata")
@@ -1195,9 +1243,11 @@ struct CodaPlayerSkinView: View {
 
     // MARK: Panels
 
-    private func panelContent(page: Panel, animated: Bool) -> some View {
+    private func panelContent(page: Panel, animated: Bool,
+                              lyricsPresented: Bool = true) -> some View {
         ZStack {
-            panelPage(page).transition(.opacity)
+            panelPage(page, lyricsPresented: lyricsPresented)
+                .transition(.opacity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(animated ? .easeInOut(duration: 0.24) : nil,
@@ -1205,7 +1255,8 @@ struct CodaPlayerSkinView: View {
     }
 
     @ViewBuilder
-    private func panelPage(_ page: Panel) -> some View {
+    private func panelPage(_ page: Panel,
+                           lyricsPresented: Bool) -> some View {
         switch page {
         case .playlist:
             if let track = player.currentTrack {
@@ -1228,19 +1279,23 @@ struct CodaPlayerSkinView: View {
             AlohaCodaQueueView(player: player)
                 .transition(.opacity)
         case .lyrics:
-            lyricsPage.transition(.opacity)
+            lyricsPage(presented: lyricsPresented)
+                .transition(.opacity)
         }
     }
 
     /// Lyrics page, rebuilt per track (Coda keys its column by
-    /// track id): spinner while loading with nothing to show
-    /// (NowPlayingView.swift:1371-1385), quote.bubble + 暂无歌词
-    /// when empty (:860-873). Gap: Aloha's store exposes no
-    /// load-failed or instrumental state, so Coda's
-    /// 歌词加载失败 + 重新加载 (:1366-1373) and 纯音乐，请欣赏
-    /// (:1343-1352) have no data source here.
+    /// track id, NowPlayingView.swift:1340-1342): spinner while
+    /// loading with nothing to show (:1369), quote.bubble
+    /// 32 light + 暂无歌词 subheadline, white 0.5, spacing 12
+    /// when empty (:861-873). Gaps: Aloha's store exposes no
+    /// load-failed or instrumental state (no `lyricsLoadFailed`
+    /// / `isInstrumental` in AlohaCore), so Coda's 歌词加载失败
+    /// + 重新加载 (:1360-1368) and music.quarternote.3 +
+    /// 纯音乐，请欣赏 (:1343-1352) have no data source here;
+    /// both fall through to the empty state.
     @ViewBuilder
-    private var lyricsPage: some View {
+    private func lyricsPage(presented: Bool) -> some View {
         if let track = player.currentTrack, let store = player.lyricsStore {
             let key = AlohaSongCommentsStore.key(for: track)
             if store.lyrics?.lines.isEmpty == false {
@@ -1249,6 +1304,7 @@ struct CodaPlayerSkinView: View {
                     showsTranslation: showLyricsTranslation,
                     controlsHeight: controlsHeight,
                     controlsVisible: !controlsCollapsed,
+                    isPresented: presented,
                     onBlankTap: toggleControlsFromTap)
                     .id(key)
             } else if store.isLoading {
@@ -1419,12 +1475,12 @@ struct CodaPlayerSkinView: View {
             .accessibilityValue(qualityBadgeTitle(level))
             .accessibilityHint(L.string("coda.sourcePicker.hint"))
             .accessibilityIdentifier("nowPlayingAudioQuality")
-            // Badge fades/scales in and out in its slot
-            // (NowPlayingQualityControl.swift:46-57); Aloha has
-            // no AutoMix pill to swap with (stated gap).
+            // Badge fades/scales in and out in its slot, but
+            // Coda's animation is keyed to the AutoMix swap
+            // alone (NowPlayingQualityControl.swift:46-57);
+            // Aloha has no AutoMix pill (stated gap), so no
+            // track-change animation is invented here.
             .transition(.opacity.combined(with: .scale(scale: 0.92)))
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
-                       value: player.currentTrack?.videoId)
         }
     }
 
@@ -1447,21 +1503,22 @@ struct CodaPlayerSkinView: View {
     }
 
     /// Glyph scale min(maxGlyphScale, width/280)
-    /// (PlayerBar.swift:980-985): phone max 1, iPad split
-    /// max = plan scale (up to 1.2).
+    /// (PlayerBar.swift:980-987): phone max 1, iPad split
+    /// max = plan scale (up to 1.2). Nothing here is
+    /// disabled: Coda disables only previous / repeat in FM
+    /// mode (PlayerBar.swift:1015-1034), which Aloha has
+    /// none of; at the queue ends the actions are no-ops.
     private func transport(width: CGFloat, height: CGFloat,
                            maxGlyphScale: CGFloat = 1) -> some View {
         let glyph = min(maxGlyphScale, width / 280)
         return HStack(spacing: 0) {
             transportButton(icon: "shuffle", label: L.string("nowplaying.shuffle"),
                             size: 17 * glyph, width: width / 5, height: height,
-                            active: player.queue?.isShuffling == true,
-                            disabled: (player.queue?.tracks.count ?? 0) < 2) {
+                            active: player.queue?.isShuffling == true) {
                 player.toggleShuffle()
             }
             transportButton(icon: "backward.fill", label: L.string("player.previous"),
-                            size: 28 * glyph, width: width / 5, height: height,
-                            disabled: player.currentTrack == nil) {
+                            size: 28 * glyph, width: width / 5, height: height) {
                 player.previousTrack()
             }
             Group {
@@ -1478,8 +1535,7 @@ struct CodaPlayerSkinView: View {
                 }
             }
             transportButton(icon: "forward.fill", label: L.string("player.next"),
-                            size: 28 * glyph, width: width / 5, height: height,
-                            disabled: player.queue?.hasNext != true) {
+                            size: 28 * glyph, width: width / 5, height: height) {
                 player.nextTrack()
             }
             transportButton(icon: player.queue?.repeatMode == .one ? "repeat.1" : "repeat",
@@ -1543,8 +1599,9 @@ struct CodaPlayerSkinView: View {
         }
         .buttonStyle(AlohaCodaTransportButtonStyle(
             diameter: min(width, height, size + 16)))
-        .disabled(player.currentTrack == nil)
-        .opacity(player.currentTrack == nil ? 0.35 : 1)
+        // Never disabled, no dimming (PlayerPlayPauseButton,
+        // PlayerBar.swift:1080-1106).
+        .accessibilityIdentifier("iPadPlayPauseButton")
         .accessibilityLabel(loading ? L.string("coda.player.loading")
                             : L.string(player.isPlaying ? "player.pause" : "player.play"))
     }
@@ -1603,7 +1660,11 @@ struct CodaPlayerSkinView: View {
                 .accessibilityHint(allowsArtwork
                     ? L.string("coda.player.lyricsToggleHint")
                     : L.string("coda.player.lyricsShowHint"))
-                .accessibilityIdentifier("portraitLyricsToggle")
+                // The split footer's lyrics button carries no
+                // identifier (playbackPanelButtons,
+                // NowPlayingView.swift:1036-1061); only the
+                // utility bar's does (:773-813).
+                .accessibilityIdentifier(split ? "" : "portraitLyricsToggle")
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -1669,34 +1730,62 @@ struct CodaPlayerSkinView: View {
 
 // MARK: - Lyrics column (AppleMusicLyricsColumn.swift)
 
-/// Coda's synced-lyrics column, not Yingxia's panel: primary
-/// size `min(48, max(36, 36 + (width-600)*0.035))` whole points
-/// (:110-118), row spacing `25*size/36` (:121), top/bottom
-/// spacers at the 0.36 anchor (:123,165), flush horizontal
-/// edges (:167), blank-space tap toggles the controls
-/// (:182-188), viewport mask fading above the floating
-/// controls (:347-362), tap a line to seek (:137-145). Rows
-/// follow AppleMusicLyricRow (:806-960): bold primary,
+/// Coda's synced-lyrics column (AppleMusicLyricsColumn.swift,
+/// Wow-CaiCai/Coda 0.1.7), not Yingxia's panel: primary size
+/// `min(48, max(36, 36 + (width-600)*0.035))` whole points
+/// (:111-114), row spacing `25*size/36` (:121), top/bottom
+/// spacers at the 0.36 anchor (:122,165), flush horizontal
+/// edges (every iOS call site sets flushPanelEdges, so the
+/// :167 padding is 0), blank-space tap toggles the controls
+/// (:178-188), viewport mask fading above the floating
+/// controls (:347-361), tap a line to seek by the timing
+/// offset (:132-139), MeloX cascade follow (:364-421,
+/// :481-516) with the timed-word spring (:519-530) when both
+/// lines carry word timings and the previous line's end, and
+/// scroll tracking with the 3s browse hold
+/// (LyricsScrollTracking.swift:11-84). Rows follow
+/// AppleMusicLyricRow (:805-937): bold primary, verbatim
+/// karaoke wipe on the active word-timed line
+/// (NowPlayingView.swift:1389-1470, KaraokeLyricLine.swift,
+/// KaraokeGlyphRenderer.swift), resting ink white 0.25,
 /// translation in Title 3 bold white 0.76 active / 0.25
 /// inactive with top 7 / bottom 4, opacity and blur by
-/// distance, 0.98 scale inactive, active glow, press
-/// background white 0.12 radius 16. Gaps (stated): no karaoke
-/// glyph renderer / romaji / background vocals (Aloha lines
-/// carry none of that data in this column), no MeloX cascade
-/// movement; follow is a plain animated scroll to the anchor.
+/// distance (blur gated while the player zooms / app is
+/// inactive, :755-803), 0.98 scale inactive, active glow
+/// only without word timings, press background white 0.12
+/// radius 16. Line focus leads by 0.2s only when no line has
+/// word timings (PlayerService.swift:756-759); overlapping
+/// precise lines stay active together
+/// (LyricPlaybackTimeline.swift:39-71; no duet agent in Aloha
+/// data, so focus is the last active line). Gaps (stated):
+/// no romaji / furigana / background vocals (Aloha `LyricLine`
+/// has no such fields), no initial-focus callback, and no
+/// seek revision from the player — an external seek is
+/// detected from a >1s playhead jump and restored unanimated
+/// (:286-318), smaller jumps follow animated. Unsynced
+/// lyrics (Aloha-only state) browse at full ink with no
+/// follow, seek or karaoke.
 private struct AlohaCodaLyricsColumn: View {
     @ObservedObject var store: LyricsStore
     let player: PlayerViewModel
     let showsTranslation: Bool
     let controlsHeight: CGFloat
     let controlsVisible: Bool
+    /// `nowPlayingLyricsPresented`: false while the portrait
+    /// artwork page covers the panel (:461 in NowPlayingView).
+    let isPresented: Bool
     let onBlankTap: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @ObservedObject private var blurGate = AlohaLyricBlurGate.shared
     @State private var isBrowsing = false
     @State private var seekTarget: Int?
     @State private var seekFeedbackID: UUID?
+    @State private var seekFeedbackRevision: UInt?
+    /// `cursor.seekRevision`: bumped by lyric taps, timing
+    /// offset changes and detected external seeks.
+    @State private var seekRevision: UInt = 0
     // MeloX cascade state (AppleMusicLyricsColumn.swift:62-70).
     @State private var scrollGeometry = AlohaLyricScrollGeometry()
     @State private var movement: AlohaLyricScrollMovement?
@@ -1704,16 +1793,83 @@ private struct AlohaCodaLyricsColumn: View {
     private let anchor = UnitPoint(x: 0.5, y: 0.36)
 
     private var lyrics: Lyrics? { store.lyrics }
-    private var activeIndex: Int? {
-        guard let lyrics, lyrics.synced else { return nil }
-        return store.lineIndex(at: player.currentTime + store.timeOffset)
+
+    /// Any word timing anywhere turns the 0.2s line lead off
+    /// (PlayerService.swift:257,756-759).
+    private var hasWordTiming: Bool {
+        lyrics?.lines.contains { !$0.words.isEmpty } == true
+    }
+
+    /// Focus position: playhead + timing offset + lead
+    /// (LyricsCursor.swift:85-86).
+    private var focusTime: TimeInterval {
+        player.currentTime + store.timeOffset
+            + (hasWordTiming ? 0 : 0.2)
+    }
+
+    /// A line's authored end: its explicit end, else its last
+    /// word's end. Nil when neither is known (plain LRC).
+    private func lineEnd(_ line: LyricLine) -> TimeInterval? {
+        line.endTime ?? line.words.last?.endTime
+    }
+
+    /// Highlighted line + every overlapping active line
+    /// (LyricPlaybackTimeline.swift:39-71, minus duet agents):
+    /// a precise line (word timings or an authored end) stays
+    /// active until its end; otherwise only the latest started
+    /// line is active, and it stays highlighted through gaps.
+    private var activeLines: (highlighted: Int?, active: Set<Int>) {
+        guard let lyrics, lyrics.synced else { return (nil, []) }
+        let time = focusTime
+        var latest: Int?
+        for (index, line) in lyrics.lines.enumerated() {
+            if line.time <= time { latest = index } else { break }
+        }
+        guard let latest else { return (nil, []) }
+        var active = Set<Int>()
+        for index in 0...latest {
+            let line = lyrics.lines[index]
+            if !line.words.isEmpty || line.endTime != nil {
+                if let end = lineEnd(line), end > line.time {
+                    if time < end { active.insert(index) }
+                } else if index == latest {
+                    active.insert(index)
+                }
+            } else if index == latest {
+                active.insert(index)
+            }
+        }
+        if active.isEmpty { active = [latest] }
+        return (active.max() ?? latest, active)
+    }
+
+    private var activeIndex: Int? { activeLines.highlighted }
+
+    /// One Aloha word as a karaoke syllable. The end is the
+    /// word's authored end, else the next word's start (a word
+    /// ends when the next starts, MusicLyrics.swift:63-65),
+    /// else the line's end / next line's start, else its own
+    /// start (instant reveal; no data says more).
+    private func syllables(for line: LyricLine,
+                           nextLineTime: TimeInterval?)
+        -> [AlohaLyricSyllable] {
+        line.words.enumerated().map { index, word in
+            let end = word.endTime
+                ?? (index + 1 < line.words.count
+                    ? line.words[index + 1].time
+                    : line.endTime ?? nextLineTime ?? word.time)
+            return AlohaLyricSyllable(
+                text: store.displayText(word.text),
+                startTime: word.time,
+                endTime: max(end, word.time))
+        }
     }
 
     var body: some View {
         // Found once per render, handed to each row: a row
         // reading `activeIndex` itself re-ran the linear
         // `lineIndex(at:)` scan per realised line per tick.
-        let active = activeIndex
+        let active = activeLines
         GeometryReader { viewport in
             let fontSize = min(48, max(36, 36 + (viewport.size.width - 600) * 0.035)).rounded()
             ScrollViewReader { proxy in
@@ -1723,7 +1879,11 @@ private struct AlohaCodaLyricsColumn: View {
                         if let lyrics {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                                 row(line, index: index, fontSize: fontSize,
-                                    synced: lyrics.synced, activeIndex: active,
+                                    synced: lyrics.synced,
+                                    activeIndex: active.highlighted,
+                                    isActive: active.active.contains(index),
+                                    nextLineTime: index + 1 < lyrics.lines.count
+                                        ? lyrics.lines[index + 1].time : nil,
                                     proxy: proxy, viewportHeight: viewport.size.height)
                                     .modifier(AlohaLyricScrollPosition(
                                         index: index, movement: movement,
@@ -1805,18 +1965,71 @@ private struct AlohaCodaLyricsColumn: View {
                     guard seekFeedbackID == feedbackID else { return }
                     seekTarget = nil
                     seekFeedbackID = nil
+                    seekFeedbackRevision = nil
                 }
                 .onChange(of: isBrowsing) { browsing in
                     if browsing {
                         seekTarget = nil
                         seekFeedbackID = nil
+                        seekFeedbackRevision = nil
                         movement = nil
                     }
                 }
                 .onDisappear {
                     seekTarget = nil
                     seekFeedbackID = nil
+                    seekFeedbackRevision = nil
                     movement = nil
+                }
+                .onChange(of: isPresented) { visible in
+                    // (:258-266) Re-presenting restores the current
+                    // line unanimated; hiding drops feedback and
+                    // any cascade.
+                    seekTarget = nil
+                    seekFeedbackID = nil
+                    seekFeedbackRevision = nil
+                    if visible {
+                        follow(activeIndex, proxy: proxy,
+                               height: viewport.size.height,
+                               animated: false)
+                    } else {
+                        movement = nil
+                    }
+                }
+                .onChange(of: player.currentTime) { time in
+                    // External seek detection (no seekRevision in
+                    // Aloha): a playhead jump over 1s beyond the
+                    // elapsed playing time is a seek, restored
+                    // unanimated like Coda's revision path
+                    // (:304-318). Lyric taps set their feedback
+                    // revision first, so they are recognised.
+                    let now = Date()
+                    defer {
+                        scrollGeometry.sampledTime = time
+                        scrollGeometry.sampledAt = now
+                        scrollGeometry.sampledPlaying = player.isPlaying
+                    }
+                    guard let last = scrollGeometry.sampledTime,
+                          let lastAt = scrollGeometry.sampledAt else {
+                        return
+                    }
+                    let elapsed = now.timeIntervalSince(lastAt)
+                    // A long gap is a stall / backgrounding, not
+                    // a seek: resample and move on.
+                    guard elapsed < 1.5 else { return }
+                    let expected = last + (scrollGeometry.sampledPlaying
+                        ? elapsed : 0)
+                    guard abs(time - expected) > 1 else { return }
+                    seekRevision &+= 1
+                    handleSeekRevision(proxy: proxy,
+                                       height: viewport.size.height)
+                }
+                .onChange(of: store.timeOffset) { _ in
+                    // Timing adjustment bumps the seek revision
+                    // (PlayerService.swift:135-140).
+                    seekRevision &+= 1
+                    handleSeekRevision(proxy: proxy,
+                                       height: viewport.size.height)
                 }
                 .onChange(of: reduceMotion) { reduced in
                     if reduced { movement = nil }
@@ -1831,14 +2044,21 @@ private struct AlohaCodaLyricsColumn: View {
                     }
                 }
                 .onChange(of: activeIndex) { index in
-                    // The tap already requested its scroll; do not restart
-                    // that animation when the cursor catches up (:291-302).
-                    // No seekRevision in Aloha, so an external seek follows
-                    // animated instead of Coda's unanimated restore (:295-296).
+                    guard isPresented else { return }
+                    // The tap already requested its scroll; do not
+                    // restart that animation when the cursor
+                    // catches up (:283-302). A detected seek was
+                    // already restored unanimated by
+                    // `handleSeekRevision`.
+                    if scrollGeometry.seekRestored {
+                        scrollGeometry.seekRestored = false
+                        return
+                    }
                     if let seekTarget {
                         if index == seekTarget { return }
                         self.seekTarget = nil
                         seekFeedbackID = nil
+                        seekFeedbackRevision = nil
                     }
                     if isBrowsing {
                         scrollGeometry.followedIndex = index
@@ -1850,6 +2070,7 @@ private struct AlohaCodaLyricsColumn: View {
                 .onChange(of: lyrics) { _ in
                     seekTarget = nil
                     seekFeedbackID = nil
+                    seekFeedbackRevision = nil
                     follow(activeIndex, proxy: proxy,
                            height: viewport.size.height, animated: false)
                 }
@@ -1870,15 +2091,52 @@ private struct AlohaCodaLyricsColumn: View {
         }
     }
 
-    /// AppleMusicLyricsColumn.swift:364-421 (iOS branch). `remaining`
-    /// is Coda's `cursor.timeUntilFocus(next.time)` from Aloha's clock;
-    /// the timed-word spring (:519-529) needs Coda's timeline
-    /// timingKind/duration, which Aloha lines do not carry, so the
-    /// line-change spring always applies.
+    /// `onChange(of: cursor.seekRevision)` (:304-318): a resync
+    /// that keeps the same line does not cut a running scroll or
+    /// pull a browsing reader back; anything else restores the
+    /// current line unanimated.
+    private func handleSeekRevision(proxy: ScrollViewProxy,
+                                    height: CGFloat) {
+        if let seekTarget,
+           seekFeedbackRevision == seekRevision
+            || seekTarget == activeIndex {
+            return
+        }
+        if activeIndex == scrollGeometry.followedIndex,
+           isBrowsing || movement != nil {
+            return
+        }
+        seekTarget = nil
+        seekFeedbackID = nil
+        seekFeedbackRevision = nil
+        scrollGeometry.seekRestored = true
+        // Only the paired active-index change of this same
+        // update may consume the flag; clear it next runloop
+        // turn so a later line change still follows.
+        DispatchQueue.main.async {
+            scrollGeometry.seekRestored = false
+        }
+        follow(activeIndex, proxy: proxy, height: height,
+               animated: false)
+    }
+
+    /// AppleMusicLyricsColumn.swift:364-421 (iOS branch).
+    /// `remaining` is Coda's `cursor.timeUntilFocus(next.time)`
+    /// (LyricsCursor.swift:37-40) at Aloha's fixed rate 1, nil
+    /// while paused; the timed-word spring (:519-530) applies
+    /// when both lines carry word timings and the previous
+    /// line's authored end is known.
     private func follow(
         _ index: Int?, proxy: ScrollViewProxy, height: CGFloat, animated: Bool,
         isManualSeek: Bool = false, isBrowsingReturn: Bool = false
     ) {
+        // Unsynced lyrics never follow: no line to focus, and a
+        // browse must not be yanked back to the top.
+        guard lyrics?.synced == true else {
+            movement = nil
+            return
+        }
+        let previous = scrollGeometry.followedIndex
         scrollGeometry.followedIndex = index
         guard let index, let lyrics, lyrics.lines.indices.contains(index) else {
             movement = nil
@@ -1893,13 +2151,15 @@ private struct AlohaCodaLyricsColumn: View {
         }
         let allowsMotion = animated && !reduceMotion
         let next = index + 1
-        let remaining: TimeInterval? = !isManualSeek
+        let remaining: TimeInterval? = !isManualSeek && player.isPlaying
             && lyrics.lines.indices.contains(next)
-            ? lyrics.lines[next].time - (player.currentTime + store.timeOffset)
+            ? lyrics.lines[next].time - focusTime
             : nil
         let hasTime = remaining.map { $0 >= 0.12 } ?? true
         let nextMovement = allowsMotion && hasTime
-            ? makeMovement(to: index, height: height, remaining: remaining)
+            ? makeMovement(to: index, from: previous, height: height,
+                           remaining: remaining,
+                           forced: isManualSeek || isBrowsingReturn)
             : nil
         var transaction = Transaction(animation: nil)
         if let nextMovement {
@@ -1919,9 +2179,11 @@ private struct AlohaCodaLyricsColumn: View {
         }
     }
 
-    /// AppleMusicLyricsColumn.swift:481-516 (iOS makeMovement).
+    /// AppleMusicLyricsColumn.swift:481-516 (iOS makeMovement),
+    /// with the timed-word spring from `timedWordGap` (:519-530).
     private func makeMovement(
-        to index: Int, height: CGFloat, remaining: TimeInterval?
+        to index: Int, from previous: Int?, height: CGFloat,
+        remaining: TimeInterval?, forced: Bool
     ) -> AlohaLyricScrollMovement? {
         guard height > 0, let offset = scrollGeometry.offset,
               let target = scrollGeometry.frames[index] else {
@@ -1944,18 +2206,40 @@ private struct AlohaCodaLyricsColumn: View {
         guard let first = visible.min(), let last = visible.max() else { return nil }
         let rows = frames.keys.filter { (first...last).contains($0) }.sorted()
         let orderedRows = distance < 0 ? Array(rows.reversed()) : rows
+        let spring = timedWordGap(from: previous, to: index, forced: forced)
+            .map(AlohaLyricScrollSpring.timedWord) ?? .lineChange
         return AlohaLyricScrollMovement(
             origin: offset,
             destination: destination,
             rows: orderedRows,
             delayStep: distance < 0 ? 0.025 : 0.05,
-            spring: .lineChange,
+            spring: spring,
             maximumDuration: remaining.map { $0 * 0.8 }
         ) { row in
             movement?.offset(for: row, scrollOffset: offset) ?? 0
         }
     }
 
+    /// `timedWordGap` (:519-530): the silence between the
+    /// previous precise line's end and this line's start, only
+    /// for an unforced follow between two word-timed lines.
+    private func timedWordGap(from previous: Int?, to index: Int,
+                              forced: Bool) -> TimeInterval? {
+        guard !forced, let previous, let lyrics,
+              lyrics.lines.indices.contains(previous),
+              lyrics.lines.indices.contains(index),
+              !lyrics.lines[previous].words.isEmpty,
+              !lyrics.lines[index].words.isEmpty,
+              let end = lineEnd(lyrics.lines[previous]) else {
+            return nil
+        }
+        let duration = end - lyrics.lines[previous].time
+        guard duration.isFinite, duration >= 0 else { return nil }
+        let gap = lyrics.lines[index].time - end
+        return gap.isFinite ? gap : nil
+    }
+
+    /// `lyricsViewportMask` (:347-361).
     private func viewportMask(height: CGFloat) -> some View {
         let overlay = controlsVisible ? controlsHeight : 0
         let bottom = min(1, max(0.12, (height - overlay) / max(height, 1)))
@@ -1969,30 +2253,50 @@ private struct AlohaCodaLyricsColumn: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: bottom)
     }
 
+    /// AppleMusicLyricRow (:805-937): opacity / blur / scale /
+    /// glow by distance from the highlighted line, karaoke on
+    /// the active word-timed line, translation under it.
+    /// Romaji above (:861-870) and background vocals below
+    /// (:874-892) have no Aloha data and stay out.
     private func row(_ line: LyricLine, index: Int, fontSize: CGFloat,
-                     synced: Bool, activeIndex: Int?,
+                     synced: Bool, activeIndex: Int?, isActive: Bool,
+                     nextLineTime: TimeInterval?,
                      proxy: ScrollViewProxy, viewportHeight: CGFloat) -> some View {
-        let isActive = synced && activeIndex == index
+        let isActive = synced && isActive
         let distance = index - (activeIndex ?? 0)
         let browsing = isBrowsing || !synced
         let opacity: Double = isActive || seekTarget == index ? 1
             : (browsing || contrast == .increased ? 0.72
                : distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055))
         let blur: CGFloat = !isActive && seekTarget != index && !browsing
-            && contrast != .increased
+            && contrast != .increased && !blurGate.suppressed
             ? min(3.5, CGFloat(abs(distance)) * 0.65) : 0
+        // Karaoke glyphs carry their own glow; the row shadow
+        // is only for active lines without word timings (:841-844).
+        let glows = isActive && line.words.isEmpty
         return Button {
             guard synced else { return }
             seekTarget = index
             seekFeedbackID = UUID()
+            seekFeedbackRevision = seekRevision &+ 1
             player.seek(to: line.time - store.timeOffset)
             isBrowsing = false
             follow(index, proxy: proxy, height: viewportHeight,
                    animated: true, isManualSeek: true)
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
-                    .font(.system(size: fontSize, weight: .bold))
+                // Unsynced lines read at full ink like a browsing
+                // page; synced lines follow LyricMainText.
+                AlohaLyricMainText(
+                    text: store.displayText(line.text.isEmpty ? "♪" : line.text),
+                    syllables: synced
+                        ? syllables(for: line, nextLineTime: nextLineTime)
+                        : [],
+                    isActive: isActive || !synced,
+                    size: fontSize, weight: .bold,
+                    lyricTime: player.currentTime + store.timeOffset,
+                    playing: isPresented && player.isPlaying,
+                    revision: seekRevision)
                 if showsTranslation, let translation = line.translation,
                    !translation.isEmpty {
                     Text(store.displayText(translation))
@@ -2011,13 +2315,15 @@ private struct AlohaCodaLyricsColumn: View {
             .opacity(opacity)
             .scaleEffect(isActive || browsing || seekTarget == index ? 1 : 0.98,
                          anchor: .leading)
-            .shadow(color: .white.opacity(isActive ? 0.14 : 0),
-                    radius: isActive ? 12 : 0)
+            .shadow(color: .white.opacity(glows ? 0.14 : 0),
+                    radius: glows ? 12 : 0)
             .animation(reduceMotion ? nil
                        : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
                        value: opacity)
             .blur(radius: blur)
-            .animation(reduceMotion ? nil
+            // Drop blur instantly when a transition starts; ease
+            // it back afterwards (:926-928).
+            .animation(reduceMotion || blurGate.suppressed ? nil
                        : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.12),
                        value: blur)
             .contentShape(Rectangle())
@@ -2030,7 +2336,7 @@ private struct AlohaCodaLyricsColumn: View {
     }
 }
 
-/// LyricPressButtonStyle (AppleMusicLyricsColumn.swift:940-960),
+/// LyricPressButtonStyle (AppleMusicLyricsColumn.swift:939-962),
 /// flush edges: background padding horizontal 0, vertical -8.
 private struct AlohaCodaLyricPressStyle: ButtonStyle {
     let isSeekTarget: Bool
@@ -2055,6 +2361,1674 @@ private struct AlohaCodaLyricPressStyle: ButtonStyle {
 }
 
 
+/// LyricBlurGate (AppleMusicLyricsColumn.swift:755-803): each
+/// blurred row is its own offscreen pass, re-rendered every frame
+/// while the player zooms or the app switcher scales the window,
+/// so rows render sharp until the motion settles. Coda keys the
+/// transition off `PlayerService.$showNowPlaying` and the inactive
+/// state off `MainWindowVisibility`; Aloha's equivalents are this
+/// skin appearing/disappearing and the scene phase, wired in
+/// `CodaPlayerSkinView.body`.
+@MainActor
+private final class AlohaLyricBlurGate: ObservableObject {
+    static let shared = AlohaLyricBlurGate()
+    @Published private(set) var suppressed = false
+
+    private var transitioning = false
+    private var inactive = false
+    private var settle: Task<Void, Never>?
+
+    func beginTransition() {
+        transitioning = true
+        refresh()
+        settle?.cancel()
+        settle = Task { [weak self] in
+            // The zoom presentation runs about half a second; allow it to land.
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.transitioning = false
+            self.refresh()
+        }
+    }
+
+    func setInactive(_ inactive: Bool) {
+        self.inactive = inactive
+        refresh()
+    }
+
+    private func refresh() {
+        let next = transitioning || inactive
+        if next != suppressed { suppressed = next }
+    }
+}
+
+/// LyricMainText (NowPlayingView.swift:1389-1420) with verbatim
+/// always on (SettingsManager.swift:437,544: word-by-word lyrics
+/// are always enabled, no switch): a word-timed line rests in the
+/// same Core Text typesetting the karaoke overlay draws, at white
+/// 0.25 (`min(inactiveOpacity, 0.25)`, inactiveOpacity 1 in the
+/// column), and the active word-timed line swaps to the glyph
+/// wipe. Lines without word timings stay a plain `Text`, white
+/// when active. No furigana: Aloha lines carry none, so the
+/// segment is always the plain text (LyricText.swift:26-38 gap).
+private struct AlohaLyricMainText: View {
+    let text: String
+    let syllables: [AlohaLyricSyllable]
+    let isActive: Bool
+    let size: CGFloat
+    let weight: Font.Weight
+    /// Playback position in lyric time (playhead + timing
+    /// offset), sampled when this view last updated; the karaoke
+    /// host extrapolates from it between Aloha's 0.5s ticks.
+    let lyricTime: TimeInterval
+    let playing: Bool
+    let revision: UInt
+
+    var body: some View {
+        let wordTimed = !syllables.isEmpty
+        let karaoke = isActive && wordTimed
+        Group {
+            if wordTimed {
+                AlohaRubyText(
+                    segments: [AlohaRubySegment(text)],
+                    size: size, weight: weight,
+                    color: .white.opacity(0.25),
+                    rubyColor: .white.opacity(0.25 * 0.72)
+                )
+            } else {
+                Text(text)
+                    .font(.system(size: size, weight: weight))
+                    .foregroundStyle(.white.opacity(isActive ? 1 : 0.25))
+            }
+        }
+        .opacity(karaoke ? 0 : 1)
+        .overlay(alignment: .topLeading) {
+            if karaoke {
+                // ActiveKaraokeLyricText (NowPlayingView.swift:
+                // 1441-1472): native display-link drawing, playing
+                // only while presented and playing.
+                AlohaKaraokeLyricLine(
+                    text: text, syllables: syllables, size: size,
+                    weight: weight, revision: revision,
+                    playing: playing, lyricTime: lyricTime)
+                    .padding(-8) // Native drawing reserves room for glow and lifted ascenders.
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityRepresentation { Text(text) }
+    }
+}
+
+/// KaraokeLyricLine (KaraokeLyricLine.swift:5-64, iOS branch):
+/// cached Core Text glyphs at display cadence; reveal, glow,
+/// lift and long-note emphasis never change the row's geometry.
+private struct AlohaKaraokeLyricLine: UIViewRepresentable {
+    let text: String
+    let syllables: [AlohaLyricSyllable]
+    let size: CGFloat
+    let weight: Font.Weight
+    var color: Color = .white
+    var alignment: NSTextAlignment = .left
+    var rounded: Bool = false
+    /// Bumped by seeks and resyncs: forces one full redraw at the
+    /// new time. Recreating the view instead would leave the line
+    /// blank until it draws.
+    var revision: UInt = 0
+    /// The wipe only advances while this reads true; otherwise the
+    /// line stays frozen exactly where it was.
+    let playing: Bool
+    /// Lyric-time position at the last update (see
+    /// `AlohaLyricMainText.lyricTime`); Coda reads its cursor's
+    /// projected clock in `draw`, Aloha extrapolates from this.
+    let lyricTime: TimeInterval
+
+    func makeUIView(context: Context) -> AlohaKaraokeLineView {
+        let view = AlohaKaraokeLineView()
+        view.update(text: text, syllables: syllables, size: size,
+                    weight: weight, color: color, alignment: alignment,
+                    rounded: rounded, revision: revision,
+                    playing: playing, lyricTime: lyricTime)
+        return view
+    }
+
+    func updateUIView(_ view: AlohaKaraokeLineView, context: Context) {
+        view.update(text: text, syllables: syllables, size: size,
+                    weight: weight, color: color, alignment: alignment,
+                    rounded: rounded, revision: revision,
+                    playing: playing, lyricTime: lyricTime)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: AlohaKaraokeLineView,
+                      context: Context) -> CGSize? {
+        AlohaKaraokeLineView.fittedSize(text: text, size: size, weight: weight,
+                                        alignment: alignment, rounded: rounded,
+                                        width: proposal.width)
+    }
+}
+
+/// KaraokeLineContent (KaraokeLyricLine.swift:65-163), minus the
+/// furigana segment choice (no Aloha data): shared cached
+/// typography and animation invalidation.
+@MainActor
+private struct AlohaKaraokeLineContent {
+    private var renderer = AlohaKaraokeGlyphRenderer()
+    private var inputs: Inputs?
+
+    /// Everything that shapes the cached typesetting. SwiftUI
+    /// calls `updateUIView` on every parent invalidation;
+    /// rebuilding the Core Text layout and glyph tiles there is
+    /// what made line changes stutter.
+    private struct Inputs: Equatable {
+        let text: String
+        let syllables: [AlohaLyricSyllable]
+        let size: CGFloat
+        let weight: Font.Weight
+        let color: UIColor
+        let alignment: NSTextAlignment
+        let rounded: Bool
+    }
+
+    /// Returns false when nothing about the typesetting changed.
+    @discardableResult
+    mutating func update(text: String, syllables: [AlohaLyricSyllable],
+                         size: CGFloat, weight: Font.Weight,
+                         color: UIColor, alignment: NSTextAlignment,
+                         rounded: Bool) -> Bool {
+        let next = Inputs(text: text, syllables: syllables, size: size,
+                          weight: weight, color: color,
+                          alignment: alignment, rounded: rounded)
+        guard next != inputs else { return false }
+        inputs = next
+        let style = AlohaRubyAttributedString.Style(
+            size: size,
+            weight: weight.uiWeight,
+            color: color,
+            rubyColor: color.withAlphaComponent(color.cgColor.alpha * 0.72),
+            rubyScale: 0.5,
+            alignment: alignment,
+            rounded: rounded
+        )
+        renderer.update(text: text, words: syllables,
+                        segments: [AlohaRubySegment(text)], style: style)
+        return true
+    }
+
+    mutating func draw(in bounds: CGRect, context: CGContext,
+                       at time: TimeInterval, scale: CGFloat) {
+        renderer.draw(in: bounds, context: context, at: time, scale: scale)
+    }
+
+    /// The area whose glyphs changed since the last check, or nil.
+    mutating func invalidatedRect(at time: TimeInterval) -> CGRect? {
+        renderer.invalidatedRect(at: time)
+    }
+
+    /// Measures the line without building glyph tiles. Results are
+    /// cached: SwiftUI asks for the size several times per layout
+    /// pass, and the lazy stack measures again whenever a row
+    /// re-enters the viewport.
+    static func fittedSize(text: String, size: CGFloat, weight: Font.Weight,
+                           alignment: NSTextAlignment, rounded: Bool,
+                           width: CGFloat?) -> CGSize {
+        let proposed = width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let segments = [AlohaRubySegment(text)]
+        let key = SizeKey(segments: segments, size: size, weight: weight,
+                          alignment: alignment, rounded: rounded, width: proposed)
+        if let cached = sizeCache[key] { return cached }
+        let style = AlohaRubyAttributedString.Style(
+            size: size, weight: weight.uiWeight, color: .white,
+            rubyColor: .white, rubyScale: 0.5,
+            alignment: alignment, rounded: rounded
+        )
+        let attributed = AlohaRubyAttributedString.make(segments, style: style)
+        let result: CGSize
+        if let proposed {
+            let fitted = AlohaRubyAttributedString.fittedSize(attributed, width: proposed)
+            result = CGSize(width: proposed, height: ceil(fitted.height))
+        } else {
+            let fitted = AlohaRubyAttributedString.fittedSize(
+                attributed, width: .greatestFiniteMagnitude)
+            result = CGSize(width: ceil(fitted.width), height: ceil(fitted.height))
+        }
+        if sizeCache.count >= 256 { sizeCache.removeAll(keepingCapacity: true) }
+        sizeCache[key] = result
+        return result
+    }
+
+    private struct SizeKey: Hashable {
+        let segments: [AlohaRubySegment]
+        let size: CGFloat
+        let weight: Font.Weight
+        let alignment: NSTextAlignment
+        let rounded: Bool
+        let width: CGFloat?
+    }
+
+    private static var sizeCache: [SizeKey: CGSize] = [:]
+}
+
+/// KaraokeLineView (KaraokeLyricLine.swift:317-453, iOS): draws
+/// the line, and runs a display link that redraws the moving
+/// glyphs at up to 60 fps while the wipe is advancing. Coda reads
+/// `lyricsCursor.playbackTime` in `draw`; Aloha's playhead ticks
+/// every 0.5s, so the host anchors the sampled lyric time and
+/// extrapolates while playing, re-anchoring only when the sample
+/// itself moves (tick, seek, pause) so unrelated parent updates
+/// never rewind the wipe.
+@MainActor
+private final class AlohaKaraokeLineLinkTarget: NSObject {
+    weak var view: AlohaKaraokeLineView?
+    @objc func step(_ link: CADisplayLink) { view?.step(link) }
+}
+
+private final class AlohaKaraokeLineView: UIView {
+    private var content = AlohaKaraokeLineContent()
+    private var playing = false
+    private var displayLink: CADisplayLink?
+    private var revision: UInt = 0
+    private var drawnSize = CGSize.zero
+    private let linkTarget = AlohaKaraokeLineLinkTarget()
+    private var anchoredTime: TimeInterval = 0
+    private var anchoredAt = Date()
+    private var sampledTime: TimeInterval?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        // Never stretch a stale bitmap while the frame animates.
+        contentMode = .topLeft
+        // The wipe repaints at up to 60 fps; rasterizing the glyph
+        // images, glows and gradient masks took some 40% of the
+        // main thread inside the Core Animation commit. Recorded
+        // here, it is drawn off it.
+        layer.drawsAsynchronously = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(suspendRendering),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(resumeRendering),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        displayLink?.invalidate()
+    }
+
+    @objc private func suspendRendering() { stopDisplayLink() }
+
+    @objc private func resumeRendering() {
+        // A display link may have missed an entire line while
+        // suspended. Redraw even when playback is now paused or
+        // the wipe is unchanged.
+        if playing { startDisplayLink() }
+        setNeedsDisplay()
+    }
+
+    private var currentLyricTime: TimeInterval {
+        // Extrapolate at most two playhead ticks: a buffering
+        // stall (no Aloha flag reaches here) must not run the
+        // wipe seconds ahead of the audio.
+        playing ? anchoredTime
+            + min(Date().timeIntervalSince(anchoredAt), 1)
+            : anchoredTime
+    }
+
+    func update(text: String, syllables: [AlohaLyricSyllable], size: CGFloat,
+                weight: Font.Weight, color: Color,
+                alignment: NSTextAlignment, rounded: Bool,
+                revision: UInt, playing: Bool, lyricTime: TimeInterval) {
+        let typesettingChanged = content.update(
+            text: text, syllables: syllables, size: size, weight: weight,
+            color: UIColor(color), alignment: alignment, rounded: rounded)
+        let playingChanged = playing != self.playing
+        let revisionChanged = revision != self.revision
+        self.revision = revision
+        if playingChanged || revisionChanged || sampledTime != lyricTime {
+            sampledTime = lyricTime
+            anchoredTime = lyricTime
+            anchoredAt = Date()
+        }
+        if playingChanged {
+            self.playing = playing
+            if playing {
+                startDisplayLink()
+            } else {
+                stopDisplayLink()
+            }
+        }
+        // A running display link already redraws whenever the wipe moves.
+        if typesettingChanged || playingChanged || revisionChanged || !playing {
+            setNeedsDisplay()
+        }
+    }
+
+    static func fittedSize(text: String, size: CGFloat, weight: Font.Weight,
+                           alignment: NSTextAlignment, rounded: Bool,
+                           width: CGFloat?) -> CGSize? {
+        let fitted = AlohaKaraokeLineContent.fittedSize(
+            text: text, size: size, weight: weight,
+            alignment: alignment, rounded: rounded,
+            width: width.map { max(1, $0 - 16) })
+        return CGSize(width: fitted.width + 16, height: fitted.height + 16)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            stopDisplayLink()
+        } else if playing {
+            startDisplayLink()
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        context.saveGState()
+        context.textMatrix = .identity
+        // Core Text draws bottom-up; UIKit hands over a top-down context.
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        content.draw(in: bounds.insetBy(dx: 8, dy: 8), context: context,
+                     at: currentLyricTime,
+                     scale: max(2, traitCollection.displayScale))
+        context.restoreGState()
+    }
+
+    private func startDisplayLink() {
+        guard displayLink == nil, window != nil,
+              UIApplication.shared.applicationState != .background else { return }
+        linkTarget.view = self
+        let link = CADisplayLink(
+            target: linkTarget,
+            selector: #selector(AlohaKaraokeLineLinkTarget.step(_:)))
+        // The link alone sets the cadence: a second timer check
+        // here dropped every callback that arrived a fraction
+        // early, halving the rate.
+        link.preferredFrameRateRange = CAFrameRateRange(
+            minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    fileprivate func step(_ link: CADisplayLink) {
+        guard let dirty = content.invalidatedRect(at: currentLyricTime) else { return }
+        // The renderer works bottom-up.
+        let visible = CGRect(x: dirty.minX, y: bounds.height - dirty.maxY,
+                             width: dirty.width, height: dirty.height)
+            .intersection(bounds)
+        if !visible.isEmpty { setNeedsDisplay(visible) }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != drawnSize else { return }
+        drawnSize = bounds.size
+        setNeedsDisplay()
+    }
+}
+
+/// RubySegment (Core/Models/Furigana/RubyAligner.swift:4-12).
+/// Aloha lines carry no furigana, so `ruby` is always nil here;
+/// the segment type stays so the typesetting below is Coda's.
+private struct AlohaRubySegment: Hashable {
+    let text: String
+    let ruby: String?
+
+    init(_ text: String, ruby: String? = nil) {
+        self.text = text
+        self.ruby = ruby
+    }
+}
+
+/// RubyText.swift (DesignSystem/RubyText.swift:1-288), iOS only:
+/// Core Text typesetting shared by resting word-timed lines and
+/// the karaoke overlay, so a line never rewraps on activation.
+/// Builds the Core Text attributed string that carries the ruby annotations.
+private enum AlohaRubyAttributedString {
+    struct Style {
+        var size: CGFloat
+        var weight: UIFont.Weight
+        var color: UIColor
+        var rubyColor: UIColor
+        var rubyScale: CGFloat
+        var alignment: NSTextAlignment
+        var rounded: Bool
+    }
+
+    /// `alphas` carries one opacity per character of the base text, for the
+    /// karaoke wipe. A reading follows the dimmest character it sits over, so
+    /// it never lights up ahead of the kanji it belongs to.
+    static func make(
+        _ segments: [AlohaRubySegment], style: Style, alphas: [Double]? = nil
+    ) -> NSAttributedString {
+        let baseFont = font(style.size, style.weight, style.rounded)
+        let rubyFont = font(style.size * style.rubyScale, .medium, style.rounded)
+
+        // The framesetter measures the ruby: an annotated line reports a
+        // taller box than the same text without it, and a wrapped line leaves
+        // room for the ruby of the line below. Adding headroom on top of that
+        // just leaves a dead band above the text.
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = style.alignment
+
+        let baseAttributes: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: style.color,
+            .paragraphStyle: paragraph,
+        ]
+
+        let output = NSMutableAttributedString()
+        var cursor = 0
+        for segment in segments {
+            let start = cursor
+            cursor += segment.text.count
+            let span = alphas.map { a in (start..<cursor).map { $0 < a.count ? a[$0] : 1 } }
+
+            guard let ruby = segment.ruby, !ruby.isEmpty else {
+                output.append(tinted(segment.text, baseAttributes, span, style.color))
+                continue
+            }
+            // An annotated run has to stay a *single* attribute run. Core Text
+            // draws the annotation once per run, so colouring 気 and 分
+            // separately as the wipe passes between them repeats きぶん over
+            // each of them and prises the pair apart. The run fades as a whole
+            // instead, on the mean of the characters it covers.
+            let level = span.map { $0.reduce(0, +) / Double(max($0.count, 1)) } ?? 1
+
+            // `.auto` alignment spreads the reading evenly across its base,
+            // which at lyric sizes reads as loose tracking: あなた over 貴方
+            // comes out あ な た. Centring keeps it together.
+            //
+            // A reading too wide for its base still has to go somewhere, and
+            // overhanging the neighbouring kana is what Japanese typesetting
+            // does. Scaling it down to fit instead would keep every line at its
+            // unannotated width, but the reading size would then swing with the
+            // ratio: なみだ over 涙 would render two thirds the size of あじ
+            // over 味, in the same line. Ruby is set at one size.
+            let annotation = CTRubyAnnotationCreateWithAttributes(
+                .center, .auto, .before, ruby as CFString,
+                [
+                    kCTFontAttributeName: rubyFont,
+                    kCTForegroundColorAttributeName: style.rubyColor.faded(to: level),
+                ] as CFDictionary
+            )
+            var attributes = baseAttributes
+            attributes[.foregroundColor] = style.color.faded(to: level)
+            attributes[NSAttributedString.Key(kCTRubyAnnotationAttributeName as String)] = annotation
+            output.append(NSAttributedString(string: segment.text, attributes: attributes))
+        }
+        return output
+    }
+
+    /// Unannotated text can be coloured character by character; splitting the
+    /// run there costs nothing.
+    private static func tinted(
+        _ text: String, _ attributes: [NSAttributedString.Key: Any],
+        _ alphas: [Double]?, _ color: UIColor
+    ) -> NSAttributedString {
+        let piece = NSMutableAttributedString(string: text, attributes: attributes)
+        guard let alphas else { return piece }
+        var location = 0
+        for (index, character) in text.enumerated() {
+            let length = (String(character) as NSString).length
+            if index < alphas.count {
+                piece.addAttribute(.foregroundColor, value: color.faded(to: alphas[index]),
+                                   range: NSRange(location: location, length: length))
+            }
+            location += length
+        }
+        return piece
+    }
+
+    private static func font(
+        _ size: CGFloat, _ weight: UIFont.Weight, _ rounded: Bool
+    ) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        guard rounded, let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
+        return UIFont(descriptor: descriptor, size: size)
+    }
+
+    /// Size the text needs when laid out no wider than `width`.
+    static func fittedSize(_ string: NSAttributedString, width: CGFloat) -> CGSize {
+        guard width > 0, string.length > 0 else { return .zero }
+        let framesetter = CTFramesetterCreateWithAttributedString(string)
+        return CTFramesetterSuggestFrameSizeWithConstraints(
+            framesetter, CFRangeMake(0, 0), nil,
+            CGSize(width: width, height: .greatestFiniteMagnitude), nil
+        )
+    }
+
+    /// Draws into a context whose origin is already bottom-left.
+    ///
+    /// The path is pinned to the top of `rect` and allowed to run past its
+    /// bottom, because Core Text keeps whole lines or none: a rect a point too
+    /// short for the text drops the line entirely instead of clipping it, and
+    /// an empty line is a far worse answer than a trimmed one.
+    static func draw(_ string: NSAttributedString, in rect: CGRect, context: CGContext) {
+        let framesetter = CTFramesetterCreateWithAttributedString(string)
+        let fitted = CTFramesetterSuggestFrameSizeWithConstraints(
+            framesetter, CFRangeMake(0, 0), nil,
+            CGSize(width: rect.width, height: .greatestFiniteMagnitude), nil
+        )
+        let height = max(rect.height, ceil(fitted.height))
+        let path = CGRect(x: rect.minX, y: rect.maxY - height, width: rect.width, height: height)
+        let frame = CTFramesetterCreateFrame(
+            framesetter, CFRangeMake(0, 0), CGPath(rect: path, transform: nil), nil
+        )
+        CTFrameDraw(frame, context)
+    }
+}
+
+/// Draws a lyric line with furigana over the kanji.
+///
+/// SwiftUI's `Text` has no ruby support and TextKit ignores CTRubyAnnotation,
+/// so the line is drawn with Core Text inside a `Canvas`. A `Layout` wrapper
+/// asks the framesetter how tall the line will be at the proposed width, which
+/// keeps the view participating in normal SwiftUI sizing and wrapping.
+private struct AlohaRubyText: View, Animatable {
+    private var segments: [AlohaRubySegment]
+    private var size: CGFloat
+    private var weight: Font.Weight
+    private var color: Color
+    private var rubyColor: Color
+    private var rubyScale: CGFloat
+    private var alignment: NSTextAlignment
+    private var rounded: Bool
+    private var alphas: [Double]?
+
+    init(
+        segments: [AlohaRubySegment],
+        size: CGFloat,
+        weight: Font.Weight = .regular,
+        color: Color = .primary,
+        rubyColor: Color? = nil,
+        rubyScale: CGFloat = 0.5,
+        alignment: NSTextAlignment = .left,
+        rounded: Bool = false,
+        alphas: [Double]? = nil
+    ) {
+        self.segments = segments
+        self.size = size
+        self.weight = weight
+        self.color = color
+        self.rubyColor = rubyColor ?? color.opacity(0.75)
+        self.rubyScale = rubyScale
+        self.alignment = alignment
+        self.rounded = rounded
+        self.alphas = alphas
+    }
+
+    /// The glyphs are drawn by hand, so SwiftUI cannot interpolate them the way
+    /// it does the ones inside a `Text`. Left to itself it animates the frame
+    /// this view reports while the string jumps straight to its new size, and a
+    /// frame shorter than one line of that string draws *nothing*: Core Text
+    /// keeps whole lines or none. That is what makes a lyric blink out of
+    /// existence for the length of the highlight animation. Animating the size
+    /// instead rebuilds the string at every step, so the text and the space it
+    /// was given are never out of step.
+    var animatableData: CGFloat {
+        get { size }
+        set { size = newValue }
+    }
+
+    var body: some View {
+        let style = AlohaRubyAttributedString.Style(
+            size: size,
+            weight: weight.uiWeight,
+            color: UIColor(color),
+            rubyColor: UIColor(rubyColor),
+            rubyScale: rubyScale,
+            alignment: alignment,
+            rounded: rounded
+        )
+        let attributed = AlohaRubyAttributedString.make(segments, style: style, alphas: alphas)
+
+        return AlohaRubyTextLayout(attributed: attributed) {
+            Canvas(rendersAsynchronously: false) { context, canvasSize in
+                context.withCGContext { cgContext in
+                    cgContext.saveGState()
+                    cgContext.textMatrix = .identity
+                    // Core Text draws bottom-up; SwiftUI hands over a top-down context.
+                    cgContext.translateBy(x: 0, y: canvasSize.height)
+                    cgContext.scaleBy(x: 1, y: -1)
+                    AlohaRubyAttributedString.draw(
+                        attributed,
+                        in: CGRect(origin: .zero, size: canvasSize),
+                        context: cgContext
+                    )
+                    cgContext.restoreGState()
+                }
+            }
+        }
+    }
+}
+
+/// `Layout` is `Sendable`, and `NSAttributedString` is not. The string is built
+/// once and only ever read, so carrying it in a box is enough.
+private final class AlohaAttributedBox: @unchecked Sendable {
+    let string: NSAttributedString
+    init(_ string: NSAttributedString) { self.string = string }
+}
+
+private struct AlohaRubyTextLayout: Layout {
+    private let box: AlohaAttributedBox
+
+    init(attributed: NSAttributedString) {
+        box = AlohaAttributedBox(attributed)
+    }
+
+    func makeCache(subviews: Subviews) -> [CGFloat: CGSize] { [:] }
+    func updateCache(_ cache: inout [CGFloat: CGSize], subviews: Subviews) { cache = [:] }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGSize]) -> CGSize {
+        // No width offered means the caller wants the natural one — under
+        // `fixedSize` the line must not stretch to some arbitrary default.
+        let proposed = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let width = proposed ?? .greatestFiniteMagnitude
+        // Layout asks several times per pass; typeset each width only once.
+        let fitted: CGSize
+        if let cached = cache[width] {
+            fitted = cached
+        } else {
+            fitted = AlohaRubyAttributedString.fittedSize(box.string, width: width)
+            cache[width] = fitted
+        }
+        return CGSize(width: proposed ?? ceil(fitted.width), height: ceil(fitted.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGSize]) {
+        for subview in subviews {
+            subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        }
+    }
+}
+
+private extension Font.Weight {
+    var uiWeight: UIFont.Weight {
+        switch self {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .regular
+        }
+    }
+}
+
+private extension UIColor {
+    func faded(to level: Double) -> UIColor {
+        withAlphaComponent(cgColor.alpha * CGFloat(level))
+    }
+}
+
+/// LyricTimingTextAttribute.swift:8-22.
+private struct AlohaLyricTimingTextAttribute: Hashable, Sendable {
+    let startTime: TimeInterval
+    let endTime: TimeInterval
+    let syllableStartTime: TimeInterval
+    let syllableEndTime: TimeInterval
+    let characterIndex: Int
+    let characterCount: Int
+    let wordStartTime: TimeInterval
+    let wordEndTime: TimeInterval
+    let wordCharacterIndex: Int
+    let wordCharacterCount: Int
+    let usesWordTimingForLongTone: Bool
+    let isWhitespace: Bool
+}
+
+private enum AlohaLyricsLongSyllableDetectionMode { case word, character }
+
+/// LyricSyllable (Core/Player/Lyrics/LyricModels.swift:8-16):
+/// one Aloha word with its resolved end (see `syllables(for:)`).
+private struct AlohaLyricSyllable: Identifiable, Hashable, Sendable {
+    let text: String
+    let startTime: TimeInterval
+    let endTime: TimeInterval
+
+    var id: String {
+        "\(startTime)-\(endTime)-\(text)"
+    }
+}
+
+/// LyricWordSegmenter.swift:8-158.
+/// Produces contiguous character ranges for lyric lift animation blocks.
+/// Tokenizing each whitespace-delimited phrase separately keeps code-switched
+/// lyrics covered when the system tokenizer changes languages within a line.
+private enum AlohaLyricWordSegmenter {
+    static func blockRanges(in text: String) -> [Range<Int>] {
+        guard !text.isEmpty else { return [] }
+
+        let textLength = text.count
+        let phraseRanges = nonWhitespaceRanges(in: text)
+        let segmentedRanges = phraseRanges.flatMap {
+            tokenRanges(in: text, phraseRange: $0)
+        }
+        guard !segmentedRanges.isEmpty else {
+            return [0..<textLength]
+        }
+
+        return rangesCoveringWhitespace(
+            between: segmentedRanges,
+            textLength: textLength
+        )
+    }
+
+    private static func nonWhitespaceRanges(
+        in text: String
+    ) -> [Range<String.Index>] {
+        var result: [Range<String.Index>] = []
+        var phraseStart: String.Index?
+
+        for index in text.indices {
+            if text[index].isWhitespace {
+                if let start = phraseStart {
+                    result.append(start..<index)
+                    phraseStart = nil
+                }
+            } else if phraseStart == nil {
+                phraseStart = index
+            }
+        }
+
+        if let phraseStart {
+            result.append(phraseStart..<text.endIndex)
+        }
+        return result
+    }
+
+    private static func tokenRanges(
+        in text: String,
+        phraseRange: Range<String.Index>
+    ) -> [Range<Int>] {
+        let phrase = String(text[phraseRange])
+        let phraseOffset = text.distance(
+            from: text.startIndex,
+            to: phraseRange.lowerBound
+        )
+        let phraseLength = phrase.count
+        let tokenizer = NLTokenizer(unit: .word)
+        tokenizer.string = phrase
+
+        var rawRanges: [Range<Int>] = []
+        tokenizer.enumerateTokens(
+            in: phrase.startIndex..<phrase.endIndex
+        ) { tokenRange, _ in
+            let lowerBound = phrase.distance(
+                from: phrase.startIndex,
+                to: tokenRange.lowerBound
+            )
+            let upperBound = phrase.distance(
+                from: phrase.startIndex,
+                to: tokenRange.upperBound
+            )
+            if lowerBound < upperBound {
+                rawRanges.append(
+                    (phraseOffset + lowerBound)..<(phraseOffset + upperBound)
+                )
+            }
+            return true
+        }
+
+        let phraseCharacterRange =
+            phraseOffset..<(phraseOffset + phraseLength)
+        return rangesCoveringPunctuation(
+            between: rawRanges,
+            phraseRange: phraseCharacterRange
+        )
+    }
+
+    private static func rangesCoveringPunctuation(
+        between tokenRanges: [Range<Int>],
+        phraseRange: Range<Int>
+    ) -> [Range<Int>] {
+        let sortedRanges = tokenRanges
+            .filter {
+                $0.lowerBound >= phraseRange.lowerBound
+                    && $0.upperBound <= phraseRange.upperBound
+            }
+            .sorted { $0.lowerBound < $1.lowerBound }
+        guard let firstRange = sortedRanges.first else {
+            return [phraseRange]
+        }
+
+        // NLTokenizer omits punctuation. Leading punctuation joins the first
+        // word; punctuation between or after words joins the preceding word.
+        var result = [
+            phraseRange.lowerBound..<firstRange.upperBound
+        ]
+        for range in sortedRanges.dropFirst() {
+            guard let previous = result.last,
+                  range.lowerBound >= previous.upperBound else {
+                continue
+            }
+            result[result.count - 1] =
+                previous.lowerBound..<range.lowerBound
+            result.append(range)
+        }
+
+        if let last = result.last {
+            result[result.count - 1] =
+                last.lowerBound..<phraseRange.upperBound
+        }
+        return result
+    }
+
+    private static func rangesCoveringWhitespace(
+        between tokenRanges: [Range<Int>],
+        textLength: Int
+    ) -> [Range<Int>] {
+        var result: [Range<Int>] = []
+
+        for range in tokenRanges.sorted(by: {
+            $0.lowerBound < $1.lowerBound
+        }) {
+            guard range.lowerBound < range.upperBound else { continue }
+
+            if let previous = result.last {
+                guard range.lowerBound >= previous.upperBound else {
+                    continue
+                }
+                result[result.count - 1] =
+                    previous.lowerBound..<range.lowerBound
+                result.append(range)
+            } else {
+                result.append(0..<range.upperBound)
+            }
+        }
+
+        if let last = result.last {
+            result[result.count - 1] =
+                last.lowerBound..<textLength
+        }
+        return result
+    }
+}
+
+/// TimedLyricTextBuilder.swift:8-148.
+@MainActor
+private enum AlohaTimedLyricTextBuilder {
+    private static var cache: [[AlohaLyricSyllable]: [AlohaLyricTimingTextAttribute]] = [:]
+    static func attributes(from syllables: [AlohaLyricSyllable]) -> [AlohaLyricTimingTextAttribute] {
+        if let cached = cache[syllables] { return cached }
+        let characters = timedCharacters(from: syllables)
+        let words = wordTimings(for: characters, source: characters.map(\.text).joined())
+        let result = characters.enumerated().map { index, character in
+            let word = words[index]
+            return AlohaLyricTimingTextAttribute(
+                startTime: character.startTime, endTime: character.endTime,
+                syllableStartTime: character.syllableStartTime, syllableEndTime: character.syllableEndTime,
+                characterIndex: character.characterIndex, characterCount: character.characterCount,
+                wordStartTime: word.startTime, wordEndTime: word.endTime,
+                wordCharacterIndex: word.characterIndex, wordCharacterCount: word.characterCount,
+                usesWordTimingForLongTone: word.usesWordTimingForLongTone, isWhitespace: character.isWhitespace)
+        }
+        if cache.count >= 256, let first = cache.keys.first { cache.removeValue(forKey: first) }
+        cache[syllables] = result
+        return result
+    }
+    private static func wordTimings(
+        for characters: [TimedCharacter],
+        source: String
+    ) -> [WordTiming] {
+        var result = characters.map { character in
+            WordTiming(
+                startTime: character.startTime,
+                endTime: character.endTime,
+                characterIndex: 0,
+                characterCount: 1,
+                usesWordTimingForLongTone: false
+            )
+        }
+
+        for range in AlohaLyricWordSegmenter.blockRanges(in: source) {
+            guard range.lowerBound >= characters.startIndex,
+                  range.upperBound <= characters.endIndex,
+                  range.lowerBound < range.upperBound else {
+                continue
+            }
+
+            let timedIndices = range.filter {
+                !characters[$0].isWhitespace
+            }
+            guard let startTime = timedIndices
+                .map({ characters[$0].startTime })
+                .min(),
+                let endTime = timedIndices
+                    .map({ characters[$0].endTime })
+                    .max() else {
+                continue
+            }
+            let characterPositions = Dictionary(
+                uniqueKeysWithValues: timedIndices.enumerated().map {
+                    ($0.element, $0.offset)
+                }
+            )
+            let usesWordTimingForLongTone =
+                timedIndices.count > 1
+                    && timedIndices.allSatisfy {
+                        characters[$0].isLatinLetter
+                    }
+            for index in range {
+                result[index] = WordTiming(
+                    startTime: startTime,
+                    endTime: endTime,
+                    characterIndex:
+                        characterPositions[index]
+                            ?? max(timedIndices.count - 1, 0),
+                    characterCount: max(timedIndices.count, 1),
+                    usesWordTimingForLongTone:
+                        usesWordTimingForLongTone
+                )
+            }
+        }
+        return result
+    }
+
+    private static func timedCharacters(
+        from syllables: [AlohaLyricSyllable]
+    ) -> [TimedCharacter] {
+        syllables.flatMap { syllable -> [TimedCharacter] in
+            let characters = Array(syllable.text)
+            guard !characters.isEmpty else { return [] }
+
+            let duration = max(
+                syllable.endTime - syllable.startTime,
+                0
+            )
+            let characterDuration = duration / Double(characters.count)
+
+            return characters.enumerated().map { entry in
+                let startTime = syllable.startTime
+                    + Double(entry.offset) * characterDuration
+                let endTime = entry.offset == characters.count - 1
+                    ? max(syllable.endTime, startTime)
+                    : startTime + characterDuration
+                return TimedCharacter(
+                    text: String(entry.element),
+                    startTime: startTime,
+                    endTime: endTime,
+                    syllableStartTime: syllable.startTime,
+                    syllableEndTime: syllable.endTime,
+                    characterIndex: entry.offset,
+                    characterCount: characters.count
+                )
+            }
+        }
+    }
+
+
+    struct WordTiming {
+        let startTime: TimeInterval
+        let endTime: TimeInterval
+        let characterIndex: Int
+        let characterCount: Int
+        let usesWordTimingForLongTone: Bool
+    }
+
+    struct TimedCharacter {
+        let text: String
+        let startTime: TimeInterval
+        let endTime: TimeInterval
+        let syllableStartTime: TimeInterval
+        let syllableEndTime: TimeInterval
+        let characterIndex: Int
+        let characterCount: Int
+
+        var isWhitespace: Bool {
+            text.allSatisfy(\.isWhitespace)
+        }
+
+        var isLatinLetter: Bool {
+            !text.isEmpty
+                && text.unicodeScalars.allSatisfy { scalar in
+                    (65...90).contains(scalar.value)
+                        || (97...122).contains(scalar.value)
+                }
+        }
+    }
+}
+
+/// LyricLongToneEmphasis.swift:12-250.
+/// Produces the Apple Music-style long-tone emphasis for one lyric glyph.
+///
+/// Glyphs share the timing of their source syllable or word, but receive
+/// staggered animation starts. The final glyph enters just after the first
+/// glyph passes its peak, creating a continuous swell instead of a simultaneous
+/// word-scale pulse.
+private enum AlohaLyricLongToneEmphasis {
+    struct State {
+        let isLongTone: Bool
+        let envelope: Double
+        let expansionAmount: Double
+        let glowAmount: Double
+        private let characterIndex: Int
+        private let characterCount: Int
+
+        init(
+            isLongTone: Bool,
+            envelope: Double,
+            expansionAmount: Double,
+            glowAmount: Double,
+            characterIndex: Int,
+            characterCount: Int
+        ) {
+            self.isLongTone = isLongTone
+            self.envelope = envelope
+            self.expansionAmount = expansionAmount
+            self.glowAmount = glowAmount
+            self.characterIndex = characterIndex
+            self.characterCount = characterCount
+        }
+
+        static let inactive = State(
+            isLongTone: false,
+            envelope: 0,
+            expansionAmount: 0,
+            glowAmount: 0,
+            characterIndex: 0,
+            characterCount: 1
+        )
+
+    }
+
+    static func state(
+        playbackTime: TimeInterval,
+        timing: AlohaLyricTimingTextAttribute,
+        detectionMode: AlohaLyricsLongSyllableDetectionMode,
+        durationThreshold: TimeInterval
+    ) -> State {
+        let group = timingGroup(
+            for: timing,
+            detectionMode: detectionMode
+        )
+        let duration = max(group.endTime - group.startTime, 0)
+        guard qualifiesAsLongTone(
+            timing: timing,
+            duration: duration,
+            durationThreshold: durationThreshold
+        ) else {
+            return .inactive
+        }
+
+        let count = max(group.characterCount, 1)
+        let index = min(max(group.characterIndex, 0), count - 1)
+        let staggerDelay: TimeInterval
+        if count > 1 {
+            staggerDelay = duration
+                * Metrics.staggerSpanRatio
+                * Double(index)
+                / Double(count - 1)
+        } else {
+            staggerDelay = 0
+        }
+
+        let animationDuration = max(
+            duration,
+            Metrics.minimumAnimationDuration
+        )
+        let progress = (
+            playbackTime - group.startTime - staggerDelay
+        ) / animationDuration
+
+        return State(
+            isLongTone: true,
+            envelope: emphasisEnvelope(progress),
+            expansionAmount: expansionAmount(
+                duration: duration,
+                threshold: durationThreshold
+            ),
+            glowAmount: glowAmount(
+                duration: duration,
+                threshold: durationThreshold
+            ),
+            characterIndex: index,
+            characterCount: count
+        )
+    }
+
+    static func isLongTone(
+        timing: AlohaLyricTimingTextAttribute,
+        detectionMode: AlohaLyricsLongSyllableDetectionMode,
+        durationThreshold: TimeInterval
+    ) -> Bool {
+        let group = timingGroup(
+            for: timing,
+            detectionMode: detectionMode
+        )
+        return qualifiesAsLongTone(
+            timing: timing,
+            duration: max(group.endTime - group.startTime, 0),
+            durationThreshold: durationThreshold
+        )
+    }
+
+    private static func qualifiesAsLongTone(
+        timing: AlohaLyricTimingTextAttribute,
+        duration: TimeInterval,
+        durationThreshold: TimeInterval
+    ) -> Bool {
+        !timing.isWhitespace
+            && duration >= max(durationThreshold, 0)
+    }
+
+    private static func timingGroup(
+        for timing: AlohaLyricTimingTextAttribute,
+        detectionMode: AlohaLyricsLongSyllableDetectionMode
+    ) -> TimingGroup {
+        if timing.usesWordTimingForLongTone {
+            return TimingGroup(
+                startTime: timing.wordStartTime,
+                endTime: timing.wordEndTime,
+                characterIndex: timing.wordCharacterIndex,
+                characterCount: timing.wordCharacterCount
+            )
+        }
+
+        return switch detectionMode {
+        case .word:
+            TimingGroup(
+                startTime: timing.wordStartTime,
+                endTime: timing.wordEndTime,
+                characterIndex: timing.wordCharacterIndex,
+                characterCount: timing.wordCharacterCount
+            )
+        case .character:
+            TimingGroup(
+                startTime: timing.syllableStartTime,
+                endTime: timing.syllableEndTime,
+                characterIndex: timing.characterIndex,
+                characterCount: timing.characterCount
+            )
+        }
+    }
+
+    private static func emphasisEnvelope(_ value: Double) -> Double {
+        let progress = unitProgress(value)
+        if progress <= Metrics.peakProgress {
+            return smootherStep(progress / Metrics.peakProgress)
+        }
+        return 1 - smootherStep(
+            (progress - Metrics.peakProgress)
+                / (1 - Metrics.peakProgress)
+        )
+    }
+
+    private static func expansionAmount(
+        duration: TimeInterval,
+        threshold: TimeInterval
+    ) -> Double {
+        emphasisAmount(
+            duration: duration,
+            threshold: threshold,
+            fullStrengthDuration: Metrics.fullExpansionDuration,
+            minimumAmount: Metrics.minimumExpansionAmount,
+            maximumAmount: Metrics.maximumExpansionAmount
+        )
+    }
+
+    private static func glowAmount(
+        duration: TimeInterval,
+        threshold: TimeInterval
+    ) -> Double {
+        emphasisAmount(
+            duration: duration,
+            threshold: threshold,
+            fullStrengthDuration: Metrics.fullGlowDuration,
+            minimumAmount: Metrics.minimumGlowAmount,
+            maximumAmount: Metrics.maximumGlowAmount
+        )
+    }
+
+    private static func emphasisAmount(
+        duration: TimeInterval,
+        threshold: TimeInterval,
+        fullStrengthDuration: TimeInterval,
+        minimumAmount: Double,
+        maximumAmount: Double
+    ) -> Double {
+        let minimumDuration = max(threshold, 0)
+        let fullStrengthDuration = max(
+            fullStrengthDuration,
+            minimumDuration + 0.001
+        )
+        let progress = smootherStep(
+            (duration - minimumDuration)
+                / (fullStrengthDuration - minimumDuration)
+        )
+        return minimumAmount
+            + (maximumAmount - minimumAmount)
+                * progress
+    }
+
+    private static func smootherStep(_ value: Double) -> Double {
+        let progress = unitProgress(value)
+        return progress * progress * progress
+            * (progress * (progress * 6 - 15) + 10)
+    }
+
+    private static func unitProgress(_ value: Double) -> Double {
+        min(max(value, 0), 1)
+    }
+}
+
+private extension AlohaLyricLongToneEmphasis {
+    struct TimingGroup {
+        let startTime: TimeInterval
+        let endTime: TimeInterval
+        let characterIndex: Int
+        let characterCount: Int
+    }
+
+    enum Metrics {
+        static let minimumAnimationDuration: TimeInterval = 1
+        static let staggerSpanRatio = 0.55
+        static let peakProgress = 0.5
+        static let fullExpansionDuration: TimeInterval = 2.8
+        static let minimumExpansionAmount = 0.7
+        static let maximumExpansionAmount = 1.0
+        static let fullGlowDuration: TimeInterval = 2.8
+        static let minimumGlowAmount = 0.32
+        static let maximumGlowAmount = 0.7
+    }
+}
+
+/// LyricHighlightRevealProgress.swift:12-99.
+/// Maps playback time to the horizontal lyric highlight front.
+///
+/// Regular glyphs track their timing continuously. A long-held glyph reveals
+/// most of itself quickly, keeps drifting near its trailing edge, then completes
+/// shortly before the next glyph. This avoids leaving a slow syllable visibly
+/// split or frozen for most of its duration.
+private enum AlohaLyricHighlightRevealProgress {
+    static func progress(
+        playbackTime: TimeInterval,
+        timing: AlohaLyricTimingTextAttribute,
+        detectionMode: AlohaLyricsLongSyllableDetectionMode,
+        durationThreshold: TimeInterval,
+        lineFinishProgressAnimationDuration: TimeInterval? = nil
+    ) -> Double {
+        let finishDuration = resolvedFinishDuration(
+            lineFinishProgressAnimationDuration
+        )
+        let duration = timing.endTime - timing.startTime
+        let rawProgress = playedProgress(
+            playbackTime: playbackTime,
+            timing: timing,
+            duration: duration
+        )
+        let regularProgress = smootherStep(rawProgress)
+        guard duration > Metrics.attackDuration + finishDuration else {
+            return regularProgress
+        }
+
+        guard AlohaLyricLongToneEmphasis.isLongTone(
+            timing: timing,
+            detectionMode: detectionMode,
+            durationThreshold: durationThreshold
+        ) else {
+            return regularProgress
+        }
+
+        let elapsed = max(playbackTime - timing.startTime, 0)
+        let attackProgress = smootherStep(
+            elapsed / Metrics.attackDuration
+        )
+        let releaseStartTime = timing.endTime - finishDuration
+        let releaseProgress = smootherStep(
+            (playbackTime - releaseStartTime) / finishDuration
+        )
+        return unitProgress(
+            Metrics.attackContribution * attackProgress
+                + Metrics.continuousContribution * rawProgress
+                + Metrics.releaseContribution * releaseProgress
+        )
+    }
+
+    private static func resolvedFinishDuration(
+        _ duration: TimeInterval?
+    ) -> TimeInterval {
+        guard let duration, duration.isFinite, duration > 0 else {
+            return Metrics.releaseDuration
+        }
+        return duration
+    }
+
+    private static func playedProgress(
+        playbackTime: TimeInterval,
+        timing: AlohaLyricTimingTextAttribute,
+        duration: TimeInterval
+    ) -> Double {
+        guard playbackTime >= timing.startTime else { return 0 }
+        guard playbackTime < timing.endTime else { return 1 }
+        guard duration > 0 else { return 1 }
+        return unitProgress(
+            (playbackTime - timing.startTime) / duration
+        )
+    }
+
+    private static func smootherStep(_ value: Double) -> Double {
+        let progress = unitProgress(value)
+        return progress * progress * progress
+            * (progress * (progress * 6 - 15) + 10)
+    }
+
+    private static func unitProgress(_ value: Double) -> Double {
+        min(max(value, 0), 1)
+    }
+}
+
+private extension AlohaLyricHighlightRevealProgress {
+    enum Metrics {
+        static let attackDuration: TimeInterval = 0.3
+        static let releaseDuration: TimeInterval = 0.16
+        static let attackContribution = 0.82
+        static let continuousContribution = 0.08
+        static let releaseContribution = 0.1
+    }
+}
+
+/// KaraokeGlyphRenderer.swift:5-291.
+/// Cached strips of the original Core Text layout preserve shaping, wrapping,
+/// emoji and ruby. Only compositing changes at playback cadence; no retypesetting.
+@MainActor
+private struct AlohaKaraokeGlyphRenderer {
+    struct Tile {
+        let image: CGImage
+        let rect: CGRect
+        let timings: [AlohaLyricTimingTextAttribute]
+        /// Outside this span the glyph is wholly unsung or wholly settled.
+        let begin: TimeInterval
+        let finish: TimeInterval
+        /// Blurred silhouette, rendered once per tile. Applying `setShadow` per
+        /// frame made Core Graphics run a CPU Gaussian blur on the main thread.
+        let glow = GlowCache()
+
+        init(image: CGImage, rect: CGRect, timings: [AlohaLyricTimingTextAttribute]) {
+            self.image = image
+            self.rect = rect
+            self.timings = timings
+            begin = timings.map { min($0.startTime, $0.syllableStartTime, $0.wordStartTime) }.min() ?? 0
+            finish = timings.map { timing in
+                let span = max(timing.wordEndTime - timing.wordStartTime,
+                               timing.syllableEndTime - timing.syllableStartTime, 0)
+                return max(timing.endTime, timing.syllableEndTime, timing.wordEndTime) + span * 0.55 + 1
+            }.max() ?? 0
+        }
+
+        func phase(at time: TimeInterval, reduced: Bool) -> AlohaKaraokeGlyphVisualState.State {
+            if timings.isEmpty { return .init(reveal: 1, lift: 0, emphasis: 0, glow: 0) }
+            if time < begin { return .init(reveal: 0, lift: 0, emphasis: 0, glow: 0) }
+            if time > finish { return .init(reveal: 1, lift: reduced ? 0 : 1, emphasis: 0, glow: 0) }
+            let states = timings.map { AlohaKaraokeGlyphVisualState.state(timing: $0, at: time) }
+            return .init(
+                reveal: states.map(\.reveal).reduce(0, +) / Double(states.count),
+                lift: reduced ? 0 : (states.map(\.lift).max() ?? 0),
+                emphasis: reduced ? 0 : (states.map(\.emphasis).max() ?? 0),
+                glow: reduced ? 0 : (states.map(\.glow).max() ?? 0)
+            )
+        }
+    }
+    /// Lazily built, shared by reference so tiles stay immutable values.
+    final class GlowCache {
+        struct Glow { let image: CGImage; let rect: CGRect }
+        private var built = false
+        private var value: Glow?
+
+        func glow(for tile: Tile, blur: CGFloat, scale: CGFloat) -> Glow? {
+            if built { return value }
+            built = true
+            let pad = ceil(blur * 1.5 * scale)
+            let width = Int(ceil(tile.rect.width * scale) + pad * 2)
+            let height = Int(ceil(tile.rect.height * scale) + pad * 2)
+            guard width > 0, height > 0, width < 8192, height < 8192,
+                  let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            // Drawn in place: Core Graphics culls off-canvas draws together with
+            // their shadow. The glyph ink is covered by the white glyph drawn
+            // on top, or masked with it by the wipe.
+            bitmap.setShadow(offset: .zero, blur: blur * scale, color: CGColor(gray: 1, alpha: 1))
+            bitmap.draw(tile.image, in: CGRect(x: pad, y: pad, width: CGFloat(tile.image.width),
+                                               height: CGFloat(tile.image.height)))
+            guard let image = bitmap.makeImage() else { return nil }
+            let inset = pad / scale
+            value = Glow(image: image, rect: tile.rect.insetBy(dx: -inset, dy: -inset))
+            return value
+        }
+    }
+
+    private var lastPhases: [SIMD4<Int16>] = []
+    private var cachedScale: CGFloat = 0
+    private var tiles: [Tile] = []
+    private var cachedBounds: CGRect = .null
+    private var attributed: NSAttributedString?
+    private var timing: [AlohaLyricTimingTextAttribute] = []
+    private var ranges: [NSRange] = []
+    private var size: CGFloat = 0
+
+    mutating func update(text: String, words: [AlohaLyricSyllable], segments: [AlohaRubySegment],
+                         style: AlohaRubyAttributedString.Style) {
+        attributed = AlohaRubyAttributedString.make(segments, style: style)
+        size = style.size
+        cachedBounds = .null
+        tiles = []
+        let joined = words.map(\.text).joined()
+        let source = AlohaTimedLyricTextBuilder.attributes(from: words)
+        let leading = joined.count - joined.drop(while: \.isWhitespace).count
+        if joined == text {
+            timing = source
+        } else if joined.trimmingCharacters(in: .whitespacesAndNewlines) == text {
+            timing = Array(source.dropFirst(leading).prefix(text.count))
+        } else {
+            timing = [] // Unmatched source must never illuminate unrelated characters.
+        }
+        ranges = []
+        var location = 0
+        for segment in segments {
+            // Keep a ruby annotation and its base together to avoid tearing readings.
+            let pieces = segment.ruby == nil ? segment.text.map(String.init) : [segment.text]
+            for piece in pieces {
+                let length = (piece as NSString).length
+                ranges.append(NSRange(location: location, length: length))
+                location += length
+            }
+        }
+    }
+
+    /// Union of the glyphs whose visible state moved since the last call. Only
+    /// these need repainting; nil when the frame would be identical.
+    mutating func invalidatedRect(at time: TimeInterval) -> CGRect? {
+        let reduced = UIAccessibility.isReduceMotionEnabled
+        let phases = tiles.map { tile in
+            let state = tile.phase(at: time, reduced: reduced)
+            return SIMD4<Int16>([state.reveal, state.lift, state.emphasis, state.glow]
+                .map { Int16(($0 * 128).rounded()) })
+        }
+        guard lastPhases.count == phases.count else {
+            lastPhases = phases
+            return tiles.isEmpty ? nil : cachedBounds.insetBy(dx: -size, dy: -size)
+        }
+        var dirty = CGRect.null
+        for index in phases.indices where phases[index] != lastPhases[index] {
+            dirty = dirty.union(paintedRect(tiles[index]))
+        }
+        lastPhases = phases
+        return dirty.isNull ? nil : dirty.integral
+    }
+
+    /// Covers the glyph with its lift, swell and glow.
+    private func paintedRect(_ tile: Tile) -> CGRect {
+        tile.rect.insetBy(dx: -(size * 0.38 + tile.rect.width * 0.04 + 2),
+                          dy: -(size * 0.37 + tile.rect.height * 0.04 + 2))
+    }
+
+    mutating func draw(in bounds: CGRect, context: CGContext, at time: TimeInterval, scale tileScale: CGFloat = 2) {
+        guard let attributed, bounds.width > 0, bounds.height > 0 else { return }
+        if cachedBounds != bounds || cachedScale != tileScale {
+            cachedBounds = bounds
+            cachedScale = tileScale
+            lastPhases = []
+            tiles = makeTiles(attributed, bounds: bounds, scale: tileScale)
+        }
+        guard !tiles.isEmpty else {
+            AlohaRubyAttributedString.draw(attributed, in: bounds, context: context)
+            return
+        }
+        let reduced = UIAccessibility.isReduceMotionEnabled
+        let clip = context.boundingBoxOfClipPath
+        for tile in tiles where paintedRect(tile).intersects(clip) {
+            let state = tile.phase(at: time, reduced: reduced)
+            context.saveGState()
+            let scale = 1 + CGFloat(state.emphasis) * 0.075
+            context.translateBy(x: tile.rect.midX, y: tile.rect.midY + CGFloat(state.lift) * size * 0.065)
+            context.scaleBy(x: scale, y: scale)
+            let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height / 2,
+                              width: tile.rect.width, height: tile.rect.height)
+            context.setAlpha(0.28)
+            context.draw(tile.image, in: rect)
+            if state.reveal > 0 {
+                let glow = state.glow > 0.004
+                    ? tile.glow.glow(for: tile, blur: size * 0.24, scale: tileScale) : nil
+                // Glow rect in the same translated/scaled space as `rect`.
+                let glowRect = glow.map {
+                    CGRect(x: $0.rect.minX - tile.rect.midX, y: $0.rect.minY - tile.rect.midY,
+                           width: $0.rect.width, height: $0.rect.height)
+                }
+                if state.reveal >= 1 {
+                    if let glow, let glowRect {
+                        context.setAlpha(CGFloat(state.glow * 0.65))
+                        context.draw(glow.image, in: glowRect)
+                    }
+                    context.setAlpha(1)
+                    context.draw(tile.image, in: rect)
+                } else {
+                    // The layer is composited with the alpha current at begin:
+                    // reset it from the 0.28 unsung ink first.
+                    context.setAlpha(1)
+                    // Bounded: an open-ended layer covers the whole line per glyph.
+                    context.beginTransparencyLayer(in: glowRect ?? rect, auxiliaryInfo: nil)
+                    if let glow, let glowRect {
+                        context.setAlpha(CGFloat(state.glow * 0.65))
+                        context.draw(glow.image, in: glowRect)
+                    }
+                    context.setAlpha(1)
+                    context.draw(tile.image, in: rect)
+                    context.setBlendMode(.destinationIn)
+                    let feather = min(rect.width * 0.45, size * 0.22)
+                    let front = rect.minX - feather + (rect.width + 2 * feather) * state.reveal
+                    context.drawLinearGradient(Self.wipeGradient,
+                        start: CGPoint(x: front - feather, y: 0), end: CGPoint(x: front + feather, y: 0),
+                        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                    context.endTransparencyLayer()
+                }
+            }
+            context.restoreGState()
+        }
+    }
+
+    private static let wipeGradient = CGGradient(
+        colorsSpace: CGColorSpaceCreateDeviceGray(),
+        colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 1, alpha: 0)] as CFArray,
+        locations: [0, 1])!
+
+    private func makeTiles(_ string: NSAttributedString, bounds: CGRect, scale: CGFloat) -> [Tile] {
+        let fitted = AlohaRubyAttributedString.fittedSize(string, width: bounds.width)
+        let height = max(bounds.height, ceil(fitted.height))
+        let width = bounds.width
+        guard width.isFinite, height.isFinite, width < 8192, height < 16384,
+              let bitmap = CGContext(data: nil, width: Int(ceil(width * scale)), height: Int(ceil(height * scale)),
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
+        bitmap.scaleBy(x: scale, y: scale)
+        bitmap.textMatrix = .identity
+        let framesetter = CTFramesetterCreateWithAttributedString(string)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0),
+            CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), nil)
+        CTFrameDraw(frame, bitmap)
+        guard let image = bitmap.makeImage() else { return [] }
+        let lines = CTFrameGetLines(frame) as! [CTLine]
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRangeMake(0, 0), &origins)
+        var characterRanges: [NSRange] = []
+        var offset = 0
+        for character in string.string {
+            let length = String(character).utf16.count
+            characterRanges.append(NSRange(location: offset, length: length))
+            offset += length
+        }
+        var result: [Tile] = []
+        var top = height
+        for (index, line) in lines.enumerated() {
+            let origin = origins[index]
+            var descent: CGFloat = 0
+            CTLineGetTypographicBounds(line, nil, &descent, nil)
+            let bottom = index == lines.count - 1 ? 0 : max(0, origin.y - descent - 1)
+            let lineRange = CTLineGetStringRange(line)
+            let nsLine = NSRange(location: lineRange.location, length: lineRange.length)
+            for range in ranges {
+                let intersection = NSIntersectionRange(range, nsLine)
+                guard intersection.length > 0,
+                      !(string.string as NSString).substring(with: intersection).allSatisfy(\.isWhitespace) else { continue }
+                let first = CTLineGetOffsetForStringIndex(line, intersection.location, nil) + origin.x
+                let last = CTLineGetOffsetForStringIndex(line, NSMaxRange(intersection), nil) + origin.x
+                let left = max(0, floor(min(first, last) * scale))
+                let right = min(CGFloat(image.width), ceil(max(first, last) * scale))
+                let crop = CGRect(x: left, y: floor((height - top) * scale),
+                                  width: right - left, height: ceil((top - bottom) * scale))
+                guard crop.width > 0, crop.height > 0, let piece = image.cropping(to: crop) else { continue }
+                let indices = characterRanges.indices.filter {
+                    NSIntersectionRange(characterRanges[$0], intersection).length > 0
+                }
+                let times = indices.compactMap { $0 < timing.count ? timing[$0] : nil }
+                result.append(Tile(image: piece,
+                    rect: CGRect(x: bounds.minX + crop.minX / scale, y: bounds.maxY - crop.maxY / scale,
+                                 width: crop.width / scale, height: crop.height / scale), timings: times))
+            }
+            top = bottom
+        }
+        return result
+    }
+}
+
+/// Timing is absolute: pause and seek never leave an independent animation running.
+private enum AlohaKaraokeGlyphVisualState {
+    struct State {
+        let reveal: Double
+        let lift: Double
+        let emphasis: Double
+        let glow: Double
+    }
+
+    static func state(timing: AlohaLyricTimingTextAttribute, at time: TimeInterval) -> State {
+        guard !timing.isWhitespace else { return State(reveal: time >= timing.startTime ? 1 : 0, lift: 0, emphasis: 0, glow: 0) }
+        let reveal = AlohaLyricHighlightRevealProgress.progress(playbackTime: time, timing: timing,
+            detectionMode: .character, durationThreshold: 0.95)
+        let progress = min(1, max(0, (time - timing.startTime) / max(0.001, timing.endTime - timing.startTime + 0.32)))
+        let lift = progress * progress * (3 - 2 * progress)
+        let emphasis = AlohaLyricLongToneEmphasis.state(playbackTime: time, timing: timing,
+            detectionMode: .character, durationThreshold: 0.95)
+        let attack = min(1, max(0, (time - timing.startTime) / 0.12))
+        let tail = min(1, max(0, 1 - (time - timing.endTime) / 0.55))
+        return State(reveal: reveal, lift: lift,
+                     emphasis: emphasis.envelope * emphasis.expansionAmount,
+                     glow: max(emphasis.envelope * emphasis.glowAmount, attack * tail * 0.48))
+    }
+}
+
 /// LyricScrollGeometry (AppleMusicLyricsColumn.swift:532-544).
 private final class AlohaLyricScrollGeometry: ObservableObject {
     var measured: [Int: CGRect] = [:]
@@ -2065,6 +4039,13 @@ private final class AlohaLyricScrollGeometry: ObservableObject {
     var followedIndex: Int?
     var offset: CGFloat?
     @Published var movingOffset: CGFloat?
+    /// Last playhead sample, for external-seek detection.
+    var sampledTime: TimeInterval?
+    var sampledAt: Date?
+    var sampledPlaying = false
+    /// A detected seek already restored the scroll; the paired
+    /// active-index change must not follow again.
+    var seekRestored = false
 }
 
 /// LyricScrollMovement (AppleMusicLyricsColumn.swift:547-592, iOS).
@@ -2938,6 +4919,8 @@ private struct AlohaCodaVolumeRow: View {
             Image(systemName: "speaker.fill").font(.system(size: 13))
             AlohaSystemVolumeBridge(trackHeight: trackHeight,
                                     onInteractionChange: onInteractionChange)
+                .frame(maxWidth: .infinity)
+                .layoutPriority(1)
                 .frame(height: rowHeight)
             volumeIcon
         }
@@ -3587,7 +5570,7 @@ final class AlohaSongCommentsStore: ObservableObject {
         provider = providers.first
     }
 
-    private static func ownProviderID(for track: PlaylistTrack) -> String? {
+    static func ownProviderID(for track: PlaylistTrack) -> String? {
         if let ext = track.catalogIDs?[.ext] {
             return ext.split(separator: "\u{1}", maxSplits: 1).first.map(String.init)
         }
@@ -3897,8 +5880,11 @@ struct AlohaSongCommentsColumn: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(missing || model.isSubmitting)
+                .help(platform.descriptor.name)
                 .accessibilityLabel(platform.descriptor.name)
-                .accessibilityValue(selected ? L.string("coda.comments.selected") : "")
+                .accessibilityValue(selected
+                    ? L.string("coda.comments.selected")
+                    : missing ? L.string("coda.comments.missingSong") : "")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -3918,7 +5904,7 @@ struct AlohaSongCommentsColumn: View {
                         VStack(spacing: 16) {
                             Text(error).foregroundStyle(.white.opacity(0.65))
                             if !model.isUnavailable {
-                                Button(L.string("coda.comments.reload")) {
+                                Button(L.string("coda.comments.load")) {
                                     Task { await model.reload() }
                                 }
                                 .buttonStyle(.bordered)
@@ -4240,8 +6226,15 @@ private struct AlohaCodaSymbolBounce: ViewModifier {
                     fallbackTask = Task { @MainActor in
                         withAnimation(.easeOut(duration: 0.1)) { fallbackScale = 1.12 }
                         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                        withAnimation(.easeInOut(duration: 0.16)) { fallbackScale = 1 }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.6)) {
+                            fallbackScale = 1
+                        }
                     }
+                }
+                .onDisappear {
+                    fallbackTask?.cancel()
+                    fallbackTask = nil
+                    fallbackScale = 1
                 }
         }
     }
@@ -4254,12 +6247,16 @@ private struct AlohaCodaLoginRequest: Identifiable {
 
 // MARK: - Add to playlist (NowPlayingAddToPlaylistColumn.swift)
 //
-// Coda's panel over Aloha's local data: 「我喜欢」 plus the
-// saved playlists. Gap, stated: no platform playlists —
-// Aloha has no account playlist write path, so Coda's
-// per-platform sections, cross-platform song matching and
-// platform-side creation do not exist here; creation is a
-// local playlist holding the track.
+// Coda's panel: one section per signed-in platform that can
+// save songs, the song's own first (:46-51), each with its
+// 「我喜欢」 row and created playlists, cross-platform song
+// matching with the header status (:164-187), membership
+// loaded per playlist (:460-478), the plus menu choosing a
+// creation platform (:197-243), and mutations@1 writes
+// (ScriptPlatform+Capabilities.swift:496-538). Aloha's local
+// playlists / favorites stay below the platform sections
+// (Aloha's own data; Coda has no local list), and local
+// creation stays in the plus menu under the platforms.
 
 private struct AlohaCodaAddToPlaylistColumn: View {
     let track: PlaylistTrack
@@ -4269,8 +6266,21 @@ private struct AlohaCodaAddToPlaylistColumn: View {
     @State private var query = ""
     @State private var newName = ""
     @State private var isCreating = false
+    /// The platform a new playlist is being named for, chosen
+    /// from the plus menu (NowPlayingAddToPlaylistColumn:24).
+    @State private var createPlatform: AlohaScriptPlatform?
     @State private var isSaving = false
     @FocusState private var isNameFocused: Bool
+    /// Created + liked playlists per platform provider.
+    @State private var platformLists: [String: [AlohaPluginPlaylist]] = [:]
+    @State private var platformLoaded: Set<String> = []
+    /// "provider:playlistID" the song is already in.
+    @State private var included: Set<String> = []
+    /// Providers whose 「我喜欢」 already holds the song.
+    @State private var likedOn: Set<String> = []
+    /// The same recording on each platform, once matched.
+    @State private var matches: [String: AlohaPluginSong] = [:]
+    @State private var unmatched: Set<String> = []
 
     private var liked: Bool { viewModel.isLikedSync(track: track) }
     private var likedName: String { L.string("coda.playlist.likedName") }
@@ -4288,28 +6298,70 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         }
     }
 
+    /// The song's own platform provider id, when it has one.
+    private var ownProvider: String? {
+        AlohaSongCommentsStore.ownProviderID(for: track)
+    }
+
+    /// Every signed-in platform that can save songs, the
+    /// song's own first (NowPlayingAddToPlaylistColumn:46-51).
+    private var platforms: [AlohaScriptPlatform] {
+        let all = AlohaPluginManager.shared.browsingPlatforms.filter {
+            $0.isSignedIn
+                && ($0.descriptor.supports("favoriteChanges")
+                    || $0.descriptor.supports("playlistTrackAddition"))
+        }
+        return all.filter { $0.provider == ownProvider }
+            + all.filter { $0.provider != ownProvider }
+    }
+
+    private var showsPlatformHeaders: Bool {
+        platforms.count > 1 || platforms.first?.provider != ownProvider
+    }
+
+    /// Signed-in platforms that can create a playlist and add
+    /// the song to it (:71-74).
+    private var creationPlatforms: [AlohaScriptPlatform] {
+        platforms.filter {
+            $0.descriptor.supports("playlistCreation")
+                && $0.descriptor.supports("playlistTrackAddition")
+        }
+    }
+
+    private func isLikedList(_ playlist: AlohaPluginPlaylist) -> Bool {
+        playlist.title.contains("喜欢")
+            || playlist.data[AlohaPluginModels.likedKey]?.bool == true
+    }
+
+    private func createdPlaylists(on platform: AlohaScriptPlatform)
+        -> [AlohaPluginPlaylist] {
+        guard platform.descriptor.supports("playlistTrackAddition") else { return [] }
+        return (platformLists[platform.provider] ?? []).filter {
+            $0.isOwned == true && !isLikedList($0)
+                && (query.isEmpty || $0.title.localizedStandardContains(query))
+        }
+    }
+
+    private func likedPlaylist(on platform: AlohaScriptPlatform)
+        -> AlohaPluginPlaylist? {
+        (platformLists[platform.provider] ?? []).first { isLikedList($0) }
+    }
+
+    private func showsLikedRow(on platform: AlohaScriptPlatform) -> Bool {
+        platform.descriptor.supports("favoriteChanges")
+            && platformLoaded.contains(platform.provider)
+            && (query.isEmpty
+                || (likedPlaylist(on: platform)?.title ?? likedName)
+                    .localizedStandardContains(query))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text(L.string("coda.playlist.title"))
                     .font(.title2.weight(.bold))
                 Spacer()
-                Button {
-                    newName = ""
-                    isCreating = true
-                    isNameFocused = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(.white.opacity(0.08), in: Circle())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(AlohaCodaPressableStyle())
-                .accessibilityLabel(L.string("coda.playlist.new"))
-                .accessibilityIdentifier("createPlaylistMenu")
+                createMenu
                 Button {
                     isNameFocused = false
                     onClose()
@@ -4324,6 +6376,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 }
                 .buttonStyle(AlohaCodaPressableStyle())
                 .accessibilityLabel(L.string("coda.playlist.close"))
+                .disabled(isSaving)
             }
 
             HStack(spacing: 12) {
@@ -4344,9 +6397,12 @@ private struct AlohaCodaAddToPlaylistColumn: View {
 
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if isCreating {
+                    if isCreating || createPlatform != nil {
                         creationEditor
                         Divider().overlay(.white.opacity(0.08))
+                    }
+                    ForEach(platforms, id: \.provider) { platform in
+                        platformSection(platform)
                     }
                     if showsLiked {
                         likedRow
@@ -4356,7 +6412,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                         playlistRow(playlist)
                         Divider().overlay(.white.opacity(0.08))
                     }
-                    if query.isEmpty && playlists.isEmpty {
+                    if query.isEmpty && playlists.isEmpty && platforms.isEmpty {
                         Text(L.string("coda.playlist.empty"))
                             .foregroundStyle(.white.opacity(0.6))
                             .frame(maxWidth: .infinity, minHeight: 100)
@@ -4371,12 +6427,103 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         .modifier(AlohaPlayerPanelKeyboardInset())
         .disabled(isSaving)
         .overlay { if isSaving { ProgressView().tint(.white) } }
+        .task(id: platforms.map(\.provider).joined(separator: "|")) {
+            await loadPlatforms()
+        }
         .onDisappear { isNameFocused = false }
+    }
+
+    // MARK: Platform sections (:164-187)
+
+    @ViewBuilder
+    private func platformSection(_ platform: AlohaScriptPlatform) -> some View {
+        let lists = createdPlaylists(on: platform)
+        let showsLiked = showsLikedRow(on: platform)
+        if showsPlatformHeaders && (query.isEmpty || showsLiked || !lists.isEmpty) {
+            platformHeader(platform)
+        }
+        if showsLiked {
+            platformLikedRow(platform)
+            Divider().overlay(.white.opacity(0.08))
+        }
+        ForEach(lists) { playlist in
+            platformPlaylistRow(playlist, on: platform)
+            Divider().overlay(.white.opacity(0.08))
+        }
+        if query.isEmpty && lists.isEmpty
+            && platformLoaded.contains(platform.provider)
+            && platform.descriptor.supports("playlistTrackAddition")
+            && !showsPlatformHeaders {
+            Text(L.string("coda.playlist.empty"))
+                .foregroundStyle(.white.opacity(0.6))
+                .frame(maxWidth: .infinity, minHeight: 100)
+        }
+    }
+
+    private func platformHeader(_ platform: AlohaScriptPlatform) -> some View {
+        HStack(spacing: 4) {
+            Text(platform.descriptor.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+            if platform.provider != ownProvider {
+                Text(unmatched.contains(platform.provider)
+                     ? L.string("coda.playlist.notFoundSong")
+                     : matches[platform.provider] == nil
+                     ? L.string("coda.playlist.matching")
+                     : L.string("coda.playlist.matched"))
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .padding(.top, 16)
+        .padding(.bottom, 4)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The plus beside close: pick a signed-in platform, then
+    /// name the playlist (:197-243); Aloha's local creation
+    /// stays under the platforms.
+    private var createMenu: some View {
+        Menu {
+            ForEach(creationPlatforms, id: \.provider) { platform in
+                Button(platform.descriptor.name) {
+                    beginCreating(on: platform)
+                }
+            }
+            if !creationPlatforms.isEmpty { Divider() }
+            Button(L.string("coda.playlist.createTitle")) {
+                newName = ""
+                createPlatform = nil
+                isCreating = true
+                isNameFocused = true
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(.white.opacity(0.08), in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .disabled(isSaving)
+        .accessibilityLabel(L.string("coda.playlist.new"))
+        .accessibilityIdentifier("createPlaylistMenu")
+    }
+
+    private func beginCreating(on platform: AlohaScriptPlatform) {
+        newName = ""
+        isCreating = false
+        createPlatform = platform
+        isNameFocused = true
     }
 
     private var creationEditor: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(L.string("coda.playlist.createTitle"))
+            Text(createPlatform.map {
+                String(format: L.string("coda.playlist.createOnPlatform"),
+                       $0.descriptor.name)
+            } ?? L.string("coda.playlist.createTitle"))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.6))
             HStack(spacing: 16) {
@@ -4394,6 +6541,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 Button {
                     isNameFocused = false
                     isCreating = false
+                    createPlatform = nil
                     newName = ""
                 } label: {
                     Image(systemName: "xmark")
@@ -4417,6 +6565,65 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         }
         .padding(.vertical, 12)
     }
+
+    // MARK: Platform rows (:297-340)
+
+    /// Tapping toggles 「我喜欢」 on that platform.
+    private func platformLikedRow(_ platform: AlohaScriptPlatform) -> some View {
+        let contains = likedOn.contains(platform.provider)
+        let likedList = likedPlaylist(on: platform)
+        return Button { toggleLiked(on: platform) } label: {
+            row(name: likedList?.title ?? likedName,
+                detail: likedList.map {
+                    String(format: L.string("home.likedSongsCount"),
+                           $0.trackCount)
+                } ?? L.string("coda.playlist.likedDetail"),
+                contains: contains) {
+                if let cover = likedList?.coverURL {
+                    CachedCoverImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: { Color.white.opacity(0.08) }
+                } else {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(accent)
+                }
+            }
+        }
+        .accessibilityIdentifier("collectLikedPlaylist-\(platform.provider)")
+        .accessibilityValue(contains ? L.string("coda.playlist.contains")
+                                     : L.string("coda.playlist.notCollected"))
+    }
+
+    private func platformPlaylistRow(_ playlist: AlohaPluginPlaylist,
+                                     on platform: AlohaScriptPlatform) -> some View {
+        let contains = included.contains("\(platform.provider):\(playlist.id)")
+        return Button {
+            if contains { remove(from: playlist, on: platform) }
+            else { save(to: playlist, on: platform) }
+        } label: {
+            row(name: playlist.title,
+                detail: String(format: L.string("home.likedSongsCount"),
+                               playlist.trackCount),
+                contains: contains) {
+                if let cover = playlist.coverURL {
+                    CachedCoverImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: { Color.white.opacity(0.08) }
+                } else {
+                    Image(systemName: "music.note")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.white.opacity(0.08))
+                }
+            }
+        }
+        .accessibilityValue(contains ? L.string("coda.playlist.contains")
+                                     : L.string("coda.playlist.notCollected"))
+    }
+
+    // MARK: Local rows
 
     /// Tapping toggles 「我喜欢」, the same as the old heart did.
     private var likedRow: some View {
@@ -4499,6 +6706,169 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         .contentShape(Rectangle())
     }
 
+    // MARK: Platform loading / matching (:342-478)
+
+    private func loadPlatforms() async {
+        for platform in platforms {
+            guard !Task.isCancelled else { return }
+            if platformLists[platform.provider] == nil,
+               platform.has("library@1", "getUserPlaylists") {
+                platformLists[platform.provider] =
+                    (try? await platform.userPlaylists()) ?? []
+            }
+            platformLoaded.insert(platform.provider)
+            guard let target = await target(on: platform) else { continue }
+            if let likedList = likedPlaylist(on: platform),
+               let songs = try? await platform.playlistSongs(likedList),
+               songs.contains(where: { $0.id == target.id }) {
+                likedOn.insert(platform.provider)
+            }
+            for playlist in createdPlaylists(on: platform) {
+                guard !Task.isCancelled else { return }
+                if let songs = try? await platform.playlistSongs(playlist),
+                   songs.contains(where: { $0.id == target.id }) {
+                    included.insert("\(platform.provider):\(playlist.id)")
+                }
+            }
+        }
+    }
+
+    /// The song as the platform knows it; searches that
+    /// platform once (:343-363, exact-title match as the
+    /// comments store resolves it).
+    private func target(on platform: AlohaScriptPlatform) async -> AlohaPluginSong? {
+        if let match = matches[platform.provider] { return match }
+        if unmatched.contains(platform.provider) { return nil }
+        let channel = platform.provider.hasPrefix("aloha-")
+            ? String(platform.provider.dropFirst(6)) : platform.provider
+        var knownID: String?
+        if let ext = track.catalogIDs?[.ext],
+           ext.hasPrefix(platform.provider + "\u{1}") {
+            knownID = String(ext.dropFirst(platform.provider.count + 1))
+        } else if let platformID = MusicPlatform(rawValue: channel) {
+            knownID = track.songID(for: platformID)
+        }
+        if let knownID {
+            let song = AlohaPluginSongRegistry.shared.song(
+                provider: platform.provider, id: knownID)
+                ?? AlohaPluginSong(id: knownID, title: track.title,
+                                   artists: track.displayArtist ?? "",
+                                   album: track.album ?? "",
+                                   coverURL: track.coverURL,
+                                   duration: track.durationSeconds ?? 0,
+                                   fee: 0, data: [:], provider: platform.provider)
+            matches[platform.provider] = song
+            return song
+        }
+        guard platform.descriptor.supports("searchSongs") else {
+            unmatched.insert(platform.provider)
+            return nil
+        }
+        let keyword = [track.title, track.displayArtist]
+            .compactMap { $0 }.joined(separator: " ")
+        let hits = (try? await platform.searchSongs(keyword: keyword, limit: 20)) ?? []
+        let wanted = track.title.lowercased()
+        guard let best = hits.first(where: { $0.title.lowercased() == wanted }) else {
+            unmatched.insert(platform.provider)
+            return nil
+        }
+        AlohaPluginSongRegistry.shared.remember([best])
+        matches[platform.provider] = best
+        return best
+    }
+
+    /// Runs a change against the platform's copy of the song
+    /// (:365-383).
+    private func perform(on platform: AlohaScriptPlatform,
+                         _ change: @escaping @MainActor (AlohaPluginSong) async -> Void) {
+        guard !isSaving else { return }
+        guard platform.isSignedIn else {
+            AlohaPluginToastCenter.shared.show(L.string("coda.playlist.loginFirst"))
+            return
+        }
+        isNameFocused = false
+        isSaving = true
+        Task { @MainActor in
+            defer { isSaving = false }
+            guard let target = await target(on: platform) else {
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.playlist.notFoundOn"),
+                    platform.descriptor.name))
+                return
+            }
+            await change(target)
+        }
+    }
+
+    private func toggleLiked(on platform: AlohaScriptPlatform) {
+        let name = likedPlaylist(on: platform)?.title ?? likedName
+        let wasLiked = likedOn.contains(platform.provider)
+        perform(on: platform) { target in
+            do {
+                _ = try await platform.call(
+                    "mutations@1", "likeSong",
+                    AlohaPluginModels.json(target), .bool(!wasLiked))
+            } catch {
+                AlohaPluginToastCenter.shared.show(error.localizedDescription)
+                return
+            }
+            if wasLiked { likedOn.remove(platform.provider) }
+            else { likedOn.insert(platform.provider) }
+            AlohaPluginToastCenter.shared.show(String(
+                format: L.string(wasLiked ? "coda.playlist.removed"
+                                          : "coda.playlist.added"), name))
+            onClose()
+        }
+    }
+
+    private func save(to playlist: AlohaPluginPlaylist,
+                      on platform: AlohaScriptPlatform) {
+        perform(on: platform) { target in
+            do {
+                _ = try await platform.call(
+                    "mutations@1", "updatePlaylistTracks",
+                    AlohaPluginModels.json(playlist),
+                    .array([AlohaPluginModels.json(target)]), .bool(true))
+                included.insert("\(platform.provider):\(playlist.id)")
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.playlist.added"), playlist.title))
+                onClose()
+            } catch {
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.playlist.saveFailedDetail"),
+                    error.localizedDescription))
+            }
+        }
+    }
+
+    private func remove(from playlist: AlohaPluginPlaylist,
+                        on platform: AlohaScriptPlatform) {
+        guard platform.descriptor.supports("playlistChanges") else {
+            AlohaPluginToastCenter.shared.show(
+                L.string("coda.playlist.alreadyContains"))
+            onClose()
+            return
+        }
+        perform(on: platform) { target in
+            do {
+                _ = try await platform.call(
+                    "mutations@1", "updatePlaylistTracks",
+                    AlohaPluginModels.json(playlist),
+                    .array([AlohaPluginModels.json(target)]), .bool(false))
+                included.remove("\(platform.provider):\(playlist.id)")
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.playlist.removed"), playlist.title))
+                onClose()
+            } catch {
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.playlist.removeFailedDetail"),
+                    error.localizedDescription))
+            }
+        }
+    }
+
+    // MARK: Local changes
+
     private func perform(_ change: @escaping @MainActor () async -> Void) {
         guard !isSaving else { return }
         isNameFocused = false
@@ -4557,6 +6927,33 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
             AlohaPluginToastCenter.shared.show(L.string("coda.playlist.enterName"))
+            return
+        }
+        if let platform = createPlatform {
+            perform(on: platform) { target in
+                do {
+                    let value = try await platform.call(
+                        "mutations@1", "createPlaylist",
+                        .string(name), .bool(false))
+                    guard let created = AlohaPluginModels.playlist(
+                        value, provider: platform.provider) else {
+                        AlohaPluginToastCenter.shared.show(
+                            L.string("coda.playlist.createFailed"))
+                        return
+                    }
+                    _ = try await platform.call(
+                        "mutations@1", "updatePlaylistTracks",
+                        AlohaPluginModels.json(created),
+                        .array([AlohaPluginModels.json(target)]), .bool(true))
+                    AlohaPluginToastCenter.shared.show(String(
+                        format: L.string("coda.playlist.added"), name))
+                    onClose()
+                } catch {
+                    AlohaPluginToastCenter.shared.show(String(
+                        format: L.string("coda.playlist.saveFailedDetail"),
+                        error.localizedDescription))
+                }
+            }
             return
         }
         perform {

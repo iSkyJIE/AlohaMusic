@@ -746,11 +746,22 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// Right-side count on the 来源与账号 row: the same
+    /// total the page hero shows (musicCount + accountCount
+    /// in AlohaSourcesAccountsView). 官方源 is ONE row, not
+    /// its 6 channels (Jack 2026-12-12); account cards
+    /// count once per card, aloha-channels grouped to one
+    /// (AlohaAccounts cardEntries).
     private var sourcesCountText: String {
-        let channels = subscription.listing.channels.count
-        let lx = lxSources?.sources.count ?? 0
-        let ext = extSources?.extensions.count ?? 0
-        return "\(channels + lx + ext)"
+        let music = (subscription.showsOfficialSourceRow ? 1 : 0)
+            + (lxSources?.sources.count ?? 0)
+            + (extSources?.extensions.count ?? 0)
+            + (ownModel?.servers.count ?? 0)
+            + (ownModel?.folders.count ?? 0)
+        let sources = pluginManager.cardSources
+        let grouped = sources.filter { $0.plugin.id == "aloha-channels" }.count
+        let accounts = sources.count - grouped + (grouped > 0 ? 1 : 0)
+        return "\(music + accounts)"
     }
 
     // MARK: Subpages (existing sections, regrouped)
