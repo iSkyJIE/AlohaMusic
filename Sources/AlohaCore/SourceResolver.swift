@@ -594,6 +594,57 @@ public actor SourceResolver {
         }
         var found: [Found] = [], failures: [SourceError] = [], order = 0
         var askedIDs = Set<String>()
+        var directFailed = false
+        // YouTube direct first (Jack 2026-12-14): a YouTube
+        // plugin song plays from YouTube itself; only when
+        // that fails does the name get matched against the
+        // other sources below. Without this the lossy direct
+        // stream was held as "not wanted" under a lossless
+        // preference while the companion lookup matched the
+        // title elsewhere — slow, and sometimes another
+        // recording won. Lossless-only still skips direct
+        // (YouTube can never satisfy it), and an explicit
+        // channel choice still wins.
+        if preference != .losslessOnly,
+           preferredProvider == nil || preferredProvider == "plugin:youtube",
+           let direct = queue.first(where: {
+               $0.provider == "plugin:youtube" && $0.songID.hasPrefix("youtube\u{1}")
+                   && !cooling.contains($0)
+           }) {
+            queue.removeAll { $0.id == direct.id }
+            let (_, result, _) = await attempt(
+                direct, track: currentTrack, quality: quality,
+                timeout: max(0.5, deadline.timeIntervalSinceNow), cache: cache, key: key)
+            askedIDs.insert(direct.id)
+            switch result {
+            case .success(let (stream, probe)):
+                recordAttempt(provider: direct.provider, platform: direct.platform,
+                              songID: direct.songID, outcome: .succeeded(format: stream.claimedQuality))
+                return selection(Found(candidate: direct, stream: stream, probe: probe, order: 0),
+                                 untried: queue, preference: preference)
+            case .failure(let error):
+                recordAttempt(provider: direct.provider, platform: direct.platform,
+                              songID: direct.songID, outcome: .failed(error))
+                if error == .cancelled { throw SourceError.cancelled }
+                directFailed = true
+                failures.append(error)
+                // Direct failed and nothing else is queued:
+                // match the name in the other catalogs now
+                // (the lookedFirst path above only runs when
+                // no route existed at all).
+                if queue.isEmpty, let track = currentTrack, let companions {
+                    let timeout = min(Self.companionLookupTimeout, deadline.timeIntervalSinceNow - 1.5)
+                    if timeout >= 0.5, let more = await companions.find(track, timeout: timeout),
+                       more.allSongIDs.count > currentIDs.count {
+                        currentIDs = more.allSongIDs
+                        currentTrack = more
+                        (queue, cooling) = await pending(
+                            candidates(for: currentIDs, disabledProviders: disabledProviders),
+                            asked: askedIDs)
+                    }
+                }
+            }
+        }
         // A song from an album or a playlist lists one catalog, so
         // only that catalog's channels can play it. The same
         // recording in the other catalogs is looked for alongside
@@ -615,6 +666,9 @@ public actor SourceResolver {
                 return await finder.find(track, timeout: timeout)
             }
         }
+        // Direct already failed: matching starts now, not
+        // after the companion delay.
+        if directFailed { looked.open() }
         defer { wider?.cancel() }
         var widened = wider == nil, armedParallel = false
 

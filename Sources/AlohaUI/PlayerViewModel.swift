@@ -3169,6 +3169,7 @@ public final class PlayerViewModel {
             }
             switch track.effectiveSource {
             case .youtube, .spotify:
+              do {
                 let videoId = try await youTubeVideoID(for: track)
                 // (1.0.58) Stopped or superseded while resolving:
                 // drop the result — never start playback under a
@@ -3211,6 +3212,21 @@ public final class PlayerViewModel {
                 updateNowPlaying()
                 fetchArtwork(for: track)
                 log("Playing \(track.videoId) -> \(videoId) (\(media.audio.label), resolved at play time)")
+              } catch {
+                // YouTube direct first (Jack 2026-12-14): only
+                // when it cannot connect does the title get
+                // matched against our sources. The resolver's
+                // companion lookup does that matching (a
+                // YouTube track carries no catalog IDs, so it
+                // searches the catalogs by name); its error is
+                // the one that surfaces when the fallback also
+                // has nothing.
+                guard playGeneration == run, !Task.isCancelled else { throw error }
+                log("YouTube direct failed for \(track.videoId): \(error); matching by title")
+                let resolved = try await resolveSourced(track)
+                guard playGeneration == run else { return }
+                startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
+              }
             case .qq, .netease, .kuwo, .migu, .ext:
                 let resolved: ResolvedSource
                 if let ready = prepared.flatMap({ $0.usable(for: track.videoId) ? $0 : nil }),
@@ -3224,46 +3240,7 @@ public final class PlayerViewModel {
                     // stopped or superseded while resolving.
                     guard playGeneration == run else { return }
                 }
-                let stream = resolved.stream
-                consecutiveFailures = 0
-                resolvedMedia = nil
-                // The probe is the stream's true length (Yingxia
-                // `MusicPlaybackSession.start`, `:892`: `duration
-                // = probe.duration ?? track.duration`); the catalog
-                // duration is the fallback when the probe could not
-                // say (HLS). The probe is also what a later
-                // per-song quality switch resumes against.
-                currentProbe = resolved.probe
-                currentResolvedStream = stream
-                currentResolved = resolved
-                currentDegraded = resolved.degraded
-                trustedDuration = resolved.probe?.duration ?? track.durationSeconds
-                // Channel streams may need request headers (Migu's
-                // referer, Nianxin's user agent): AVURLAsset carries
-                // them, a bare AVPlayerItem(url:) cannot.
-                let asset: AVURLAsset
-                if !stream.headers.isEmpty {
-                    asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
-                } else {
-                    asset = AVURLAsset(url: stream.url)
-                }
-                let item = AVPlayerItem(asset: asset)
-                // (1.0.86) Watch this item's status and arm the
-                // start watchdog (see observeItemStatus /
-                // armStartWatch): a resolved-but-dead address must
-                // fail loudly instead of faking "playing".
-                observeItemStatus(item, run: run)
-                let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: stream.url, run: run)
-                player.replaceCurrentItem(with: item)
-                currentTime = 0
-                duration = trustedDuration ?? 0
-                if !deferred { player.play() }
-                armStartWatch(run: run)
-                isPlaying = true
-                resumeIfNeeded(for: track, at: resumePosition)
-                updateNowPlaying()
-                fetchArtwork(for: track)
-                log("Playing \(track.videoId) via \(stream.upstream ?? "unknown") (resolved at play time)")
+                startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
             }
         } catch let error as PlaylistError {
             // (1.0.58) A stopped or superseded load must not count
@@ -3326,6 +3303,52 @@ public final class PlayerViewModel {
     /// `SourceError` (or `.noChannels` when nothing could even
     /// be attempted). Either way the Channels sheet's rows are
     /// refreshed from the resolver.
+    /// Mount a resolved channel stream: the sourced branch's
+    /// tail, shared with the YouTube-direct-failed fallback.
+    private func startResolved(_ resolved: ResolvedSource, track: PlaylistTrack,
+                               resumePosition: Double?, run: Int) {
+        let stream = resolved.stream
+        consecutiveFailures = 0
+        resolvedMedia = nil
+        // The probe is the stream's true length (Yingxia
+        // `MusicPlaybackSession.start`, `:892`: `duration
+        // = probe.duration ?? track.duration`); the catalog
+        // duration is the fallback when the probe could not
+        // say (HLS). The probe is also what a later
+        // per-song quality switch resumes against.
+        currentProbe = resolved.probe
+        currentResolvedStream = stream
+        currentResolved = resolved
+        currentDegraded = resolved.degraded
+        trustedDuration = resolved.probe?.duration ?? track.durationSeconds
+        // Channel streams may need request headers (Migu's
+        // referer, Nianxin's user agent): AVURLAsset carries
+        // them, a bare AVPlayerItem(url:) cannot.
+        let asset: AVURLAsset
+        if !stream.headers.isEmpty {
+            asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
+        } else {
+            asset = AVURLAsset(url: stream.url)
+        }
+        let item = AVPlayerItem(asset: asset)
+        // (1.0.86) Watch this item's status and arm the
+        // start watchdog (see observeItemStatus /
+        // armStartWatch): a resolved-but-dead address must
+        // fail loudly instead of faking "playing".
+        observeItemStatus(item, run: run)
+        let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: stream.url, run: run)
+        player.replaceCurrentItem(with: item)
+        currentTime = 0
+        duration = trustedDuration ?? 0
+        if !deferred { player.play() }
+        armStartWatch(run: run)
+        isPlaying = true
+        resumeIfNeeded(for: track, at: resumePosition)
+        updateNowPlaying()
+        fetchArtwork(for: track)
+        log("Playing \(track.videoId) via \(stream.upstream ?? "unknown") (resolved at play time)")
+    }
+
     private func resolveSourced(_ track: PlaylistTrack) async throws -> ResolvedSource {
         do {
             let resolved = try await resolveSourcedTrack(track)

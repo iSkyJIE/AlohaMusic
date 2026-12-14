@@ -773,6 +773,77 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
     }
 
+    func testYouTubeDirectWinsBeforeNameMatching() async throws {
+        // Jack 2026-12-14: YouTube direct first; only a direct
+        // failure may match the title against other sources.
+        // Even under lossless-preferred (direct is lossy, the
+        // matched channel lossless) the direct stream returns
+        // at once and the catalog is never searched.
+        let track = PlaylistTrack(
+            videoId: "plugin:youtube:vid1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .ext,
+            catalogIDs: [.ext: "youtube\u{1}vid1"])
+        let twin = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .netease,
+            catalogIDs: [.netease: "ne-2"])
+        let catalog = QueryCapturingCatalog(platform: .netease, tracks: [twin])
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "plugin:youtube", platforms: [.ext],
+                             result: .success(Self.stream("https://example.com/yt.m4a", provider: "plugin:youtube"))),
+                FakeProvider(id: "gdstudio", platforms: [.netease],
+                             result: .success(Self.stream("https://example.com/gd.flac", provider: "gdstudio"))),
+            ],
+            order: [
+                MusicRoutes.Route(.netease, "gdstudio"),
+                MusicRoutes.Route(.ext, "plugin:youtube"),
+            ],
+            catalogs: [catalog],
+            prober: { stream, _ in
+                MusicProbeResult(
+                    format: MusicAudioFormat(codec: stream.url.pathExtension == "flac" ? .flac : .aac, bitrate: 320),
+                    duration: 269, completeness: .complete, evidence: [.header])
+            }
+        )
+        let resolved = try await resolver.select(
+            trackIDs: track.allSongIDs, track: track,
+            preference: .losslessPreferred, key: "")
+        XCTAssertEqual(resolved.stream.url.absoluteString, "https://example.com/yt.m4a")
+        XCTAssertNil(catalog.seenQuery)
+    }
+
+    func testYouTubeDirectFailureFallsBackToNameMatching() async throws {
+        // The other half: direct fails, then the title is
+        // matched in the other catalogs and that channel plays.
+        let track = PlaylistTrack(
+            videoId: "plugin:youtube:vid1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .ext,
+            catalogIDs: [.ext: "youtube\u{1}vid1"])
+        let twin = PlaylistTrack(
+            videoId: "t1", title: "晴天", artist: "周杰伦",
+            durationSeconds: 269, source: .netease,
+            catalogIDs: [.netease: "ne-2"])
+        let catalog = QueryCapturingCatalog(platform: .netease, tracks: [twin])
+        let resolver = SourceResolver(
+            providers: [
+                FakeProvider(id: "plugin:youtube", platforms: [.ext], result: .failure(.noResource)),
+                FakeProvider(id: "gdstudio", platforms: [.netease],
+                             result: .success(Self.stream("https://example.com/gd.mp3", provider: "gdstudio"))),
+            ],
+            order: [
+                MusicRoutes.Route(.ext, "plugin:youtube"),
+                MusicRoutes.Route(.netease, "gdstudio"),
+            ],
+            catalogs: [catalog]
+        )
+        let stream = try await resolver.select(
+            trackIDs: track.allSongIDs, track: track,
+            preference: .losslessPreferred, key: "").stream
+        XCTAssertEqual(stream.url.absoluteString, "https://example.com/gd.mp3")
+        XCTAssertNotNil(catalog.seenQuery)
+    }
+
     func testCompanionSkipsOwnPlatformCatalog() async throws {
         // The bug (1.0.50): the companion lookup searched every
         // catalog and returned the first hit's ids at once, so the
