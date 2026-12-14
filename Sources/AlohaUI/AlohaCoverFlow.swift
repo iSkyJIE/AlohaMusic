@@ -344,7 +344,7 @@ enum AlohaPageSlide {
         /// the stack's top page to change as well —
         /// the same "target page is in" fact Coda's
         /// check reads off the tab swap.
-        func run(forward: Bool, tab index: Int, hidesOld: Bool = false, hidesNew: Bool = false) {
+        func run(forward: Bool, tab index: Int, hidesOld: Bool = false, hidesNew: Bool = false, movesContainer: Bool = true) {
             if hidesOld { picture?.isHidden = true }
             var waited = 0
             func check() {
@@ -353,14 +353,14 @@ enum AlohaPageSlide {
                 let pageSwapped = index != initialIndex
                     || AlohaPageSlide.navigationTop(in: controller.selectedViewController)
                         .map(ObjectIdentifier.init) != initialTop
-                if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward, hidesNew: hidesNew) }
+                if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward, hidesNew: hidesNew, movesContainer: movesContainer) }
                 waited += 1
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0, execute: check)
             }
             check()
         }
 
-        private func start(forward: Bool, hidesNew: Bool = false) {
+        private func start(forward: Bool, hidesNew: Bool = false, movesContainer: Bool = true) {
             let width = container.bounds.width
             let side: CGFloat = forward ? 1 : -1
             CATransaction.begin()
@@ -376,6 +376,19 @@ enum AlohaPageSlide {
                 container.layer.add(hide, forKey: "aloha.tabHide")
             }
             CATransaction.setCompletionBlock { [picture] in picture?.removeFromSuperview() }
+            // One layer moves (Coda `slide` when the tab does
+            // not change, IOSMainWindow.swift:1273-1276: the
+            // picture is cancelled and no container push runs;
+            // Cover Flow's own picture is the only motion).
+            // A row before or after means the row push above
+            // is that motion: the container stays still (and
+            // hidden under an incoming row), so page and row
+            // never slide over each other duplicated.
+            guard movesContainer else {
+                AlohaPageSlide.dropFades(in: container, depth: 4)
+                CATransaction.commit()
+                return
+            }
             let incoming = CABasicAnimation(keyPath: "transform.translation.x")
             incoming.fromValue = side * width
             incoming.toValue = 0
@@ -433,7 +446,7 @@ enum AlohaPageSlide {
         return nil
     }
 
-    static func prepare(snapshot: Bool = true) -> Prepared? {
+    static func prepare(snapshot: Bool = true, hideContainerNow: Bool = false) -> Prepared? {
         guard let (controller, container) = pages(),
               let host = container.superview else { return nil }
         let picture = snapshot ? container.snapshotView(afterScreenUpdates: false) : nil
@@ -441,6 +454,17 @@ enum AlohaPageSlide {
             picture.frame = container.frame
             picture.isUserInteractionEnabled = false
             host.insertSubview(picture, aboveSubview: container)
+        }
+        if hideContainerNow {
+            // Hidden from the tap, not from when the target
+            // page lands: in between, the list page under
+            // the incoming row showed through (Jack video
+            // 2026-12-13, duplicate pages).
+            let hide = CABasicAnimation(keyPath: "opacity")
+            hide.fromValue = 0
+            hide.toValue = 0
+            hide.duration = duration + 0.3
+            container.layer.add(hide, forKey: "aloha.tabHide")
         }
         return Prepared(controller: controller, container: container, picture: picture)
     }
@@ -791,6 +815,18 @@ struct AlohaCoverFlowRootOverlay: View {
     var gated = false
     @ObservedObject private var center = AlohaCoverFlowCenter.shared
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    /// The last row shown. Coda derives its row
+    /// synchronously from tab+path
+    /// (IOSMainWindow.swift:1008-1026), so it never
+    /// blanks between row pages; Aloha's row is
+    /// published by the incoming page some frames after
+    /// the shortcut changes, and in that gap the gate
+    /// dropped the row and the list page under it
+    /// flashed up, then the new row pushed in over it —
+    /// the repeated duplicate pages in Jack's video
+    /// (2026-12-13). Hold the old row until the new
+    /// publisher lands.
+    @State private var held: AlohaCoverFlowCenter.Entry?
     @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -803,6 +839,19 @@ struct AlohaCoverFlowRootOverlay: View {
             guard let want, top.current == want else { return nil }
         }
         return top
+    }
+
+    private var expectsRow: Bool {
+        switch expected {
+        case .library, .cloud, .recents, .collections: true
+        default: false
+        }
+    }
+
+    private var shown: AlohaCoverFlowCenter.Entry? {
+        if let entry { return entry }
+        guard gated, expectsRow, orientation.isLandscape else { return nil }
+        return held
     }
 
     /// Coda `coverFlowTransition`
@@ -824,7 +873,43 @@ struct AlohaCoverFlowRootOverlay: View {
 
     var body: some View {
         Group {
-            if let entry {
+            if let entry = shown {
+                ZStack {
+                    // Opaque floor under the moving row, so
+                    // the strip it has not reached yet is
+                    // theme canvas, never the list page.
+                    ThemeBackdrop(settings: entry.settings)
+                        .ignoresSafeArea()
+                        .transition(.identity)
+                    screen(entry)
+                }
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.25)
+                       : .timingCurve(0.32, 0.72, 0, 1, duration: 0.38),
+                   value: shown?.owner)
+        .onAppear { if let entry { held = entry } }
+        .onChange(of: entry?.owner) { _, _ in
+            if let entry { held = entry }
+        }
+        .onChange(of: expected) { _, _ in
+            // A row target that never publishes (empty
+            // list) must not keep the held row up.
+            guard expectsRow, entry == nil else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                if entry == nil { held = nil }
+            }
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            orientation.refresh()
+        }
+    }
+
+    @ViewBuilder
+    private func screen(_ entry: AlohaCoverFlowCenter.Entry) -> some View {
+        Group {
+            if true {
                 AlohaCoverFlowScreen(
                     title: entry.title, items: entry.items,
                     isLoading: entry.isLoading, settings: entry.settings,
@@ -852,15 +937,6 @@ struct AlohaCoverFlowRootOverlay: View {
                     .id(entry.owner)
                     .transition(rowTransition)
             }
-        }
-        // Coda IOSMainWindow.swift:1020-1025: the row is
-        // pushed over ordinary pages as it comes and
-        // goes, PageSlide timing; reduce motion fades.
-        .animation(reduceMotion ? .easeInOut(duration: 0.25)
-                       : .timingCurve(0.32, 0.72, 0, 1, duration: 0.38),
-                   value: entry?.owner)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
-            orientation.refresh()
         }
     }
 }

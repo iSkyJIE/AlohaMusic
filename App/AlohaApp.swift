@@ -327,8 +327,10 @@ private struct AlohaMainNavigation: View {
         case .library, .cloud, .recents, .collections: true
         case .recommend, .explore, .downloaded: false
         }
+        let rowInvolved = rowBefore || rowAfter
         let prepared = reduceMotion ? nil
-            : AlohaPageSlide.prepare(snapshot: !rowBefore)
+            : AlohaPageSlide.prepare(snapshot: !rowInvolved,
+                                     hideContainerNow: rowAfter)
         // The push supplies the motion, so the switch
         // itself (selection, More path, pop-to-root)
         // must not also animate under it: a still
@@ -346,13 +348,13 @@ private struct AlohaMainNavigation: View {
             openSection(target)
         }
         if let prepared, let index = barTabs.firstIndex(of: visible) {
-            prepared.run(forward: forward, tab: index, hidesOld: rowBefore, hidesNew: rowAfter)
+            prepared.run(forward: forward, tab: index, hidesOld: rowInvolved, hidesNew: rowAfter, movesContainer: !rowInvolved)
         } else {
             prepared?.cancel()
             // No picture could be prepared: Coda's
             // fallback push transition on the container
             // (IOSMainWindow.swift:1285,1390-1398).
-            if !reduceMotion { AlohaPageSlide.push(forward: forward) }
+            if !reduceMotion, !rowInvolved { AlohaPageSlide.push(forward: forward) }
         }
     }
 
