@@ -3595,9 +3595,15 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                                     AlohaCoverFlowChrome.shared.request(shortcut)
                                 }
                             })
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, 52)
                             .padding(.bottom, 12)
                     }
+                } else if miniBarStyle == .coda, chromeAtRoot,
+                          #available(iOS 26.0, *) {
+                    // App root: iOS 26 tabViewBottomAccessory
+                    // (Coda IOSMainWindow.swift:1815-1870)
+                    // owns portrait mini bar size/place.
+                    EmptyView()
                 } else if miniBarStyle == .coda,
                           player.currentTrack != nil {
                     // Portrait Coda capsule, only while a

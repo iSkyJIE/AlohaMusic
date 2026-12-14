@@ -154,7 +154,8 @@ private struct AlohaMainNavigation: View {
                     .tag(tab)
             }
         }
-        .modifier(TabBarCollapseModifier(enabled: collapsesTabBar))
+        .modifier(TabBarCollapseModifier(enabled: miniBarStyle == .coda ? false : collapsesTabBar))
+        .modifier(AlohaMiniAccessoryModifier(player: viewModel.player, enabled: miniBarStyle == .coda && !landscape))
         // Turned, the tab bar/sidebar gives way to the
         // chrome bar over every main page (Coda
         // IOSMainWindow.swift:1028-1042 overlay above the
@@ -771,5 +772,35 @@ private struct TabBarCollapseModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Coda MiniPlayerAccessoryModifier + IOSMiniPlayerAccessory
+/// (IOSMainWindow.swift:1815-1870): iOS 26 system bottom
+/// accessory owns size/glass; placement inline -> compact
+/// metrics, else bottom metrics (GlassTabBar.swift:266-340).
+/// Landscape: disabled, chrome bar carries mini player.
+/// No track: empty (Jack portrait hide rule).
+private struct AlohaMiniAccessoryModifier: ViewModifier {
+    let player: PlayerViewModel
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) { accessory }
+        } else if #available(iOS 26.0, *) {
+            content.tabViewBottomAccessory { if enabled, player.currentTrack != nil { accessory } }
+        } else { content }
+    }
+    @ViewBuilder private var accessory: some View {
+        AlohaMiniAccessoryContent(player: player)
+    }
+}
+@available(iOS 26.0, *)
+private struct AlohaMiniAccessoryContent: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    let player: PlayerViewModel
+    var body: some View {
+        AlohaCoverFlowMiniPlayer(player: player,
+            presentation: (placement.map { $0 == .inline } ?? true) ? .inlineAccessory : .bottomAccessory)
     }
 }

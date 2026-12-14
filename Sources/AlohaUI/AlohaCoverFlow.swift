@@ -25,11 +25,12 @@ import UIKit
 // sidebar, no search field, no song list under it.
 // Colour is Aloha's (Jack 2026-12-13: Cover Flow 背景不是
 // 黑色，依然应用配色主题): the floor/background is the
-// colour theme's canvas (ThemeBackdrop, dark variant —
-// the screen forces dark so Coda's white chrome ink
-// reads), the selected shortcut icon takes the theme
-// accent (Coda Theme.accent is its red); caption/play
-// button keep Coda's white/black-disc ink.
+// colour theme's canvas (ThemeBackdrop in the current
+// scheme, same as every other page — not forced dark),
+// the selected shortcut icon takes the theme accent
+// (Coda Theme.accent is its red); title/caption ink is
+// primary/secondary, play button keeps Coda's
+// white/black-disc ink.
 // Gaps: no Core Animation flip picture between rows
 // (CoverFlowFlip) — entry is a cut; no playlist/album
 // target playback loading state; shortcut taps navigate
@@ -643,6 +644,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     /// the cover is up, so it cannot be the source —
     /// that freeze is what stuck the row in portrait.
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @Environment(\.colorScheme) private var scheme
     private var isLandscape: Bool { orientation.isLandscape }
     /// Back / shortcut / open left the row while still
     /// landscape: stay down until the phone turns back.
@@ -736,7 +738,6 @@ private struct AlohaCoverFlowModifier: ViewModifier {
                                          suppressed = false
                                          presented = false
                                      })
-                    .environment(\.colorScheme, .dark)
                     .onAppear { coverVisible = true }
                     .onDisappear { coverVisible = false }
             }
@@ -801,6 +802,7 @@ private struct AlohaCoverFlowScreen: View {
     /// certainly sees the turn — it is on top).
     let onPortrait: () -> Void
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @Environment(\.colorScheme) private var scheme
     /// The bottom bar follows the mini-bar pick
     /// (`AlohaMiniBarStyle`): Coda chrome, or Aloha's
     /// original capsule (only while a track plays, as
@@ -817,11 +819,18 @@ private struct AlohaCoverFlowScreen: View {
     }
 
     /// The floor colour the reflection/dimming fade into:
-    /// the theme canvas's dark end (Jack 2026-12-13), not
-    /// Coda's black floor.
+    /// the colour theme's canvas in the current scheme
+    /// (Jack 2026-12-13: Cover Flow background is our
+    /// colour theme, not black / not forced dark), so a
+    /// light theme shows its light canvas like every
+    /// other page.
     private var floor: Color {
-        settings.themePalette.regions?.canvasDark.last
-            ?? settings.themePalette.backdropDark
+        if scheme == .dark {
+            return settings.themePalette.regions?.canvasDark.last
+                ?? settings.themePalette.backdropDark
+        }
+        return settings.themePalette.regions?.canvasLight.last
+            ?? settings.themePalette.backdropLight
     }
 
     var body: some View {
@@ -832,8 +841,9 @@ private struct AlohaCoverFlowScreen: View {
                 (proxy.safeAreaInsets.bottom > 0 || proxy.safeAreaInsets.leading > 0) ? 52 : 16
             ZStack {
                 // The floor/background: Aloha's colour-theme
-                // canvas (ThemeBackdrop; the screen forces
-                // dark, so its dark variant), not black.
+                // canvas (ThemeBackdrop in the current
+                // scheme, same as every other page), not
+                // black and not forced dark.
                 ThemeBackdrop(settings: settings)
                 if items.isEmpty {
                     emptyState
@@ -892,7 +902,7 @@ private struct AlohaCoverFlowScreen: View {
     private func titleBar(sideInset: CGFloat) -> some View {
         Text(title)
             .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(height: 44)
@@ -909,7 +919,7 @@ private struct AlohaCoverFlowScreen: View {
         Button(action: onBack) {
             Image(systemName: "chevron.backward")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
                 .glassSurface(.regular.interactive(), in: Circle())
                 .contentShape(Circle())
@@ -925,7 +935,7 @@ private struct AlohaCoverFlowScreen: View {
     @ViewBuilder
     private var emptyState: some View {
         if isLoading {
-            ProgressView().controlSize(.large).tint(.white)
+            ProgressView().controlSize(.large).tint(.primary)
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "music.note.list")
@@ -988,14 +998,14 @@ struct AlohaLandscapeChromeBar: View {
     /// (TabBarItemLabel :186-188; Coda's accent is its
     /// red, Aloha's is the colour theme's), resting
     /// primary 0.8 — scheme ink, so the bar reads on
-    /// ordinary pages too (Cover Flow forces dark).
+    /// ordinary pages too.
     private func capsule(_ items: [AlohaCoverFlowShortcut], cell: CGFloat) -> some View {
         let icon = min(max((cell * 0.37).rounded(), 19), 23)
         return HStack(spacing: 0) {
             ForEach(items, id: \.self) { item in
                 Button { choose(item) } label: {
                     Image(systemName: item.icon)
-                        .font(.system(size: icon, weight: .semibold))
+                        .font(.system(size: item == .library ? icon + 3 : icon, weight: .semibold))
                         .symbolVariant(.fill)
                         .foregroundStyle(item == shown ? accent : Color.primary.opacity(0.8))
                         .frame(width: cell, height: 52 - 8)
@@ -1037,20 +1047,38 @@ struct AlohaLandscapeChromeBar: View {
 /// pages (`alohaPlayerInset`): Coda's legacyOverlay
 /// capsule above the tab bar (GlassTabBar.swift:226-340,
 /// IOSMainWindow.swift:1152-1168 legacyBottomBar).
+private struct AlohaMiniGlass: ViewModifier {
+    let draws: Bool
+    func body(content: Content) -> some View {
+        if draws { content.glassSurface(.regular.interactive(), in: Capsule()) }
+        else { content }
+    }
+}
+
 struct AlohaCoverFlowMiniPlayer: View {
+    /// Coda IOSMiniPlayerBar.Presentation (GlassTabBar.swift:227-237):
+    /// legacyOverlay draws own glass; bottom/inline accessory are
+    /// system-owned surfaces (no glass), inline is compact.
+    enum Presentation { case legacyOverlay, bottomAccessory, inlineAccessory
+        var isInline: Bool { self == .inlineAccessory }
+        var drawsBackground: Bool { self == .legacyOverlay }
+    }
     let player: PlayerViewModel
+    var presentation: Presentation = .legacyOverlay
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: presentation.isInline ? 8 : 10) {
             Button { player.openNowPlaying() } label: { trackSummary }
                 .buttonStyle(.plain)
                 .disabled(player.currentTrack == nil)
                 .accessibilityLabel(player.currentTrack.map {
                     "\($0.title)，\($0.displayArtist ?? "")"
                 } ?? L.string("player.openNowPlaying"))
-            transport("backward.fill", label: L.string("player.previous"),
-                      disabled: player.queue?.hasPrevious != true) {
-                player.previousTrack()
+            if !presentation.isInline {
+                transport("backward.fill", label: L.string("player.previous"),
+                          disabled: player.queue?.hasPrevious != true) {
+                    player.previousTrack()
+                }
             }
             Group {
                 if player.isResolving, !player.isPlaying {
@@ -1064,15 +1092,17 @@ struct AlohaCoverFlowMiniPlayer: View {
                     }
                 }
             }
-            transport("forward.fill", label: L.string("player.next"),
-                      disabled: player.queue?.hasNext != true) {
-                player.nextTrack()
+            if !presentation.isInline {
+                transport("forward.fill", label: L.string("player.next"),
+                          disabled: player.queue?.hasNext != true) {
+                    player.nextTrack()
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.horizontal, presentation.isInline ? 8 : 12)
+        .padding(.vertical, presentation.isInline ? 3 : 6)
         .frame(maxWidth: .infinity)
-        .glassSurface(.regular.interactive(), in: Capsule())
+        .modifier(AlohaMiniGlass(draws: presentation.drawsBackground))
         .simultaneousGesture(
             DragGesture(minimumDistance: 8).onEnded { value in
                 guard value.translation.height < -24
@@ -1083,7 +1113,7 @@ struct AlohaCoverFlowMiniPlayer: View {
     }
 
     private var trackSummary: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: presentation.isInline ? 8 : 10) {
             Group {
                 if let cover = player.currentTrack?.coverURLString.flatMap(URL.init(string:)) {
                     CachedCoverImage(url: cover) { $0.resizable().scaledToFill() }
@@ -1096,7 +1126,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                     }
                 }
             }
-            .frame(width: 40, height: 40)
+            .frame(width: presentation.isInline ? 30 : 40, height: presentation.isInline ? 30 : 40)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
             VStack(alignment: .leading, spacing: 1) {
@@ -1104,10 +1134,12 @@ struct AlohaCoverFlowMiniPlayer: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(player.currentTrack?.displayArtist ?? "Aloha")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if !presentation.isInline {
+                    Text(player.currentTrack?.displayArtist ?? "Aloha")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1296,9 +1328,9 @@ struct AlohaCoverFlowView: View {
     }
 }
 
-/// CoverFlowCaption (CoverFlowFlip.swift:540-564), dark
-/// floor ink: title white, subtitle white 0.65, shadow
-/// floor (theme canvas) 0.8 r4.
+/// CoverFlowCaption (CoverFlowFlip.swift:540-564); ink
+/// follows the theme canvas scheme (primary/secondary),
+/// shadow floor (theme canvas) 0.8 r4.
 private struct AlohaCoverFlowCaption: View, Animatable {
     var position: CGFloat
     let items: [AlohaCoverFlowItem]
@@ -1314,9 +1346,9 @@ private struct AlohaCoverFlowCaption: View, Animatable {
             let item = items[min(items.count - 1, max(0, Int(position.rounded())))]
             VStack(spacing: 3) {
                 Text(item.title).font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Text(item.subtitle).font(.system(size: 13))
-                    .foregroundStyle(Color.white.opacity(0.65))
+                    .foregroundStyle(.secondary)
             }
             .lineLimit(1)
             .shadow(color: floor.opacity(0.8), radius: 4)
@@ -1327,7 +1359,7 @@ private struct AlohaCoverFlowCaption: View, Animatable {
 /// CoverFlowCover (CoverFlowView.swift:387-476): face +
 /// reflection over the theme-canvas floor, gradient stops
 /// 0.55/0.9/1 (CoverFlowFlip.swift:530), placeholder
-/// white 0.14 with a white 0.25 note.
+/// primary 0.14 with a primary 0.25 note (scheme ink).
 private struct AlohaCoverFlowCover: View {
     let item: AlohaCoverFlowItem
     let side: CGFloat
@@ -1369,10 +1401,10 @@ private struct AlohaCoverFlowCover: View {
 
     private var placeholder: some View {
         ZStack {
-            Color.white.opacity(0.14)
+            Color.primary.opacity(0.14)
             Image(systemName: "music.note")
                 .font(.system(size: side * 0.2, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.25))
+                .foregroundStyle(Color.primary.opacity(0.25))
         }
     }
 }
