@@ -845,7 +845,11 @@ struct AlohaRootView: View {
         // fires is unverifiable here and the mechanism is left
         // untouched; its frequency stays a host-side open
         // question, not a fix in this version.
+        #if ALOHA_APP
         AlohaHomeView(viewModel: viewModel, externalPath: homePath)
+        #else
+        AlohaPluginMainNavigation(viewModel: viewModel)
+        #endif
             .id(language.tick)
             #if !ALOHA_APP
             // Plugin root-layer Cover Flow (the app mounts
@@ -935,6 +939,182 @@ struct AlohaRootView: View {
             }
     }
 }
+
+
+#if !ALOHA_APP
+// MARK: - Plugin main navigation (Jack 2026-12-13)
+//
+// The Gnoix plugin root used to be the home page alone: no
+// main navigation bar icons, and no way into 项目设置
+// (project settings) — the home toolbar button opens 音乐
+// 设置 only, and the host settings entry is outside the
+// plugin. The plugin now carries the same main navigation
+// as the standalone app (App/AlohaApp.swift
+// AlohaMainNavigation): system TabView, AlohaMainTab order,
+// bar slots + More overflow, settings section = project
+// settings (SettingsView startsAtMusicSettings: false).
+// Home tab is AlohaHomeView directly (not AlohaRootView,
+// which would recurse into this navigation).
+private struct AlohaPluginMainNavigation: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var selection: AlohaMainTab = .home
+    @State private var paths: [AlohaMainTab: NavigationPath] = [:]
+    @AppStorage("aloha.tabLabels") private var showsTabLabels = true
+
+    private var slots: Int {
+        AlohaMainTab.barSlots(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
+    }
+    private var barTabs: [AlohaMainTab] { AlohaMainTab.barTabs(slots: slots) }
+    private var moreTabs: [AlohaMainTab] { AlohaMainTab.moreTabs(slots: slots) }
+
+    private func pathBinding(_ tab: AlohaMainTab) -> Binding<NavigationPath> {
+        Binding(get: { paths[tab] ?? NavigationPath() },
+                set: { paths[tab] = $0 })
+    }
+    private var selectionBinding: Binding<AlohaMainTab> {
+        Binding(
+            get: { barTabs.contains(selection) ? selection : .more },
+            set: { tab in
+                if tab == selection { paths[tab] = NavigationPath() }
+                selection = tab
+            })
+    }
+
+    var body: some View {
+        TabView(selection: selectionBinding) {
+            ForEach(barTabs) { tab in
+                tabContent(tab)
+                    .tabItem {
+                        Label(showsTabLabels ? tab.title : "",
+                              systemImage: tab.symbol)
+                    }
+                    .tag(tab)
+            }
+        }
+        .tint(viewModel.settingsStore.settings.themeAccent)
+    }
+
+    /// 项目设置 (project settings), not 音乐设置.
+    private var projectSettingsPage: some View {
+        SettingsView(
+            settingsStore: viewModel.settingsStore,
+            subscription: viewModel.subscription,
+            lxSources: viewModel.lxSources,
+            extSources: viewModel.extSources,
+            healthStore: viewModel.healthStore,
+            player: viewModel.player,
+            ownModel: MusicOwnModel.shared,
+            dataDirectory: viewModel.context.dataDirectory,
+            viewModel: viewModel,
+            startsAtMusicSettings: false, embedded: true)
+    }
+
+    @ViewBuilder
+    private func destination(_ tab: AlohaMainTab) -> some View {
+        switch tab {
+        case .home: AlohaHomeView(viewModel: viewModel)
+        case .playlists: MyPlaylistsView(viewModel: viewModel)
+        case .search: AlohaPluginSearchPage(viewModel: viewModel)
+        case .history: HistoryAllView(viewModel: viewModel)
+        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .cache:
+            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                               player: viewModel.player, viewModel: viewModel)
+        case .recommend: AlohaRecommendView(viewModel: viewModel)
+        case .explore: AlohaExploreView(viewModel: viewModel)
+        case .report: AlohaListeningReportView(viewModel: viewModel)
+        case .library: AlohaLibraryView(viewModel: viewModel)
+        case .settings: projectSettingsPage
+        case .more: morePage
+        }
+    }
+
+    @ViewBuilder
+    private func tabContent(_ tab: AlohaMainTab) -> some View {
+        if tab == .home {
+            AlohaHomeView(viewModel: viewModel, externalPath: pathBinding(.home))
+        } else {
+            tabStack(path: pathBinding(tab)) { destination(tab) }
+        }
+    }
+
+    /// More overflow: every folded section, 设置 included,
+    /// pushes in this stack.
+    private var morePage: some View {
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                ForEach(moreTabs) { tab in
+                    NavigationLink { destination(tab) } label: {
+                        HStack(spacing: 12) {
+                            GlyphTile(symbol: tab.kubai,
+                                      tint: tab.glyphTint(viewModel.settingsStore.settings),
+                                      size: 30)
+                            Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.forward")
+                                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 14).frame(height: 52)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.primary.opacity(0.06)) }
+                        .contentShape(.rect(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .alohaPlayerInset(player: viewModel.player)
+        .navigationTitle(L.string("nav.more"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func tabStack<Content: View>(path: Binding<NavigationPath>, @ViewBuilder content: () -> Content) -> some View {
+        NavigationStack(path: path) {
+            content()
+                .navigationDestination(for: AlohaMainTab.self) { destination($0) }
+                .navigationDestination(isPresented: Binding(
+                    get: { viewModel.albumDestination != nil },
+                    set: { if !$0 { viewModel.albumDestination = nil } }
+                )) {
+                    if let collection = viewModel.albumDestination {
+                        MusicCollectionView(collection: collection, viewModel: viewModel)
+                    }
+                }
+                .navigationDestination(isPresented: Binding(
+                    get: { viewModel.artistDestination != nil },
+                    set: { if !$0 { viewModel.artistDestination = nil } }
+                )) {
+                    if let name = viewModel.artistDestination {
+                        MusicArtistView(name: name, viewModel: viewModel)
+                    }
+                }
+        }
+    }
+}
+
+/// Global Search page (same as the app's AppSearchPage).
+private struct AlohaPluginSearchPage: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @State private var query = ""
+    @State private var submitToken = 0
+    var body: some View {
+        MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken, globalSearch: true)
+            .navigationTitle(L.string("more.globalSearch"))
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
+            .onSubmit(of: .search) { submitToken += 1 }
+    }
+}
+#endif
 
 // MARK: - Home view
 

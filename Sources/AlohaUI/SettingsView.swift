@@ -452,6 +452,9 @@ struct SettingsView: View {
     /// For storage detail 已下载 -> 已缓存的歌曲 page.
     let viewModel: AlohaViewModel?
     let startsAtMusicSettings: Bool
+    /// Plugin main-navigation tab: already inside a stack,
+    /// so no own NavigationStack / Done (sheet keeps both).
+    let embedded: Bool
     /// Home empty state deep links (Jack 2026-12-12): open
     /// straight at 来源与账号 / 插件.
     let startsAtRoute: SettingsRoute?
@@ -468,7 +471,7 @@ struct SettingsView: View {
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -479,6 +482,7 @@ struct SettingsView: View {
         self.dataDirectory = dataDirectory
         self.viewModel = viewModel
         self.startsAtMusicSettings = startsAtMusicSettings
+        self.embedded = embedded
         self.startsAtRoute = startsAtRoute
         _route = State(initialValue: startsAtRoute)
     }
@@ -494,7 +498,10 @@ struct SettingsView: View {
         // no Done — Yingxia settings is a pushed page.
         settingsContent
         #else
-        // Plugin: host presents this page; keep its own stack
+        if embedded {
+            settingsContent
+        } else {
+        // Plugin sheet/host: keep its own stack
         // (subpages push inside) and Done.
         NavigationStack {
             settingsContent
@@ -505,6 +512,7 @@ struct SettingsView: View {
                 }
         }
         .tint(settingsStore.settings.themePalette.accent)
+        }
         #endif
     }
 
