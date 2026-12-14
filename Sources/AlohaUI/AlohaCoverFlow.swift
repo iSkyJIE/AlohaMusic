@@ -719,7 +719,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
                 AlohaCoverFlowScreen(title: title, items: items,
                                      isLoading: isLoading, settings: settings,
                                      player: player, current: current,
-                                     showsBack: showsBack,
+                                     showsBack: showsBack, allowsEmpty: allowsEmpty,
                                      onPlay: onPlay,
                                      onOpen: open,
                                      onBack: back,
