@@ -1344,9 +1344,9 @@ private struct AlohaCoverFlowScreen: View {
     var body: some View {
         GeometryReader { proxy in
             // LandscapeChromeBar.sideInset (GlassTabBar.swift:
-            // 417-427): 52 with a home indicator, else 16.
-            let sideInset: CGFloat =
-                (proxy.safeAreaInsets.bottom > 0 || proxy.safeAreaInsets.leading > 0) ? 52 : 16
+            // 416-426): 52 only with a bottom safe area
+            // (home indicator), else 16. No leading check.
+            let sideInset = AlohaLandscapeChromeBar.sideInset
             ZStack {
                 // No backdrop here: the root overlay owns
                 // the one theme-canvas backdrop (Jack
@@ -1364,10 +1364,11 @@ private struct AlohaCoverFlowScreen: View {
                     backButton(sideInset: sideInset)
                 }
                 if miniBarStyle == .coda, drawsChromeBar {
+                    // The bar pads itself (sideInset +
+                    // bottomInset, GlassTabBar.swift:
+                    // 524-526); no padding here.
                     AlohaLandscapeChromeBar(player: player, accent: settings.themeAccent,
                                             current: current, onSelect: onShortcut)
-                        .padding(.horizontal, sideInset)
-                        .padding(.bottom, 12)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 } else if player.currentTrack != nil {
                     // Aloha's original capsule, as on ordinary
@@ -1456,10 +1457,21 @@ private struct AlohaCoverFlowScreen: View {
     }
 }
 
-/// Coda `LandscapeChromeBar` (GlassTabBar.swift:412-548):
-/// height 52, spacing 10, shortcut capsules either side of
-/// the mini player; cell width from the bar width
-/// (:436-443, shortcutShare 0.58, innerInset 4, 46...68).
+/// Coda `LandscapeChromeBar` (Wow-CaiCai/Coda 0.1.7
+/// GlassTabBar.swift:411-548): height 52 (:412),
+/// bottomInset 12 (:413), spacing 10 (:427),
+/// shortcutShare 0.58 (:429), cell width :435-442
+/// (46...68), centre `IOSMiniPlayerBar`
+/// legacyOverlay (:494) — always that form in phone
+/// landscape, no narrow-width variant. The bar pads
+/// itself: horizontal `sideInset` (:416-426, 52 only
+/// when the key window's bottom safe area is non-zero,
+/// else 16), bottom `bottomInset` (:524-526).
+/// Call sites must not add their own horizontal/bottom
+/// padding: Aloha's invented leading-safe-area check
+/// forced 52 on Duo outer landscape (bottom safe area
+/// 0 there), eating 72pt of bar width and clipping
+/// the centre title to a sliver (Jack 2026-12-14).
 struct AlohaLandscapeChromeBar: View {
     let player: PlayerViewModel
     let accent: Color
@@ -1471,45 +1483,53 @@ struct AlohaLandscapeChromeBar: View {
 
     private var shown: AlohaCoverFlowShortcut? { chosen ?? current }
 
+    /// GlassTabBar.swift:416-426 verbatim: clears the
+    /// notch/rounded corners only when there is a home
+    /// indicator (bottom safe area); a square screen
+    /// needs only an ordinary margin.
+    @MainActor static var sideInset: CGFloat {
+        #if os(iOS)
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow }
+        return (window?.safeAreaInsets.bottom ?? 0) > 0 ? 52 : 16
+        #else
+        return 52
+        #endif
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let cell = Self.cellWidth(forBarWidth: proxy.size.width)
-            // Duo outer landscape is far narrower than a
-            // slab phone's (~640pt vs ~850pt): the legacy
-            // mini (cover 40 + three 36pt transports +
-            // padding, GlassTabBar.swift:273-340) leaves
-            // no room for the title and it clips to a
-            // sliver (Jack dev196 screenshot). Coda's own
-            // compact form (compactOverlay, :231-234:
-            // inline metrics, own glass) is the narrow
-            // presentation; wide bars keep legacyOverlay.
-            let compact = proxy.size.width < 700
-            GlassGroup(spacing: 10) {
-                HStack(spacing: 10) {
-                    capsule(AlohaCoverFlowShortcut.leading, cell: cell)
-                    AlohaCoverFlowMiniPlayer(
-                        player: player,
-                        presentation: compact ? .compactOverlay : .legacyOverlay)
-                        .frame(maxWidth: .infinity)
-                    capsule(AlohaCoverFlowShortcut.trailing, cell: cell)
-                }
+            // No shared glass container: each capsule
+            // keeps its own glass, a shared container
+            // would take it from the player, the Now
+            // Playing zoom source (GlassTabBar.swift:
+            // 480-482).
+            HStack(spacing: 10) {
+                capsule(AlohaCoverFlowShortcut.leading, cell: cell)
+                AlohaCoverFlowMiniPlayer(player: player,
+                                         presentation: .legacyOverlay)
+                    .frame(maxWidth: .infinity)
+                capsule(AlohaCoverFlowShortcut.trailing, cell: cell)
             }
             .frame(width: proxy.size.width, height: 52)
         }
         .frame(height: 52)
+        .padding(.horizontal, Self.sideInset)
+        .padding(.bottom, 12)
         .onChange(of: current) { _ in chosen = nil }
     }
 
+    /// GlassTabBar.swift:435-442 (non-adaptive):
+    /// available = width - spacing*2, insets =
+    /// innerInset*4, share 0.58, cell clamped 46...68.
     private static func cellWidth(forBarWidth width: CGFloat) -> CGFloat {
         let available = width - 10 * 2
         let insets: CGFloat = 4 * 4
         let cell = (available * 0.58 - insets) / 7
-        // No 46pt floor (GlassTabBar.swift:443): on a
-        // narrow Duo outer bar the floor makes the two
-        // capsules eat the centre mini player and clip
-        // its title; the 0.58 share itself is kept, so
-        // proportions stay Coda's at every width.
-        return min(cell.rounded(), 68)
+        return min(max(cell.rounded(), 46), 68)
     }
 
     private func capsule(_ items: [AlohaCoverFlowShortcut], cell: CGFloat) -> some View {
@@ -1750,7 +1770,6 @@ struct AlohaCoverFlowMiniPlayer: View {
         HStack(spacing: presentation.isInline ? 8 : 10) {
             Button { player.openNowPlaying() } label: { trackSummary }
                 .buttonStyle(.plain)
-                .layoutPriority(1)
                 .disabled(player.currentTrack == nil)
                 .accessibilityLabel(player.currentTrack.map {
                     "\($0.title)，\($0.displayArtist ?? "")"

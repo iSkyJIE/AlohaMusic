@@ -3738,6 +3738,9 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         // same clearance (52 + 12) under it.
                         Color.clear.frame(height: 52 + 12)
                     } else {
+                        // The bar pads itself (sideInset +
+                        // bottomInset, GlassTabBar.swift:
+                        // 416-426, 524-526); no padding here.
                         AlohaLandscapeChromeBar(
                             player: player, accent: player.themeAccent,
                             current: nil,
@@ -3746,8 +3749,6 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                                     AlohaCoverFlowChrome.shared.request(shortcut)
                                 }
                             })
-                            .padding(.horizontal, 52)
-                            .padding(.bottom, 12)
                     }
                 } else if miniBarStyle == .coda, chromeAtRoot,
                           #available(iOS 26.0, *) {
