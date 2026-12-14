@@ -5451,7 +5451,7 @@ private struct AlohaSourcePickerSheet: View {
 
     private func rowWarning(_ row: ChannelRow) -> String? {
         if case .failed(let error) = row.attempt?.outcome {
-            return error.localizedDescription
+            return L.sourceErrorText(error)
         }
         return nil
     }

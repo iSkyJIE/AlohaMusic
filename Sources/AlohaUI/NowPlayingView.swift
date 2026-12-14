@@ -2583,7 +2583,7 @@ struct ChannelsSheet: View {
             }
             return L.string("nowplaying.channels.playable")
         case .failed(let error):
-            return error.localizedDescription
+            return L.sourceErrorText(error)
         case .notTried:
             return L.string("nowplaying.channels.notTried")
         }

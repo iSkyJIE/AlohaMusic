@@ -614,9 +614,15 @@ public final class PlayerViewModel {
     /// LX source's name, the extension's name — falling back to
     /// the raw provider id when the source is gone.
     func channelDisplayName(for provider: String) -> String {
+        // Known channels first: their proper names follow the
+        // app language (咪咕音乐/念心/GD音乐台/星海 in
+        // Simplified), never the system locale.
+        let knownBare = provider.hasPrefix("plugin:")
+            ? String(provider.dropFirst("plugin:".count)) : provider
+        if let known = Self.knownChannelName(knownBare) { return known }
         if let channel = subscription?.displayListing.channels.first(where: { $0.id == provider }) {
             let name = channel.displayName(
-                languageCode: Locale.current.language.languageCode?.identifier ?? "en")
+                languageCode: AppLanguage.resolvedLanguage())
             if name != provider { return name }
         }
         if provider.hasPrefix("lx:"), let source = lxSources?.sources.first(where: { "lx:\($0.id)" == provider }) {
