@@ -813,6 +813,7 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
             content.tabViewBottomAccessory { if enabled, player.currentTrack != nil { accessory } }
         } else { content }
     }
+    @available(iOS 26.0, *)
     @ViewBuilder private var accessory: some View {
         AlohaMiniAccessoryContent(player: player)
     }
