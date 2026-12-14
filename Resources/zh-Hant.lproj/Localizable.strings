@@ -1239,6 +1239,7 @@
 "coda.playAll" = "播放全部";
 "coda.recommend" = "推薦";
 "coda.recommendFailed" = "推薦載入失敗，請重試";
+"coda.likedRecommendations" = "根據你喜愛的歌曲推薦";
 "coda.recommendedArtists" = "推薦歌手";
 "coda.recommendedPlaylists" = "推薦歌單";
 "coda.retry" = "重試";

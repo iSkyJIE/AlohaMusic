@@ -1266,6 +1266,7 @@
 "coda.playAll" = "播放全部";
 "coda.recommend" = "推荐";
 "coda.recommendFailed" = "推荐加载失败，请重试";
+"coda.likedRecommendations" = "根据你喜爱的歌曲推荐";
 "coda.recommendedArtists" = "推荐歌手";
 "coda.recommendedPlaylists" = "推荐歌单";
 "coda.retry" = "重试";

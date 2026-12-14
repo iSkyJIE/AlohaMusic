@@ -1239,6 +1239,7 @@
 "coda.playAll" = "전체 재생";
 "coda.recommend" = "추천";
 "coda.recommendFailed" = "추천을 불러오지 못했습니다. 다시 시도하세요";
+"coda.likedRecommendations" = "좋아하는 곡 기반 추천";
 "coda.recommendedArtists" = "추천 아티스트";
 "coda.recommendedPlaylists" = "추천 플레이리스트";
 "coda.retry" = "다시 시도";

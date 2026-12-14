@@ -45,9 +45,7 @@ import UIKit
 //
 // Stated gaps (not invented): Qishui scenes module + scene/FM
 // continuous playback (getPersonalFm songs do play as a
-// queue; qq 猜你喜欢 / qishui scenes only toast), similar-songs
-// seeding from the liked library (no plugin liked ids in
-// Aloha yet — the module is left out), encrypted-stream
+// queue; qq 猜你喜欢 / qishui scenes only toast), encrypted-stream
 // schemes (qmc etc. — plain URL only), artist section
 // pages (shelf headers carry no chevron/action yet), featured
 // hover play button, HorizontalPagingScrollView windowing,
@@ -332,6 +330,33 @@ extension AlohaScriptPlatform {
 
     /// `searchSongs` for the explore search field
     /// (PluginManager.swift:268-275 shape).
+    /// `likedSongs()` (ScriptPlatform+Capabilities.swift:123-129):
+    /// the plugin's own liked list, else the liked playlist
+    /// among the account's playlists (isLiked, PluginModels
+    /// .swift:61) opened in full.
+    func likedSongs() async throws -> [AlohaPluginSong] {
+        if has("library@1", "getLikedSongs") {
+            return AlohaPluginModels.songs(
+                try await call("library@1", "getLikedSongs"), provider: provider)
+        }
+        guard has("library@1", "getUserPlaylists") else { return [] }
+        let playlists = AlohaPluginModels.playlists(
+            try await call("library@1", "getUserPlaylists"), provider: provider)
+        guard let liked = playlists.first(where: {
+            $0.data[AlohaPluginModels.likedKey]?.bool == true
+        }) else { return [] }
+        return try await playlistSongs(liked)
+    }
+
+    /// `similarSongs(id:limit:)` (ScriptPlatform+Capabilities
+    /// .swift:294-297): the seed song as the plugin sees it.
+    func similarSongs(_ song: AlohaPluginSong, limit: Int) async throws -> [AlohaPluginSong] {
+        AlohaPluginModels.songs(
+            try await call("catalog@1", "getSimilarSongs",
+                           AlohaPluginModels.json(song), .number(Double(limit))),
+            provider: provider)
+    }
+
     func searchSongs(keyword: String, offset: Int = 0, limit: Int = 30) async throws -> [AlohaPluginSong] {
         AlohaPluginModels.songs(
             try await call("search@1", "searchSongs", .string(keyword), .number(Double(limit)), .number(Double(offset))),
@@ -1066,7 +1091,13 @@ struct AlohaPluginSectionHeader: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        // AggregateSectionHeader's outer HStack is centre-aligned
+        // (AggregateHomeView.swift:421-429: no alignment argument,
+        // spacing small=8, mark 24, minHeight 36); firstTextBaseline
+        // here lifted the mark above the title (Jack 2026-12-14
+        // screenshot). The title+chevron pair inside keeps
+        // SectionHeader's own layout (Components.swift:121-130).
+        HStack(alignment: codaStyle ? .center : .firstTextBaseline, spacing: 8) {
             AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
                               shortName: platform.descriptor.shortName,
                               name: platform.descriptor.name, size: 24)
@@ -1439,6 +1470,8 @@ final class AlohaRecommendModel: ObservableObject {
         var id: String { platform.provider }
         var daily: [AlohaPluginSong] = []
         var dailyError: String?
+        /// 「根据你喜爱的歌曲推荐」 (AggregateHomeView.swift:269-272).
+        var similar: [AlohaPluginSong] = []
         var radars: [AlohaRadarPlaylist] = []
         var contents: [String: AlohaHomeContent] = [:]
         var failedSlots: Set<String> = []
@@ -1449,6 +1482,11 @@ final class AlohaRecommendModel: ObservableObject {
 
     @Published private(set) var homes: [PlatformHome] = []
     private var loadedKey = ""
+    /// HomeSongSuggestionsModel state kept across page loads
+    /// (HomeSongRecommendationLists.swift:56-72): previous seed
+    /// batch per account, and the 300s loadIfNeeded cache.
+    private var previousSeeds: [String: Set<String>] = [:]
+    private var similarCache: [String: (key: String, at: Date, songs: [AlohaPluginSong])] = [:]
 
     func load(platforms: [AlohaScriptPlatform], force: Bool = false) async {
         let key = platforms.map { $0.provider + ":" + ($0.isSignedIn ? "1" : "0") }.joined(separator: "|")
@@ -1469,9 +1507,10 @@ final class AlohaRecommendModel: ObservableObject {
         let platform = homes[index].platform
         async let daily: Void = loadDaily(index)
         async let shelves: Void = loadShelves(index, force: force)
+        async let similar: Void = loadSimilar(index, force: force)
         async let radars: Void = loadRadars(index)
         async let catalog: Void = loadCatalog(index)
-        _ = await (daily, shelves, radars, catalog)
+        _ = await (daily, shelves, similar, radars, catalog)
         guard homes.indices.contains(index), homes[index].platform === platform else { return }
         homes[index].isLoading = false
     }
@@ -1488,6 +1527,71 @@ final class AlohaRecommendModel: ObservableObject {
             guard homes.indices.contains(index) else { return }
             homes[index].dailyError = error.localizedDescription
         }
+    }
+
+    /// `loadSuggestions` + HomeSongSuggestionsModel.load
+    /// (AggregateHomeModel.swift:197-207,
+    /// HomeSongRecommendationLists.swift:64-145): signed-in
+    /// platforms with personalizedSuggestions only; seeds are
+    /// 3 liked songs avoiding the previous batch, each asked
+    /// for 12 similar songs, round-robin merged to 36 with
+    /// the liked songs themselves excluded. This section was
+    /// skipped outright, so Aloha's 推荐 lacked
+    /// 「根据你喜爱的歌曲推荐」 that Coda shows first among
+    /// the song sections (Jack 2026-12-14 screenshot).
+    private func loadSimilar(_ index: Int, force: Bool) async {
+        let platform = homes[index].platform
+        guard platform.isSignedIn,
+              platform.descriptor.supports("personalizedSuggestions") else { return }
+        let userID = platform.activeUserID
+        let accountKey = platform.provider + ":" + userID
+        guard let liked = try? await platform.likedSongs(), !liked.isEmpty else { return }
+        let likedIDs = liked.map(\.id)
+        let cacheKey = accountKey + "|" + likedIDs.sorted().joined(separator: ",")
+        if !force, let cached = similarCache[accountKey], cached.key == cacheKey,
+           Date().timeIntervalSince(cached.at) < 300 {
+            guard homes.indices.contains(index), homes[index].platform === platform else { return }
+            homes[index].similar = cached.songs
+            return
+        }
+        // HomeSongSuggestionSelection.seeds (:8-13): unique,
+        // unused first, limit 3.
+        let previous = previousSeeds[accountKey] ?? []
+        var seen = Set<String>()
+        let candidates = liked.shuffled().filter { seen.insert($0.id).inserted }
+        let seeds = Array((candidates.filter { !previous.contains($0.id) }
+            + candidates.filter { previous.contains($0.id) }).prefix(3))
+        let groups = await withTaskGroup(of: (Int, [AlohaPluginSong]?).self) { group in
+            for (offset, seed) in seeds.enumerated() {
+                group.addTask { @MainActor in
+                    (offset, try? await platform.similarSongs(seed, limit: 12))
+                }
+            }
+            var results: [Int: [AlohaPluginSong]] = [:]
+            for await (offset, songs) in group {
+                if let songs { results[offset] = songs }
+            }
+            return seeds.indices.compactMap { results[$0] }
+        }
+        guard homes.indices.contains(index), homes[index].platform === platform,
+              platform.activeUserID == userID
+        else { return }
+        let failed = groups.isEmpty
+        if !failed { previousSeeds[accountKey] = Set(seeds.map(\.id)) }
+        // HomeSongSuggestionSelection.select (:15-27):
+        // round-robin, excluding liked, limit 36.
+        var excluded = Set(likedIDs)
+        var songs: [AlohaPluginSong] = []
+        for row in 0..<(groups.map(\.count).max() ?? 0) {
+            for group in groups where group.indices.contains(row) {
+                if excluded.insert(group[row].id).inserted { songs.append(group[row]) }
+                if songs.count == 36 { break }
+            }
+            if songs.count == 36 { break }
+        }
+        homes[index].similar = songs
+        AlohaPluginSongRegistry.shared.remember(songs)
+        if !failed { similarCache[accountKey] = (cacheKey, Date(), songs) }
     }
 
     /// HomeDiscoveryModel.load fallback shape
@@ -1565,7 +1669,7 @@ final class AlohaRecommendModel: ObservableObject {
         let (freshAlbums, freshArtists) = await (albums, artists)
         guard homes.indices.contains(index) else { return }
         if let freshAlbums { homes[index].albums = freshAlbums }
-        if let freshArtists { homes[index].artists = freshArtists.shuffled() }
+        if let freshArtists { homes[index].artists = freshArtists }
     }
 }
 
@@ -1825,12 +1929,18 @@ struct AlohaRecommendView: View {
                         action: .playlist(radar.playlist))
             }
             let known = Set(home.radars.map(\.playlist.id))
+            // featuredPlaylists (AggregateHomeModel.swift:51-58):
+            // playlist blocks except radios, the daily playlist
+            // itself filtered out (isDaily, PluginModels:62).
+            var seenPlaylists = Set<String>()
             let featured = home.platform.homeBlocks
                 .filter { $0.layout == .playlists && $0.slot != "radios" }
                 .flatMap { slot -> [AlohaPluginPlaylist] in
                     if case .playlists(let items) = home.contents[slot.slot] { return items }
                     return []
                 }
+                .filter { $0.data[AlohaPluginModels.dailyKey]?.bool != true }
+                .filter { seenPlaylists.insert($0.id).inserted }
             covers += featured.filter { !known.contains($0.id) }.prefix(max(0, 4 - covers.count)).map { playlist in
                 Feature(id: "playlist:\(home.id):\(playlist.id)", platform: platform,
                         coverURL: playlist.coverURL, headline: playlist.title,
@@ -2052,8 +2162,48 @@ struct AlohaRecommendView: View {
     }
 
     private var sections: [Section] {
+        // Featured cards' playlists leave the shelves below
+        // (AggregateHomeView.swift:13,33, playlistShelves
+        // AggregateHomeModel.swift:178-186).
+        let featuredIDs = Set(features.compactMap { feature -> String? in
+            if case .playlist(let playlist) = feature.action {
+                return feature.platform.provider + ":" + playlist.id
+            }
+            return nil
+        })
         let all = model.homes.flatMap { home -> [Section] in
             let platform = home.platform
+            // songSlots (AggregateHomeModel.swift:157-175): a
+            // song block half-repeating the daily songs or an
+            // earlier song block is not shown again.
+            var shown: [Set<String>] = [Set(home.daily.map(\.id))]
+            var songSlots = Set<String>()
+            for block in platform.homeBlocks
+            where block.layout == .songs
+                && platform.homeModules.contains(.discovery(block.slot)) {
+                guard case .songs(let tracks) = home.contents[block.slot] else {
+                    songSlots.insert(block.slot); continue
+                }
+                let ids = Set(tracks.map(\.id))
+                let repeats = !ids.isEmpty && shown.contains {
+                    $0.intersection(ids).count * 2 >= ids.count
+                }
+                guard !repeats else { continue }
+                shown.append(ids)
+                songSlots.insert(block.slot)
+            }
+            // playlistShelves (AggregateHomeModel.swift:178-186):
+            // featured excluded, later shelves deduped against
+            // earlier ones, in block order.
+            var seenPlaylists = featuredIDs
+            var shelves: [String: [AlohaPluginPlaylist]] = [:]
+            for block in platform.homeBlocks where block.layout == .playlists {
+                guard case .playlists(let items) = home.contents[block.slot] else { continue }
+                let fresh = items.filter {
+                    seenPlaylists.insert(platform.provider + ":" + $0.id).inserted
+                }
+                if !fresh.isEmpty { shelves[block.slot] = fresh }
+            }
             var result: [Section] = []
             if home.daily.isEmpty, !home.isLoading, let error = home.dailyError {
                 result.append(Section(id: "daily:\(home.id)", home: home,
@@ -2061,8 +2211,15 @@ struct AlohaRecommendView: View {
             }
             for module in platform.homeModules {
                 switch module {
-                case .similar, .scenes:
-                    continue // stated gaps
+                case .scenes:
+                    continue // stated gap
+                case .similar:
+                    // AggregateHomeView.swift:269-272.
+                    if !home.similar.isEmpty {
+                        result.append(Section(id: "similar:\(home.id)", home: home,
+                                              content: .songs(home.similar,
+                                                              title: L.string("coda.likedRecommendations"))))
+                    }
                 case .albums:
                     if !home.albums.isEmpty {
                         result.append(Section(id: "albums:\(home.id)", home: home, content: .albums(home.albums)))
@@ -2072,7 +2229,9 @@ struct AlohaRecommendView: View {
                         result.append(Section(id: "artists:\(home.id)", home: home, content: .artists(home.artists)))
                     }
                 case .discovery(let slot) where platform.showsSongRows(slot):
-                    if case .songs(let tracks) = home.contents[slot], !tracks.isEmpty {
+                    if !songSlots.contains(slot) {
+                        continue
+                    } else if case .songs(let tracks) = home.contents[slot], !tracks.isEmpty {
                         result.append(Section(id: "\(module.id):\(home.id)", home: home,
                                               content: .songs(tracks, title: platform.homeTitle(for: slot))))
                     } else if home.isLoading, home.contents[slot] == nil {
@@ -2080,7 +2239,7 @@ struct AlohaRecommendView: View {
                                               content: .loading(title: platform.homeTitle(for: slot))))
                     }
                 case .discovery(let slot):
-                    if case .playlists(let items) = home.contents[slot], !items.isEmpty {
+                    if let items = shelves[slot], !items.isEmpty {
                         result.append(Section(id: "\(module.id):\(home.id)", home: home,
                                               content: .playlists(items, slot: slot)))
                     }
@@ -2568,16 +2727,17 @@ private struct AlohaExploreBackdrop: View {
 
 /// SectionHeader (Components.swift:113-145): title2 semibold,
 /// chevron 13 semibold accent (theme), spacing tight=4,
-/// minHeight headerHeight=44 (HomeView.swift:7), zIndex above
-/// the horizontal shelf. 排行榜 title is bold
-/// (HomeView.swift:414).
+/// firstTextBaseline, minHeight headerHeight=44
+/// (HomeView.swift:7), zIndex above the horizontal shelf.
+/// 排行榜 is its own header (HomeView.swift:429-438): bold,
+/// spacing small=8, centre-aligned HStack.
 private struct AlohaExploreHeader: View {
     let title: String
     var bold = false
     let accent: Color
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        HStack(alignment: bold ? .center : .firstTextBaseline, spacing: bold ? 8 : 4) {
             Text(title)
                 .font(.title2.weight(bold ? .bold : .semibold))
                 .foregroundStyle(.primary)
@@ -4555,6 +4715,9 @@ struct AlohaSongsPageRequest: Identifiable, Hashable {
     let title: String
     let platform: AlohaScriptPlatform
     let songs: [AlohaPluginSong]
+    /// The landscape shortcut this list belongs to (its
+    /// Cover Flow row's mark); 云盘 lists mark .cloud.
+    var current: AlohaCoverFlowShortcut = .recommend
     var id: String { platform.provider + ":" + title }
 
     static func == (lhs: AlohaSongsPageRequest, rhs: AlohaSongsPageRequest) -> Bool {
@@ -4579,7 +4742,7 @@ struct AlohaPluginSongsView: View {
             title: request.title, subtitle: request.platform.descriptor.name,
             coverURL: request.songs.first?.coverURL, songs: request.songs,
             isLoading: false, error: nil, viewModel: viewModel,
-            searchPlaceholderKey: "coda.searchInList", current: .recommend)
+            searchPlaceholderKey: "coda.searchInList", current: request.current)
     }
 }
 

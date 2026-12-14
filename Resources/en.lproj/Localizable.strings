@@ -1266,6 +1266,7 @@
 "coda.playAll" = "Play All";
 "coda.recommend" = "Recommend";
 "coda.recommendFailed" = "Recommendations failed to load, please retry";
+"coda.likedRecommendations" = "Recommended from songs you like";
 "coda.recommendedArtists" = "Recommended Artists";
 "coda.recommendedPlaylists" = "Recommended Playlists";
 "coda.retry" = "Retry";

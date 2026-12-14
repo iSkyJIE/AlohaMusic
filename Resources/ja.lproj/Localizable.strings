@@ -1239,6 +1239,7 @@
 "coda.playAll" = "すべて再生";
 "coda.recommend" = "おすすめ";
 "coda.recommendFailed" = "おすすめの読み込みに失敗しました";
+"coda.likedRecommendations" = "お気に入りの曲からのおすすめ";
 "coda.recommendedArtists" = "おすすめアーティスト";
 "coda.recommendedPlaylists" = "おすすめプレイリスト";
 "coda.retry" = "再試行";
