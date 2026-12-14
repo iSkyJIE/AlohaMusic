@@ -2884,25 +2884,25 @@ final class AlohaToplistsModel: ObservableObject {
 
 /// One search hit with the platform that served it, so cards
 /// open on their own platform (SearchView.swift:714-863).
-private struct AlohaSearchSongHit: Identifiable {
+struct AlohaSearchSongHit: Identifiable {
     let song: AlohaPluginSong
     let platform: AlohaScriptPlatform
     var id: String { song.provider + ":" + song.id }
 }
 
-private struct AlohaSearchArtistHit: Identifiable {
+struct AlohaSearchArtistHit: Identifiable {
     let artist: AlohaPluginArtist
     let platform: AlohaScriptPlatform
     var id: String { artist.provider + ":" + artist.id }
 }
 
-private struct AlohaSearchAlbumHit: Identifiable {
+struct AlohaSearchAlbumHit: Identifiable {
     let album: AlohaPluginAlbum
     let platform: AlohaScriptPlatform
     var id: String { album.provider + ":" + album.id }
 }
 
-private struct AlohaSearchPlaylistHit: Identifiable {
+struct AlohaSearchPlaylistHit: Identifiable {
     let playlist: AlohaPluginPlaylist
     let platform: AlohaScriptPlatform
     var id: String { playlist.provider + ":" + playlist.id }
@@ -4197,7 +4197,7 @@ private struct AlohaAggregateGridView: View {
 /// kind in full; songs 100/page with 加载更多, cards 50
 /// (SearchView.swift:147-161). Merged across browsing
 /// platforms unless scoped; badge only when merged.
-private struct AlohaSearchKindView: View {
+struct AlohaSearchKindView: View {
     let kind: String
     let query: String
     let scope: String
