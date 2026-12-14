@@ -67,7 +67,7 @@ import UIKit
 
 /// The two mini-bar sets (Jack 2026-12-13: 迷你条做两套
 /// 切换, so Coda's bar never conflicts with Aloha's own):
-/// `.aloha` is the original strip (`PlayerStrip` — 48pt
+/// `.aloha` is the original strip (`PlayerStrip` — 56pt
 /// capsule compact, `NowPlayingPanel` regular, only while
 /// a track plays, system tab bar/sidebar stays up in both
 /// orientations); `.coda` is Coda's set (portrait the
@@ -1565,11 +1565,12 @@ private struct AlohaCoverFlowScreen: View {
 
     /// LandscapeChromeBar.height + bottomInset
     /// (GlassTabBar.swift:413-414, PhoneCoverFlow.swift:232);
-    /// Aloha's capsule is 48 + 8 bottom padding
-    /// (`PlayerBar`), and only while a track plays.
+    /// 经典's floating capsule is 56 + 8 bottom padding
+    /// (`PlayerBar`; Yingxia App/MusicPlayerViews.swift:27-29),
+    /// and only while a track plays.
     private var bottomInset: CGFloat {
         miniBarStyle == .coda ? 52 + 12
-            : (player.currentTrack != nil ? 48 + 8 : 0)
+            : (player.currentTrack != nil ? 56 + 8 : 0)
     }
 
     /// The floor colour the reflection/dimming fade into:

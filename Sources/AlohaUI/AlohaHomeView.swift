@@ -3917,7 +3917,8 @@ struct TrackListView: View {
 // so there was no mini player at all; the host bar is now
 // deliberately off, see AlohaModule). It observes the
 // player itself, so it appears the moment a track starts.
-// Compact width shows the 48pt capsule bar (1.0.47); regular width
+// Compact width shows the 56pt floating capsule (or, in the
+// app on iOS 26.1+, the system accessory strip); regular width
 // (the unfolded inner screen) shows Yingxia's
 // `MusicNowPlaying` panel instead (MusicPlayerViews.swift).
 // Tapping it opens Now Playing through the host-root
@@ -3926,11 +3927,11 @@ struct TrackListView: View {
 /// the mini bar lives IN the bottom safe-area inset of each page, so the
 /// page's scrollable content ends above the bar instead of sliding under
 /// it — the bar is never an overlay. Compact: the 56pt floating bar
-/// (`MusicPlayerViews.swift:30`: `MusicMiniPlayer().frame(height: 56)`
-/// + 8pt bottom padding); regular: the panel + 10pt bottom padding
-/// (`:35`). Our compact bar is Yingxia's 48pt beside-the-tab-bar capsule
-/// (`MusicMiniPlayer.swift:87-89`) + the same 8pt bottom padding, and our
-/// panel keeps Yingxia's 10pt (`NowPlayingPanel`). The 16pt
+/// (`MusicPlayerViews.swift:27-29`: `MusicMiniPlayer().frame(height: 56)`,
+/// outer glass, gutter sides, 8pt bottom padding) — or nothing,
+/// when the system accessory holds the strip (iOS 26.1+,
+/// `MusicMiniPlayer.swift:165-171`); regular: the panel + 10pt
+/// bottom padding (`:32`), kept by `NowPlayingPanel`. The 16pt
 /// `pageContainer` bottom gutter is only the gap between the last row
 /// and the bar's top — it never was the bar clearance, and a static
 /// 16pt against a 56pt bar is why 1.0.53's last rows still slid under
@@ -3981,10 +3982,51 @@ extension View {
 ///   plugin there is no root, so the page carries the
 ///   bar itself (shortcut taps inert — no tab bar to
 ///   switch; the mini player in it works).
+// The app root mounts 经典's mini player in the system tab
+// accessory (Yingxia `musicAccessory`, App/RootView.swift:314;
+// `MusicAccessoryModifier`, App/MusicMiniPlayer.swift:147-163),
+// so a compact page's inset draws nothing there — the strip
+// is drawn in the accessory slot, not here (Yingxia
+// `MusicPlayerInset`, App/MusicPlayerViews.swift:23-30).
+// The plugin sets nothing: its pages carry the floating
+// strip themselves. 沉浸 never sets it (its accessory is
+// Coda's, gated by `alohaLandscapeChromeAtRoot` above).
+private struct AlohaClassicAccessoryAtRootKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var alohaClassicAccessoryAtRoot: Bool {
+        get { self[AlohaClassicAccessoryAtRootKey.self] }
+        set { self[AlohaClassicAccessoryAtRootKey.self] = newValue }
+    }
+}
+
 private struct AlohaPlayerInsetModifier: ViewModifier {
     let player: PlayerViewModel
     let contentGap: CGFloat
     @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
+    @Environment(\.alohaClassicAccessoryAtRoot) private var classicAccessoryAtRoot
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// Live class for the accessory decision, as in
+    /// `PlayerStrip`: SwiftUI's class can be stale across a
+    /// Duo fold, and a stale compact would suppress the
+    /// regular panel (or a stale regular double the strip).
+    @State private var liveHorizontal: UserInterfaceSizeClass?
+    private var compact: Bool {
+        if let liveHorizontal { return liveHorizontal == .compact }
+        return sizeClass == .compact
+    }
+    /// Yingxia `MusicAccessory.used(compact:)`
+    /// (App/MusicMiniPlayer.swift:165-171): the accessory
+    /// holds the mini player on iOS 26.1 on a phone
+    /// (compact); before that there is no way to hide the
+    /// slot, so pages show the floating strip themselves.
+    private var classicAccessoryUsed: Bool {
+        guard miniBarStyle != .coda, classicAccessoryAtRoot, compact else { return false }
+        if #available(iOS 26.1, *) { return true }
+        return false
+    }
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     /// Window orientation, not this page's geometry:
     /// under a full-screen Cover Flow the page leaves
@@ -3997,6 +4039,13 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .background {
+                if miniBarStyle != .coda, classicAccessoryAtRoot {
+                    LiveTraitsReader { horizontal, _ in
+                        liveHorizontal = horizontal
+                    }
+                }
+            }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
                 orientation.refresh()
             }
@@ -4047,6 +4096,13 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                             .padding(.horizontal, 12)
                             .padding(.bottom, 8)
                     }
+                } else if classicAccessoryUsed {
+                    // 经典 compact on iOS 26.1+: the system
+                    // accessory draws the strip (inline beside
+                    // the minimized bar); the inset is empty,
+                    // content gap included (Yingxia
+                    // App/MusicPlayerViews.swift:23-30).
+                    EmptyView()
                 } else if player.currentTrack != nil {
                     VStack(spacing: 0) {
                         Color.clear.frame(height: contentGap)
@@ -4089,7 +4145,7 @@ struct PlayerStrip: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The live horizontal size class from the view's own window
     /// scene (1.0.60, Jack 2026-12-09 03:40 HST): the strip
-    /// branches exactly like Yingxia — compact shows the 48pt
+    /// branches exactly like Yingxia — compact shows the 56pt
     /// capsule bar, regular shows the `NowPlayingPanel`
     /// (`MusicPlayerViews.swift:12,23,31-32` at the official
     /// release 36053c0: `@Environment(\.horizontalSizeClass)`,
@@ -4118,7 +4174,7 @@ struct PlayerStrip: View {
     ///
     /// Behavior change vs 1.0.17, stated plainly (Jack
     /// approved the switch knowing this): outer landscape
-    /// (left/right, 678pt) now shows the 48pt bar, not the
+    /// (left/right, 678pt) now shows the 56pt bar, not the
     /// panel — its horizontal size class is compact
     /// (LCDuoGeometry + audit, memory 2026-12-07: outer
     /// portrait compact H/regular V, outer landscape
@@ -4575,14 +4631,54 @@ extension View {
 
 struct PlayerBar: View {
     let player: PlayerViewModel
+    /// Yingxia `MusicMiniPlayer.inline`
+    /// (App/MusicMiniPlayer.swift:45-47): the narrower form
+    /// beside a minimized tab bar, in the system accessory
+    /// slot. The slot owns the capsule's size and glass, so
+    /// the inline form carries no frame/glass/outer padding
+    /// of its own; the floating form is the 56pt capsule
+    /// below.
+    var inline = false
+    /// In the system accessory slot (either placement): the
+    /// slot is the capsule, so no 56pt frame, glass, or
+    /// outer padding of its own — those belong only to the
+    /// floating inset form (Yingxia
+    /// App/MusicPlayerViews.swift:27-29 vs
+    /// App/MusicMiniPlayer.swift:173-182).
+    var inAccessory = false
+    private var floating: Bool { !inline && !inAccessory }
+    private var coverSize: CGFloat { inline ? 28 : 34 }
+    /// Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:33):
+    /// `max(4, size * 0.12)`, continuous — 4.08 at 34pt,
+    /// 4 at the inline 28pt.
+    private var coverRadius: CGFloat { max(4, coverSize * 0.12) }
+    /// Yingxia `canAdvance` (App/MusicPlaybackSession.swift:561:
+    /// `queue?.nextIndex(repeat: activeRepeat) != nil`;
+    /// `nextIndex`, Sources/TVCore/MusicQueue.swift:178-181:
+    /// next, or first again under Repeat All with >1 track).
+    /// Aloha's `hasNext` is that same predicate over play
+    /// order (PlaybackQueue.swift:103-105).
+    private var canAdvance: Bool { player.queue?.hasNext == true }
+    /// Yingxia swipe-previous gate (App/MusicMiniPlayer.swift:102,109):
+    /// `queue.hasPrevious` is plain `index > 0`
+    /// (Sources/TVCore/MusicQueue.swift:30) — no Repeat-All
+    /// wrap. Aloha's play-order position is that index.
+    private var swipePreviousIndex: Int? {
+        guard let queue = player.queue else { return nil }
+        let position = queue.queuePosition.index - 1
+        guard position > 0 else { return nil }
+        return queue.order[position - 1]
+    }
     /// How far the cover and title follow a sideways swipe, which
     /// changes the song.
     @State private var swipe: CGFloat = 0
 
     var body: some View {
-        HStack(spacing: 12) {
+        // Yingxia App/MusicMiniPlayer.swift:53-54: spacing
+        // 10 inline, 12 floating, both rows.
+        HStack(spacing: inline ? 10 : 12) {
             // Track info.
-            HStack(spacing: 12) {
+            HStack(spacing: inline ? 10 : 12) {
                 // (1.0.81) A cached song's own cover file first —
                 // Yingxia `PosterLoader`
                 // (`App/GlassKit.swift:1471`).
@@ -4592,31 +4688,37 @@ struct PlayerBar: View {
                     } placeholder: {
                         Color.secondary.opacity(0.2)
                     }
-                    .frame(width: 34, height: 34)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .frame(width: coverSize, height: coverSize)
+                    .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
                     // The next song's cover fades in over this
                     // one, as in Music, rather than cutting to it.
                     .id(cover)
                     .transition(.opacity)
                 } else {
                     Image(systemName: "music.note")
-                        .frame(width: 34, height: 34)
+                        .frame(width: coverSize, height: coverSize)
                         .background(Color.secondary.opacity(0.2))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(player.currentTrack?.title ?? "")
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     if let errorKey = player.errorKey {
-                        // Yingxia `MusicMiniPlayer` (`App/MusicMiniPlayer.swift:60-61`): plain
+                        // Yingxia `MusicMiniPlayer` (`App/MusicMiniPlayer.swift:58-59`): plain
                         // amber text, no tap — the retry is the middle button, not this line.
-                        // The colour stays the theme amber (1.0.36 approved).
+                        // `Brand.amber` is itself the theme's fourth
+                        // decor colour (App/GlassKit.swift:630), and
+                        // `themeAmber` is that same read — not the
+                        // accent, so Jack's theme-accent exception
+                        // does not move this problem tone.
                         Text(L.string(errorKey))
                             .font(.caption)
                             .foregroundStyle(player.themeAmber)
                             .lineLimit(1)
-                    } else {
+                    } else if !inline {
+                        // Inline drops the artist line
+                        // (App/MusicMiniPlayer.swift:60-62).
                         Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -4661,55 +4763,53 @@ struct PlayerBar: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(L.string(player.isPlaying ? "player.pause" : "player.play"))
                 }
-                Button {
-                    player.nextTrack()
-                } label: {
-                    Image(systemName: "forward.fill")
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
+                // Next and Stop exist only in the floating
+                // form (App/MusicMiniPlayer.swift:79-83);
+                // inline keeps play/pause (or retry/spinner).
+                if !inline {
+                    Button {
+                        player.nextTrack()
+                    } label: {
+                        Image(systemName: "forward.fill")
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canAdvance)
+                    // Closes the strip without opening Now Playing
+                    // first; playback stops (the resume point stays).
+                    Button {
+                        player.stop()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.body)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                .disabled(player.queue?.hasNext != true)
-                // Closes the strip without opening Now Playing
-                // first; playback stops (the resume point stays).
-                Button {
-                    player.stop()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.body)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
             }
             .font(.title3)
         }
-        // The bar's buttons stay separate accessibility elements (Yingxia `MusicMiniPlayer`,
-        // `App/MusicMiniPlayer.swift:116`): the bar itself is one element containing its children, so VoiceOver
-        // reads the song and the buttons, not the bar as a single opaque control.
-        .accessibilityElement(children: .contain)
-        // (1.0.47) 48pt, not 56pt: Yingxia's strip is a 48pt
-        // capsule beside the minimized tab bar
-        // (`MusicMiniPlayer.swift:87-89`) — "Beside the minimized
-        // tab bar the strip is a 48 pt capsule: 14 pt in, the cover
-        // sits clear of the round end". The 56pt frame was the
-        // floating form (`MusicPlayerInset`, `MusicPlayerViews.swift:30`),
-        // which is taller. Width stays the 16pt gutter on each
-        // side: the accessory slot's width is system-determined
-        // and Yingxia gives no number for it.
-        .frame(height: 48)
+        // Yingxia App/MusicMiniPlayer.swift:87-91: 14pt in,
+        // trailing 4 inline / 8 floating, full height of
+        // whatever capsule holds it. The floating capsule is
+        // the inset's own: 56pt frame, outer glass, gutter
+        // (16, App/GlassKit.swift:646) sides, 8 bottom
+        // (App/MusicPlayerViews.swift:27-29). In the
+        // accessory the system capsule holds it (48pt beside
+        // the minimized bar, :87-89) and none of that applies.
         .padding(.leading, 14)
-        .padding(.trailing, 8)
-        .glassSurface(.regular.interactive(), in: Capsule())
+        .padding(.trailing, inline ? 4 : 8)
+        .frame(maxHeight: .infinity)
+        .modifier(PlayerBarCapsule(floating: floating))
         // A tap anywhere on the strip opens Now Playing
-        // (Yingxia `MusicMiniPlayer`, `App/MusicMiniPlayer.swift:96-98`:
+        // (Yingxia `MusicMiniPlayer`, `App/MusicMiniPlayer.swift:92-94`:
         // `.contentShape(.rect)` + `onTapGesture` on the whole
         // strip — the buttons on it still take their own taps).
         .contentShape(.rect)
         .onTapGesture { player.openNowPlaying() }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
         // A swipe across the strip changes the song: left for the
         // next, right for the one before.
         .simultaneousGesture(DragGesture(minimumDistance: 16)
@@ -4717,17 +4817,23 @@ struct PlayerBar: View {
                 let width = drag.translation.width
                 guard abs(width) > abs(drag.translation.height) else { return }
                 // Past the last song (or before the first) it only
-                // gives a little.
-                let canMove = width < 0 ? (player.queue?.hasNext == true) : (player.queue?.hasPrevious == true)
+                // gives a little (App/MusicMiniPlayer.swift:101-103):
+                // left gates on `canAdvance`, right on plain
+                // `index > 0` — no Repeat-All wrap for previous.
+                let canMove = width < 0 ? canAdvance : swipePreviousIndex != nil
                 swipe = canMove ? width : width / 4
             }
             .onEnded { drag in
                 let width = drag.translation.width
                 if abs(width) > 60, abs(width) > abs(drag.translation.height) * 2 {
-                    if width < 0, player.queue?.hasNext == true {
+                    if width < 0, canAdvance {
                         player.nextTrack()
-                    } else if width > 0, player.queue?.hasPrevious == true {
-                        player.previousTrack()
+                    } else if width > 0, let previous = swipePreviousIndex {
+                        // Yingxia jumps straight to index-1
+                        // (App/MusicMiniPlayer.swift:109): no
+                        // wrap, and no restart-if-played-a-while
+                        // (`previousTrack` does both).
+                        player.playTrack(at: previous)
                     }
                 }
                 withAnimation(.spring(duration: 0.3)) { swipe = 0 }
@@ -4737,6 +4843,10 @@ struct PlayerBar: View {
                 Label(L.string("player.stop"), systemImage: "xmark")
             }
         }
+        // The bar's buttons stay separate accessibility elements (Yingxia `MusicMiniPlayer`,
+        // `App/MusicMiniPlayer.swift:116`): the bar itself is one element containing its children, so VoiceOver
+        // reads the song and the buttons, not the bar as a single opaque control.
+        .accessibilityElement(children: .contain)
         .accessibilityAction(named: Text(L.string("player.openNowPlaying"))) {
             player.openNowPlaying()
         }
@@ -4748,6 +4858,45 @@ struct PlayerBar: View {
         }
         .accessibilityAction(named: Text(L.string("player.stop"))) {
             player.stop()
+        }
+        // Outermost, as the inset caller applies it in
+        // Yingxia: the gutter/bottom space is outside the
+        // strip's tap/swipe/menu area.
+        .modifier(PlayerBarOuterPadding(floating: floating))
+    }
+}
+
+/// The floating form's capsule (Yingxia
+/// `MusicPlayerInset`, App/MusicPlayerViews.swift:27-28:
+/// `.frame(height: 56).glassSurface(.regular.interactive(),
+/// in: Capsule())`). Inline, the system accessory slot is
+/// the capsule and this is identity.
+private struct PlayerBarCapsule: ViewModifier {
+    let floating: Bool
+    func body(content: Content) -> some View {
+        if !floating {
+            content
+        } else {
+            content
+                .frame(height: 56)
+                .glassSurface(.regular.interactive(), in: Capsule())
+        }
+    }
+}
+
+/// The floating form's outer padding (Yingxia
+/// App/MusicPlayerViews.swift:29: gutter sides — 16 on iOS,
+/// App/GlassKit.swift:646 — and 8 bottom). Inline, the
+/// accessory slot places the strip.
+private struct PlayerBarOuterPadding: ViewModifier {
+    let floating: Bool
+    func body(content: Content) -> some View {
+        if !floating {
+            content
+        } else {
+            content
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
         }
     }
 }

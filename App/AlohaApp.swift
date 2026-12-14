@@ -18,7 +18,8 @@ import UIKit
 // Music order: Home / My Playlists / Global
 // Search in the bar; History / Favorites / Cache / Settings
 // overflow into More (wide bar: only Settings).
-// Re-tapping the current tab pops its stack to root. The plugin
+// Re-tapping the current tab: 沉浸 pops its stack to root
+// (Coda), 经典 is Yingxia's plain selection set. The plugin
 // has no TabView — the host provides its tab bar — so this lives
 // in the app target only. Every tab shares the one view model;
 // the full-player presenter mounts at the app root.
@@ -169,6 +170,18 @@ private struct AlohaMainNavigation: View {
         Binding(
             get: { barTabs.contains(selection) ? selection : .more },
             set: { tab in
+                // 经典: Yingxia's plain selection set
+                // (App/RootView.swift:382-386: `set: { store.section = $0 }`)
+                // — no reselect pop-to-root, no push; the
+                // system TabView switch is the whole of it.
+                // The immersive marks clear so a later switch
+                // back to 沉浸 starts clean.
+                guard miniBarStyle == .coda else {
+                    chromeShortcut = nil
+                    moreShortcutTarget = nil
+                    selection = tab
+                    return
+                }
                 let visible = barTabs.contains(selection) ? selection : .more
                 // Re-tapping the slot already showing pops
                 // that slot's stack to root and goes no
@@ -258,7 +271,11 @@ private struct AlohaMainNavigation: View {
         // changes only when the set is picked in
         // Settings, never on rotation or fold.
         .modifier(AlohaTabFormModifier(immersive: miniBarStyle == .coda))
-        .modifier(AlohaMiniAccessoryModifier(player: viewModel.player, enabled: miniBarStyle == .coda && !landscape))
+        .modifier(AlohaMiniAccessoryModifier(player: viewModel.player,
+                                             immersive: miniBarStyle == .coda,
+                                             enabled: miniBarStyle == .coda ? !landscape
+                                                 : (horizontalSizeClass == .compact
+                                                    || UIDevice.current.userInterfaceIdiom == .phone)))
         // Turned, the tab bar/sidebar gives way to the
         // chrome bar over every main page (Coda
         // IOSMainWindow.swift:1028-1042 overlay above the
@@ -271,6 +288,7 @@ private struct AlohaMainNavigation: View {
             hidesBar: showsChromeBar,
             syncsAccessoryInk: miniBarStyle == .coda))
         .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
+        .environment(\.alohaClassicAccessoryAtRoot, miniBarStyle != .coda)
         // Cover Flow at the window root, above the tab
         // interface and below the chrome bar (Coda
         // IOSMainWindow.swift:1008-1042): derived from
@@ -1075,25 +1093,62 @@ private struct TabBarCollapseModifier: ViewModifier {
     }
 }
 
-/// Coda MiniPlayerAccessoryModifier + IOSMiniPlayerAccessory
-/// (IOSMainWindow.swift:1815-1870): iOS 26 system bottom
-/// accessory owns size/glass; placement inline -> compact
-/// metrics, else bottom metrics (GlassTabBar.swift:266-340).
-/// Landscape: disabled, chrome bar carries mini player.
-/// No track: empty (Jack portrait hide rule).
+/// The tab accessory, by mini-bar set:
+/// - 沉浸: Coda MiniPlayerAccessoryModifier +
+///   IOSMiniPlayerAccessory (IOSMainWindow.swift:1815-1870):
+///   iOS 26 system bottom accessory owns size/glass;
+///   placement inline -> compact metrics, else bottom
+///   metrics (GlassTabBar.swift:266-340). Landscape:
+///   disabled, chrome bar carries mini player. No track:
+///   empty (Jack portrait hide rule).
+/// - 经典: Yingxia `MusicAccessoryModifier`
+///   (App/MusicMiniPlayer.swift:147-163), applied at the
+///   root with `enabled: showsStrip && phoneTabs`
+///   (App/RootView.swift:314; phoneTabs = compact or phone
+///   idiom, App/MoreView.swift:27-30). iOS 26.1 only —
+///   before that the slot cannot be hidden, so pages show
+///   the floating strip in their inset instead
+///   (App/MusicPlayerViews.swift:23-30). Content follows
+///   the resolved colour scheme and primary foreground
+///   (:154-158).
 private struct AlohaMiniAccessoryModifier: ViewModifier {
     let player: PlayerViewModel
+    let immersive: Bool
     let enabled: Bool
+    @Environment(\.colorScheme) private var colorScheme
     func body(content: Content) -> some View {
-        if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) { accessory }
-        } else if #available(iOS 26.0, *) {
-            content.tabViewBottomAccessory { if enabled, player.currentTrack != nil { accessory } }
+        if immersive {
+            if #available(iOS 26.1, *) {
+                content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) { accessory }
+            } else if #available(iOS 26.0, *) {
+                content.tabViewBottomAccessory { if enabled, player.currentTrack != nil { accessory } }
+            } else { content }
+        } else if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) {
+                AlohaClassicAccessoryContent(player: player)
+                    .environment(\.colorScheme, colorScheme)
+                    .foregroundStyle(.primary)
+            }
         } else { content }
     }
     @available(iOS 26.0, *)
     @ViewBuilder private var accessory: some View {
         AlohaMiniAccessoryContent(player: player)
+    }
+}
+
+/// Yingxia `MusicAccessoryContent`
+/// (App/MusicMiniPlayer.swift:173-182): the mini player,
+/// inline beside the minimized bar. The zoom source rides
+/// here as Yingxia's does inside the strip (:93); the
+/// floating form gets it from `PlayerStrip`.
+@available(iOS 26.1, *)
+private struct AlohaClassicAccessoryContent: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    let player: PlayerViewModel
+    var body: some View {
+        PlayerBar(player: player, inline: placement == .inline, inAccessory: true)
+            .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
     }
 }
 @available(iOS 26.0, *)
