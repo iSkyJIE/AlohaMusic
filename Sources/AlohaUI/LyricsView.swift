@@ -42,8 +42,11 @@ import Foundation
 // template first, then the official AMLL service; any failure
 // falls back to the plugin lyric silently, and mirrored
 // lyrics always win).
-// Translation lines: the lyric model carries no translation
-// field, so no translation row is shown (see the report).
+// Translation lines ride on `LyricLine.translation`: from a
+// catalog/plugin translation lyric matched by time, from TTML
+// inline `x-translation` spans or head translation tracks, or
+// merged in from another plugin provider when the chosen
+// lyric has none (`enrichingTranslation`).
 
 /// Which Chinese script lyrics display in (Yingxia `NovelScript`, `Sources/TVCore/NovelReaderStyle.swift:9-40`):
 /// Automatic (the lyric as written, or the app language's script — Simplified under a Chinese UI),
@@ -219,8 +222,44 @@ final class LyricsStore: ObservableObject {
     /// by catalog ID, then plugin keyword search), but the panel
     /// keeps whatever it is showing.
     func fetchLyrics(for track: PlaylistTrack) async -> Lyrics? {
-        if let loaded = await loader().load(track: track) { return loaded }
-        return await Self.pluginLyrics(for: track)
+        if let loaded = await loader().load(track: track) {
+            // A mirrored lyric is the listener's own text: never
+            // enriched. Anything else without a translation may
+            // borrow one from a plugin provider (below).
+            guard !loaded.isMirrored else { return loaded }
+            return await Self.enrichingTranslation(loaded, for: track)
+        }
+        guard let found = await Self.pluginLyrics(for: track) else { return nil }
+        return await Self.enrichingTranslation(
+            found.lyrics, for: track, excluding: [found.provider])
+    }
+
+    /// `chosen` with a translation merged in from the first
+    /// other plugin provider that has one, or `chosen` itself
+    /// when it already has a translation or no provider does.
+    /// Only runs when the chosen lyric has no translation, and
+    /// stops at the first translation-bearing provider — Coda
+    /// ranks all providers with a translation quality bonus
+    /// (`LyricsMatching.swift:69-71`); Aloha keeps the chosen
+    /// lyric and borrows only its missing translations
+    /// (`Lyrics.mergingTranslation`), so word timings and the
+    /// source label do not change under the listener.
+    @MainActor
+    static func enrichingTranslation(
+        _ chosen: Lyrics, for track: PlaylistTrack,
+        excluding excluded: Set<String> = []
+    ) async -> Lyrics {
+        guard !chosen.hasTranslation, chosen.synced else { return chosen }
+        for provider in lyricProviders(for: track) where !excluded.contains(provider) {
+            guard let donor = await pluginLyrics(provider: provider, for: track),
+                  donor.hasTranslation else { continue }
+            let merged = chosen.mergingTranslation(from: donor)
+            // A donor whose line times do not line up with the
+            // chosen lyric lends nothing; keep looking rather
+            // than swapping the sung lyric wholesale.
+            if merged.hasTranslation { return merged }
+        }
+        return chosen
     }
 
     /// Lyrics from platform plugins (Coda AlternativeLyricsAPI:
@@ -228,8 +267,24 @@ final class LyricsStore: ObservableObject {
     /// matchOnly): the track's own plugin first, then the
     /// other lyric providers matched by search. Jack
     /// 2026-12-13: plugin 音源 used globally, lyrics included.
+    /// Returns the first provider with lyrics, with its id so
+    /// translation enrichment does not ask it again.
     @MainActor
-    static func pluginLyrics(for track: PlaylistTrack) async -> Lyrics? {
+    static func pluginLyrics(
+        for track: PlaylistTrack
+    ) async -> (lyrics: Lyrics, provider: String)? {
+        for provider in lyricProviders(for: track) {
+            if let lyrics = await pluginLyrics(provider: provider, for: track) {
+                return (lyrics, provider)
+            }
+        }
+        return nil
+    }
+
+    /// Lyric providers in asking order: the track's own plugin
+    /// first, then every other active `lyrics@1` provider.
+    @MainActor
+    private static func lyricProviders(for track: PlaylistTrack) -> [String] {
         let manager = AlohaPluginManager.shared
         var providers: [String] = []
         if let ext = track.catalogIDs?[.ext] {
@@ -239,38 +294,51 @@ final class LyricsStore: ObservableObject {
         for provider in manager.lyricProviders where !providers.contains(provider) {
             providers.append(provider)
         }
+        return providers
+    }
+
+    /// One provider's lyric for a track: its own song when the
+    /// track came from it, else the best search match. A
+    /// provider translation lyric (QQ `trans`, NetEase
+    /// `tlyric`) is matched onto the lines here; a provider
+    /// without one (YouTube captions) returns lines whose
+    /// `translation` is nil throughout.
+    @MainActor
+    private static func pluginLyrics(
+        provider: String, for track: PlaylistTrack
+    ) async -> Lyrics? {
+        let manager = AlohaPluginManager.shared
         let keyword = [track.title, track.artist ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " ")
-        for provider in providers {
-            var song = track.catalogIDs?[.ext].flatMap { ext -> AlohaPluginSong? in
-                let parts = ext.split(separator: "\u{1}", maxSplits: 1).map(String.init)
-                guard parts.count == 2, parts[0] == provider else { return nil }
-                return AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1])
-            }
-            if song == nil {
-                let found = (try? await manager.searchSongs(
-                    provider: provider, keyword: keyword, limit: 10)) ?? []
-                song = AlohaPluginStreamProvider.bestMatch(found, track: track)
-            }
-            guard let song,
-                  let plugin = try? await manager.lyrics(provider: provider, song: song) else { continue }
-            var lines: [LyricLine] = []
-            var synced = true
-            if let yrc = plugin.yrc, let parsed = LyricParser.parseYRC(yrc) {
-                lines = parsed
-            } else if let lrc = plugin.lrc {
-                let parsed = LyricParser.parseLRCWithSync(lrc)
-                lines = parsed.lines
-                synced = parsed.synced
-            }
-            guard !lines.isEmpty else { continue }
-            if let translation = plugin.translation, !translation.isEmpty {
-                lines = LyricParser.addingTranslation(lines, translation: translation)
-            }
-            let name = AlohaPluginSourceDirectory.names[provider] ?? provider
-            return Lyrics(lines: lines, sourceLabel: name, synced: synced)
+        var song = track.catalogIDs?[.ext].flatMap { ext -> AlohaPluginSong? in
+            let parts = ext.split(separator: "\u{1}", maxSplits: 1).map(String.init)
+            guard parts.count == 2, parts[0] == provider else { return nil }
+            return AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1])
         }
-        return nil
+        if song == nil {
+            let found = (try? await manager.searchSongs(
+                provider: provider, keyword: keyword, limit: 10)) ?? []
+            song = AlohaPluginStreamProvider.bestMatch(found, track: track)
+        }
+        guard let song,
+              let plugin = try? await manager.lyrics(provider: provider, song: song) else {
+            return nil
+        }
+        var lines: [LyricLine] = []
+        var synced = true
+        if let yrc = plugin.yrc, let parsed = LyricParser.parseYRC(yrc) {
+            lines = parsed
+        } else if let lrc = plugin.lrc {
+            let parsed = LyricParser.parseLRCWithSync(lrc)
+            lines = parsed.lines
+            synced = parsed.synced
+        }
+        guard !lines.isEmpty else { return nil }
+        if let translation = plugin.translation, !translation.isEmpty {
+            lines = LyricParser.addingTranslation(lines, translation: translation)
+        }
+        let name = AlohaPluginSourceDirectory.names[provider] ?? provider
+        return Lyrics(lines: lines, sourceLabel: name, synced: synced)
     }
 
     /// Load the lyric for a track (no-op when it is already the
@@ -340,10 +408,24 @@ final class LyricsStore: ObservableObject {
             return
         }
         isLoading = true
-        if let loaded = await loader.load(track: track), loaded != lyrics {
+        // The chosen lyric shows as soon as it arrives; when it
+        // carries no translation, other plugin providers are
+        // asked for one and the merged lyric replaces it in
+        // place (the translation button appears then). Mirror /
+        // imported / picked / saved lyrics returned above and
+        // are never enriched. A track change during the donor
+        // search drops the result (`isLoaded`).
+        if let loaded = await loader.load(track: track) {
             lyrics = loaded
-        } else if lyrics == nil {
-            lyrics = await Self.pluginLyrics(for: track)
+            if !loaded.isMirrored {
+                let enriched = await Self.enrichingTranslation(loaded, for: track)
+                if enriched != loaded, isLoaded(track) { lyrics = enriched }
+            }
+        } else if lyrics == nil, let found = await Self.pluginLyrics(for: track) {
+            lyrics = found.lyrics
+            let enriched = await Self.enrichingTranslation(
+                found.lyrics, for: track, excluding: [found.provider])
+            if enriched != found.lyrics, isLoaded(track) { lyrics = enriched }
         }
         isLoading = false
     }

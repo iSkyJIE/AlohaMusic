@@ -97,6 +97,26 @@ public struct Lyrics: Codable, Sendable, Equatable {
         }
         return found
     }
+
+    /// Whether any line carries a non-empty translation — the
+    /// gate for the player's translation button (Coda
+    /// `NowPlayingView.swift:1114-1120` `hasLyricsTranslation`).
+    public var hasTranslation: Bool {
+        lines.contains { line in
+            guard let translation = line.translation else { return false }
+            return !translation.trimmingCharacters(
+                in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    /// This lyric with translations merged in from `donor`
+    /// (see `LyricParser.mergingTranslation`); sung text, word
+    /// timings and source label stay this lyric's own.
+    public func mergingTranslation(from donor: Lyrics) -> Lyrics {
+        var merged = self
+        merged.lines = LyricParser.mergingTranslation(lines, from: donor.lines)
+        return merged
+    }
 }
 
 // MARK: - LRC parsing
@@ -222,6 +242,39 @@ public enum LyricParser {
         }
     }
 
+    /// Merge translations from another provider's parsed lyric
+    /// onto `lines`: only lines still missing a translation are
+    /// filled, from the donor line nearest in time within the
+    /// same 0.35 s tolerance as `addingTranslation`, and a
+    /// translation identical to its line is not attached. Coda
+    /// ranks every provider and gives translation-bearing
+    /// lyrics a quality bonus (`LyricsMatching.swift:69-71`);
+    /// Aloha keeps its chosen lyric (word timings, source) and
+    /// borrows only the missing translations, so the player's
+    /// translation button can appear without swapping the
+    /// sung lyric. Pure, covered by tests.
+    public static func mergingTranslation(_ lines: [LyricLine], from donor: [LyricLine]) -> [LyricLine] {
+        let usable = donor.filter { line in
+            guard let translation = line.translation else { return false }
+            let trimmed = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && trimmed != "//"
+        }
+        guard !usable.isEmpty else { return lines }
+        return lines.map { line in
+            guard !line.text.isEmpty,
+                  line.translation?.trimmingCharacters(
+                    in: .whitespacesAndNewlines).isEmpty ?? true,
+                  let match = usable.min(by: { abs($0.time - line.time) < abs($1.time - line.time) }),
+                  abs(match.time - line.time) < 0.35,
+                  let translation = match.translation?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                  translation != line.text else { return line }
+            var updated = line
+            updated.translation = translation
+            return updated
+        }
+    }
+
     /// Parse NetEase YRC into lines with word timings (Yingxia
     /// `MusicLyrics.parseYRC`, `MusicTimedLyrics.swift:29-77`).
     /// A line is `[startMs,durationMs]` followed by
@@ -330,7 +383,13 @@ public enum LyricParser {
     /// becomes one line: its `begin` (or its first timed span's
     /// begin) is the line time; each `<span begin/dur>` (or
     /// `begin/end`) inside it becomes a word timing; `<br/>`
-    /// becomes a newline inside the line's text. Times accept the
+    /// becomes a newline inside the line's text. Translations
+    /// are captured, never sung: an inline
+    /// `<span ttm:role="x-translation">` direct child of the
+    /// `<p>`, else a head `<translation><text for="key">` track
+    /// matched by the `<p>`'s `itunes:key`, with Coda's language
+    /// priority (`TTMLLyricParser.swift:123-181,330-340` in
+    /// Wow-CaiCai/Coda). Times accept the
     /// TTML clock forms (`SS.s`, `MM:SS.ms`, `HH:MM:SS.ms`) and
     /// the suffixed forms (`500ms`, `12.5s`, `1m`, `1h`).
     /// Untimed paragraphs keep time 0. Paragraphs whose sung text
@@ -349,7 +408,14 @@ public enum LyricParser {
         guard text.utf8.count <= 1_048_576,
               !text.localizedCaseInsensitiveContains("<!DOCTYPE"),
               !text.localizedCaseInsensitiveContains("<!ENTITY") else { return [] }
-        var lines: [(line: LyricLine, timed: Bool)] = []
+        // Finished paragraphs wait here until the whole document
+        // is read: a head translation track is matched by key
+        // only at the end, so its position in the document does
+        // not matter (Coda parses the tracks before the lines,
+        // `TTMLLyricParser.swift:123-135`).
+        var pending: [(line: LyricLine, timed: Bool, key: String?,
+                       inline: [TTMLTranslationCandidate])] = []
+        var headTranslations: [String: [TTMLTranslationCandidate]] = [:]
         var stack: [TTMLFrame] = []
         var paragraph: TTMLParagraph?
         var index = text.startIndex
@@ -373,7 +439,35 @@ public enum LyricParser {
             stack.contains { $0.suppressText }
         }
 
+        /// The stack frame capturing translation text at the
+        /// current position, if any: a head
+        /// `<translation><text for="key">` (Coda
+        /// `parseAuxiliaryTracks`, `TTMLLyricParser.swift:236-252`)
+        /// or an inline `x-translation` span that is a direct
+        /// child of the `<p>` (Coda `preferredRoleText`,
+        /// `:313-320` — a translation nested in an `x-bg`
+        /// background span belongs to that vocal, not the line,
+        /// and Aloha has no background-vocal model to keep it in).
+        func captureIndex() -> Int? {
+            for frameIndex in stack.indices.reversed() {
+                let frame = stack[frameIndex]
+                if frame.name == "text", frame.forKey != nil,
+                   stack[..<frameIndex].contains(where: { $0.name == "translation" }) {
+                    return frameIndex
+                }
+                if frame.name == "span", frame.role == "x-translation",
+                   frameIndex > 0, stack[frameIndex - 1].name == "p" {
+                    return frameIndex
+                }
+            }
+            return nil
+        }
+
         func handleText(_ raw: String) {
+            if let capture = captureIndex() {
+                stack[capture].capturedText += decodeEntities(raw)
+                return
+            }
             guard paragraph != nil, !suppressed() else { return }
             let decoded = decodeEntities(raw)
             if decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -414,8 +508,28 @@ public enum LyricParser {
                 if inner.hasPrefix("/") {
                     let name = localName(String(inner.dropFirst()).trimmingCharacters(in: .whitespaces))
                     if name == "tt" { sawRootClose = true }
+                    // A closing capture frame hands its text over:
+                    // inline to the open paragraph, head tracks to
+                    // the by-key table (language inherited from
+                    // the `<translation>` container when the
+                    // `<text>` carries none — Coda `:243-249`).
+                    if stack.last?.name == name, let frame = stack.last {
+                        let ancestors = Array(stack.dropLast())
+                        if frame.name == "text", let key = frame.forKey,
+                           let container = ancestors.last(where: { $0.name == "translation" }) {
+                            headTranslations[key, default: []].append(
+                                TTMLTranslationCandidate(
+                                    language: frame.lang ?? container.lang,
+                                    text: frame.capturedText))
+                        } else if frame.name == "span", frame.role == "x-translation",
+                                  ancestors.last?.name == "p" {
+                            paragraph?.inlineTranslations.append(
+                                TTMLTranslationCandidate(
+                                    language: frame.lang, text: frame.capturedText))
+                        }
+                    }
                     if name == "p", let done = paragraph?.finish() {
-                        lines.append(done)
+                        pending.append(done)
                         paragraph = nil
                     }
                     if stack.last?.name == name { stack.removeLast() }
@@ -428,7 +542,12 @@ public enum LyricParser {
                 let name = localName(token)
                 let attributes = parseTTMLAttributes(String(body.dropFirst(token.count)))
                 if name == "br" {
-                    paragraph?.appendFragment("\n", begin: effectiveBegin())
+                    // A break inside a translation/romanization
+                    // span is not sung text (Coda excludes those
+                    // roles from the line text, `:155`).
+                    if captureIndex() == nil, !suppressed() {
+                        paragraph?.appendFragment("\n", begin: effectiveBegin())
+                    }
                     continue
                 }
                 let begin = attributes["begin"].flatMap(ttmlSeconds)
@@ -438,12 +557,15 @@ public enum LyricParser {
                 }
                 let role = attributes["role"] ?? ""
                 let suppress = name == "head" || name == "metadata"
+                    || name == "translation" || name == "transliteration"
                     || role == "x-translation" || role == "x-roman" || role == "x-romanization"
                 if name == "p", paragraph == nil {
-                    paragraph = TTMLParagraph(begin: begin)
+                    paragraph = TTMLParagraph(begin: begin, key: attributes["key"])
                 }
                 if !selfClosing {
-                    stack.append(TTMLFrame(name: name, begin: begin, end: end, suppressText: suppress))
+                    stack.append(TTMLFrame(
+                        name: name, begin: begin, end: end, suppressText: suppress,
+                        role: role, lang: attributes["lang"], forKey: attributes["for"]))
                 }
             } else {
                 let next = text[index...].firstIndex(of: "<") ?? text.endIndex
@@ -457,9 +579,46 @@ public enum LyricParser {
         // half lyric.
         guard !malformed, sawRootClose else { return [] }
         if let done = paragraph?.finish() {
-            lines.append(done)
+            pending.append(done)
+        }
+        // Inline translation first, else the head track for the
+        // line's key (Coda `:160-162`).
+        let lines = pending.map { entry -> (line: LyricLine, timed: Bool) in
+            var line = entry.line
+            let translation = preferredTTMLTranslation(entry.inline)
+                ?? entry.key.flatMap { preferredTTMLTranslation(headTranslations[$0] ?? []) }
+            if let translation { line.translation = translation }
+            return (line, entry.timed)
         }
         return lines.sorted { $0.line.time < $1.line.time }
+    }
+
+    /// The preferred translation among candidates: non-empty
+    /// after trimming, best language first (Coda
+    /// `preferredTrack` + `languagePriority`,
+    /// `TTMLLyricParser.swift:322-340`: zh-Hans, then other
+    /// zh, then en, then anything else; document order breaks
+    /// ties). Internal whitespace runs collapse to one space,
+    /// as in the sung text.
+    private static func preferredTTMLTranslation(_ candidates: [TTMLTranslationCandidate]) -> String? {
+        let usable = candidates.compactMap { candidate -> (priority: Int, text: String)? in
+            let text = candidate.text
+                .replacingOccurrences(of: "[\\t\\r\\n ]+", with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return (ttmlLanguagePriority(candidate.language), text)
+        }
+        return usable.min { $0.priority < $1.priority }?.text
+    }
+
+    /// Coda `languagePriority` (`TTMLLyricParser.swift:330-340`),
+    /// verbatim.
+    private static func ttmlLanguagePriority(_ language: String?) -> Int {
+        let value = language?.lowercased() ?? ""
+        if value.contains("zh-hans") || value.contains("zh_cn") || value == "zh-cn" { return 0 }
+        if value == "zh" || value.hasPrefix("zh-") { return 1 }
+        if value.hasPrefix("en") { return 2 }
+        return 3
     }
 
     /// A TTML time expression → seconds, or nil. Mirrors Yingxia's
@@ -565,6 +724,15 @@ public enum LyricParser {
 
 // MARK: - TTML scanner state (private to this file)
 
+/// One translation text with its language, awaiting the
+/// language-priority pick (Coda `AuxiliaryTrack`,
+/// `TTMLLyricParser.swift:370-374`, minus syllables — Aloha's
+/// line model keeps translation as plain text).
+private struct TTMLTranslationCandidate {
+    var language: String?
+    var text: String
+}
+
 /// One open TTML element on the scanner's stack.
 private struct TTMLFrame {
     var name: String
@@ -573,6 +741,14 @@ private struct TTMLFrame {
     /// True for `<head>` / `<metadata>` and for translation /
     /// romanization spans: their text is never sung text.
     var suppressText: Bool
+    /// `ttm:role`, namespace-stripped ("" when absent).
+    var role: String = ""
+    /// `xml:lang`, namespace-stripped.
+    var lang: String?
+    /// A head `<text for="key">`'s line key.
+    var forKey: String?
+    /// Translation text captured inside this frame.
+    var capturedText = ""
 }
 
 /// One `<p>` being accumulated: its text, its word timings, and
@@ -582,6 +758,10 @@ private struct TTMLParagraph {
     var words: [LyricWord] = []
     var hasUntimedText = false
     var begin: Double?
+    /// `itunes:key`, matched against head translation tracks.
+    var key: String?
+    /// Inline `x-translation` spans, in document order.
+    var inlineTranslations: [TTMLTranslationCandidate] = []
 
     mutating func appendFragment(_ fragment: String, begin: Double?) {
         text += fragment
@@ -597,7 +777,8 @@ private struct TTMLParagraph {
         }
     }
 
-    func finish() -> (line: LyricLine, timed: Bool)? {
+    func finish() -> (line: LyricLine, timed: Bool, key: String?,
+                      inline: [TTMLTranslationCandidate])? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         var words = hasUntimedText ? [] : self.words
@@ -614,7 +795,7 @@ private struct TTMLParagraph {
         }
         let time = begin ?? words.first?.time ?? 0
         let timed = begin != nil || !words.isEmpty
-        return (LyricLine(time: time, text: trimmed, words: words), timed)
+        return (LyricLine(time: time, text: trimmed, words: words), timed, key, inlineTranslations)
     }
 }
 
