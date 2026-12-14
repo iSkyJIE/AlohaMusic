@@ -100,6 +100,13 @@ private struct AlohaMainNavigation: View {
     /// page is showing (its mark and the next push's
     /// direction both need it). A bar tap clears it.
     @State private var chromeShortcut: AlohaCoverFlowShortcut?
+    /// When a capsule shortcut was last applied: the
+    /// row-publisher mark below must not overwrite it
+    /// while pages settle (a stale publisher becoming
+    /// top re-marked its shortcut and its row came back
+    /// over the page just switched to — duplicated
+    /// cached page, Jack video 2026-12-13 dev182).
+    @State private var shortcutAppliedAt = Date.distantPast
 
     private var landscapeShortcut: AlohaCoverFlowShortcut? {
         switch selection {
@@ -227,6 +234,7 @@ private struct AlohaMainNavigation: View {
         // to a section without a row changes the mark
         // first and the stale row stays hidden.
         .onChange(of: coverFlowCenter.top?.owner) { _, _ in
+            guard Date().timeIntervalSince(shortcutAppliedAt) > 1 else { return }
             if let current = coverFlowCenter.top?.current {
                 chromeShortcut = current
             }
@@ -306,6 +314,7 @@ private struct AlohaMainNavigation: View {
         // `slide`, IOSMainWindow.swift:1261-1263).
         AlohaPageSlideDirection.set(forward)
         chromeShortcut = shortcut
+        shortcutAppliedAt = Date()
         // Snapshot before the switch covers the tab
         // view's cross-fade; the push runs once the
         // target page is in (`AlohaPageSlide`, Coda
@@ -328,9 +337,15 @@ private struct AlohaMainNavigation: View {
         case .recommend, .explore, .downloaded: false
         }
         let rowInvolved = rowBefore || rowAfter
-        let prepared = reduceMotion ? nil
-            : AlohaPageSlide.prepare(snapshot: !rowInvolved,
-                                     hideContainerNow: rowAfter)
+        // One layer moves (Coda `slide`,
+        // IOSMainWindow.swift:1261-1303 + PhoneCoverFlow
+        // slide :395-420): a row before or after means
+        // the single Cover Flow screen is that layer —
+        // no snapshot, no container push, no hide
+        // animation under it. Only ordinary-to-ordinary
+        // takes Coda's snapshot+container push.
+        let prepared = (reduceMotion || rowInvolved) ? nil
+            : AlohaPageSlide.prepare()
         // The push supplies the motion, so the switch
         // itself (selection, More path, pop-to-root)
         // must not also animate under it: a still
@@ -347,14 +362,18 @@ private struct AlohaMainNavigation: View {
             }
             openSection(target)
         }
-        if let prepared, let index = barTabs.firstIndex(of: visible) {
-            prepared.run(forward: forward, tab: index, hidesOld: rowInvolved, hidesNew: rowAfter, movesContainer: !rowInvolved)
+        if rowInvolved {
+            // Still page under the moving row; only the
+            // tab view's cross-fade is dropped.
+            if !reduceMotion { AlohaPageSlide.dropTabFade() }
+        } else if let prepared, let index = barTabs.firstIndex(of: visible) {
+            prepared.run(forward: forward, tab: index)
         } else {
             prepared?.cancel()
             // No picture could be prepared: Coda's
             // fallback push transition on the container
             // (IOSMainWindow.swift:1285,1390-1398).
-            if !reduceMotion, !rowInvolved { AlohaPageSlide.push(forward: forward) }
+            if !reduceMotion { AlohaPageSlide.push(forward: forward) }
         }
     }
 

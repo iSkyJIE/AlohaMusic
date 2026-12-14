@@ -172,40 +172,21 @@ final class AlohaCoverFlowChrome: ObservableObject {
 enum AlohaPageSlideDirection {
     nonisolated(unsafe) static var forward = true
     nonisolated(unsafe) static var leavingForward = true
+    nonisolated(unsafe) private static var generation = 0
     static func set(_ forward: Bool) {
         self.forward = forward
         leavingForward = forward
         // Rests at forward once the push is over (Coda
         // `slide` settle, IOSMainWindow.swift:1292-1298);
-        // `leavingForward` is never reset.
+        // `leavingForward` is never reset. A stale reset
+        // from an earlier tap must not flip the side
+        // mid-turn on rapid switches.
+        generation += 1
+        let token = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.68) {
+            guard token == generation else { return }
             AlohaPageSlideDirection.forward = true
         }
-    }
-}
-
-/// Pushes the Cover Flow row in or out as one piece
-/// (Coda `CoverFlowPush`, PhoneCoverFlow.swift:44-70):
-/// forward it comes in from the right and leaves to
-/// the left; back, the reverse. Same 0.38s
-/// timingCurve(0.32, 0.72, 0, 1) as the page push
-/// under it (`AppAnimation.PageSlide`, Theme.swift:
-/// 191-196), so row and page move together — no fade,
-/// no jump (Jack 2026-12-13: 所有项的切换都没有
-/// coda的流畅).
-private struct AlohaCoverFlowPush: GeometryEffect {
-    var phase: CGFloat
-    let leaving: Bool
-    var animatableData: CGFloat {
-        get { phase }
-        set { phase = newValue }
-    }
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        let forward = leaving ? AlohaPageSlideDirection.leavingForward
-            : AlohaPageSlideDirection.forward
-        let side: CGFloat = forward == leaving ? -1 : 1
-        return ProjectionTransform(
-            CGAffineTransform(translationX: side * phase * size.width, y: 0))
     }
 }
 
@@ -344,8 +325,7 @@ enum AlohaPageSlide {
         /// the stack's top page to change as well —
         /// the same "target page is in" fact Coda's
         /// check reads off the tab swap.
-        func run(forward: Bool, tab index: Int, hidesOld: Bool = false, hidesNew: Bool = false, movesContainer: Bool = true) {
-            if hidesOld { picture?.isHidden = true }
+        func run(forward: Bool, tab index: Int) {
             var waited = 0
             func check() {
                 let tabShown = controller.selectedIndex == index
@@ -353,42 +333,18 @@ enum AlohaPageSlide {
                 let pageSwapped = index != initialIndex
                     || AlohaPageSlide.navigationTop(in: controller.selectedViewController)
                         .map(ObjectIdentifier.init) != initialTop
-                if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward, hidesNew: hidesNew, movesContainer: movesContainer) }
+                if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward) }
                 waited += 1
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0, execute: check)
             }
             check()
         }
 
-        private func start(forward: Bool, hidesNew: Bool = false, movesContainer: Bool = true) {
+        private func start(forward: Bool) {
             let width = container.bounds.width
             let side: CGFloat = forward ? 1 : -1
             CATransaction.begin()
-            if hidesNew {
-                // Coda `hidesNew` (IOSMainWindow.swift:1444-1452):
-                // the page under the incoming Cover Flow row is
-                // never shown, so it does not render/move under
-                // the row push at all.
-                let hide = CABasicAnimation(keyPath: "opacity")
-                hide.fromValue = 0
-                hide.toValue = 0
-                hide.duration = AlohaPageSlide.duration + 0.3
-                container.layer.add(hide, forKey: "aloha.tabHide")
-            }
             CATransaction.setCompletionBlock { [picture] in picture?.removeFromSuperview() }
-            // One layer moves (Coda `slide` when the tab does
-            // not change, IOSMainWindow.swift:1273-1276: the
-            // picture is cancelled and no container push runs;
-            // Cover Flow's own picture is the only motion).
-            // A row before or after means the row push above
-            // is that motion: the container stays still (and
-            // hidden under an incoming row), so page and row
-            // never slide over each other duplicated.
-            guard movesContainer else {
-                AlohaPageSlide.dropFades(in: container, depth: 4)
-                CATransaction.commit()
-                return
-            }
             let incoming = CABasicAnimation(keyPath: "transform.translation.x")
             incoming.fromValue = side * width
             incoming.toValue = 0
@@ -446,27 +402,33 @@ enum AlohaPageSlide {
         return nil
     }
 
-    static func prepare(snapshot: Bool = true, hideContainerNow: Bool = false) -> Prepared? {
+    static func prepare() -> Prepared? {
         guard let (controller, container) = pages(),
               let host = container.superview else { return nil }
-        let picture = snapshot ? container.snapshotView(afterScreenUpdates: false) : nil
+        let picture = container.snapshotView(afterScreenUpdates: false)
         if let picture {
             picture.frame = container.frame
             picture.isUserInteractionEnabled = false
             host.insertSubview(picture, aboveSubview: container)
         }
-        if hideContainerNow {
-            // Hidden from the tap, not from when the target
-            // page lands: in between, the list page under
-            // the incoming row showed through (Jack video
-            // 2026-12-13, duplicate pages).
-            let hide = CABasicAnimation(keyPath: "opacity")
-            hide.fromValue = 0
-            hide.toValue = 0
-            hide.duration = duration + 0.3
-            container.layer.add(hide, forKey: "aloha.tabHide")
-        }
         return Prepared(controller: controller, container: container, picture: picture)
+    }
+
+    /// Row-involved switch: the single Cover Flow screen
+    /// is the only moving layer, so no snapshot, no
+    /// container push, no hide animation (its expiry
+    /// flashed the page back — white flash, dev182).
+    /// Only the tab view's own cross-fade is dropped, in
+    /// this pass and the next (IOSMainWindow.swift:
+    /// 1470-1475), so no ghost titles show in the strip
+    /// the row is covering/revealing.
+    static func dropTabFade() {
+        guard let container = pages()?.container else { return }
+        dropFades(in: container, depth: 4)
+        DispatchQueue.main.async {
+            dropFades(in: container, depth: 4)
+            DispatchQueue.main.async { dropFades(in: container, depth: 4) }
+        }
     }
 
     /// Cross-fades only: opacity animations and
@@ -815,20 +777,46 @@ struct AlohaCoverFlowRootOverlay: View {
     var gated = false
     @ObservedObject private var center = AlohaCoverFlowCenter.shared
     @ObservedObject private var orientation = AlohaLandscapeState.shared
-    /// The last row shown. Coda derives its row
-    /// synchronously from tab+path
-    /// (IOSMainWindow.swift:1008-1026), so it never
-    /// blanks between row pages; Aloha's row is
-    /// published by the incoming page some frames after
-    /// the shortcut changes, and in that gap the gate
-    /// dropped the row and the list page under it
-    /// flashed up, then the new row pushed in over it —
-    /// the repeated duplicate pages in Jack's video
-    /// (2026-12-13). Hold the old row until the new
-    /// publisher lands.
-    @State private var held: AlohaCoverFlowCenter.Entry?
     @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // ONE layer moves. Coda keeps a single PhoneCoverFlow
+    // view at the root and swaps its page inside it, the
+    // leaving row held as a Core Animation picture while
+    // the live row stays hidden (PhoneCoverFlow.swift:
+    // 395-420 slide, IOSMainWindow.swift:1008-1026,
+    // 1248-1256 insertion identity / removal push).
+    // Aloha has no flip picture, so the single live
+    // screen itself is the only moving layer: it slides
+    // out over a static opaque theme backdrop, its
+    // content swaps while it is fully out, and it slides
+    // back in. Never two live rows, never a row over a
+    // moving/fading page container, never a second
+    // backdrop — those stacked layers are what ghosted
+    // double titles, flashed white and duplicated the
+    // cached page in Jack's video (2026-12-13, dev182).
+    /// The row the single screen currently shows.
+    @State private var displayed: AlohaCoverFlowCenter.Entry?
+    /// Signed offset as a fraction of the width:
+    /// 0 in place, ±1 fully out on that side.
+    @State private var offset: CGFloat = 0
+    /// Cancels a superseded turn (rapid capsule taps:
+    /// the latest row wins, no queued animations).
+    @State private var turn = 0
+    /// A row target whose publisher has not landed yet:
+    /// the displayed row holds (Coda derives its row
+    /// synchronously from tab+path, so it never blanks
+    /// between row pages, IOSMainWindow.swift:1008-1026).
+    @State private var awaitingRow = false
+    /// Owner a turn is already heading to, so the
+    /// paired expected/owner changes of one switch
+    /// do not restart the same turn twice.
+    @State private var turningTo: UUID?
+    /// The backdrop rides with the screen coming in /
+    /// leaving over an ordinary page (one opaque piece
+    /// covering/revealing it); between rows it stays
+    /// static while the screen swaps behind it.
+    @State private var backdropMoves = true
 
     private var entry: AlohaCoverFlowCenter.Entry? {
         guard orientation.isLandscape, let top = center.top,
@@ -848,96 +836,175 @@ struct AlohaCoverFlowRootOverlay: View {
         }
     }
 
+    /// Live content for the displayed owner (items
+    /// loading in refresh in place, no motion); the
+    /// frozen entry while another row is on its way.
     private var shown: AlohaCoverFlowCenter.Entry? {
-        if let entry { return entry }
-        guard gated, expectsRow, orientation.isLandscape else { return nil }
-        return held
+        guard let displayed else { return nil }
+        if let entry, entry.owner == displayed.owner { return entry }
+        return displayed
     }
 
-    /// Coda `coverFlowTransition`
-    /// (IOSMainWindow.swift:1248-1256) for both ways:
-    /// Coda draws the incoming row with its Core
-    /// Animation picture (`PhoneCoverFlow.enter`), which
-    /// Aloha has not ported, so the live row itself
-    /// pushes in here — same side, timing and curve.
-    private var rowTransition: AnyTransition {
-        guard !reduceMotion else { return .opacity }
-        return .asymmetric(
-            insertion: .modifier(
-                active: AlohaCoverFlowPush(phase: 1, leaving: false),
-                identity: AlohaCoverFlowPush(phase: 0, leaving: false)),
-            removal: .modifier(
-                active: AlohaCoverFlowPush(phase: 1, leaving: true),
-                identity: AlohaCoverFlowPush(phase: 0, leaving: true)))
+    private var slide: Animation {
+        .timingCurve(0.32, 0.72, 0, 1, duration: 0.19)
     }
 
     var body: some View {
-        Group {
-            if let entry = shown {
-                ZStack {
-                    // Opaque floor under the moving row, so
-                    // the strip it has not reached yet is
-                    // theme canvas, never the list page.
-                    ThemeBackdrop(settings: entry.settings)
+        GeometryReader { proxy in
+            ZStack {
+                if let shown {
+                    // Static opaque floor: the strip the
+                    // screen has not reached (or has left)
+                    // is theme canvas, never the page
+                    // under it. It does not move or fade.
+                    ThemeBackdrop(settings: shown.settings)
                         .ignoresSafeArea()
-                        .transition(.identity)
-                    screen(entry)
+                        .offset(x: backdropMoves ? offset * proxy.size.width : 0)
+                    screen(shown)
+                        .offset(x: offset * proxy.size.width)
                 }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.25)
-                       : .timingCurve(0.32, 0.72, 0, 1, duration: 0.38),
-                   value: shown?.owner)
-        .onAppear { if let entry { held = entry } }
-        .onChange(of: entry?.owner) { _, _ in
-            if let entry { held = entry }
-        }
-        .onChange(of: expected) { _, _ in
-            // A row target that never publishes (empty
-            // list) must not keep the held row up.
-            guard expectsRow, entry == nil else { return }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                if entry == nil { held = nil }
-            }
-        }
+        .ignoresSafeArea()
+        .allowsHitTesting(displayed != nil && offset == 0)
+        .onAppear { sync() }
+        .onChange(of: entry?.owner) { _, _ in sync() }
+        .onChange(of: expected) { _, _ in sync() }
+        .onChange(of: orientation.isLandscape) { _, _ in sync() }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
         }
     }
 
+    /// Drive the single screen to `entry`. Called on
+    /// every fact that can change the target row; a new
+    /// call supersedes any turn still running.
+    private func sync() {
+        turn += 1
+        let token = turn
+        // Portrait (or no row anywhere): cut, never
+        // animate a row over the portrait page.
+        guard orientation.isLandscape else {
+            turningTo = nil
+            displayed = nil
+            offset = 0
+            awaitingRow = false
+            return
+        }
+        if let entry {
+            if turningTo == entry.owner, displayed?.owner != entry.owner { return }
+            turningTo = entry.owner
+            awaitingRow = false
+            if displayed?.owner == entry.owner {
+                if offset != 0 { settle(token) }
+                return
+            }
+            if displayed == nil || reduceMotion {
+                // In over an ordinary page (or first
+                // mount): start fully out on the side
+                // the page comes from, slide in once.
+                displayed = entry
+                backdropMoves = true
+                guard !reduceMotion else { offset = 0; return }
+                offset = AlohaPageSlideDirection.forward ? 1 : -1
+                settle(token)
+            } else {
+                // Row to row: out, swap while fully out
+                // behind the static backdrop, back in
+                // from the other side. One screen, one
+                // motion at a time.
+                let side: CGFloat = AlohaPageSlideDirection.forward ? 1 : -1
+                backdropMoves = false
+                withAnimation(slide) { offset = -side }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    guard token == turn else { return }
+                    // Latest target wins if it moved on.
+                    displayed = self.entry ?? entry
+                    offset = side
+                    settle(token)
+                }
+            }
+            return
+        }
+        // No row for the showing page.
+        if gated, expectsRow, displayed != nil {
+            // Publisher still on its way: hold the row.
+            // A target that never publishes (empty
+            // list) releases it after a beat.
+            awaitingRow = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                guard token == turn, awaitingRow, entry == nil else { return }
+                awaitingRow = false
+                leave(token)
+            }
+            return
+        }
+        turningTo = nil
+        awaitingRow = false
+        leave(token)
+    }
+
+    private func settle(_ token: Int) {
+        Task { @MainActor in
+            // Let the out/in-place state land first.
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            guard token == turn else { return }
+            withAnimation(slide) { offset = 0 }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard token == turn else { return }
+            backdropMoves = true
+        }
+    }
+
+    /// Out over the ordinary page now showing (already
+    /// swapped in still, underneath), then gone.
+    private func leave(_ token: Int) {
+        guard displayed != nil else { offset = 0; return }
+        guard !reduceMotion else {
+            displayed = nil
+            offset = 0
+            return
+        }
+        let side: CGFloat = AlohaPageSlideDirection.leavingForward ? -1 : 1
+        backdropMoves = true
+        withAnimation(slide) { offset = side }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard token == turn, entry == nil else { return }
+            displayed = nil
+            offset = 0
+        }
+    }
+
     @ViewBuilder
     private func screen(_ entry: AlohaCoverFlowCenter.Entry) -> some View {
-        Group {
-            if true {
-                AlohaCoverFlowScreen(
-                    title: entry.title, items: entry.items,
-                    isLoading: entry.isLoading, settings: entry.settings,
-                    player: entry.player, current: entry.current,
-                    showsBack: entry.showsBack, allowsEmpty: entry.allowsEmpty,
-                    drawsChromeBar: !chromeAtRoot,
-                    onPlay: entry.onPlay,
-                    onOpen: { index in
-                        // Into a detail row: pushed forward
-                        // (Coda `go(to:forward: true)`,
-                        // PhoneCoverFlow.swift:555-556).
-                        AlohaPageSlideDirection.set(true)
-                        if let onOpen = entry.onOpen { onOpen(index) }
-                        else { entry.onPlay(index) }
-                    },
-                    onBack: {
-                        AlohaPageSlideDirection.set(false)
-                        entry.onBack()
-                    },
-                    onShortcut: { shortcut in
-                        // No tab bar to switch in the plugin:
-                        // the row stays (handler absent).
-                        AlohaCoverFlowChrome.shared.request(shortcut)
-                    })
-                    .id(entry.owner)
-                    .transition(rowTransition)
-            }
-        }
+        AlohaCoverFlowScreen(
+            title: entry.title, items: entry.items, rowID: entry.owner,
+            isLoading: entry.isLoading, settings: entry.settings,
+            player: entry.player, current: entry.current,
+            showsBack: entry.showsBack, allowsEmpty: entry.allowsEmpty,
+            drawsChromeBar: !chromeAtRoot,
+            onPlay: entry.onPlay,
+            onOpen: { index in
+                // Into a detail row: pushed forward
+                // (Coda `go(to:forward: true)`,
+                // PhoneCoverFlow.swift:555-556).
+                AlohaPageSlideDirection.set(true)
+                if let onOpen = entry.onOpen { onOpen(index) }
+                else { entry.onPlay(index) }
+            },
+            onBack: {
+                AlohaPageSlideDirection.set(false)
+                entry.onBack()
+            },
+            onShortcut: { shortcut in
+                // No tab bar to switch in the plugin:
+                // the row stays (handler absent).
+                AlohaCoverFlowChrome.shared.request(shortcut)
+            })
     }
 }
 
@@ -947,6 +1014,7 @@ struct AlohaCoverFlowRootOverlay: View {
 private struct AlohaCoverFlowModifier: ViewModifier {
     let title: String
     let items: [AlohaCoverFlowItem]
+    var rowID: UUID? = nil
     let isLoading: Bool
     let settings: PluginSettings
     let player: PlayerViewModel
@@ -1049,15 +1117,15 @@ private struct AlohaCoverFlowScreen: View {
             let sideInset: CGFloat =
                 (proxy.safeAreaInsets.bottom > 0 || proxy.safeAreaInsets.leading > 0) ? 52 : 16
             ZStack {
-                // The floor/background: Aloha's colour-theme
-                // canvas (ThemeBackdrop in the current
-                // scheme, same as every other page), not
-                // black and not forced dark.
-                ThemeBackdrop(settings: settings)
+                // No backdrop here: the root overlay owns
+                // the one theme-canvas backdrop (Jack
+                // 2026-12-13: Cover Flow background is our
+                // colour theme). A second one inside the
+                // moving screen seamed against it.
                 if items.isEmpty {
                     emptyState
                 } else {
-                    AlohaCoverFlowView(items: items, bottomInset: bottomInset, floor: floor,
+                    AlohaCoverFlowView(items: items, rowID: rowID, bottomInset: bottomInset, floor: floor,
                                        onPlay: onPlay, onOpen: onOpen)
                 }
                 titleBar(sideInset: sideInset)
@@ -1370,6 +1438,10 @@ struct AlohaCoverFlowMiniPlayer: View {
 
 struct AlohaCoverFlowView: View {
     let items: [AlohaCoverFlowItem]
+    /// Which row this is: the single screen swaps rows
+    /// while fully out, so focus resets then, unseen —
+    /// never a spring across the new row's covers.
+    var rowID: UUID? = nil
     var bottomInset: CGFloat = 0
     /// Theme-canvas floor colour (see AlohaCoverFlowScreen).
     let floor: Color
@@ -1408,7 +1480,6 @@ struct AlohaCoverFlowView: View {
             .contentShape(Rectangle())
             .gesture(drag(geometry))
         }
-        .background(floor)
         .clipped()
         .onChange(of: isTouching) { touching in
             guard !touching, dragOrigin != nil else { return }
@@ -1420,6 +1491,12 @@ struct AlohaCoverFlowView: View {
         }
         .onChange(of: items) { _ in
             position = min(lastIndex, max(0, position.rounded()))
+        }
+        .onChange(of: rowID) { _, _ in
+            dragOrigin = nil
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { position = 0 }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAdjustableAction { direction in
