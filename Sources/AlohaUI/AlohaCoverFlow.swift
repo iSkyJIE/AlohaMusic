@@ -335,7 +335,7 @@ enum AlohaPageSlide {
                         .map(ObjectIdentifier.init) != initialTop
                 if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward) }
                 waited += 1
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0, execute: check)
+                DispatchQueue.main.async(execute: check)
             }
             check()
         }
@@ -605,8 +605,17 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                         && !tabs.tabBar.isDescendant(of: view)
                 }
                 .max { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }
+            // Frame alone left the sidebar's safe-area
+            // inset on the page (explore title/search
+            // shifted right, Jack 2026-12-13): zero the
+            // additional insets the tab controller adds
+            // for the hidden sidebar, once, here.
+            if tabs.additionalSafeAreaInsets != .zero {
+                tabs.additionalSafeAreaInsets = .zero
+            }
             guard let container, container.frame != tabs.view.bounds else { return }
             container.frame = tabs.view.bounds
+            container.setNeedsLayout()
         }
 
         private static func tabBarController(in controller: UIViewController) -> UITabBarController? {
@@ -930,16 +939,18 @@ struct AlohaCoverFlowRootOverlay: View {
         }
         // No row for the showing page.
         if gated, expectsRow, displayed != nil {
-            // Publisher still on its way: hold the row.
-            // A target that never publishes (empty
-            // list) releases it after a beat.
+            // No hold timer (Coda derives its row
+            // synchronously, IOSMainWindow.swift:
+            // 1008-1026; the 0.8s hold stalled every
+            // switch to an empty/unpublished row,
+            // Jack 2026-12-13): slide out at once.
+            // If the publisher lands mid-out, sync()
+            // swaps the new row in from the other
+            // side; if it never lands, leave()
+            // finishes and the ordinary page shows.
             awaitingRow = true
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                guard token == turn, awaitingRow, entry == nil else { return }
-                awaitingRow = false
-                leave(token)
-            }
+            turningTo = nil
+            leave(token)
             return
         }
         turningTo = nil
@@ -950,7 +961,7 @@ struct AlohaCoverFlowRootOverlay: View {
     private func settle(_ token: Int) {
         Task { @MainActor in
             // Let the out/in-place state land first.
-            try? await Task.sleep(nanoseconds: 20_000_000)
+            await Task.yield()
             guard token == turn else { return }
             withAnimation(slide) { offset = 0 }
             try? await Task.sleep(nanoseconds: 200_000_000)

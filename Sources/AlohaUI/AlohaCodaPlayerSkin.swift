@@ -372,10 +372,13 @@ struct CodaPlayerSkinView: View {
         // a leftover keyboard inset must not lift the page
         // (NowPlayingPresentation.swift:112-114).
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        // Full bleed (Jack 2026-12-13 black right/bottom
-        // borders): the page fills the whole window, safe
-        // areas included, as Coda's presentation does.
-        .ignoresSafeArea()
+        // Coda NowPlayingView.swift:85-109: the
+        // GeometryReader respects the safe area (only
+        // the touch shield/backdrop ignore it), so
+        // controls never exceed the Duo safe area.
+        // Whole-page ignoresSafeArea pushed content
+        // past it (Jack 2026-12-13); backdrop alone
+        // bleeds full-window below.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: player.nowPlayingPresented) { presented in
             // Reset on the way in, not out: zeroing as the
@@ -575,6 +578,7 @@ struct CodaPlayerSkinView: View {
         AlohaFluidBackground(artwork: artworkImage,
                              artworkKey: player.currentCoverURL?.absoluteString,
                              accent: accent, playing: player.isPlaying)
+            .ignoresSafeArea()
             .task(id: player.currentCoverURL) { await loadArtwork() }
     }
 
