@@ -146,9 +146,9 @@ final class AlohaCoverFlowChrome: ObservableObject {
     /// reliable delivery. The handler is called
     /// synchronously; `pending` stays as the fallback
     /// for a request made before registration.
-    private var handler: ((AlohaCoverFlowShortcut) -> Void)?
+    private var handler: (@MainActor (AlohaCoverFlowShortcut) -> Void)?
 
-    func registerHandler(_ handler: ((AlohaCoverFlowShortcut) -> Void)? = nil) {
+    func registerHandler(_ handler: (@MainActor (AlohaCoverFlowShortcut) -> Void)? = nil) {
         hasHandler = true
         if let handler { self.handler = handler }
     }
@@ -1242,9 +1242,12 @@ struct AlohaCoverFlowRootOverlay: View {
         guard miniBarStyle == .coda, orientation.isLandscape, let top = center.top,
               top.isDetail || top.allowsEmpty || !top.items.isEmpty else { return nil }
         if gated, !top.isDetail {
-            // 云盘 lands on 音乐库, whose row marks .library.
-            let want = expected == .cloud ? .library : expected
-            guard let want, top.current == want else { return nil }
+            // Each shortcut's row marks itself — 云盘's
+            // cloud-songs row marks .cloud, not .library
+            // (Coda coverFlowShortcut, IOSMainWindow.swift:
+            // 1185-1191: the library destination in the
+            // path is the mark).
+            guard let expected, top.current == expected else { return nil }
         }
         return top
     }
@@ -1450,7 +1453,16 @@ struct AlohaCoverFlowRootOverlay: View {
                 ? "coda.noPlaylists" : "coda.noSongs",
             initialFocusID: center.focus[entry.owner],
             onFocus: { center.recordFocus($0, for: entry.owner) },
-            drawsChromeBar: !chromeAtRoot,
+            // One bar only (Coda IOSMainWindow.swift:
+            // 1028-1042: the chrome bar is the overlay
+            // above Cover Flow, drawn once at the root).
+            // The app root draws it, so the row never
+            // does; the plugin has no root bar, so the
+            // row draws its own. Compile-time, not the
+            // environment mark: that mark did not reach
+            // this overlay on device and both bars drew,
+            // offset by their different side insets
+            // (Jack screenshot 2026-12-14).
             onPlay: entry.onPlay,
             onOpen: { index in
                 // Into a detail row: pushed forward
@@ -1546,11 +1558,6 @@ private struct AlohaCoverFlowScreen: View {
     var emptyMessageKey = "coda.noSongs"
     var initialFocusID: String? = nil
     var onFocus: (String) -> Void = { _ in }
-    /// The app root draws the chrome bar above this row
-    /// (IOSMainWindow.swift:1028-1042); only a root
-    /// without one (the plugin, classic mini-bar set)
-    /// has the row draw its own.
-    var drawsChromeBar = true
     let onPlay: (Int) -> Void
     let onOpen: (Int) -> Void
     let onBack: () -> Void
@@ -1618,19 +1625,13 @@ private struct AlohaCoverFlowScreen: View {
                 if showsBack {
                     backButton(sideInset: sideInset)
                 }
-                if miniBarStyle == .coda {
-                    // Root-drawn chrome (app) sits above
-                    // this screen; drawing nothing here
-                    // must not fall through to the classic
-                    // capsule below.
-                    if drawsChromeBar {
-                        AlohaLandscapeChromeBar(player: player, accent: settings.themeAccent,
-                                                current: current, onSelect: onShortcut)
-                            .padding(.horizontal, sideInset)
-                            .padding(.bottom, 12)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    }
-                } else if miniBarStyle == .aloha, player.currentTrack != nil {
+                // Coda IOSMainWindow.swift:1028-1042: the
+                // ONE LandscapeChromeBar is mounted at the
+                // window root, above Cover Flow; the row
+                // itself draws no bar. (Drawing one here
+                // too, over the page inset's bar, was the
+                // doubled overlapping bar, Jack 2026-12-14.)
+                if miniBarStyle == .aloha, player.currentTrack != nil {
                     // 经典 only: Aloha's original capsule, as on
                     // ordinary pages; no shortcut capsules — the
                     // back button above is the way out, as before

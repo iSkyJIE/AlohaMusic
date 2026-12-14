@@ -967,6 +967,9 @@ struct AlohaRootView: View {
     @ObservedObject var viewModel: AlohaViewModel
     var homePath: Binding<NavigationPath>? = nil
     @StateObject private var language = LanguageRefresh()
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @ObservedObject private var coverFlowCenter = AlohaCoverFlowCenter.shared
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #if DEBUG
@@ -996,10 +999,28 @@ struct AlohaRootView: View {
         }
             .id(language.tick)
             #if !ALOHA_APP
-            // Plugin root-layer Cover Flow (the app mounts
-            // its own above the TabView): pages publish,
-            // this overlay draws while landscape.
+            // Plugin root, exactly Coda's window root
+            // (IOSMainWindow.swift:1008-1042): Cover Flow
+            // overlay, then the ONE LandscapeChromeBar
+            // above it. Pages keep only its clearance
+            // (chromeAtRoot below; IOSMainWindow.swift:
+            // 1104,1355) — a page-drawn bar under this
+            // one was the doubled bar (Jack 2026-12-14).
+            .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
             .overlay { AlohaCoverFlowRootOverlay(settings: viewModel.settingsStore.settings) }
+            .overlay(alignment: .bottom) {
+                if orientation.isLandscape, miniBarStyle == .coda {
+                    AlohaLandscapeChromeBar(
+                        player: viewModel.player,
+                        accent: viewModel.settingsStore.settings.themeAccent,
+                        current: coverFlowCenter.top?.current,
+                        onSelect: { AlohaCoverFlowChrome.shared.request($0) })
+                        .padding(.horizontal, AlohaLandscapeChromeBar.sideInset)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .ignoresSafeArea()
+                }
+            }
             #endif
             // The colour theme (1.0.31, Yingxia ColorThemes):
             // the accent tints the home's controls and the mini
@@ -1753,6 +1774,29 @@ struct AlohaHomeView: View {
             // rotation must restore the subpage, not the home.
             .alohaBrowseDestinationsInPlugin(viewModel: viewModel)
             .alohaHomeDestinations(viewModel: viewModel, path: pathBinding)
+            #if !ALOHA_APP
+            // Landscape chrome shortcuts act in the plugin
+            // too (Coda selectLandscapeShortcut,
+            // IOSMainWindow.swift:1198-1202): push the
+            // section through 更多 — 云盘 pushes the cloud
+            // destination on the library stack
+            // (:1293-1303), never the library root alone.
+            .onAppear {
+                AlohaCoverFlowChrome.shared.registerHandler { shortcut in
+                    let tab: AlohaMainTab = switch shortcut {
+                    case .recommend: .recommend
+                    case .explore: .explore
+                    case .library, .cloud: .library
+                    case .recents: .history
+                    case .downloaded: .cache
+                    case .collections: .favorites
+                    }
+                    AlohaPluginNavPathStore.shared.path = shortcut == .cloud
+                        ? NavigationPath([AlohaHomeRoute.more, tab, AlohaLibraryRoute.cloud])
+                        : NavigationPath([AlohaHomeRoute.more, tab])
+                }
+            }
+            #endif
             .navigationTitle(L.string("plugin.title"))
             // The search field floats as a glass capsule under
             // the navigation bar while the page scrolls (Yingxia
@@ -4155,8 +4199,30 @@ extension EnvironmentValues {
 private struct AlohaPlayerInsetModifier: ViewModifier {
     let player: PlayerViewModel
     let contentGap: CGFloat
-    @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
-    @Environment(\.alohaClassicAccessoryAtRoot) private var classicAccessoryAtRoot
+    // Compile-time, not the environment marks the app
+    // root sets: those did not reach tab pages on device,
+    // so a page drew its own chrome bar under the root's
+    // (Jack screenshot 2026-12-14, two bars offset). The
+    // app root always mounts the landscape chrome bar /
+    // classic accessory (App/AlohaApp.swift); the plugin
+    // never does. One bar, as Coda draws one
+    // (IOSMainWindow.swift:1028-1042).
+    #if ALOHA_APP
+    private var chromeAtRoot: Bool { true }
+    private var classicAccessoryAtRoot: Bool { true }
+    #else
+    private var chromeAtRoot: Bool { false }
+    private var classicAccessoryAtRoot: Bool { false }
+    #endif
+    /// Plugin: while a Cover Flow row is up its screen
+    /// draws the chrome bar (the overlay above the page);
+    /// the page under it keeps clearance only, never a
+    /// second bar showing through the row's backdrop.
+    @ObservedObject private var coverFlowCenter = AlohaCoverFlowCenter.shared
+    private var coverFlowRowUp: Bool {
+        guard let top = coverFlowCenter.top else { return false }
+        return top.isDetail || top.allowsEmpty || !top.items.isEmpty
+    }
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// Live class for the accessory decision, as in
     /// `PlayerStrip`: SwiftUI's class can be stale across a
@@ -4202,7 +4268,7 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
             .onAppear { orientation.refresh() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if miniBarStyle == .coda, landscape {
-                    if chromeAtRoot {
+                    if chromeAtRoot || coverFlowRowUp {
                         // Coda's ordinary-page clearance is
                         // the bar's height alone
                         // (IOSMainWindow.swift:1104
@@ -4212,20 +4278,11 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         // (PhoneCoverFlow.swift:211).
                         Color.clear.frame(height: 52)
                     } else {
-                        AlohaLandscapeChromeBar(
-                            player: player, accent: player.themeAccent,
-                            current: nil,
-                            onSelect: { shortcut in
-                                if AlohaCoverFlowChrome.shared.hasHandler {
-                                    AlohaCoverFlowChrome.shared.request(shortcut)
-                                }
-                            })
-                            // LandscapeChromeBar.sideInset
-                            // (GlassTabBar.swift:416-426): 52
-                            // with a home indicator, else 16 —
-                            // the plugin bar was fixed at 52.
-                            .padding(.horizontal, AlohaLandscapeChromeBar.sideInset)
-                            .padding(.bottom, 12)
+                        // No root bar (a sheet outside the
+                        // root): clearance only, never a
+                        // second bar (Coda IOSMainWindow
+                        // .swift:1028-1042,1104).
+                        Color.clear.frame(height: 52)
                     }
                 } else if miniBarStyle == .coda, chromeAtRoot,
                           #available(iOS 26.0, *) {
