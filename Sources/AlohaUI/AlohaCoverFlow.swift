@@ -1063,6 +1063,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
 private struct AlohaCoverFlowScreen: View {
     let title: String
     let items: [AlohaCoverFlowItem]
+    var rowID: UUID? = nil
     let isLoading: Bool
     let settings: PluginSettings
     let player: PlayerViewModel
