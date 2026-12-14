@@ -2650,6 +2650,10 @@ struct AlohaCloudSongsView: View {
                 .alohaPlayerInset(player: viewModel.player)
             }
         }
+        // Showing page marks 云盘 (Coda coverFlowShortcut:
+        // the library destination in the path is the
+        // mark, IOSMainWindow.swift:1186-1191).
+        .onAppear { AlohaCoverFlowChrome.shared.setCurrent(.cloud) }
         .task(id: cloudPlatform?.provider ?? "") { await load() }
         .sheet(isPresented: $showLogin, onDismiss: { loginSession.end() }) {
             AlohaLoginSheet(settingsStore: viewModel.settingsStore,

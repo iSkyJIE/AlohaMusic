@@ -969,6 +969,9 @@ struct AlohaRootView: View {
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @ObservedObject private var coverFlowCenter = AlohaCoverFlowCenter.shared
+    @ObservedObject private var coverFlowChrome = AlohaCoverFlowChrome.shared
+    @State private var showCloudLogin = false
+    @StateObject private var cloudLoginSession = AlohaPlatformLoginSession()
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #if DEBUG
@@ -1006,13 +1009,24 @@ struct AlohaRootView: View {
             // 1104,1355) — a page-drawn bar under this
             // one was the doubled bar (Jack 2026-12-14).
             .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
-            .overlay { AlohaCoverFlowRootOverlay(settings: viewModel.settingsStore.settings) }
+            // Gated on the showing shortcut, as the app
+            // root is: a stale publisher from the page
+            // just left （音乐库 row over 探索/云盘登录）
+            // never covers the showing section (Coda
+            // derives the row from tab+path,
+            // IOSMainWindow.swift:1008-1026).
+            .overlay { AlohaCoverFlowRootOverlay(expected: coverFlowChrome.current, gated: true, settings: viewModel.settingsStore.settings) }
             .overlay(alignment: .bottom) {
                 if orientation.isLandscape, miniBarStyle == .coda {
                     AlohaLandscapeChromeBar(
                         player: viewModel.player,
                         accent: viewModel.settingsStore.settings.themeAccent,
-                        current: coverFlowCenter.top?.current,
+                        // Coda bar current
+                        // (IOSMainWindow.swift:1034):
+                        // the shortcut matching what is
+                        // shown, ordinary pages included —
+                        // not only a Cover Flow row's mark.
+                        current: coverFlowChrome.current ?? coverFlowCenter.top?.current,
                         onSelect: { AlohaCoverFlowChrome.shared.request($0) })
                         .padding(.horizontal, AlohaLandscapeChromeBar.sideInset)
                         .padding(.bottom, 12)
@@ -1020,6 +1034,15 @@ struct AlohaRootView: View {
                         .ignoresSafeArea()
                 }
             }
+            // 云盘 login gate (IOSMainWindow.swift:
+            // 1299-1301): the sheet, no page switch.
+            .onChange(of: coverFlowChrome.loginToken) { _, _ in showCloudLogin = true }
+            .sheet(isPresented: $showCloudLogin, onDismiss: { cloudLoginSession.end() }) {
+                AlohaLoginSheet(settingsStore: viewModel.settingsStore,
+                                initialSource: AlohaPluginManager.shared.enabledSources.first?.source.id ?? "",
+                                addsAccount: false, session: cloudLoginSession)
+            }
+            .onChange(of: cloudLoginSession.isFinished) { if $0 { showCloudLogin = false } }
             #endif
             // The colour theme (1.0.31, Yingxia ColorThemes):
             // the accent tints the home's controls and the mini
@@ -1311,7 +1334,15 @@ private struct AlohaPluginNavigationPage: View {
             }
         }
         .task { historyCount = await viewModel.loadAllHistory().count }
-        .onAppear { Task { historyCount = await viewModel.loadAllHistory().count } }
+        .onAppear {
+            Task { historyCount = await viewModel.loadAllHistory().count }
+            // Back on the More list: no shortcut page is
+            // showing (Coda coverFlowShortcut on a page
+            // with no trailing destination marks its tab,
+            // IOSMainWindow.swift:1186-1191 — More has
+            // none).
+            AlohaCoverFlowChrome.shared.setCurrent(nil)
+        }
         // Value destinations (Coda Navigation.swift:203):
         // anonymous pushes are not in the path and rotation
         // dropped recommend/explore back to this page.
@@ -1404,8 +1435,24 @@ private struct AlohaPluginNavigationPage: View {
             startsAtMusicSettings: false, embedded: true)
     }
 
+    /// The landscape shortcut a section page marks
+    /// (GlassTabBar.swift:376-408 leading/trailing);
+    /// sections the bar has no shortcut for mark none.
+    private func shortcut(for tab: AlohaMainTab) -> AlohaCoverFlowShortcut? {
+        switch tab {
+        case .recommend: .recommend
+        case .explore: .explore
+        case .library: .library
+        case .history: .recents
+        case .cache: .downloaded
+        case .favorites: .collections
+        default: nil
+        }
+    }
+
     @ViewBuilder
     private func destination(_ tab: AlohaMainTab) -> some View {
+        Group {
         switch tab {
         case .home, .more: EmptyView()
         case .playlists: MyPlaylistsView(viewModel: viewModel, path: Binding(
@@ -1423,6 +1470,13 @@ private struct AlohaPluginNavigationPage: View {
         case .library: AlohaLibraryView(viewModel: viewModel)
         case .settings: projectSettingsPage
         }
+        }
+        // The showing section records its shortcut, as
+        // Coda derives it from tab+path
+        // (IOSMainWindow.swift:1186-1191,1034) — entered
+        // by tile or by capsule alike, so the lens
+        // slides to the page actually showing.
+        .onAppear { AlohaCoverFlowChrome.shared.setCurrent(shortcut(for: tab)) }
     }
 }
 
@@ -1775,13 +1829,23 @@ struct AlohaHomeView: View {
             .alohaHomeDestinations(viewModel: viewModel, path: pathBinding)
             #if !ALOHA_APP
             // Landscape chrome shortcuts act in the plugin
-            // too (Coda selectLandscapeShortcut,
-            // IOSMainWindow.swift:1198-1202): push the
-            // section through 更多 — 云盘 pushes the cloud
-            // destination on the library stack
-            // (:1293-1303), never the library root alone.
+            // too, Coda's whole switch: `selectLandscape
+            // Shortcut`/`openShortcut` direction by capsule
+            // order (IOSMainWindow.swift:1198-1210), then
+            // `applyShortcut` (:1293-1305) — 云盘 asks for
+            // a login first and opens nothing, 音乐库 pops
+            // to its root, a trailing shortcut lands on
+            // that destination, never the library root
+            // alone. The page pushes left/right with the
+            // capsule order (`slide`, :1252-1291;
+            // PageSlide 0.38s 0.32/0.72/0/1).
             .onAppear {
                 AlohaCoverFlowChrome.shared.registerHandler { shortcut in
+                    let chrome = AlohaCoverFlowChrome.shared
+                    if shortcut == .cloud, !AlohaCoverFlowChrome.hasCloudPlatform {
+                        chrome.requestLogin()
+                        return
+                    }
                     let tab: AlohaMainTab = switch shortcut {
                     case .recommend: .recommend
                     case .explore: .explore
@@ -1790,11 +1854,32 @@ struct AlohaHomeView: View {
                     case .downloaded: .cache
                     case .collections: .favorites
                     }
+                    // Already there: 音乐库 pops its stack
+                    // to root (applyShortcut :1295), every
+                    // other shortcut is a no-op — re-setting
+                    // the same path reloaded the page.
+                    if shortcut == chrome.current {
+                        if shortcut == .library {
+                            var path = NavigationPath()
+                            path.append(AlohaHomeRoute.more)
+                            path.append(tab)
+                            AlohaPluginNavPathStore.shared.path = path
+                        }
+                        return
+                    }
+                    let forward = shortcut.orderIndex >= (chrome.current?.orderIndex ?? 0)
+                    AlohaPageSlideDirection.set(forward)
+                    chrome.setCurrent(shortcut)
                     var path = NavigationPath()
                     path.append(AlohaHomeRoute.more)
                     path.append(tab)
                     if shortcut == .cloud { path.append(AlohaLibraryRoute.cloud) }
                     AlohaPluginNavPathStore.shared.path = path
+                    #if os(iOS)
+                    if !UIAccessibility.isReduceMotionEnabled {
+                        AlohaPageSlide.push(forward: forward)
+                    }
+                    #endif
                 }
             }
             #endif

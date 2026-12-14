@@ -1999,15 +1999,23 @@ struct NowPlayingMoreMenu: View {
         }
     }
 
-    /// 简约 takes Coda's portrait menu alone
-    /// (NowPlayingView.swift:1677-1708); the other four skins
-    /// keep Yingxia's menu below, unchanged.
+    /// 简约 takes Coda's portrait menu first
+    /// (NowPlayingView.swift:1677-1708), then every other
+    /// function of our player's menu (Yingxia
+    /// `MusicNowPlayingScreen.swift:299-369`) — Jack
+    /// 2026-12-14: 简约更多菜单接上我们播放器更多菜单全部
+    /// 功能. Duplicates appear once, in Coda's form:
+    /// go-to album/artist, lyrics timing, sleep timer,
+    /// download. The other four skins keep Yingxia's
+    /// menu below, unchanged.
     @ViewBuilder
     private var content: some View {
         if labelStyle == .coda {
             codaContent
+            Divider()
+            yingxiaContent(coda: true)
         } else {
-            yingxiaContent
+            yingxiaContent(coda: false)
         }
     }
 
@@ -2019,7 +2027,7 @@ struct NowPlayingMoreMenu: View {
     /// "Choose Lyrics…" is the candidate picker (1.0.102); the hand-edit editor keeps its own entry
     /// (Aloha's own feature — Yingxia has no hand-edit editor). Sound (1.0.106) follows Quality.
     @ViewBuilder
-    private var yingxiaContent: some View {
+    private func yingxiaContent(coda: Bool) -> some View {
         if let track = player.currentTrack {
             Button {
                 player.toggleLikeCurrentTrack()
@@ -2042,8 +2050,10 @@ struct NowPlayingMoreMenu: View {
             // New Playlist… closes the player first: the name
             // prompt is asked at the root, under this cover.
             MusicPlaylistMenu(tracks: [track], viewModel: viewModel, onCreate: { player.nowPlayingPresented = false })
-            artistItems(track)
-            if let viewAlbum = player.onViewAlbum, showsAlbumItem(track) {
+            if !coda {
+                artistItems(track)
+            }
+            if !coda, let viewAlbum = player.onViewAlbum, showsAlbumItem(track) {
                 Button {
                     viewAlbum(track)
                 } label: {
@@ -2080,7 +2090,7 @@ struct NowPlayingMoreMenu: View {
                 } label: {
                     Label(L.string("lyrics.editorTitle"), systemImage: "text.quote")
                 }
-                if player.lyricsStore?.hasSyncedLyrics == true {
+                if !coda, player.lyricsStore?.hasSyncedLyrics == true {
                     Button {
                         onShowLyricsTiming()
                     } label: {
@@ -2134,7 +2144,20 @@ struct NowPlayingMoreMenu: View {
         // song, channel stream or not — the page itself says
         // when the playing stream can't be tapped (HLS).
         MusicSoundMenuButton { menuSheet = .sound }
-        downloadItems
+        if !coda {
+            downloadItems
+        }
+        if coda {
+            // Coda's playback controls (NowPlayingView.swift:
+            // 1748-1762): shuffle toggle beside repeat.
+            Toggle(isOn: Binding(
+                get: { player.queue?.isShuffling == true },
+                set: { _ in player.toggleShuffle() }
+            )) {
+                Label(L.string("nowplaying.shuffle"), systemImage: "shuffle")
+            }
+            .disabled((player.queue?.tracks.count ?? 0) < 2)
+        }
         // Yingxia's `MusicRepeatPicker`
         // (`MusicNowPlayingScreen.swift:468-478`): the label
         // carries the current mode's symbol (`repeat`, One's
@@ -2168,7 +2191,9 @@ struct NowPlayingMoreMenu: View {
             Label(L.string("nowplaying.menu.playerStyle"), systemImage: "paintpalette")
         }
         .pickerStyle(.menu)
-        SleepTimerMenu(player: player)
+        if !coda {
+            SleepTimerMenu(player: player)
+        }
         Button(role: .destructive) {
             player.stop()
         } label: {
@@ -2176,10 +2201,11 @@ struct NowPlayingMoreMenu: View {
         }
     }
 
-    /// 简约's menu is Coda's portrait menu alone, in Coda's
-    /// order (NowPlayingView.swift:1677-1708): lyrics source,
-    /// lyrics timing, sleep timer, go to album / artist, share,
-    /// download. No Yingxia item appears here. Coda copy with
+    /// 简约's menu opens with Coda's portrait menu, in
+    /// Coda's order (NowPlayingView.swift:1677-1708):
+    /// lyrics source, lyrics timing, sleep timer, go to
+    /// album / artist, share, download; `content` then
+    /// appends the rest of our player's menu. Coda copy with
     /// no Aloha localization key yet is Coda's own literal
     /// (gap: Resources not touched here); album/share omit
     /// themselves when Aloha has nothing to open/share, as

@@ -1293,7 +1293,7 @@ struct CodaPlayerSkinView: View {
         case .comments:
             if let track = player.currentTrack, let commentsStore,
                commentsStore.trackKey == AlohaSongCommentsStore.key(for: track) {
-                AlohaSongCommentsColumn(track: track, model: commentsStore,
+                AlohaSongCommentsColumn(track: track, model: commentsStore, accent: accent,
                                         onLogin: { openCommentsLogin(commentsStore) })
                     .id(commentsStore.trackKey)
                     .transition(.opacity)
@@ -1334,7 +1334,7 @@ struct CodaPlayerSkinView: View {
                     onControlsVisibilityChange: onControlsVisibilityChange)
                     .id(key)
             } else if store.isLoading {
-                ProgressView().controlSize(.small).tint(.white)
+                AlohaLoadingMark(size: 44, color: accent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(key)
             } else {
@@ -1462,7 +1462,7 @@ struct CodaPlayerSkinView: View {
             } label: {
                 HStack(spacing: 4) {
                     if player.changingQuality {
-                        ProgressView().controlSize(.mini).tint(.white)
+                        AlohaLoadingMark(size: 12, color: accent)
                     } else if level == .lossless || level == .hires || level == .master
                         || level == .highest {
                         AlohaQualityWaveMark()
@@ -1599,7 +1599,8 @@ struct CodaPlayerSkinView: View {
         .accessibilityValue(active ? L.string("coda.player.enabled") : "")
     }
 
-    /// Play/pause with the loading spinner inside the button,
+    /// Play/pause with Aloha's loading mark (Settings
+    /// dots/Classic, theme accent) inside the button,
     /// still tappable while resolving — including while
     /// playing (PlayerBar.swift:1078-1105). Aloha exposes no
     /// buffering flag, so resolving is the loading signal.
@@ -1612,7 +1613,7 @@ struct CodaPlayerSkinView: View {
         } label: {
             ZStack {
                 if loading {
-                    ProgressView().tint(.white)
+                    AlohaLoadingMark(size: size, color: accent)
                 } else {
                     Image(systemName: icon)
                         .font(.system(size: size, weight: .semibold))
@@ -6052,6 +6053,8 @@ final class AlohaSongCommentsStore: ObservableObject {
 struct AlohaSongCommentsColumn: View {
     let track: PlaylistTrack
     @ObservedObject var model: AlohaSongCommentsStore
+    /// Colour-theme accent for the loading mark.
+    let accent: Color
     /// Opens the existing login sheet for this platform when
     /// signed out; nil keeps the plain login hint.
     var onLogin: (() -> Void)? = nil
@@ -6146,7 +6149,7 @@ struct AlohaSongCommentsColumn: View {
             LazyVStack(alignment: .leading, spacing: 20) {
                 if model.comments.isEmpty {
                     if model.isLoading {
-                        ProgressView().tint(.white)
+                        AlohaLoadingMark(size: 44, color: accent)
                             .frame(maxWidth: .infinity, minHeight: 140)
                     } else if let error = model.errorMessage {
                         VStack(spacing: 16) {
@@ -6190,7 +6193,7 @@ struct AlohaSongCommentsColumn: View {
                         Button {
                             Task { await model.loadMore() }
                         } label: {
-                            if model.isLoadingMore { ProgressView().tint(.white) }
+                            if model.isLoadingMore { AlohaLoadingMark(size: 24, color: accent) }
                             else {
                                 Text(L.string(model.loadMoreError == nil
                                               ? "coda.comments.loadMore" : "coda.comments.retry"))
@@ -6346,7 +6349,7 @@ struct AlohaSongCommentsColumn: View {
                         }
                     } label: {
                         Group {
-                            if model.isSubmitting { ProgressView().tint(.white) }
+                            if model.isSubmitting { AlohaLoadingMark(size: 24, color: accent) }
                             else { Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)) }
                         }
                         .frame(width: 42, height: 42)
@@ -6681,7 +6684,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         // (NowPlayingAddToPlaylistColumn.swift:145-152).
         .modifier(AlohaPlayerPanelKeyboardInset())
         .disabled(isSaving)
-        .overlay { if isSaving { ProgressView().tint(.white) } }
+        .overlay { if isSaving { AlohaLoadingMark(size: 36, color: accent) } }
         .task(id: platforms.map(\.provider).joined(separator: "|")) {
             await loadPlatforms()
         }
@@ -8221,8 +8224,11 @@ private struct AlohaSourcePickerSheet: View {
             .disabled(player.changingQuality)
             .overlay {
                 if player.changingQuality {
-                    ProgressView(L.string("coda.sourcePicker.switching"))
-                        .padding(16)
+                    VStack(spacing: 12) {
+                        AlohaLoadingMark(size: 36, color: player.themeAccent)
+                        Text(L.string("coda.sourcePicker.switching"))
+                    }
+                    .padding(16)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
@@ -8451,7 +8457,7 @@ private struct AlohaSourcePickerSheet: View {
             if section.rows.isEmpty {
                 if isComparing {
                     HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
+                        AlohaLoadingMark(size: 20, color: player.themeAccent)
                         Text(L.string("coda.sourcePicker.loadingQuality"))
                             .foregroundStyle(.secondary)
                     }
@@ -8635,7 +8641,7 @@ private struct AlohaSourceOptionLabel: View {
             }
             Spacer(minLength: 8)
             if isLoading {
-                ProgressView().controlSize(.small)
+                AlohaLoadingMark(size: 20, color: accent)
             } else if isCurrent {
                 Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(accent)
             } else if isAvailable {

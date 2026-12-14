@@ -136,6 +136,26 @@ final class AlohaCoverFlowChrome: ObservableObject {
     static let shared = AlohaCoverFlowChrome()
     @Published private(set) var pending: AlohaCoverFlowShortcut?
     @Published private(set) var pendingToken = 0
+    /// The shortcut page now showing, plugin side. Coda
+    /// derives it from tab+path every frame
+    /// (`coverFlowShortcut`, IOSMainWindow.swift:
+    /// 1186-1191, bar current :1034 `?? .tab(selectedTab)`);
+    /// the plugin has one stack whose `NavigationPath`
+    /// cannot be inspected, so the showing section
+    /// records itself here (destination `onAppear`, the
+    /// shortcut handler) and the root bar/row read it.
+    /// Reading only the Cover Flow publisher left
+    /// ordinary pages （探索） with no mark at all and a
+    /// stale row's mark （音乐库） after switching away —
+    /// the lens slid back to 音乐库 over the 探索 page
+    /// (Jack 2026-12-14).
+    @Published private(set) var current: AlohaCoverFlowShortcut?
+    /// 云盘 with no signed-in cloud platform asks for a
+    /// login and opens nothing (Coda `applyShortcut`,
+    /// IOSMainWindow.swift:1299-1301; `choose` hands the
+    /// mark back after 0.8s, GlassTabBar.swift:537-545).
+    /// The root presenting the sheet observes this.
+    @Published private(set) var loginToken = 0
     private(set) var hasHandler = false
     /// Direct delivery to the app navigation. The
     /// Published/onChange path alone left taps dead on
@@ -159,6 +179,22 @@ final class AlohaCoverFlowChrome: ObservableObject {
         } else {
             pending = shortcut
             pendingToken += 1
+        }
+    }
+
+    func setCurrent(_ shortcut: AlohaCoverFlowShortcut?) {
+        if current != shortcut { current = shortcut }
+    }
+
+    func requestLogin() { loginToken += 1 }
+
+    /// AggregateMode.hasCloud (Coda AggregateMode:109):
+    /// a signed-in enabled platform with a music cloud
+    /// drive. The 云盘 shortcut's login gate reads this
+    /// (IOSMainWindow.swift:1299-1301).
+    static var hasCloudPlatform: Bool {
+        AlohaPluginManager.shared.browsingPlatforms.contains {
+            $0.isSignedIn && $0.descriptor.supports("cloud")
         }
     }
 }

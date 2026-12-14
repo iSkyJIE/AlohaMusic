@@ -120,12 +120,16 @@ private struct AlohaMainNavigation: View {
     /// Cleared when More's stack empties or a bar tab
     /// is tapped, so a More-tile page never matches it.
     @State private var moreShortcutTarget: MainTab?
+    /// 云盘 login gate sheet (Coda showLogin,
+    /// IOSMainWindow.swift:906,1299-1301).
+    @State private var showCloudLogin = false
+    @StateObject private var cloudLoginSession = AlohaPlatformLoginSession()
 
     private var landscapeShortcut: AlohaCoverFlowShortcut? {
         switch selection {
         case .recommend: .recommend
         case .explore: .explore
-        case .library: .library
+        case .library: chromeShortcut == .cloud ? .cloud : .library
         case .history: .recents
         case .cache: .downloaded
         case .favorites: .collections
@@ -300,24 +304,21 @@ private struct AlohaMainNavigation: View {
         }
         .overlay(alignment: .bottom) {
             if showsChromeBar {
-                GeometryReader { proxy in
-                    // LandscapeChromeBar.sideInset
-                    // (GlassTabBar.swift:416-426): 52 with
-                    // a home indicator, else 16.
-                    let sideInset: CGFloat =
-                        (proxy.safeAreaInsets.bottom > 0
-                         || proxy.safeAreaInsets.leading > 0) ? 52 : 16
-                    AlohaLandscapeChromeBar(
-                        player: viewModel.player,
-                        accent: viewModel.settingsStore.settings.themeAccent,
-                        current: landscapeShortcut,
-                        onSelect: applyCoverFlowShortcut)
-                        .padding(.horizontal, sideInset)
-                        .padding(.bottom, 12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity,
-                               alignment: .bottom)
-                }
-                .ignoresSafeArea()
+                // LandscapeChromeBar.sideInset verbatim
+                // (GlassTabBar.swift:416-426): 52 with a
+                // home indicator, else 16 — bottom inset
+                // only; the invented `|| leading` widened
+                // the bar's margins on Duo.
+                AlohaLandscapeChromeBar(
+                    player: viewModel.player,
+                    accent: viewModel.settingsStore.settings.themeAccent,
+                    current: landscapeShortcut,
+                    onSelect: applyCoverFlowShortcut)
+                    .padding(.horizontal, AlohaLandscapeChromeBar.sideInset)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .bottom)
+                    .ignoresSafeArea()
             }
         }
         // Geometry only refreshes the shared window
@@ -394,6 +395,12 @@ private struct AlohaMainNavigation: View {
         .onChange(of: paths[.more]?.count) { _, count in
             if count == 0 { moreShortcutTarget = nil }
         }
+        .sheet(isPresented: $showCloudLogin, onDismiss: { cloudLoginSession.end() }) {
+            AlohaLoginSheet(settingsStore: viewModel.settingsStore,
+                            initialSource: AlohaPluginManager.shared.enabledSources.first?.source.id ?? "",
+                            addsAccount: false, session: cloudLoginSession)
+        }
+        .onChange(of: cloudLoginSession.isFinished) { if $0 { showCloudLogin = false } }
         .tint(viewModel.settingsStore.settings.themeAccent)
         // Yingxia ColorThemes.swift:425-428: custom scheme wins.
         .preferredColorScheme(resolvedScheme)
@@ -443,18 +450,28 @@ private struct AlohaMainNavigation: View {
     /// or any choice the tab editor moved there) is pushed on
     /// More's stack, so the app opens on that page itself, not
     /// on the More list. A launch page in the bar just selects.
-    /// Coda `applyShortcut` (IOSMainWindow.swift:1302-1315):
+    /// Coda `applyShortcut` (IOSMainWindow.swift:1293-1303):
     /// a leading tab pops to root when it is 音乐库 or already
-    /// selected; trailing shortcuts open their library page.
-    /// Aloha sections folded into More are pushed there, as
-    /// the launch page is. 云盘 lands on 音乐库 (its cloud
-    /// list is a library-local push); 收藏 is Aloha's
-    /// favorites section.
+    /// selected; a trailing library shortcut sets the
+    /// library path to that destination — 云盘 pushes
+    /// Destination.cloud on the library stack, it does
+    /// not land on the library root. Aloha sections
+    /// folded into More are pushed there, as the launch
+    /// page is; 收藏 is Aloha's favorites section.
     private func applyCoverFlowShortcut(_ shortcut: AlohaCoverFlowShortcut) {
         // Chrome-bar / Cover Flow taps only exist in
         // 沉浸; a pending request left over from a set
         // switch must not drive 经典 navigation.
         guard miniBarStyle == .coda else { return }
+        // 云盘 asks for a login first and opens nothing
+        // (Coda applyShortcut, IOSMainWindow.swift:
+        // 1299-1301; PhoneCoverFlow.select :382-383) —
+        // switching to a cloud page that only shows a
+        // login button was the wrong landing.
+        if shortcut == .cloud, !AlohaCoverFlowChrome.hasCloudPlatform {
+            showCloudLogin = true
+            return
+        }
         let target: MainTab = switch shortcut {
         case .recommend: .recommend
         case .explore: .explore
@@ -491,13 +508,17 @@ private struct AlohaMainNavigation: View {
         let foldedShowing = selection == .more
             && !barTabs.contains(target)
             && moreShortcutTarget == target
-            && paths[.more]?.count == 1
+            && paths[.more]?.count == (shortcut == .cloud ? 2 : 1)
         if shortcut == landscapeShortcut, target == selection || foldedShowing {
             chromeShortcut = shortcut
             // Folded page already up: a true no-op —
             // resetting More's path is the reload.
             if foldedShowing { return }
-            if shortcut == .library || shortcut == .cloud {
+            if shortcut == .cloud {
+                // Already on 云盘: a true no-op, never a
+                // pop back to the library root.
+                return
+            } else if shortcut == .library {
                 paths[.library] = NavigationPath()
             } else if barTabs.contains(target) {
                 paths[target] = NavigationPath()
@@ -536,9 +557,7 @@ private struct AlohaMainNavigation: View {
         // picture + live row together made switching laggier
         // than before the root row (Jack 2026-12-13).
         let rowBefore = landscape && coverFlowCenter.top != nil
-            && (coverFlowCenter.top?.current == landscapeShortcut
-                || (landscapeShortcut == .cloud
-                    && coverFlowCenter.top?.current == .library))
+            && coverFlowCenter.top?.current == landscapeShortcut
         let rowAfter: Bool = switch shortcut {
         case .library, .cloud, .recents, .collections: true
         case .recommend, .explore, .downloaded: false
@@ -564,10 +583,10 @@ private struct AlohaMainNavigation: View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            if shortcut == .library || shortcut == .cloud {
+            if shortcut == .library {
                 paths[.library] = NavigationPath()
             }
-            openSection(target)
+            openSection(target, cloud: shortcut == .cloud)
         }
         if rowInvolved {
             // Still page under the moving row; only the
@@ -584,14 +603,28 @@ private struct AlohaMainNavigation: View {
         }
     }
 
-    private func openSection(_ tab: MainTab) {
+    private func openSection(_ tab: MainTab, cloud: Bool = false) {
         if barTabs.contains(tab) {
-            if selection == tab { paths[tab] = NavigationPath() }
+            // 云盘: library path = [.cloud] (Coda
+            // IOSMainWindow.swift:1302); other sections
+            // pop to root when already selected.
+            if cloud {
+                paths[tab] = NavigationPath([AlohaLibraryRoute.cloud])
+            } else if selection == tab {
+                paths[tab] = NavigationPath()
+            }
             selection = tab
         } else {
             selection = .more
             moreShortcutTarget = tab
-            paths[.more] = NavigationPath([tab])
+            if cloud {
+                var path = NavigationPath()
+                path.append(tab)
+                path.append(AlohaLibraryRoute.cloud)
+                paths[.more] = path
+            } else {
+                paths[.more] = NavigationPath([tab])
+            }
         }
     }
 
@@ -610,6 +643,7 @@ private struct AlohaMainNavigation: View {
     /// tiles push (`AppMorePage.destination`).
     @ViewBuilder
     private func moreDestination(_ tab: MainTab, path: Binding<NavigationPath>) -> some View {
+        Group {
         switch tab {
         case .home:
             AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
@@ -633,6 +667,32 @@ private struct AlohaMainNavigation: View {
         case .library: AlohaLibraryView(viewModel: viewModel)
         case .settings: settingsPage
         case .more: EmptyView()
+        }
+        }
+        .onAppear {
+            // A folded section entered by More tile marks
+            // its capsule shortcut, as Coda's bar keeps
+            // the tab marked on pages below it
+            // (IOSMainWindow.swift:1033-1034) — without
+            // this the lens sat on the previous shortcut
+            // over the folded page, and the next capsule
+            // tap pushed the wrong way.
+            guard selection == .more else { return }
+            // 云盘 folded: the library page under the
+            // cloud page must not overwrite the cloud
+            // mark (path [library, cloud]).
+            if tab == .library, chromeShortcut == .cloud,
+               (paths[.more]?.count ?? 0) >= 2 { return }
+            moreShortcutTarget = tab
+            chromeShortcut = switch tab {
+            case .recommend: .recommend
+            case .explore: .explore
+            case .library: .library
+            case .history: .recents
+            case .cache: .downloaded
+            case .favorites: .collections
+            default: nil
+            }
         }
     }
 

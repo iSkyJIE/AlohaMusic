@@ -18,14 +18,14 @@ final class AlohaPluginWebPage: NSObject, AlohaPluginPage, Identifiable, WKNavig
     let plugin: AlohaPluginManifest
     let webView: WKWebView
     private(set) var title = ""
-    private let request: AlohaAlohaPluginPageRequest
+    private let request: AlohaPluginPageRequest
     private weak var interface: AlohaPluginInterface?
     private var navigation: CheckedContinuation<Void, Error>?
     private var navigationTimeout: Task<Void, Never>?
     private var isLost = false
     private var isClosed = false
 
-    init(request: AlohaAlohaPluginPageRequest, plugin: AlohaPluginManifest, interface: AlohaPluginInterface) {
+    init(request: AlohaPluginPageRequest, plugin: AlohaPluginManifest, interface: AlohaPluginInterface) {
         self.request = request
         self.plugin = plugin
         self.interface = interface
@@ -195,7 +195,7 @@ final class AlohaPluginWebPage: NSObject, AlohaPluginPage, Identifiable, WKNavig
         }
     }
 
-    static func fetchRequest(_ body: Any, page: AlohaAlohaPluginPageRequest) -> URLRequest? {
+    static func fetchRequest(_ body: Any, page: AlohaPluginPageRequest) -> URLRequest? {
         guard let object = body as? [String: Any], let address = object["url"] as? String, let url = URL(string: address),
               url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443,
               let host = url.host?.lowercased(), page.fetchHosts.contains(host) else { return nil }
