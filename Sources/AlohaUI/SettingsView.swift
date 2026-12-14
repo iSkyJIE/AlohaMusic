@@ -433,6 +433,66 @@ final class AlohaSettingsRouteStore: ObservableObject {
     @Published var route: SettingsRoute?
 }
 
+/// Second-level settings page (inside a SettingsRoute page),
+/// held outside the view for the same reason: valueless
+/// `NavigationLink`s are not in the navigation path, so a
+/// hierarchy rebuild on returning from the background
+/// dropped every settings subpage back to the settings
+/// root (Jack 2026-12-14, all items). Coda's links carry
+/// values into its path (SettingsView.swift:101-112 in
+/// Wow-CaiCai/Coda); here the pushed page's id survives
+/// the rebuild and re-presents. A nil write while the
+/// scene is not active is the rebuild tearing the
+/// destination down, not the user backing out, so it is
+/// ignored — backing out only happens while active.
+@MainActor
+final class AlohaSettingsSubrouteStore: ObservableObject {
+    static let shared = AlohaSettingsSubrouteStore()
+    @Published var current: String?
+
+    func binding(id: String, sceneActive: Bool) -> Binding<AlohaSettingsSubrouteID?> {
+        Binding(get: { self.current == id ? AlohaSettingsSubrouteID(id: id) : nil },
+                set: { if $0 == nil, sceneActive, self.current == id { self.current = nil } })
+    }
+}
+
+struct AlohaSettingsSubrouteID: Identifiable, Hashable { let id: String }
+
+/// A settings row that pushes `destination`, preserving
+/// the push across background hierarchy rebuilds (see
+/// `AlohaSettingsSubrouteStore`). Form rows get the
+/// chevron a `NavigationLink` drew; card/toolbar rows
+/// already carry their own, so they opt out.
+struct AlohaPreservedSettingsLink<Destination: View, Label: View>: View {
+    let id: String
+    var showsChevron = true
+    @ViewBuilder var destination: () -> Destination
+    @ViewBuilder var label: () -> Label
+    @ObservedObject private var store = AlohaSettingsSubrouteStore.shared
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Button { store.current = id } label: {
+            if showsChevron {
+                HStack(spacing: 8) {
+                    label()
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            } else {
+                label()
+            }
+        }
+        .buttonStyle(.plain)
+        .navigationDestination(item: store.binding(id: id, sceneActive: scenePhase == .active)) { _ in
+            destination()
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
@@ -477,6 +537,7 @@ struct SettingsView: View {
     /// straight at 来源与账号 / 插件.
     let startsAtRoute: SettingsRoute?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     /// Platform accounts (Coda 0.1.6 MusicAccountsSection):
     /// platforms exist only while a plugin provides them.
@@ -490,7 +551,7 @@ struct SettingsView: View {
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = false) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = true) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -508,8 +569,14 @@ struct SettingsView: View {
     }
 
     private var routeBinding: Binding<SettingsRoute?> {
+        // A nil write while not active is a background
+        // hierarchy rebuild tearing the destination down,
+        // not backing out (that only happens while
+        // active) — ignoring it keeps the subpage up on
+        // return (Jack 2026-12-14).
         preservesRoute
-            ? Binding(get: { routeStore.route }, set: { routeStore.route = $0 })
+            ? Binding(get: { routeStore.route },
+                      set: { if $0 != nil || scenePhase == .active { routeStore.route = $0 } })
             : $route
     }
 
@@ -574,6 +641,11 @@ struct SettingsView: View {
                 LyricsServerEditorView(settingsStore: settingsStore)
             }
             .alohaPluginInterfaceHost()
+            .onAppear {
+                if preservesRoute, let startsAtRoute, routeStore.route == nil {
+                    routeStore.route = startsAtRoute
+                }
+            }
             .task { await AlohaPluginManager.shared.bootstrap() }
     }
 
@@ -854,7 +926,7 @@ struct SettingsView: View {
     /// Compiled out of the IPA entirely.
     private var pluginAccountSection: some View {
         Section {
-            NavigationLink {
+            AlohaPreservedSettingsLink(id: "music-accounts") {
                 AlohaAccountsView(settingsStore: settingsStore)
             } label: {
                 HStack(spacing: 14) {
@@ -880,7 +952,7 @@ struct SettingsView: View {
 
     private var music140SoundSection: some View {
             Section {
-                NavigationLink {
+                AlohaPreservedSettingsLink(id: "music-sound-140") {
                     MusicSoundForm(accent: settingsStore.settings.themeAccent,
                                    amber: settingsStore.settings.themeAmber,
                                    settingsStore: settingsStore)
@@ -903,7 +975,7 @@ struct SettingsView: View {
 
     private var music140LyricsAppearanceSection: some View {
             Section {
-                NavigationLink {
+                AlohaPreservedSettingsLink(id: "music-lyrics-appearance-140") {
                     LyricsAppearanceView(settingsStore: settingsStore)
                 } label: {
                     HStack {
@@ -1008,7 +1080,7 @@ struct SettingsView: View {
                                   title: L.string("settings.controlsStyle.title"))
             }
             .accessibilityIdentifier("settings.controlsStyle")
-            NavigationLink {
+            AlohaPreservedSettingsLink(id: "loading-animation") {
                 AlohaLoadingAnimationView(settingsStore: settingsStore)
             } label: {
                 SettingsFormLabel(symbol: "circle.dotted", tint: .indigo,
@@ -1088,7 +1160,7 @@ struct SettingsView: View {
     /// ("Off", "Rock · Crossfade", …) and pushes the sound page.
     private var soundSection: some View {
         Section {
-            NavigationLink {
+            AlohaPreservedSettingsLink(id: "sound") {
                 MusicSoundForm(accent: settingsStore.settings.themeAccent,
                                amber: settingsStore.settings.themeAmber,
                                settingsStore: settingsStore)
@@ -1118,7 +1190,7 @@ struct SettingsView: View {
     /// `lookValue`, `MusicPlayerViews.swift:761-763`).
     private var lyricsAppearanceSection: some View {
         Section {
-            NavigationLink {
+            AlohaPreservedSettingsLink(id: "lyrics-appearance") {
                 LyricsAppearanceView(settingsStore: settingsStore)
             } label: {
                 HStack(spacing: 8) {
@@ -1229,7 +1301,7 @@ struct SettingsView: View {
 
     private var colorThemeSection: some View {
         Section {
-            NavigationLink {
+            AlohaPreservedSettingsLink(id: "color-theme-music") {
                 ColorThemeSettingsView(settingsStore: settingsStore)
             } label: {
                 HStack(spacing: 10) {
@@ -2011,7 +2083,7 @@ struct AlohaStorageDetailView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @StateObject private var model: AlohaStorageModel
     let viewModel: AlohaViewModel?
-    @State private var showCachedSongs = false
+    @ObservedObject private var subrouteStore = AlohaSettingsSubrouteStore.shared
     @State private var pendingDeletion: AlohaStorageModel.Item?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -2032,7 +2104,7 @@ struct AlohaStorageDetailView: View {
                 } label: {
                     Label(L.string("storage.appUsage"), systemImage: "internaldrive")
                 }
-                Button { showCachedSongs = true } label: {
+                Button { subrouteStore.current = "cached-songs" } label: {
                     HStack {
                         Label(L.string("storage.downloaded"), systemImage: "arrow.down.circle")
                         Spacer()
@@ -2071,7 +2143,7 @@ struct AlohaStorageDetailView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("downloads.storage"))
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(isPresented: $showCachedSongs) {
+        .navigationDestination(item: subrouteStore.binding(id: "cached-songs", sceneActive: scenePhase == .active)) { _ in
             if let viewModel {
                 MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
                                    player: viewModel.player, viewModel: viewModel)
@@ -2936,7 +3008,7 @@ struct AlohaBackupView: View {
                 // Yingxia 订阅列表 (BackupViews.swift:55-61):
                 // export/import rows, indigo/teal tiles.
                 Section {
-                    NavigationLink {
+                    AlohaPreservedSettingsLink(id: "subscription-export") {
                         AlohaSubscriptionExportView(settingsStore: settingsStore, subscription: subscription,
                                                     lxSources: lxSources, extSources: extSources)
                     } label: {
@@ -2944,7 +3016,7 @@ struct AlohaBackupView: View {
                                           title: L.string("settings.backup.subscriptions.export"),
                                           titleColor: .primary)
                     }
-                    NavigationLink {
+                    AlohaPreservedSettingsLink(id: "subscription-import") {
                         AlohaSubscriptionImportView(settingsStore: settingsStore, subscription: subscription,
                                                     lxSources: lxSources, extSources: extSources)
                     } label: {
@@ -2959,7 +3031,7 @@ struct AlohaBackupView: View {
                 }
                 Section {
                     if webdav.isConfigured {
-                        NavigationLink {
+                        AlohaPreservedSettingsLink(id: "webdav-server") {
                             AlohaWebDAVServerView(webdav: webdav, settingsStore: settingsStore)
                         } label: {
                             SettingsFormLabel(symbol: "server.rack", tint: .blue,
@@ -2984,7 +3056,7 @@ struct AlohaBackupView: View {
                         }
                         .settingsFormRowButton()
                         .disabled(webdav.busy)
-                        NavigationLink {
+                        AlohaPreservedSettingsLink(id: "webdav-restore") {
                             AlohaWebDAVRestoreView(webdav: webdav, settingsStore: settingsStore) { backup in
                                 restore(backup)
                             }
@@ -3000,7 +3072,7 @@ struct AlohaBackupView: View {
                                               titleColor: .primary)
                         }
                     } else {
-                        NavigationLink {
+                        AlohaPreservedSettingsLink(id: "webdav-setup") {
                             AlohaWebDAVServerView(webdav: webdav, settingsStore: settingsStore)
                         } label: {
                             SettingsFormLabel(symbol: "server.rack", tint: .blue,
@@ -4283,7 +4355,7 @@ struct AlohaAppearancePage: View {
             Group {
                 Section {
                     #if ALOHA_APP
-                    NavigationLink {
+                    AlohaPreservedSettingsLink(id: "app-icon") {
                         AlohaAppIconPage(settingsStore: settingsStore)
                     } label: {
                         HStack(spacing: 8) {
@@ -4297,7 +4369,7 @@ struct AlohaAppearancePage: View {
                         }
                     }
                     #endif
-                    NavigationLink {
+                    AlohaPreservedSettingsLink(id: "color-theme") {
                         ColorThemeSettingsView(settingsStore: settingsStore)
                     } label: {
                         HStack(spacing: 8) {
@@ -4421,7 +4493,7 @@ struct AlohaAppearancePage: View {
                     }
                 }
                 Section {
-                    NavigationLink {
+                    AlohaPreservedSettingsLink(id: "tab-bar-editor") {
                         AlohaTabBarEditorPage(settingsStore: settingsStore)
                     } label: {
                         SettingsFormLabel(symbol: "arrow.up.arrow.down", tint: .teal,
@@ -4448,7 +4520,7 @@ struct AlohaAppearancePage: View {
                 // lyrics appearance page (Jack kept it; it
                 // also sits in Settings proper).
                 Section {
-                    NavigationLink {
+                    AlohaPreservedSettingsLink(id: "lyrics-appearance-appearance") {
                         LyricsAppearanceView(settingsStore: settingsStore)
                     } label: {
                         HStack(spacing: 8) {
@@ -5130,7 +5202,7 @@ struct AlohaSourcesAccountsView: View {
             // platform plugins (.codaplugin), NOT LX音源
             // (Jack 2026-12-12; see AlohaPluginInstall.swift).
             ToolbarItem(placement: .primaryAction) {
-                NavigationLink {
+                AlohaPreservedSettingsLink(id: "plugin-install", showsChevron: false) {
                     AlohaPluginInstallView(settingsStore: settingsStore)
                 } label: {
                     Label(L.string("plugin.install.title"), systemImage: "puzzlepiece.extension")
@@ -5333,7 +5405,7 @@ struct AlohaSourcesAccountsView: View {
                    matches(L.string("sources.official"))
                     || matches(subscription.officialSourceURL?.host() ?? "")
                     || matches(subscription.officialSourceURL?.absoluteString ?? "") {
-                    NavigationLink { channelsPage } label: {
+                    AlohaPreservedSettingsLink(id: "official-channels", showsChevron: false) { channelsPage } label: {
                         row(artwork: "k-music-pink", tint: accent,
                             title: L.string("sources.official"),
                             value: subscription.officialSourceURL?.host()
@@ -5355,7 +5427,7 @@ struct AlohaSourcesAccountsView: View {
                 }
                 if let lxSources {
                     ForEach(lx) { source in
-                        NavigationLink {
+                        AlohaPreservedSettingsLink(id: "lx-\(source.id)", showsChevron: false) {
                             AlohaLXSourcePage(settingsStore: settingsStore, store: lxSources,
                                               sourceID: source.id, fallback: source)
                         } label: {
@@ -5382,7 +5454,7 @@ struct AlohaSourcesAccountsView: View {
                 }
                 if let extSources {
                     ForEach(ext) { item in
-                        NavigationLink {
+                        AlohaPreservedSettingsLink(id: "ext-\(item.id)", showsChevron: false) {
                             Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
                                 .settingsGlassPage(store: settingsStore)
                                 .navigationTitle(L.string("ext.title"))
@@ -5423,7 +5495,7 @@ struct AlohaSourcesAccountsView: View {
                 }
                 if let ownModel {
                     ForEach(folders) { folder in
-                        NavigationLink {
+                        AlohaPreservedSettingsLink(id: "folder-\(folder.id)", showsChevron: false) {
                             Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
                                 .settingsGlassPage(store: settingsStore)
                                 .navigationTitle(L.string("music.platform.local"))

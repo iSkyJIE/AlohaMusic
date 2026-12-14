@@ -172,6 +172,7 @@ struct AlohaPluginsView: View {
     @StateObject private var flow = AlohaPluginInstallFlow()
     @StateObject private var fileImporter = AlohaFilePicker()
     @ObservedObject private var routeStore = AlohaPluginRouteStore.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Form {
@@ -258,7 +259,9 @@ struct AlohaPluginsView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .tint(settingsStore.settings.themeAccent)
-        .navigationDestination(item: $routeStore.route) { route in
+        .navigationDestination(item: Binding(
+            get: { routeStore.route },
+            set: { if $0 != nil || scenePhase == .active { routeStore.route = $0 } })) { route in
             switch route {
             case .indexes:
                 AlohaPluginIndexesView(settingsStore: settingsStore, flow: flow)

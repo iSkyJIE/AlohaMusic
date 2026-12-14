@@ -199,8 +199,8 @@
 // word timings, without romaji / furigana / background
 // vocals (Aloha lines carry none of that data);
 // no motion cover (Aloha has no motion-cover video source,
-// NowPlayingMotionCover.swift); (SF "translate" for Coda's LyricsLanguages
-// asset, and no initial-focus
+// NowPlayingMotionCover.swift); (Coda's LyricsLanguages
+// asset copied verbatim, and no initial-focus
 // callback, so "prepared" is marked when the track's lyrics
 // are present in the panel); scrubber position follows
 // Aloha's player tick, not
@@ -1058,7 +1058,9 @@ struct CodaPlayerSkinView: View {
             if panel == .lyrics && hasLyricsTranslation {
                 panelButton("translate",
                             label: L.string("coda.player.lyricsTranslation"),
-                            selected: showLyricsTranslation) {
+                            selected: showLyricsTranslation,
+                            customIcon: IconStyle.image("LyricsLanguages")
+                                .renderingMode(.template)) {
                     showLyricsTranslation.toggle()
                 }
                 .accessibilityValue(L.string(showLyricsTranslation
@@ -1688,10 +1690,19 @@ struct CodaPlayerSkinView: View {
     }
 
     private func panelButton(_ icon: String, label: String, selected: Bool,
+                             customIcon: Image? = nil,
                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 20, weight: .medium))
+            Group {
+                if let customIcon {
+                    customIcon.resizable()
+                        .scaledToFit()
+                        .frame(width: 28, height: 20)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 20, weight: .medium))
+                }
+            }
                 .foregroundStyle(.white.opacity(selected ? 1 : 0.65))
                 .frame(width: 44, height: 44)
                 .background {
