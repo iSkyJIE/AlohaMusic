@@ -1359,12 +1359,13 @@
 "coda.longDurationHours" = "%d hr %d min";
 "coda.longDurationMinutes" = "%d min";
 "coda.noMatchingSongsHint" = "Try another song, artist, or album";
+"coda.lyrics.seekHint" = "Jump to this lyric";
 "coda.comments.title" = "Song Comments";
 "coda.comments.hot" = "Hot";
 "coda.comments.latest" = "Latest";
 "coda.comments.empty" = "No comments yet — share how it feels";
 "coda.comments.unavailable" = "No comments available for this song";
-"coda.comments.reload" = "Reload";
+"coda.comments.reload" = "Refresh again";
 "coda.comments.loadMore" = "Load More";
 "coda.comments.retry" = "Retry";
 "coda.comments.reply" = "Reply";
@@ -1488,7 +1489,7 @@
 "coda.playlist.createConfirm" = "Create and save";
 "coda.playlist.empty" = "No playlists yet";
 "coda.playlist.noResults" = "No matching playlists";
-"coda.playlist.likedName" = "Liked Songs";
+"coda.playlist.likedName" = "Liked Music";
 "coda.playlist.contains" = "Already in this playlist";
 "coda.playlist.notCollected" = "Not saved";
 "coda.playlist.added" = "Saved to “%@”";

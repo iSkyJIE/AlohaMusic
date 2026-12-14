@@ -1332,6 +1332,7 @@
 "coda.longDurationHours" = "%d 時間 %d 分";
 "coda.longDurationMinutes" = "%d 分";
 "coda.noMatchingSongsHint" = "別の曲名、アーティスト、アルバムをお試しください";
+"coda.lyrics.seekHint" = "この歌詞へ移動";
 "coda.comments.title" = "曲のコメント";
 "coda.comments.hot" = "人気";
 "coda.comments.latest" = "最新";
@@ -1461,7 +1462,7 @@
 "coda.playlist.createConfirm" = "作成して保存";
 "coda.playlist.empty" = "プレイリストはまだありません";
 "coda.playlist.noResults" = "一致するプレイリストがありません";
-"coda.playlist.likedName" = "お気に入り";
+"coda.playlist.likedName" = "お気に入りの音楽";
 "coda.playlist.contains" = "この曲が含まれています";
 "coda.playlist.notCollected" = "未保存";
 "coda.playlist.added" = "「%@」に保存しました";

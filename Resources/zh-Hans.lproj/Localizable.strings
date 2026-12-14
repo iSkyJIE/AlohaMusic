@@ -1359,12 +1359,13 @@
 "coda.longDurationHours" = "%d 小时 %d 分钟";
 "coda.longDurationMinutes" = "%d 分钟";
 "coda.noMatchingSongsHint" = "试试其他歌名、歌手或专辑";
+"coda.lyrics.seekHint" = "跳转到这句歌词";
 "coda.comments.title" = "歌曲评论";
 "coda.comments.hot" = "热门";
 "coda.comments.latest" = "最新";
 "coda.comments.empty" = "还没有评论，来说说你的感受吧";
 "coda.comments.unavailable" = "当前歌曲没有可用的评论";
-"coda.comments.reload" = "重新加载";
+"coda.comments.reload" = "重新刷新";
 "coda.comments.loadMore" = "加载更多";
 "coda.comments.retry" = "重试";
 "coda.comments.reply" = "回复";
@@ -1488,7 +1489,7 @@
 "coda.playlist.createConfirm" = "创建并收藏";
 "coda.playlist.empty" = "还没有创建歌单";
 "coda.playlist.noResults" = "没有匹配的歌单";
-"coda.playlist.likedName" = "我喜欢";
+"coda.playlist.likedName" = "我喜欢的音乐";
 "coda.playlist.contains" = "已包含这首歌";
 "coda.playlist.notCollected" = "未收藏";
 "coda.playlist.added" = "已收藏到「%@」";

@@ -1332,12 +1332,13 @@
 "coda.longDurationHours" = "%d시간 %d분";
 "coda.longDurationMinutes" = "%d분";
 "coda.noMatchingSongsHint" = "다른 곡, 아티스트 또는 앨범을 시도해 보세요";
+"coda.lyrics.seekHint" = "이 가사로 이동";
 "coda.comments.title" = "곡 댓글";
 "coda.comments.hot" = "인기";
 "coda.comments.latest" = "최신";
 "coda.comments.empty" = "아직 댓글이 없어요. 감상을 남겨 보세요";
 "coda.comments.unavailable" = "이 곡의 댓글이 없습니다";
-"coda.comments.reload" = "새로고침";
+"coda.comments.reload" = "다시 새로고침";
 "coda.comments.loadMore" = "더 불러오기";
 "coda.comments.retry" = "다시 시도";
 "coda.comments.reply" = "답글";
@@ -1461,7 +1462,7 @@
 "coda.playlist.createConfirm" = "만들고 저장";
 "coda.playlist.empty" = "아직 플레이리스트가 없습니다";
 "coda.playlist.noResults" = "일치하는 플레이리스트가 없습니다";
-"coda.playlist.likedName" = "좋아요";
+"coda.playlist.likedName" = "좋아하는 음악";
 "coda.playlist.contains" = "이 곡이 포함되어 있습니다";
 "coda.playlist.notCollected" = "저장되지 않음";
 "coda.playlist.added" = "'%@'에 저장했습니다";

@@ -1580,6 +1580,7 @@ struct AlohaCoverFlowView: View {
     @State private var dragOrigin: CGFloat?
     @GestureState private var isTouching = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     #if os(iOS)
     @State private var feedback = UISelectionFeedbackGenerator()
     @State private var lastTickIndex = 0
@@ -1596,7 +1597,16 @@ struct AlohaCoverFlowView: View {
                 size: CGSize(width: proxy.size.width,
                              height: max(1, proxy.size.height - bottomInset)))
             ZStack(alignment: .top) {
-                stage(geometry)
+                // CoverFlowStage (CoverFlowView.swift:340-383):
+                // Animatable on position, so the spring drives
+                // every cover's projection/offset in one
+                // interpolation — a plain stage let the
+                // transforms lag the offset and ghost.
+                AlohaCoverFlowStage(position: position, items: items,
+                                    geometry: geometry,
+                                    dimsTowardWhite: scheme == .light,
+                                    onPlay: onPlay,
+                                    onTap: { tap($0) })
                     .frame(width: proxy.size.width, height: proxy.size.height,
                            alignment: .topLeading)
                 caption
@@ -1635,39 +1645,6 @@ struct AlohaCoverFlowView: View {
     private var caption: some View {
         AlohaCoverFlowCaption(position: position, items: items, floor: floor)
             .accessibilityElement(children: .combine)
-    }
-
-    private func stage(_ geometry: AlohaCoverFlowGeometry) -> some View {
-        let range = geometry.visible(around: position, count: items.count)
-        return ZStack(alignment: .topLeading) {
-            ForEach(Array(range), id: \.self) { index in
-                let distance = CGFloat(index) - position
-                AlohaCoverFlowCover(item: items[index], side: geometry.side, floor: floor)
-                    // Dimming toward the floor colour
-                    // (CoverFlowView.swift:360).
-                    .overlay(floor.opacity(geometry.dimming(distance))
-                        .allowsHitTesting(false))
-                    .contentShape(Rectangle())
-                    .onTapGesture { tap(index) }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: "\(items[index].title), \(items[index].subtitle)"))
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { tap(index) }
-                    .overlay(alignment: .topTrailing) {
-                        if abs(distance) < 0.5 {
-                            AlohaCoverFlowPlayButton(side: geometry.side) {
-                                onPlay(index)
-                            }
-                            .opacity(Double(1 - abs(distance) * 2))
-                        }
-                    }
-                    .projectionEffect(ProjectionTransform(geometry.transform(distance)))
-                    .offset(x: geometry.center.x - geometry.side / 2 + geometry.x(distance),
-                            y: geometry.center.y - geometry.side / 2)
-                    .zIndex(-Double(abs(distance)))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func tap(_ index: Int) {
@@ -1739,6 +1716,66 @@ struct AlohaCoverFlowView: View {
     }
 }
 
+/// CoverFlowStage (CoverFlowView.swift:340-383): Animatable
+/// on position; entries keyed by item id (not index), so a
+/// sliding row never reuses one cover's view for another
+/// item — that reuse cross-faded artwork into a ghost.
+/// Dimming is brightness toward the floor's pole (white in
+/// light, black in dark, CoverFlowFlip.swift:534) instead
+/// of Coda's floor-colour overlay rectangle
+/// (CoverFlowView.swift:360): Aloha's floor is the theme
+/// gradient, so a solid overlay rectangle showed as a
+/// panel trailing each cover.
+private struct AlohaCoverFlowStage: View, Animatable {
+    var position: CGFloat
+    let items: [AlohaCoverFlowItem]
+    let geometry: AlohaCoverFlowGeometry
+    let dimsTowardWhite: Bool
+    let onPlay: (Int) -> Void
+    let onTap: (Int) -> Void
+
+    var animatableData: CGFloat {
+        get { position }
+        set { position = newValue }
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(entries, id: \.item.id) { entry in
+                let distance = CGFloat(entry.index) - position
+                AlohaCoverFlowCover(item: entry.item, side: geometry.side)
+                    .equatable()
+                    .brightness((dimsTowardWhite ? 1 : -1)
+                                * geometry.dimming(distance))
+                    .contentShape(Rectangle())
+                    .onTapGesture { onTap(entry.index) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: "\(entry.item.title), \(entry.item.subtitle)"))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onTap(entry.index) }
+                    .overlay(alignment: .topTrailing) {
+                        if abs(distance) < 0.5 {
+                            AlohaCoverFlowPlayButton(side: geometry.side) {
+                                onPlay(entry.index)
+                            }
+                            .opacity(Double(1 - abs(distance) * 2))
+                        }
+                    }
+                    .projectionEffect(ProjectionTransform(geometry.transform(distance)))
+                    .offset(x: geometry.center.x - geometry.side / 2 + geometry.x(distance),
+                            y: geometry.center.y - geometry.side / 2)
+                    .zIndex(-Double(abs(distance)))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var entries: [(index: Int, item: AlohaCoverFlowItem)] {
+        geometry.visible(around: position, count: items.count)
+            .map { ($0, items[$0]) }
+    }
+}
+
 /// CoverFlowCaption (CoverFlowFlip.swift:540-564); ink
 /// follows the theme canvas scheme (primary/secondary),
 /// shadow floor (theme canvas) 0.8 r4.
@@ -1768,32 +1805,43 @@ private struct AlohaCoverFlowCaption: View, Animatable {
 }
 
 /// CoverFlowCover (CoverFlowView.swift:387-476): face +
-/// reflection over the theme-canvas floor, gradient stops
-/// 0.55/0.9/1 (CoverFlowFlip.swift:530), placeholder
-/// primary 0.14 with a primary 0.25 note (scheme ink).
-private struct AlohaCoverFlowCover: View {
+/// reflection, placeholder primary 0.14 with a primary
+/// 0.25 note (scheme ink). Coda stands the reflection on
+/// a solid floor panel (CoverFlowView.swift:444-457)
+/// because its whole background is that one floor colour;
+/// Aloha's background is the theme gradient (Jack
+/// 2026-12-13), so the panel and the card background
+/// showed as solid rectangles. The reflection here is
+/// the mirrored face under a transparent alpha gradient
+/// only — the inverse of Coda's floor-fade stops
+/// 0.55/0.9/1 (CoverFlowFlip.swift:530), i.e. image alpha
+/// 0.45/0.1/0 — letting the theme show through.
+private struct AlohaCoverFlowCover: View, Equatable {
     let item: AlohaCoverFlowItem
     let side: CGFloat
-    let floor: Color
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item == rhs.item && lhs.side == rhs.side
+    }
 
     var body: some View {
         VStack(spacing: 1) {
             face
-            floor
-                .frame(width: side, height: side * AlohaCoverFlowGeometry.reflectionRatio)
-                .overlay(alignment: .top) { face.scaleEffect(x: 1, y: -1) }
-                .overlay {
+            face.scaleEffect(x: 1, y: -1)
+                .frame(width: side,
+                       height: side * AlohaCoverFlowGeometry.reflectionRatio,
+                       alignment: .top)
+                .clipped()
+                .mask {
                     LinearGradient(stops: [
-                        .init(color: floor.opacity(0.55), location: 0),
-                        .init(color: floor.opacity(0.9), location: 0.55),
-                        .init(color: floor.opacity(1), location: 1),
+                        .init(color: .black.opacity(0.45), location: 0),
+                        .init(color: .black.opacity(0.1), location: 0.55),
+                        .init(color: .black.opacity(0), location: 1),
                     ], startPoint: .top, endPoint: .bottom)
                 }
-                .clipped()
                 .allowsHitTesting(false)
         }
         .frame(width: side)
-        .background(floor)
     }
 
     @ViewBuilder

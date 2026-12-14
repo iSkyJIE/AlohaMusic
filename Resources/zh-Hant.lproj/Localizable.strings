@@ -1332,12 +1332,13 @@
 "coda.longDurationHours" = "%d 小時 %d 分鐘";
 "coda.longDurationMinutes" = "%d 分鐘";
 "coda.noMatchingSongsHint" = "試試其他歌名、歌手或專輯";
+"coda.lyrics.seekHint" = "跳轉到這句歌詞";
 "coda.comments.title" = "歌曲評論";
 "coda.comments.hot" = "熱門";
 "coda.comments.latest" = "最新";
 "coda.comments.empty" = "還沒有評論，來說說你的感受吧";
 "coda.comments.unavailable" = "目前歌曲沒有可用的評論";
-"coda.comments.reload" = "重新載入";
+"coda.comments.reload" = "重新重新整理";
 "coda.comments.loadMore" = "載入更多";
 "coda.comments.retry" = "重試";
 "coda.comments.reply" = "回覆";
@@ -1461,7 +1462,7 @@
 "coda.playlist.createConfirm" = "建立並收藏";
 "coda.playlist.empty" = "還沒有建立歌單";
 "coda.playlist.noResults" = "沒有符合的歌單";
-"coda.playlist.likedName" = "我喜歡";
+"coda.playlist.likedName" = "我喜歡的音樂";
 "coda.playlist.contains" = "已包含這首歌";
 "coda.playlist.notCollected" = "未收藏";
 "coda.playlist.added" = "已收藏到「%@」";
