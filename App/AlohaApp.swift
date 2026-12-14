@@ -163,6 +163,21 @@ private struct AlohaMainNavigation: View {
             }
         }
         .modifier(TabBarCollapseModifier(enabled: miniBarStyle == .coda ? false : collapsesTabBar))
+        // Duo outer landscape is regular-width, so the
+        // system puts this TabView in sidebar form and
+        // insets every page beside the sidebar (leading
+        // safe area ~sidebar width): hiding the bar and
+        // forcing frames (dev194-196) never removed that
+        // safe area, so 推荐/探索 stayed a sidebar-width
+        // right of the edge, title included. While the
+        // chrome bar replaces the sidebar, take the
+        // sidebar form itself away — tab-bar-only form
+        // has no sidebar and no leading inset, and the
+        // system recomputes the safe area (Coda's phone
+        // landscape is compact and never meets a sidebar,
+        // IOSMainWindow.swift:1092-1098). Portrait/classic
+        // keep sidebar-adaptable, Duo's vertical sidebar.
+        .modifier(AlohaTabFormModifier(chromeBarUp: showsChromeBar))
         .modifier(AlohaMiniAccessoryModifier(player: viewModel.player, enabled: miniBarStyle == .coda && !landscape))
         // Turned, the tab bar/sidebar gives way to the
         // chrome bar over every main page (Coda
@@ -823,6 +838,26 @@ private struct AppSearchPage: View {
 
 /// iOS 26 tab-bar minimize on scroll (Yingxia GlassKit.swift:
 /// 307-310); a no-op before iOS 26.
+/// Sidebar form off while the landscape chrome bar is
+/// up (see the call site): `.tabBarOnly` (iOS 18) lays
+/// pages out full-width with no sidebar safe area;
+/// otherwise `.sidebarAdaptable` keeps Duo's sidebar.
+/// Below iOS 18 there is no sidebar form to remove.
+private struct AlohaTabFormModifier: ViewModifier {
+    let chromeBarUp: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            if chromeBarUp {
+                content.tabViewStyle(.tabBarOnly)
+            } else {
+                content.tabViewStyle(.sidebarAdaptable)
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct TabBarCollapseModifier: ViewModifier {
     let enabled: Bool
     func body(content: Content) -> some View {

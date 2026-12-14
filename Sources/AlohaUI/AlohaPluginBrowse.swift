@@ -1386,9 +1386,13 @@ struct AlohaRecommendView: View {
     @State private var songsPage: AlohaSongsPageRequest?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// PhonePageLayout.contentInset (GlassTabBar.swift:30-38):
-    /// phone/compact 20, else 24.
+    /// phone idiom 20 even on Duo's regular-width outer
+    /// landscape / inner screen, else 24. A size-class read
+    /// gave 24 there and the shelves sat 4pt further right
+    /// than Coda's (探索 already reads idiom,
+    /// AlohaExploreLayout).
     private var inset: CGFloat {
-        horizontalSizeClass == .compact ? 20 : 24
+        UIDevice.current.userInterfaceIdiom == .phone ? 20 : 24
     }
 
     private var platforms: [AlohaScriptPlatform] { manager.browsingPlatforms }
@@ -2144,37 +2148,21 @@ private enum AlohaExploreLayout {
 /// (GlassKit.swift:106-132) masks 20/28pt fades over both
 /// ends, which dissolved the first/last covers on explore
 /// (Jack 2026-12-13 screenshot: covers cut at the edges) —
-/// Coda has no such mask. A horizontal scroll view also
-/// expands into the leading/trailing safe area on its
-/// scroll axis, so on Duo the shelf ran under the system
-/// sidebar and its 20pt inset was measured from the screen
-/// edge, not the sidebar's edge; the measured safe-area
-/// overlap is given back as extra content padding, so the
-/// first card starts one content inset clear of the
-/// sidebar (and the last clears the trailing edge). Where
-/// no sidebar overlaps, both clearances are 0 and this is
-/// Coda's shelf unchanged.
+/// Coda has no such mask. No page-level sidebar clearance:
+/// the invented safe-area give-back added the sidebar
+/// width a second time on Duo outer landscape (the page
+/// already sits inside that safe area), pushing the first
+/// card a sidebar-width right (Jack dev196, 探索 still
+/// misaligned). The sidebar form itself is removed at
+/// the root while the chrome bar is up
+/// (`AlohaTabFormModifier`), so Coda's shelf stands as-is:
+/// content inset 20 inside the stack, nothing added.
 private struct AlohaExploreStrip<Content: View>: View {
     @ViewBuilder let content: Content
-    @State private var leadingClearance: CGFloat = 0
-    @State private var trailingClearance: CGFloat = 0
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             content
-                .padding(.leading, leadingClearance)
-                .padding(.trailing, trailingClearance)
-        }
-        .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onGeometryChange(for: EdgeInsets.self) { _ in
-                        proxy.safeAreaInsets
-                    } action: { insets in
-                        leadingClearance = insets.leading
-                        trailingClearance = insets.trailing
-                    }
-            }
         }
     }
 }

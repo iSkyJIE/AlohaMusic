@@ -1359,7 +1359,6 @@ struct AlohaLandscapeChromeBar: View {
     let onSelect: (AlohaCoverFlowShortcut) -> Void
 
     @State private var chosen: AlohaCoverFlowShortcut?
-    @Environment(\.colorScheme) private var colorScheme
 
     private var shown: AlohaCoverFlowShortcut? { chosen ?? current }
 
@@ -1387,39 +1386,9 @@ struct AlohaLandscapeChromeBar: View {
         return min(max(cell.rounded(), 46), 68)
     }
 
-    /// LandscapeShortcutCapsule + overlay icons
-    /// (GlassTabBar.swift:551-684): innerInset 4, icon
-    /// clamp(cell*0.37, 19, 23) semibold filled, selected
-    /// pill TabSelectionPill (GlassTabBar.swift:200-208:
-    /// white 0.10 dark, black 0.075 light) + accent icon
-    /// (TabBarItemLabel :186-188; Coda's accent is its
-    /// red, Aloha's is the colour theme's), resting
-    /// primary 0.8 — scheme ink, so the bar reads on
-    /// ordinary pages too.
     private func capsule(_ items: [AlohaCoverFlowShortcut], cell: CGFloat) -> some View {
-        let icon = min(max((cell * 0.37).rounded(), 19), 23)
-        return HStack(spacing: 0) {
-            ForEach(items, id: \.self) { item in
-                Button { choose(item) } label: {
-                    Image(systemName: item.icon)
-                        .font(.system(size: item == .library ? icon + 3 : icon, weight: .semibold))
-                        .symbolVariant(.fill)
-                        .foregroundStyle(item == shown ? accent : Color.primary.opacity(0.8))
-                        .frame(width: cell, height: 52 - 8)
-                        .background {
-                            if item == shown {
-                                Capsule(style: .continuous).fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.075))
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.title)
-                .accessibilityAddTraits(item == shown ? .isSelected : [])
-            }
-        }
-        .padding(4)
-        .glassSurface(.regular, in: Capsule())
+        AlohaChromeCapsule(items: items, cell: cell, shown: shown,
+                           accent: accent, onChoose: choose)
     }
 
     /// GlassTabBar.swift:539-547: mark at once, act a turn
@@ -1430,6 +1399,141 @@ struct AlohaLandscapeChromeBar: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             if chosen == item { chosen = nil }
         }
+    }
+}
+
+/// One landscape shortcut capsule with Coda's sliding
+/// selection pill. Coda's landscape capsule runs the
+/// LiquidGlassTabBarEngine (GlassTabBar.swift:551-684,
+/// LiquidGlassTabBarMotion.swift:49-66,304-382): the
+/// pill is one lens that slides/tracks the finger and
+/// commits on touch-up, never a per-item background
+/// that teleports (Aloha's old capsule, Jack dev196:
+/// 横屏迷你栏连动效都没有对上). The SwiftUI form is
+/// Coda's own GlassTabBar pill (GlassTabBar.swift:
+/// 74-152): one TabSelectionPill (:200-208, white 0.10
+/// dark / black 0.075 light) positioned under the
+/// selected cell, settle spring response 0.35 /
+/// damping 0.82 (:89, reduce-motion easeOut 0.15),
+/// drag past 8pt lifts the pill to the finger clamped
+/// to the end cells (:136-152). Landscape commits on
+/// release (TouchSurface touchesEnded -> onCommitIndex,
+/// LiquidGlassTabBarMotion.swift:368-377), so a drag
+/// only moves the pill; the page switches on lift.
+/// Gap, stated: the engine's Metal magnifier lens,
+/// velocity squash/stretch and icon refraction
+/// (LiquidGlassTabBarMotion.swift:49-66) are not
+/// ported; the pill slide/drag/settle is.
+private struct AlohaChromeCapsule: View {
+    let items: [AlohaCoverFlowShortcut]
+    let cell: CGFloat
+    let shown: AlohaCoverFlowShortcut?
+    let accent: Color
+    let onChoose: (AlohaCoverFlowShortcut) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Finger x in content space while dragging the
+    /// pill; nil at rest (GlassTabBar.swift:84-86).
+    @State private var dragX: CGFloat?
+    @State private var isDragging = false
+
+    private var settle: Animation {
+        reduceMotion ? .easeOut(duration: 0.15)
+            : .spring(response: 0.35, dampingFraction: 0.82)
+    }
+    private var shownIndex: Int? {
+        shown.flatMap { items.firstIndex(of: $0) }
+    }
+    /// While dragging, the cell under the finger reads
+    /// selected (engine live highlight); at rest, shown.
+    private var highlightedIndex: Int? {
+        if isDragging, let dragX {
+            return index(for: dragX)
+        }
+        return shownIndex
+    }
+
+    var body: some View {
+        let icon = min(max((cell * 0.37).rounded(), 19), 23)
+        let width = cell * CGFloat(items.count)
+        ZStack(alignment: .leading) {
+            if let pillX = pillCentre(width: width) {
+                Capsule(style: .continuous)
+                    .fill(colorScheme == .dark
+                          ? Color.white.opacity(0.10)
+                          : Color.black.opacity(0.075))
+                    .frame(width: cell, height: 52 - 8)
+                    .position(x: pillX, y: (52 - 8) / 2)
+            }
+            HStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element) { index, item in
+                    Button { onChoose(item) } label: {
+                        Image(systemName: item.icon)
+                            .font(.system(size: item == .library ? icon + 3 : icon,
+                                          weight: .semibold))
+                            .symbolVariant(.fill)
+                            .foregroundStyle(index == highlightedIndex
+                                             ? accent
+                                             : Color.primary.opacity(0.8))
+                            .frame(width: cell, height: 52 - 8)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.title)
+                    .accessibilityAddTraits(index == shownIndex ? .isSelected : [])
+                }
+            }
+        }
+        .frame(width: width, height: 52 - 8)
+        .contentShape(Rectangle())
+        .simultaneousGesture(dragGesture(width: width))
+        // The pill slides between cells on a tap/commit
+        // and settles after a drag (GlassTabBar :89,118);
+        // while the finger holds it, it tracks 1:1.
+        .animation(isDragging ? nil : settle, value: shownIndex)
+        .animation(isDragging ? nil : settle, value: isDragging)
+        .padding(4)
+        .glassSurface(.regular, in: Capsule())
+    }
+
+    private func pillCentre(width: CGFloat) -> CGFloat? {
+        if isDragging, let dragX {
+            return min(max(dragX, cell / 2), width - cell / 2)
+        }
+        guard let shownIndex else { return nil }
+        return cell * (CGFloat(shownIndex) + 0.5)
+    }
+
+    private func index(for x: CGFloat) -> Int {
+        min(max(Int(x / cell), 0), items.count - 1)
+    }
+
+    private func dragGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                // Clear horizontal intent before lifting
+                // the pill, so a tap slides instead of
+                // teleporting (GlassTabBar.swift:139-145).
+                guard abs(value.translation.width)
+                        > abs(value.translation.height),
+                      !items.isEmpty else { return }
+                if !isDragging, abs(value.translation.width) < 8 { return }
+                isDragging = true
+                dragX = value.location.x
+            }
+            .onEnded { value in
+                guard isDragging, !items.isEmpty else { return }
+                let item = items[index(for: value.location.x)]
+                // Commit on release (TouchSurface
+                // touchesEnded); the pill then settles
+                // from the finger to the chosen cell.
+                onChoose(item)
+                withAnimation(settle) {
+                    dragX = nil
+                    isDragging = false
+                }
+            }
     }
 }
 
