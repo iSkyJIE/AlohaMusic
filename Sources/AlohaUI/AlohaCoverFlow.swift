@@ -105,7 +105,7 @@ enum AlohaCoverFlowShortcut: Hashable {
         switch self {
         case .recommend: "house"
         case .explore: "safari"
-        case .library: "music.note.square.stack"
+        case .library: NavigationSymbol.library
         case .cloud: "icloud"
         case .recents: "clock"
         case .downloaded: "arrow.down"
@@ -895,6 +895,7 @@ extension View {
                              isLoading: Bool, settings: PluginSettings,
                              player: PlayerViewModel,
                              current: AlohaCoverFlowShortcut?,
+                             isDetail: Bool = false,
                              showsBack: Bool = true,
                              allowsEmpty: Bool = false,
                              onPlay: @escaping (Int) -> Void,
@@ -902,6 +903,7 @@ extension View {
         modifier(AlohaCoverFlowModifier(title: title, items: items,
                                         isLoading: isLoading, settings: settings,
                                         player: player, current: current,
+                                        isDetail: isDetail,
                                         showsBack: showsBack, allowsEmpty: allowsEmpty,
                                         onPlay: onPlay, onOpen: onOpen))
     }
@@ -929,6 +931,15 @@ final class AlohaCoverFlowCenter: ObservableObject {
         var settings: PluginSettings
         var player: PlayerViewModel
         var current: AlohaCoverFlowShortcut?
+        /// A pushed album/playlist detail: Coda derives
+        /// its row from the selected tab's path alone
+        /// (PhoneCoverFlow.swift:157-176 — .album /
+        /// .playlist always a songs row, whatever tab
+        /// pushed it), so the section gate below must
+        /// not hide it when the pushing section has no
+        /// shortcut (music home) or a different mark
+        /// (library albums marked .collections).
+        var isDetail: Bool = false
         var showsBack: Bool
         var allowsEmpty: Bool
         var onPlay: (Int) -> Void
@@ -1023,7 +1034,7 @@ struct AlohaCoverFlowRootOverlay: View {
     private var entry: AlohaCoverFlowCenter.Entry? {
         guard orientation.isLandscape, let top = center.top,
               top.allowsEmpty || !top.items.isEmpty else { return nil }
-        if gated {
+        if gated, !top.isDetail {
             // 云盘 lands on 音乐库, whose row marks .library.
             let want = expected == .cloud ? .library : expected
             guard let want, top.current == want else { return nil }
@@ -1249,6 +1260,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     let settings: PluginSettings
     let player: PlayerViewModel
     let current: AlohaCoverFlowShortcut?
+    var isDetail: Bool = false
     let showsBack: Bool
     let allowsEmpty: Bool
     let onPlay: (Int) -> Void
@@ -1263,6 +1275,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             owner: owner, title: title, items: items,
             isLoading: isLoading, settings: settings,
             player: player, current: current,
+            isDetail: isDetail,
             showsBack: showsBack, allowsEmpty: allowsEmpty,
             onPlay: onPlay, onOpen: onOpen,
             onBack: { dismiss() })
@@ -1344,9 +1357,9 @@ private struct AlohaCoverFlowScreen: View {
     var body: some View {
         GeometryReader { proxy in
             // LandscapeChromeBar.sideInset (GlassTabBar.swift:
-            // 416-426): 52 only with a bottom safe area
-            // (home indicator), else 16. No leading check.
-            let sideInset = AlohaLandscapeChromeBar.sideInset
+            // 416-426): 52 with a home indicator, else 16.
+            let sideInset: CGFloat =
+                (proxy.safeAreaInsets.bottom > 0 || proxy.safeAreaInsets.leading > 0) ? 52 : 16
             ZStack {
                 // No backdrop here: the root overlay owns
                 // the one theme-canvas backdrop (Jack
@@ -1364,11 +1377,10 @@ private struct AlohaCoverFlowScreen: View {
                     backButton(sideInset: sideInset)
                 }
                 if miniBarStyle == .coda, drawsChromeBar {
-                    // The bar pads itself (sideInset +
-                    // bottomInset, GlassTabBar.swift:
-                    // 524-526); no padding here.
                     AlohaLandscapeChromeBar(player: player, accent: settings.themeAccent,
                                             current: current, onSelect: onShortcut)
+                        .padding(.horizontal, sideInset)
+                        .padding(.bottom, 12)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 } else if player.currentTrack != nil {
                     // Aloha's original capsule, as on ordinary
@@ -1457,74 +1469,85 @@ private struct AlohaCoverFlowScreen: View {
     }
 }
 
+/// Coda `LandscapeChromeBar` (GlassTabBar.swift:411-548):
+/// height 52, spacing 10, shortcut capsules either side of
+/// the mini player; cell width from the bar width
+/// (:435-442, shortcutShare 0.58, innerInset 4).
+/// Centre is the original legacyOverlay mini player
+/// (:494) at its original size/form (Jack 2026-12-14
+/// correction: centre was correct, do not resize it).
 /// Coda `LandscapeChromeBar` (Wow-CaiCai/Coda 0.1.7
-/// GlassTabBar.swift:411-548): height 52 (:412),
-/// bottomInset 12 (:413), spacing 10 (:427),
-/// shortcutShare 0.58 (:429), cell width :435-442
-/// (46...68), centre `IOSMiniPlayerBar`
-/// legacyOverlay (:494) — always that form in phone
-/// landscape, no narrow-width variant. The bar pads
-/// itself: horizontal `sideInset` (:416-426, 52 only
-/// when the key window's bottom safe area is non-zero,
-/// else 16), bottom `bottomInset` (:524-526).
-/// Call sites must not add their own horizontal/bottom
-/// padding: Aloha's invented leading-safe-area check
-/// forced 52 on Duo outer landscape (bottom safe area
-/// 0 there), eating 72pt of bar width and clipping
-/// the centre title to a sliver (Jack 2026-12-14).
+/// GlassTabBar.swift:412-548): two layers — Layer 1 glass
+/// capsules + touch surfaces either side of the mini
+/// player (:472-497, each capsule its own glass, no
+/// shared container :474-475), Layer 2 unclipped Metal
+/// icons + lifted refractive lens in FRONT of the glass
+/// (:499-519), so the button animation is the lens
+/// magnifying the icon, never a pill sliding behind a
+/// row of buttons. Engine/touch/overlay/renderer are
+/// LiquidGlassTabBarMotion.swift, ported in
+/// AlohaLiquidGlassTabBar.swift. Cell formula
+/// :435-442 (share 0.58, innerInset 4, clamp 46...68),
+/// spacing 10 (:427), height 52 (:414); side/bottom
+/// insets are the caller's (root mount), as before.
 struct AlohaLandscapeChromeBar: View {
     let player: PlayerViewModel
     let accent: Color
     let current: AlohaCoverFlowShortcut?
     let onSelect: (AlohaCoverFlowShortcut) -> Void
 
+    /// GlassTabBar.swift:461-470.
     @State private var chosen: AlohaCoverFlowShortcut?
+    @StateObject private var leadingEngine = LiquidGlassTabBarEngine()
+    @StateObject private var trailingEngine = LiquidGlassTabBarEngine()
+    @State private var leadingGlassScheme: ColorScheme?
+    @State private var trailingGlassScheme: ColorScheme?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var shown: AlohaCoverFlowShortcut? { chosen ?? current }
 
-    /// GlassTabBar.swift:416-426 verbatim: clears the
-    /// notch/rounded corners only when there is a home
-    /// indicator (bottom safe area); a square screen
-    /// needs only an ordinary margin.
-    @MainActor static var sideInset: CGFloat {
-        #if os(iOS)
-        let window = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first { $0.isKeyWindow }
-        return (window?.safeAreaInsets.bottom ?? 0) > 0 ? 52 : 16
-        #else
-        return 52
-        #endif
-    }
-
     var body: some View {
         GeometryReader { proxy in
             let cell = Self.cellWidth(forBarWidth: proxy.size.width)
-            // No shared glass container: each capsule
-            // keeps its own glass, a shared container
-            // would take it from the player, the Now
-            // Playing zoom source (GlassTabBar.swift:
-            // 480-482).
-            HStack(spacing: 10) {
-                capsule(AlohaCoverFlowShortcut.leading, cell: cell)
-                AlohaCoverFlowMiniPlayer(player: player,
-                                         presentation: .legacyOverlay)
-                    .frame(maxWidth: .infinity)
-                capsule(AlohaCoverFlowShortcut.trailing, cell: cell)
+            ZStack {
+                // Layer 1 (:476-497).
+                HStack(spacing: 10) {
+                    AlohaChromeCapsule(items: AlohaCoverFlowShortcut.leading,
+                                       selection: shown, cellWidth: cell,
+                                       engine: leadingEngine,
+                                       glassScheme: $leadingGlassScheme,
+                                       onSelect: choose)
+                    AlohaCoverFlowMiniPlayer(player: player,
+                                             presentation: .legacyOverlay)
+                        .frame(maxWidth: .infinity)
+                    AlohaChromeCapsule(items: AlohaCoverFlowShortcut.trailing,
+                                       selection: shown, cellWidth: cell,
+                                       engine: trailingEngine,
+                                       glassScheme: $trailingGlassScheme,
+                                       onSelect: choose)
+                }
+                // Layer 2 (:499-519).
+                HStack(spacing: 10) {
+                    AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.leading,
+                                            cellWidth: cell, engine: leadingEngine,
+                                            glassScheme: leadingGlassScheme,
+                                            accent: accent)
+                    Spacer(minLength: 0)
+                    AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.trailing,
+                                            cellWidth: cell, engine: trailingEngine,
+                                            glassScheme: trailingGlassScheme,
+                                            accent: accent)
+                }
+                .allowsHitTesting(false)
+                .zIndex(1)
             }
             .frame(width: proxy.size.width, height: 52)
         }
         .frame(height: 52)
-        .padding(.horizontal, Self.sideInset)
-        .padding(.bottom, 12)
         .onChange(of: current) { _ in chosen = nil }
     }
 
-    /// GlassTabBar.swift:435-442 (non-adaptive):
-    /// available = width - spacing*2, insets =
-    /// innerInset*4, share 0.58, cell clamped 46...68.
+    /// GlassTabBar.swift:435-442.
     private static func cellWidth(forBarWidth width: CGFloat) -> CGFloat {
         let available = width - 10 * 2
         let insets: CGFloat = 4 * 4
@@ -1532,24 +1555,9 @@ struct AlohaLandscapeChromeBar: View {
         return min(max(cell.rounded(), 46), 68)
     }
 
-    private func capsule(_ items: [AlohaCoverFlowShortcut], cell: CGFloat) -> some View {
-        AlohaChromeCapsule(items: items, cell: cell, shown: shown,
-                           accent: accent, onChoose: choose)
-    }
-
-    /// GlassTabBar.swift:539-547: mark at once, act a turn
-    /// later, hand back after 0.8s if nothing opened.
+    /// GlassTabBar.swift:537-545.
     private func choose(_ item: AlohaCoverFlowShortcut) {
-        // Coda GlassTabBar.swift:110: the tap itself runs
-        // inside withAnimation(settle); a bare state set
-        // plus .animation(value:) teleported the pill
-        // (Jack: 点击时的动效全没), because the page
-        // switch that follows commits in a still
-        // transaction and swallows the implicit one.
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15)
-                      : .spring(response: 0.35, dampingFraction: 0.82)) {
-            chosen = item
-        }
+        chosen = item
         DispatchQueue.main.async { onSelect(item) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             if chosen == item { chosen = nil }
@@ -1557,182 +1565,131 @@ struct AlohaLandscapeChromeBar: View {
     }
 }
 
-/// One landscape shortcut capsule with Coda's sliding
-/// selection pill. Coda's landscape capsule runs the
-/// LiquidGlassTabBarEngine (GlassTabBar.swift:551-684,
-/// LiquidGlassTabBarMotion.swift:49-66,304-382): the
-/// pill is one lens that slides/tracks the finger and
-/// commits on touch-up, never a per-item background
-/// that teleports (Aloha's old capsule, Jack dev196:
-/// 横屏迷你栏连动效都没有对上). The SwiftUI form is
-/// Coda's own GlassTabBar pill (GlassTabBar.swift:
-/// 74-152): one TabSelectionPill (:200-208, white 0.10
-/// dark / black 0.075 light) positioned under the
-/// selected cell, settle spring response 0.35 /
-/// damping 0.82 (:89, reduce-motion easeOut 0.15),
-/// drag past 8pt lifts the pill to the finger clamped
-/// to the end cells (:136-152). Landscape commits on
-/// release (TouchSurface touchesEnded -> onCommitIndex,
-/// LiquidGlassTabBarMotion.swift:368-377), so a drag
-/// only moves the pill; the page switches on lift.
-/// Gap, stated: the engine's Metal magnifier lens,
-/// velocity squash/stretch and icon refraction
-/// (LiquidGlassTabBarMotion.swift:49-66) are not
-/// ported; the pill slide/drag/settle is.
+/// Coda `LandscapeShortcutGroup` metrics
+/// (GlassTabBar.swift:551-558): icon 19...23 by cell.
+private enum AlohaChromeGroup {
+    static let innerInset: CGFloat = 4
+    static func iconSize(for cellWidth: CGFloat) -> CGFloat {
+        min(max((cellWidth * 0.37).rounded(), 19), 23)
+    }
+}
+
+/// Coda `LandscapeShortcutCapsule`
+/// (GlassTabBar.swift:563-612): touch surface inside its
+/// own glass capsule; commit rule :593-600 (a plain tap
+/// always commits, a drag only onto another item).
 private struct AlohaChromeCapsule: View {
     let items: [AlohaCoverFlowShortcut]
-    let cell: CGFloat
-    let shown: AlohaCoverFlowShortcut?
-    let accent: Color
-    let onChoose: (AlohaCoverFlowShortcut) -> Void
+    let selection: AlohaCoverFlowShortcut?
+    let cellWidth: CGFloat
+    let engine: LiquidGlassTabBarEngine
+    @Binding var glassScheme: ColorScheme?
+    let onSelect: (AlohaCoverFlowShortcut) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Finger x in content space while dragging the
-    /// pill; nil at rest (GlassTabBar.swift:84-86).
-    @State private var dragX: CGFloat?
-    @State private var isDragging = false
-    /// Cell under the finger from touch-down, before
-    /// any drag: Coda's landscape engine lifts the pill
-    /// to the finger on touch (LiquidGlassTabBarMotion
-    /// TouchSurface), so a tap reads as motion at once;
-    /// a plain Button only fired on release and the
-    /// pill sat still until then (Jack: 点击动效没了).
-    @State private var pressedIndex: Int?
 
-    private var settle: Animation {
-        reduceMotion ? .easeOut(duration: 0.15)
-            : .spring(response: 0.35, dampingFraction: 0.82)
-    }
-    private var shownIndex: Int? {
-        shown.flatMap { items.firstIndex(of: $0) }
-    }
-    /// While dragging, the cell under the finger reads
-    /// selected (engine live highlight); at rest, shown.
-    private var highlightedIndex: Int? {
-        if isDragging, let dragX {
-            return index(for: dragX)
-        }
-        return pressedIndex ?? shownIndex
+    private var selectedIndex: Int? {
+        selection.flatMap { items.firstIndex(of: $0) }
     }
 
     var body: some View {
-        let icon = min(max((cell * 0.37).rounded(), 19), 23)
-        let width = cell * CGFloat(items.count)
-        ZStack(alignment: .leading) {
-            // Always in the tree and moved by offset:
-            // a conditional pill inserted at the target
-            // cell (cross-capsule tap) has nothing to
-            // slide from, and .position does not
-            // interpolate under withAnimation the way
-            // offset does. Hidden by opacity when the
-            // selection lives in the other capsule.
-            Capsule(style: .continuous)
-                .fill(colorScheme == .dark
-                      ? Color.white.opacity(0.10)
-                      : Color.black.opacity(0.075))
-                .frame(width: cell, height: 52 - 8)
-                .offset(x: (pillCentre(width: width) ?? cell / 2) - cell / 2)
-                .opacity(pillCentre(width: width) == nil ? 0 : 1)
-            HStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element) { index, item in
-                    Button { onChoose(item) } label: {
-                        Image(systemName: item.icon)
-                            .font(.system(size: item == .library ? icon + 3 : icon,
-                                          weight: .semibold))
-                            .symbolVariant(.fill)
-                            .foregroundStyle(index == highlightedIndex
-                                             ? accent
-                                             : Color.primary.opacity(0.8))
-                            .frame(width: cell, height: 52 - 8)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.title)
-                    .accessibilityAddTraits(index == shownIndex ? .isSelected : [])
-                }
+        let barWidth = cellWidth * CGFloat(items.count)
+            + AlohaChromeGroup.innerInset * 2
+        LiquidGlassTabBarTouchSurface(
+            engine: engine,
+            itemTitles: items.map(\.title),
+            selectedIndex: selectedIndex,
+            innerInset: AlohaChromeGroup.innerInset,
+            cellWidth: cellWidth
+        ) { index, didDrag in
+            guard items.indices.contains(index) else { return }
+            let item = items[index]
+            if !didDrag || item != selection {
+                onSelect(item)
             }
         }
-        .frame(width: width, height: 52 - 8)
-        .contentShape(Rectangle())
-        .simultaneousGesture(dragGesture(width: width))
-        // No implicit .animation(value:) here: tap and
-        // drag-end animate explicitly withAnimation
-        // (GlassTabBar.swift:110,156), drag tracking
-        // stays 1:1 with the finger.
-        .padding(4)
+        .frame(width: barWidth, height: 52)
+        .background { AlohaGlassSchemeReader(scheme: $glassScheme) }
         .glassSurface(.regular, in: Capsule())
-    }
-
-    private func pillCentre(width: CGFloat) -> CGFloat? {
-        if isDragging, let dragX {
-            return min(max(dragX, cell / 2), width - cell / 2)
+        .accessibilityRepresentation {
+            HStack(spacing: 0) {
+                ForEach(items, id: \.self) { item in
+                    Button(item.title) { onSelect(item) }
+                        .accessibilityAddTraits(item == selection ? .isSelected : [])
+                }
+            }
         }
-        guard let index = pressedIndex ?? shownIndex else { return nil }
-        return cell * (CGFloat(index) + 0.5)
+        .onAppear {
+            engine.configure(itemCount: items.count,
+                             selectedIndex: selectedIndex,
+                             reduceMotion: reduceMotion)
+        }
+        .onChange(of: selectedIndex) { next in
+            engine.syncSelection(next)
+        }
+        .onChange(of: reduceMotion) { next in
+            engine.reduceMotion = next
+            engine.wake()
+        }
     }
+}
 
-    private func index(for x: CGFloat) -> Int {
-        min(max(Int(x / cell), 0), items.count - 1)
+/// Coda `GlassSchemeReader` (GlassTabBar.swift:619-633).
+private struct AlohaGlassSchemeReader: View {
+    @Binding var scheme: ColorScheme?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Color.clear
+            .onAppear { scheme = colorScheme }
+            .onChange(of: colorScheme) { scheme = $0 }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
+}
 
-    private func dragGesture(width: CGFloat) -> some Gesture {
-        // minimumDistance 0 so touch-down itself lifts
-        // the pill to the pressed cell (above); the
-        // Button still commits a plain tap on release.
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                guard !items.isEmpty else { return }
-                if !isDragging {
-                    // Press, not yet a drag: pill slides
-                    // to the finger's cell at once.
-                    if abs(value.translation.width) < 8,
-                       abs(value.translation.height) < 8 {
-                        let pressed = index(for: value.location.x)
-                        if pressedIndex != pressed {
-                            withAnimation(settle) { pressedIndex = pressed }
-                        }
-                        return
-                    }
-                    // Clear horizontal intent before lifting
-                    // the pill into a drag, so a tap slides
-                    // instead of teleporting
-                    // (GlassTabBar.swift:139-145). A mostly
-                    // vertical move is not ours: drop the
-                    // press highlight and stay out.
-                    guard abs(value.translation.width)
-                            > abs(value.translation.height) else {
-                        if pressedIndex != nil {
-                            withAnimation(settle) { pressedIndex = nil }
-                        }
-                        return
-                    }
-                }
-                isDragging = true
-                dragX = value.location.x
+/// Coda `LandscapeShortcutMetalOverlay`
+/// (GlassTabBar.swift:637-673): resting pill, crisp icons
+/// and lifted lens in front of the glass, bleeding past
+/// the capsule unclipped.
+private struct AlohaChromeMetalOverlay: View {
+    let items: [AlohaCoverFlowShortcut]
+    let cellWidth: CGFloat
+    let engine: LiquidGlassTabBarEngine
+    let glassScheme: ColorScheme?
+    let accent: Color
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let barWidth = cellWidth * CGFloat(items.count)
+            + AlohaChromeGroup.innerInset * 2
+        let barSize = CGSize(width: barWidth, height: 52)
+        let icon = AlohaChromeGroup.iconSize(for: cellWidth)
+        Color.clear
+            .frame(width: barWidth, height: 52)
+            .overlay(alignment: .topLeading) {
+                LiquidGlassTabBarOverlay(
+                    engine: engine,
+                    icons: items.map(\.icon),
+                    barSize: barSize,
+                    innerInset: AlohaChromeGroup.innerInset,
+                    cellWidth: cellWidth,
+                    iconSize: icon,
+                    libraryIconSize: icon + 3,
+                    isDark: (glassScheme ?? colorScheme) == .dark,
+                    accent: accent
+                )
+                .frame(
+                    width: barWidth + LiquidGlassTabBarOverlay.bleedX * 2,
+                    height: 52 + LiquidGlassTabBarOverlay.bleedTop
+                        + LiquidGlassTabBarOverlay.bleedBottom
+                )
+                .offset(x: -LiquidGlassTabBarOverlay.bleedX,
+                        y: -LiquidGlassTabBarOverlay.bleedTop)
+                .allowsHitTesting(false)
             }
-            .onEnded { value in
-                let wasDragging = isDragging
-                if wasDragging, !items.isEmpty {
-                    // Commit on release (TouchSurface
-                    // touchesEnded); the pill then settles
-                    // from the finger to the chosen cell.
-                    onChoose(items[index(for: value.location.x)])
-                }
-                withAnimation(settle) {
-                    dragX = nil
-                    isDragging = false
-                }
-                // Clear the press a turn later: the
-                // Button's own action (plain tap) lands
-                // in this same turn and marks the cell
-                // chosen, so clearing now could slide
-                // the pill back to the old cell for a
-                // frame before it slides out again.
-                DispatchQueue.main.async {
-                    withAnimation(settle) { pressedIndex = nil }
-                }
-            }
+            .allowsHitTesting(false)
     }
 }
 

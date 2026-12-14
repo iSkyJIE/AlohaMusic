@@ -4157,6 +4157,11 @@ private struct AlohaPluginSongListPage: View {
             isLoading: isLoading,
             settings: settingsStore.settings,
             player: viewModel.player, current: current,
+            // AlbumDetailView.swift:58 / PlaylistDetailView
+            // .swift:142 publish unconditionally; artist
+            // pages publish nothing in Coda (Page init
+            // default, PhoneCoverFlow.swift:157-176).
+            isDetail: album != nil || playlist != nil,
             onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })
     }
 

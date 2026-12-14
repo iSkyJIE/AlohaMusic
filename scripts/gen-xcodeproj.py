@@ -167,6 +167,7 @@ PLUGIN_FILES = [
     "AlohaLibraryView.swift",
     "AlohaCodaPlayerSkin.swift",
     "AlohaCoverFlow.swift",
+    "AlohaLiquidGlassTabBar.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).

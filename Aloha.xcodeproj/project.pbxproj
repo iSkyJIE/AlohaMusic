@@ -146,6 +146,7 @@
 		20000000000000000000084C /* AlohaLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084C /* AlohaLibraryView.swift */; };
 		20000000000000000000084D /* AlohaCodaPlayerSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084D /* AlohaCodaPlayerSkin.swift */; };
 		20000000000000000000084E /* AlohaCoverFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084E /* AlohaCoverFlow.swift */; };
+		20000000000000000000084F /* AlohaLiquidGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084F /* AlohaLiquidGlassTabBar.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000000C00 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -297,6 +298,7 @@
 		200000000000000000002086 /* AlohaLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084C /* AlohaLibraryView.swift */; };
 		200000000000000000002087 /* AlohaCodaPlayerSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084D /* AlohaCodaPlayerSkin.swift */; };
 		200000000000000000002088 /* AlohaCoverFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084E /* AlohaCoverFlow.swift */; };
+		200000000000000000002089 /* AlohaLiquidGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084F /* AlohaLiquidGlassTabBar.swift */; };
 		200000000000000000002F00 /* MusicSound.c in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000400 /* MusicSound.c */; };
 		200000000000000000002F01 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000002F10 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -453,6 +455,7 @@
 		30000000000000000000084C /* AlohaLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaLibraryView.swift; sourceTree = "<group>"; };
 		30000000000000000000084D /* AlohaCodaPlayerSkin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaCodaPlayerSkin.swift; sourceTree = "<group>"; };
 		30000000000000000000084E /* AlohaCoverFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaCoverFlow.swift; sourceTree = "<group>"; };
+		30000000000000000000084F /* AlohaLiquidGlassTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaLiquidGlassTabBar.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000030 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
@@ -672,7 +675,8 @@
 				30000000000000000000084B /* AlohaListeningReport.swift */,
 				30000000000000000000084C /* AlohaLibraryView.swift */,
 				30000000000000000000084D /* AlohaCodaPlayerSkin.swift */,
-				30000000000000000000084E /* AlohaCoverFlow.swift */
+				30000000000000000000084E /* AlohaCoverFlow.swift */,
+				30000000000000000000084F /* AlohaLiquidGlassTabBar.swift */
 			);
 			path = AlohaUI;
 			sourceTree = "<group>";
@@ -991,6 +995,7 @@
 				20000000000000000000084C /* AlohaLibraryView.swift in Sources */,
 				20000000000000000000084D /* AlohaCodaPlayerSkin.swift in Sources */,
 				20000000000000000000084E /* AlohaCoverFlow.swift in Sources */,
+				20000000000000000000084F /* AlohaLiquidGlassTabBar.swift in Sources */,
 				200000000000000000000400 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1139,6 +1144,7 @@
 				200000000000000000002086 /* AlohaLibraryView.swift in Sources */,
 				200000000000000000002087 /* AlohaCodaPlayerSkin.swift in Sources */,
 				200000000000000000002088 /* AlohaCoverFlow.swift in Sources */,
+				200000000000000000002089 /* AlohaLiquidGlassTabBar.swift in Sources */,
 				200000000000000000002F00 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
