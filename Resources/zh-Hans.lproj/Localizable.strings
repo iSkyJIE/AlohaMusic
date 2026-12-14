@@ -1604,3 +1604,7 @@
 "accounts.login.phoneInvalid" = "请填写 11 位大陆手机号";
 "accounts.login.phoneCodeMissing" = "请填写手机号和短信中的验证码";
 "accounts.login.noCredentials" = "平台没有返回登录凭证";
+
+"plugin.page.closed" = "网页已关闭";
+"plugin.page.lost" = "网页已被系统中断";
+"plugin.page.onlyLogin" = "只能在登录页打开时显示网页";

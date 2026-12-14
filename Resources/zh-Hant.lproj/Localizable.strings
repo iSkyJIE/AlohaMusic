@@ -1577,3 +1577,7 @@
 "accounts.login.phoneInvalid" = "請填寫 11 位大陸手機號";
 "accounts.login.phoneCodeMissing" = "請填寫手機號和簡訊中的驗證碼";
 "accounts.login.noCredentials" = "平台沒有返回登入憑證";
+
+"plugin.page.closed" = "網頁已關閉";
+"plugin.page.lost" = "網頁已被系統中斷";
+"plugin.page.onlyLogin" = "只能在登入頁開啟時顯示網頁";

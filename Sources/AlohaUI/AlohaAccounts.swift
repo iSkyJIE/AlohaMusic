@@ -1244,6 +1244,9 @@ struct AlohaPlatformLoginPage: View {
             }
         }
         .onAppear { session.start(addsAccount: addsAccount) }
+        .sheet(isPresented: Binding(get: { login.verification != nil }, set: { if !$0 { login.cancelVerification() } })) {
+            login.verification
+        }
         .alohaQRLoginLifecycle(isPending: login.method == .qr && login.watchesForeground) {
             session.start(addsAccount: addsAccount)
         }

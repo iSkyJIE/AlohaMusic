@@ -1604,3 +1604,7 @@
 "accounts.login.phoneInvalid" = "Enter an 11-digit mainland phone number";
 "accounts.login.phoneCodeMissing" = "Enter your phone number and the texted code";
 "accounts.login.noCredentials" = "The platform returned no sign-in credentials";
+
+"plugin.page.closed" = "The web page was closed";
+"plugin.page.lost" = "The web page was interrupted by the system";
+"plugin.page.onlyLogin" = "A web page can only be shown while the sign-in page is open";

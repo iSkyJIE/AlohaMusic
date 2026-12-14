@@ -133,6 +133,7 @@
 		200000000000000000000846 /* AlohaScriptPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000846 /* AlohaScriptPlatform.swift */; };
 		200000000000000000000847 /* AlohaPluginManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000847 /* AlohaPluginManager.swift */; };
 		200000000000000000000848 /* AlohaPluginInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000848 /* AlohaPluginInterface.swift */; };
+		2000000000000000000009F1 /* AlohaPluginWebPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3000000000000000000009F1 /* AlohaPluginWebPage.swift */; };
 		200000000000000000000849 /* AlohaPlatformMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000849 /* AlohaPlatformMark.swift */; };
 		20000000000000000000084A /* AlohaPluginBrowse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084A /* AlohaPluginBrowse.swift */; };
 		20000000000000000000084B /* AlohaListeningReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084B /* AlohaListeningReport.swift */; };
@@ -278,6 +279,7 @@
 		200000000000000000002079 /* AlohaScriptPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000846 /* AlohaScriptPlatform.swift */; };
 		20000000000000000000207A /* AlohaPluginManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000847 /* AlohaPluginManager.swift */; };
 		20000000000000000000207B /* AlohaPluginInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000848 /* AlohaPluginInterface.swift */; };
+		2000000000000000000009F2 /* AlohaPluginWebPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3000000000000000000009F1 /* AlohaPluginWebPage.swift */; };
 		20000000000000000000207C /* AlohaPlatformMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000849 /* AlohaPlatformMark.swift */; };
 		20000000000000000000207D /* AlohaPluginBrowse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084A /* AlohaPluginBrowse.swift */; };
 		20000000000000000000207E /* AlohaListeningReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084B /* AlohaListeningReport.swift */; };
@@ -428,6 +430,7 @@
 		300000000000000000000846 /* AlohaScriptPlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaScriptPlatform.swift; sourceTree = "<group>"; };
 		300000000000000000000847 /* AlohaPluginManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginManager.swift; sourceTree = "<group>"; };
 		300000000000000000000848 /* AlohaPluginInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginInterface.swift; sourceTree = "<group>"; };
+		3000000000000000000009F1 /* AlohaPluginWebPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginWebPage.swift; sourceTree = "<group>"; };
 		300000000000000000000849 /* AlohaPlatformMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPlatformMark.swift; sourceTree = "<group>"; };
 		30000000000000000000084A /* AlohaPluginBrowse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginBrowse.swift; sourceTree = "<group>"; };
 		30000000000000000000084B /* AlohaListeningReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaListeningReport.swift; sourceTree = "<group>"; };
@@ -642,6 +645,7 @@
 				300000000000000000000846 /* AlohaScriptPlatform.swift */,
 				300000000000000000000847 /* AlohaPluginManager.swift */,
 				300000000000000000000848 /* AlohaPluginInterface.swift */,
+				3000000000000000000009F1 /* AlohaPluginWebPage.swift */,
 				300000000000000000000849 /* AlohaPlatformMark.swift */,
 				30000000000000000000084A /* AlohaPluginBrowse.swift */,
 				30000000000000000000084B /* AlohaListeningReport.swift */,
@@ -954,6 +958,7 @@
 				200000000000000000000846 /* AlohaScriptPlatform.swift in Sources */,
 				200000000000000000000847 /* AlohaPluginManager.swift in Sources */,
 				200000000000000000000848 /* AlohaPluginInterface.swift in Sources */,
+				2000000000000000000009F1 /* AlohaPluginWebPage.swift in Sources */,
 				200000000000000000000849 /* AlohaPlatformMark.swift in Sources */,
 				20000000000000000000084A /* AlohaPluginBrowse.swift in Sources */,
 				20000000000000000000084B /* AlohaListeningReport.swift in Sources */,
@@ -1096,6 +1101,7 @@
 				200000000000000000002079 /* AlohaScriptPlatform.swift in Sources */,
 				20000000000000000000207A /* AlohaPluginManager.swift in Sources */,
 				20000000000000000000207B /* AlohaPluginInterface.swift in Sources */,
+				2000000000000000000009F2 /* AlohaPluginWebPage.swift in Sources */,
 				20000000000000000000207C /* AlohaPlatformMark.swift in Sources */,
 				20000000000000000000207D /* AlohaPluginBrowse.swift in Sources */,
 				20000000000000000000207E /* AlohaListeningReport.swift in Sources */,

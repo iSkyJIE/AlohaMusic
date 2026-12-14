@@ -1577,3 +1577,7 @@
 "accounts.login.phoneInvalid" = "11桁の中国本土の電話番号を入力してください";
 "accounts.login.phoneCodeMissing" = "電話番号とSMSの認証コードを入力してください";
 "accounts.login.noCredentials" = "プラットフォームがログイン情報を返しませんでした";
+
+"plugin.page.closed" = "ウェブページが閉じられました";
+"plugin.page.lost" = "ウェブページがシステムにより中断されました";
+"plugin.page.onlyLogin" = "ウェブページはログイン画面が開いている間だけ表示できます";
