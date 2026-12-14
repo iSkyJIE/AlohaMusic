@@ -1343,6 +1343,14 @@ struct AlohaPluginSongRow: View {
     let accent: Color
     /// Dense home row (TrackList.swift:195-218): spacing
     /// micro=2, subtitle subheadline, "artist - album".
+    /// Coda TrackList isCurrent (TrackList.swift:163-166):
+    /// title takes the accent (:444) and the trailing slot
+    /// shows PlayingIndicator in the accent (:469-471 chart,
+    /// :493-495 compact) — theme accent here, not Coda red.
+    /// This row had no current state at all, so the playing
+    /// song never highlighted on 推荐/探索 (Jack 2026-12-14).
+    var isCurrent = false
+    var isPlaying = false
     var dense = false
     /// Detail panel row (TrackList.swift:184-274): no
     /// leading index, cover 48 r6, row height 64, padding
@@ -1371,7 +1379,8 @@ struct AlohaPluginSongRow: View {
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: detail ? 4 : 2) {
-                Text(song.title).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                Text(song.title).font(.body.weight(.medium))
+                    .foregroundStyle(isCurrent ? accent : Color.primary).lineLimit(1)
                 Text([song.artists, song.album].filter { !$0.isEmpty }
                         .joined(separator: (dense || detail) ? " - " : " · "))
                     .font((dense || detail) ? .subheadline : .caption)
@@ -1379,7 +1388,12 @@ struct AlohaPluginSongRow: View {
             }
             Spacer(minLength: 8)
             if let chartRank {
-                // TrackList.swift:467-482: rank over movement, 52pt column.
+                // TrackList.swift:467-482: rank over movement, 52pt
+                // column; current song replaces it with the
+                // PlayingIndicator (:469-471).
+                if isCurrent {
+                    playingMark.frame(width: 52, alignment: .center)
+                } else {
                 VStack(alignment: .center, spacing: 3) {
                     Text(String(chartRank))
                         .font(.system(size: 13, weight: .medium).monospacedDigit())
@@ -1387,6 +1401,11 @@ struct AlohaPluginSongRow: View {
                     chartMovement(rank: chartRank)
                 }
                 .frame(width: 52, alignment: .center)
+                }
+            } else if isCurrent {
+                // TrackList.swift:493-495 compact current mark
+                // replaces the duration, accent.
+                playingMark.frame(width: 36, alignment: .trailing)
             } else if dense || detail {
                 Text(Self.duration(song.duration))
                     .font(.footnote.monospacedDigit())
@@ -1404,6 +1423,16 @@ struct AlohaPluginSongRow: View {
         .padding(.vertical, detail ? 8 : 4)
         .frame(height: detail ? 64 : dense ? 56 : nil)
         .contentShape(.rect)
+    }
+
+    /// PlayingIndicator (TrackList.swift:655-663) in the
+    /// theme accent; waveform glyph as Aloha's own rows use
+    /// (MusicSearchView.swift:2494), animated while playing.
+    private var playingMark: some View {
+        Image(systemName: "waveform")
+            .foregroundStyle(accent)
+            .symbolEffect(.variableColor.iterative, isActive: isPlaying)
+            .accessibilityLabel(L.string(isPlaying ? "coda.sourcePicker.playing" : "downloads.paused"))
     }
 
     /// TrackList.swift:505-545 chartMovement, verbatim logic.
@@ -2432,7 +2461,7 @@ struct AlohaRecommendView: View {
                                     alohaPlayPluginSongs(tracks, at: index, title: title,
                                                          viewModel: viewModel)
                                 } label: {
-                                    AlohaPluginSongRow(song: tracks[index], accent: accent, dense: true)
+                                    AlohaPluginSongRow(song: tracks[index], accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == tracks[index].playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, dense: true)
                                         .frame(width: columnWidth, height: 56)
                                 }
                                 .buttonStyle(.plain)
@@ -3738,7 +3767,7 @@ struct AlohaExploreView: View {
                                                          title: trimmedQuery, viewModel: viewModel)
                                 } label: {
                                     AlohaPluginSongRow(song: songHits[index].song,
-                                                       accent: accent, dense: true)
+                                                       accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == songHits[index].song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, dense: true)
                                 }
                                 .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
                             }
@@ -4063,7 +4092,7 @@ private struct AlohaExploreToplists: View {
                             AlohaPluginSongRow(song: row.song, chartRank: index + 1,
                                                previousChartRank: row.previousRank,
                                                chartGrowthRatio: row.growthRatio,
-                                               accent: accent, dense: true)
+                                               accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == row.song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, dense: true)
                         }
                         .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
                         .accessibilityLabel(String(format: L.string("coda.search.chartRankLabel"),
@@ -4685,7 +4714,7 @@ struct AlohaSearchKindView: View {
                         alohaPlayPluginSongs(songs.map(\.song), at: index,
                                              title: query, viewModel: viewModel)
                     } label: {
-                        AlohaPluginSongRow(song: hit.song, accent: accent, detail: true)
+                        AlohaPluginSongRow(song: hit.song, accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == hit.song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, detail: true)
                     }
                     .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
                 }
@@ -4976,6 +5005,13 @@ private struct AlohaPluginSongListPage: View {
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     private var immersive: Bool { miniBarStyle == .coda }
     private var accent: Color { immersive ? .primary : settingsStore.settings.themeAccent }
+    /// Highlight positions keep the colour theme even in
+    /// 沉浸 (Jack 2026-12-14: 应该高亮色的地方没有): Coda's
+    /// accent is root tint (CodaApp.swift:23) plus explicit
+    /// current-song/chart/retry accents (TrackList.swift:444,
+    /// :469-495, Cards.swift:187); only the artwork canvas
+    /// and primary elements stay primary in 沉浸.
+    private var highlight: Color { settingsStore.settings.themeAccent }
     @State private var filter = ""
     @State private var sortOrder: AlohaDetailSort = .addedNewestFirst
     @State private var showDescription = false
@@ -5095,7 +5131,7 @@ private struct AlohaPluginSongListPage: View {
             if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
         }
         .modifier(AlohaDetailArtworkBackground(artworkURL: coverURL, enabled: immersive))
-        .tint(accent)
+        .tint(highlight)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -5592,7 +5628,7 @@ private struct AlohaPluginSongListPage: View {
             .padding(.horizontal, 8)
             .accessibilityHidden(true)
         } else if songs.isEmpty, let error {
-            AlohaExploreErrorState(message: error, accent: accent) {
+            AlohaExploreErrorState(message: error, accent: highlight) {
                 Task { await reload?() }
             }
             .frame(minHeight: 300)
@@ -5627,7 +5663,7 @@ private struct AlohaPluginSongListPage: View {
                         alohaPlayPluginSongs(displayed, at: index, title: title, viewModel: viewModel)
                     } label: {
                         AlohaPluginSongRow(song: song, rank: index + 1,
-                                           accent: accent, detail: true)
+                                           accent: highlight, isCurrent: viewModel.player.currentTrack?.videoId == song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, detail: true)
                     }
                     .buttonStyle(.plain)
                     .contextMenu { rowMenu(song, index: index) }
@@ -5724,7 +5760,7 @@ private struct AlohaPluginSongListPage: View {
                                         } label: {
                                             AlohaPluginSongRow(
                                                 song: displayed[index],
-                                                accent: accent, detail: true)
+                                                accent: highlight, isCurrent: viewModel.player.currentTrack?.videoId == displayed[index].playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, detail: true)
                                                 .frame(width: columnWidth, height: 64)
                                         }
                                         .buttonStyle(.plain)
@@ -5982,7 +6018,7 @@ struct AlohaPluginHomeShelves: View {
                         ForEach(Array(songs.prefix(10).enumerated()), id: \.element.id) { index, song in
                             Button {
                                 alohaPlayPluginSongs(songs, at: index, title: block.title, viewModel: viewModel)
-                            } label: { AlohaPluginSongRow(song: song, rank: index + 1, accent: viewModel.settingsStore.settings.themeAccent) }
+                            } label: { AlohaPluginSongRow(song: song, rank: index + 1, accent: viewModel.settingsStore.settings.themeAccent, isCurrent: viewModel.player.currentTrack?.videoId == song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying) }
                             .buttonStyle(.plain)
                         }
                     }
