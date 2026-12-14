@@ -845,11 +845,13 @@ struct AlohaRootView: View {
         // fires is unverifiable here and the mechanism is left
         // untouched; its frequency stays a host-side open
         // question, not a fix in this version.
-        #if ALOHA_APP
-        AlohaHomeView(viewModel: viewModel, externalPath: homePath)
-        #else
-        AlohaPluginMainNavigation(viewModel: viewModel)
-        #endif
+        Group {
+            #if ALOHA_APP
+            AlohaHomeView(viewModel: viewModel, externalPath: homePath)
+            #else
+            AlohaPluginMainNavigation(viewModel: viewModel)
+            #endif
+        }
             .id(language.tick)
             #if !ALOHA_APP
             // Plugin root-layer Cover Flow (the app mounts
