@@ -869,6 +869,13 @@ struct NowPlayingOpening: View {
 
     var body: some View {
         ZStack {
+            // Opaque theme ground under every skin: the
+            // zoom-to-mini transition snapshots this cover,
+            // and any transparent area showed the cover's
+            // default black as a black rectangle while
+            // collapsing (Jack 2026-12-13 video).
+            ThemeBackdrop(settings: viewModel.settingsStore.settings)
+                .ignoresSafeArea()
             if phaseStore.phase != .open {
                 NowPlayingWait(player: player, tint: averageColor.color)
             }

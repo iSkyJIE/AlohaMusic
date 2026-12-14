@@ -3773,6 +3773,12 @@ struct NowPlayingPresenter: View {
             .fullScreenCover(isPresented: $player.nowPlayingPresented) {
                 NowPlayingOpening(player: player, viewModel: viewModel)
                     .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace))
+                    // Cover ground is the theme canvas, not
+                    // the default black the zoom collapse
+                    // exposed (Jack 2026-12-13).
+                    .presentationBackground {
+                        ThemeBackdrop(settings: viewModel.settingsStore.settings)
+                    }
             }
             .fullScreenCover(isPresented: $player.videoPresented) {
                 VideoPlayerView(player: player)
