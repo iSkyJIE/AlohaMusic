@@ -964,6 +964,16 @@ private struct AlohaPluginMainNavigation: View {
     @State private var selection: AlohaMainTab = .home
     @State private var paths: [AlohaMainTab: NavigationPath] = [:]
     @AppStorage("aloha.tabLabels") private var showsTabLabels = true
+    /// Landscape + 沉浸： the chrome bar (carried per page
+    /// in the plugin) replaces this TabView's sidebar/tab
+    /// bar, same as the app root — without hiding it the
+    /// sidebar kept its leading inset and every page sat
+    /// shifted right in Duo outer landscape (dev193).
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var showsChromeBar: Bool {
+        orientation.isLandscape && miniBarStyle == .coda
+    }
 
     private var slots: Int {
         AlohaMainTab.barSlots(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
@@ -995,6 +1005,7 @@ private struct AlohaPluginMainNavigation: View {
                     .tag(tab)
             }
         }
+        .background(AlohaNativeTabBarVisibility(hidesBar: showsChromeBar))
         .tint(viewModel.settingsStore.settings.themeAccent)
     }
 

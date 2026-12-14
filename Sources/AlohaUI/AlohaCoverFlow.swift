@@ -531,9 +531,19 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
             didSet { if hidesBar != oldValue { attempts = 0 } }
         }
         private var attempts = 0
+        /// While the chrome bar replaces the sidebar, the
+        /// tab controller can re-inset the page beside the
+        /// hidden sidebar on any later layout pass (tab
+        /// switch, safe-area change) long after apply()'s
+        /// one-shot reclaim — dev193 推荐/探索 still sat
+        /// ~a sidebar-width right of the edge. A display
+        /// link re-asserts the reclaim every frame, writing
+        /// only when something actually drifted.
+        private var link: CADisplayLink?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            if window == nil { stopLink() }
             apply()
         }
 
@@ -555,7 +565,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         func apply() {
             guard window != nil else { return }
             guard let root = window?.rootViewController,
-                  let tabs = Self.tabBarController(in: root) else {
+                  let tabs = Self.tabBarController(in: root, containing: self) else {
                 // At launch this probe can arrive before
                 // the tab bar controller does (Coda
                 // IOSMainWindow.swift:1655-1660 keeps
@@ -567,6 +577,21 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                 return
             }
             if #available(iOS 18.0, *) {
+                // Hiding the bar alone does not reclaim the
+                // sidebar's space: in sidebar form the
+                // controller keeps laying the page out beside
+                // where the sidebar was and keeps its leading
+                // safe-area inset on the page (dev193). Force
+                // tab-bar form while the chrome bar is up —
+                // the system then lays the page out full-width
+                // itself and recomputes the safe area — and
+                // hand the choice back (.automatic) with the
+                // bar, so portrait/classic keep Duo's sidebar.
+                let mode: UITabBarController.Mode = hidesBar ? .tabBar : .automatic
+                if tabs.mode != mode { tabs.mode = mode }
+                if tabs.sidebar.isHidden != hidesBar {
+                    tabs.sidebar.isHidden = hidesBar
+                }
                 if tabs.isTabBarHidden != hidesBar {
                     tabs.setTabBarHidden(hidesBar, animated: false)
                 }
@@ -575,6 +600,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
             }
             reclaimContainer()
             if hidesBar {
+                startLink()
                 // The turn's layout can land after this apply
                 // and re-inset the page beside the hidden
                 // sidebar (Duo outer landscape, Jack
@@ -583,7 +609,27 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
                     self?.reclaimContainer()
                 }
+            } else {
+                stopLink()
+                tabs.view.setNeedsLayout()
             }
+        }
+
+        private func startLink() {
+            guard link == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        private func stopLink() {
+            link?.invalidate()
+            link = nil
+        }
+
+        @objc private func tick() {
+            guard hidesBar, window != nil else { stopLink(); return }
+            reclaimContainer()
         }
 
         /// Duo's outer landscape is regular-width, so the
@@ -598,32 +644,97 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
         private func reclaimContainer() {
             guard hidesBar, window != nil,
                   let root = window?.rootViewController,
-                  let tabs = Self.tabBarController(in: root) else { return }
-            let container = tabs.view.subviews
-                .filter { view in
-                    !view.isHidden && view.bounds.width > 0 && view.bounds.height > 0
-                        && !tabs.tabBar.isDescendant(of: view)
+                  let tabs = Self.tabBarController(in: root, containing: self)
+            else { return }
+            if #available(iOS 18.0, *) {
+                // A later layout pass can flip the controller
+                // back to sidebar form (size-class change on
+                // fold/turn); keep it in tab-bar form, sidebar
+                // hidden, for as long as the chrome bar is up.
+                if tabs.mode != .tabBar { tabs.mode = .tabBar }
+                if !tabs.sidebar.isHidden { tabs.sidebar.isHidden = true }
+                if !tabs.isTabBarHidden {
+                    tabs.setTabBarHidden(true, animated: false)
                 }
-                .max { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }
-            // Frame alone left the sidebar's safe-area
-            // inset on the page (explore title/search
-            // shifted right, Jack 2026-12-13): zero the
-            // additional insets the tab controller adds
-            // for the hidden sidebar, once, here.
-            if tabs.additionalSafeAreaInsets != .zero {
-                tabs.additionalSafeAreaInsets = .zero
             }
-            guard let container, container.frame != tabs.view.bounds else { return }
-            container.frame = tabs.view.bounds
-            container.setNeedsLayout()
+            // Zero the additional insets on the controller
+            // and every child: the sidebar's leading inset
+            // rides on the selected page's controller, not
+            // only on the tab controller itself, so zeroing
+            // tabs alone (the dev193 code) left it in place.
+            Self.zeroAdditionalInsets(in: tabs)
+            // Every page container, not just the largest
+            // subview: the transition view can already be
+            // full-size while the selected page's view sits
+            // inset inside it, so the old largest-only rule
+            // matched a view that needed no reclaim and
+            // returned. Direct subviews that do not hold the
+            // tab bar, plus each child controller's view,
+            // all take the full bounds.
+            let bounds = tabs.view.bounds
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            var containers = tabs.view.subviews.filter {
+                !$0.isHidden && $0.bounds.width > 0 && $0.bounds.height > 0
+                    && !tabs.tabBar.isDescendant(of: $0)
+            }
+            for child in tabs.children where child.view.superview != nil {
+                if !containers.contains(child.view) {
+                    containers.append(child.view)
+                }
+            }
+            for container in containers where container.frame != bounds {
+                // Only reclaim a container inset from the
+                // leading edge (the sidebar's doing); a
+                // container legitimately smaller elsewhere
+                // (a centred sheet) is left alone.
+                guard container.frame.minX > 0
+                        || container.frame.width < bounds.width else { continue }
+                container.frame = bounds
+                container.setNeedsLayout()
+            }
         }
 
-        private static func tabBarController(in controller: UIViewController) -> UITabBarController? {
-            if let tabs = controller as? UITabBarController { return tabs }
-            for child in controller.children {
-                if let tabs = tabBarController(in: child) { return tabs }
+        private static func zeroAdditionalInsets(in controller: UIViewController) {
+            if controller.additionalSafeAreaInsets != .zero {
+                controller.additionalSafeAreaInsets = .zero
             }
-            return nil
+            for child in controller.children {
+                zeroAdditionalInsets(in: child)
+            }
+        }
+
+        /// The deepest tab controller whose view contains the
+        /// probe — in the plugin the host's tab controller is
+        /// found first from the root, but the sidebar to
+        /// reclaim is Aloha's own nested one.
+        private static func tabBarController(in controller: UIViewController,
+                                             containing probe: UIView) -> UITabBarController? {
+            var candidates: [UITabBarController] = []
+            func walk(_ controller: UIViewController) {
+                if let tabs = controller as? UITabBarController {
+                    candidates.append(tabs)
+                }
+                for child in controller.children { walk(child) }
+            }
+            walk(controller)
+            // The probe rides in the TabView's background,
+            // which can sit beside (not inside) its tab
+            // controller's view, and in the plugin the host's
+            // tab controller also contains the probe. The
+            // probe's own TabView is the smallest tab
+            // controller whose view contains the probe's
+            // centre (the host's spans the whole window);
+            // fall back to the first found, as before.
+            guard let window = probe.window else { return candidates.first }
+            let centre = probe.convert(
+                CGPoint(x: probe.bounds.midX, y: probe.bounds.midY), to: window)
+            let containing = candidates.filter {
+                $0.view.convert($0.view.bounds, to: window).contains(centre)
+            }
+            return containing.min {
+                $0.view.bounds.width * $0.view.bounds.height
+                    < $1.view.bounds.width * $1.view.bounds.height
+            } ?? candidates.first
         }
     }
 }
