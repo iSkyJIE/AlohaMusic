@@ -1287,6 +1287,22 @@ struct AlohaCoverFlowRootOverlay: View {
     /// Owner a turn is already heading to, so paired
     /// expected/owner changes do not restart it.
     @State private var turningTo: UUID?
+    /// Last sync target (entry owner + expected +
+    /// landscape + style). A shortcut switch fires
+    /// paired onChanges (expected, then entry owner);
+    /// the second sync must be a no-op — bumping
+    /// `turn` there cancelled the leave/settle task
+    /// the first sync started, so the leaving row
+    /// （音乐库） stayed at offset 0 covering the page
+    /// switched to and every later tap re-cancelled
+    /// its cleanup (Jack video 2026-12-14: 去了音乐库
+    /// 回不来）. Coda derives its row synchronously
+    /// from tab+path (IOSMainWindow.swift:1008-1026),
+    /// so its switch has no paired second change.
+    @State private var lastSyncKey: String?
+    /// Where the leaving row is heading, so a resumed
+    /// leave/settle finishes the same push.
+    @State private var leavingTarget: CGFloat = 0
 
     private var entry: AlohaCoverFlowCenter.Entry? {
         // A detail row is unconditional: empty/loading
@@ -1382,6 +1398,9 @@ struct AlohaCoverFlowRootOverlay: View {
     /// one push. A new call supersedes a running turn:
     /// the row then showing becomes the leaving row.
     private func sync() {
+        let key = "\(entry?.owner.uuidString ?? "none")|\(String(describing: expected))|\(orientation.isLandscape)|\(miniBarStyle.rawValue)"
+        guard key != lastSyncKey else { return }
+        lastSyncKey = key
         turn += 1
         let token = turn
         // 经典 (Yingxia) / portrait: cut, no Coda push.
@@ -1391,13 +1410,22 @@ struct AlohaCoverFlowRootOverlay: View {
             leaving = nil
             offset = 0
             leavingOffset = 0
+            leavingTarget = 0
             return
         }
         if let entry {
             if turningTo == entry.owner, displayed?.owner != entry.owner { return }
             if displayed?.owner == entry.owner {
                 turningTo = entry.owner
-                if offset != 0 { settle(token) }
+                // Model offset is already 0 while the push
+                // animates; a leaving row still up needs
+                // its settle/cleanup resumed, or it stays
+                // over the page and hit testing stays off.
+                if offset != 0 || leaving != nil {
+                    settle(token, leavingSide: leaving == nil ? nil
+                           : (leavingTarget != 0 ? leavingTarget
+                              : (AlohaPageSlideDirection.forward ? -1 : 1)))
+                }
                 return
             }
             turningTo = entry.owner
@@ -1410,6 +1438,7 @@ struct AlohaCoverFlowRootOverlay: View {
                 leaving = nil
                 offset = 0
                 leavingOffset = 0
+                leavingTarget = 0
                 return
             }
             // Ordinary -> row (enter, :422-460) and
@@ -1419,6 +1448,7 @@ struct AlohaCoverFlowRootOverlay: View {
             // us (AlohaApp hidesNew) is the leaving page.
             leaving = displayed
             leavingOffset = 0
+            leavingTarget = leaving == nil ? 0 : -side
             displayed = entry
             offset = side
             settle(token, leavingSide: -side)
@@ -1460,6 +1490,7 @@ struct AlohaCoverFlowRootOverlay: View {
             guard token == turn else { return }
             leaving = nil
             leavingOffset = 0
+            leavingTarget = 0
         }
     }
 
@@ -1467,6 +1498,26 @@ struct AlohaCoverFlowRootOverlay: View {
     /// 616-645): the whole row pushes off over the page
     /// coming in under it, same 0.38s push.
     private func leave(_ token: Int) {
+        // Already leaving (displayed handed over): resume
+        // the same push under the new token instead of
+        // returning — returning left the row covering
+        // the page switched to, forever.
+        if displayed == nil, leaving != nil {
+            let side: CGFloat = leavingTarget != 0 ? leavingTarget
+                : (AlohaPageSlideDirection.leavingForward ? -1 : 1)
+            leavingTarget = side
+            Task { @MainActor in
+                await Task.yield()
+                guard token == turn else { return }
+                withAnimation(slide) { leavingOffset = side }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard token == turn, entry == nil else { return }
+                leaving = nil
+                leavingOffset = 0
+                leavingTarget = 0
+            }
+            return
+        }
         guard let current = displayed else {
             offset = 0
             return
@@ -1476,15 +1527,15 @@ struct AlohaCoverFlowRootOverlay: View {
             leaving = nil
             offset = 0
             leavingOffset = 0
+            leavingTarget = 0
             return
         }
-        // Already leaving this row: let it finish.
-        if leaving?.owner == current.owner, displayed == nil { return }
         leaving = current
         leavingOffset = offset
         displayed = nil
         offset = 0
         let side: CGFloat = AlohaPageSlideDirection.leavingForward ? -1 : 1
+        leavingTarget = side
         Task { @MainActor in
             await Task.yield()
             guard token == turn else { return }
@@ -1493,6 +1544,7 @@ struct AlohaCoverFlowRootOverlay: View {
             guard token == turn, entry == nil else { return }
             leaving = nil
             leavingOffset = 0
+            leavingTarget = 0
         }
     }
 
