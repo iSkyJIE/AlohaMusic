@@ -193,40 +193,40 @@ struct MusicArtistView: View {
                                 } label: {
                                     Label(
                                         L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                                        systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                                        menuIcon: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
                                 }
                                 Button {
                                     viewModel.player.playNext(track: track)
                                 } label: {
-                                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                                    Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
                                 }
                                 Button {
                                     viewModel.player.enqueue(track: track)
                                 } label: {
-                                    Label(L.string("search.enqueue"), systemImage: "text.append")
+                                    Label(L.string("search.enqueue"), menuIcon: "text.append")
                                 }
                                 Button {
                                     viewModel.addToPlaylistTrack = track
                                 } label: {
-                                    Label(L.string("search.addToPlaylist"), systemImage: "plus")
+                                    Label(L.string("search.addToPlaylist"), menuIcon: "plus")
                                 }
                                 if MusicAlbumLookup.canLook(track) {
                                     Button {
                                         Task { await viewModel.openAlbum(for: track) }
                                     } label: {
-                                        Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
+                                        Label(L.string("collection.viewAlbum"), menuIcon: "opticaldisc")
                                     }
                                 }
                                 Button {
                                     playMusicVideo(for: track, at: index)
                                 } label: {
-                                    Label(L.string("search.playMV"), systemImage: "play.rectangle")
+                                    Label(L.string("search.playMV"), menuIcon: "play.rectangle")
                                 }
                                 Divider()
                                 Button {
                                     Task { await viewModel.player.download(track: track) }
                                 } label: {
-                                    Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+                                    Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
                                 }
                             }
                     }

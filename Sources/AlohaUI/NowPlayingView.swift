@@ -1173,7 +1173,7 @@ struct MusicQualityMenu: View {
             Section(L.string("play.quality.thisSong")) {
                 ForEach(MusicQualityChoice.allCases) { choice in
                     Button { player.playQuality(choice.preference) } label: {
-                        if choice == current { Label(choice.title, systemImage: "checkmark") } else { Text(choice.title) }
+                        if choice == current { Label(choice.title, menuIcon: "checkmark") } else { Text(choice.title) }
                     }
                     .disabled(player.changingQuality)
                 }
@@ -1191,7 +1191,7 @@ struct MusicQualityMenu: View {
             .pickerStyle(.menu)
         } label: {
             // A label and a second line, as Skip intro / outro: a menu shows the line under the title.
-            Label(L.string("play.quality.title"), systemImage: player.changingQuality ? "hourglass" : "waveform")
+            Label(L.string("play.quality.title"), menuIcon: player.changingQuality ? "hourglass" : "waveform")
             Text(format.map { $0.codec == .unknown ? L.string("play.quality.unconfirmed") : $0.label } ?? L.string("play.quality.unconfirmed"))
         }
         .accessibilityIdentifier("music.quality")
@@ -1300,7 +1300,7 @@ struct NowPlayingStatusRow: View {
                 // submenu, then Turn Off (`SleepTimerBadge`,
                 // `App/SleepTimer.swift:168-196`).
                 SleepTimerMenu(player: player)
-                Button(L.string("nowplaying.sleep.off"), systemImage: "xmark") { player.setSleepTimer(minutes: nil) }
+                Button(L.string("nowplaying.sleep.off"), menuIcon: "xmark") { player.setSleepTimer(minutes: nil) }
             } label: {
                 Label(sleepBadgeText, systemImage: "moon.zzz.fill")
                     .font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
@@ -2093,7 +2093,7 @@ struct NowPlayingMoreMenu: View {
             } label: {
                 Label(
                     L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
-                    systemImage: player.isCurrentTrackLiked ? "heart.slash" : "heart")
+                    menuIcon: player.isCurrentTrackLiked ? "heart.slash" : "heart")
             }
             Button {
                 menuSheet = .songInfo
@@ -2116,7 +2116,7 @@ struct NowPlayingMoreMenu: View {
                 Button {
                     viewAlbum(track)
                 } label: {
-                    Label(L.string("nowplaying.menu.viewAlbum"), systemImage: "square.stack")
+                    Label(L.string("nowplaying.menu.viewAlbum"), menuIcon: "square.stack")
                 }
             }
             // Play MV only once the lookup has found one
@@ -2127,7 +2127,7 @@ struct NowPlayingMoreMenu: View {
                 Button {
                     player.openMusicVideo()
                 } label: {
-                    Label(L.string("nowplaying.playMV"), systemImage: "music.note.tv")
+                    Label(L.string("nowplaying.playMV"), menuIcon: "music.note.tv")
                 }
             }
             if player.lyricsStore != nil {
@@ -2147,7 +2147,7 @@ struct NowPlayingMoreMenu: View {
                 Button {
                     menuSheet = .lyricsEditor
                 } label: {
-                    Label(L.string("lyrics.editorTitle"), systemImage: "text.quote")
+                    Label(L.string("lyrics.editorTitle"), menuIcon: "text.quote")
                 }
                 if !coda, player.lyricsStore?.hasSyncedLyrics == true {
                     Button {
@@ -2213,7 +2213,7 @@ struct NowPlayingMoreMenu: View {
                 get: { player.queue?.isShuffling == true },
                 set: { _ in player.toggleShuffle() }
             )) {
-                Label(L.string("nowplaying.shuffle"), systemImage: "shuffle")
+                Label(L.string("nowplaying.shuffle"), menuIcon: "shuffle")
             }
             .disabled((player.queue?.tracks.count ?? 0) < 2)
         }
@@ -2227,12 +2227,12 @@ struct NowPlayingMoreMenu: View {
             get: { player.queue?.repeatMode ?? .off },
             set: { player.setRepeatMode($0) }
         )) {
-            Label(L.string("nowplaying.repeat.off"), systemImage: "repeat").tag(RepeatMode.off)
-            Label(L.string("nowplaying.repeat.all"), systemImage: "repeat").tag(RepeatMode.all)
-            Label(L.string("nowplaying.repeat.one"), systemImage: "repeat.1").tag(RepeatMode.one)
+            Label(L.string("nowplaying.repeat.off"), menuIcon: "repeat").tag(RepeatMode.off)
+            Label(L.string("nowplaying.repeat.all"), menuIcon: "repeat").tag(RepeatMode.all)
+            Label(L.string("nowplaying.repeat.one"), menuIcon: "repeat.1").tag(RepeatMode.one)
         } label: {
             Label(L.string("nowplaying.menu.repeat"),
-                  systemImage: player.queue?.repeatMode == .one ? "repeat.1" : "repeat")
+                  menuIcon: player.queue?.repeatMode == .one ? "repeat.1" : "repeat")
         }
         .pickerStyle(.menu)
         // Yingxia's Player Style picker
@@ -2281,7 +2281,7 @@ struct NowPlayingMoreMenu: View {
                 // row, disabled (NowPlayingView.swift:2102).
                 Menu {
                 } label: {
-                    Label(L.string("coda.menu.lyricsSource"), systemImage: "quote.bubble")
+                    Label(L.string("coda.menu.lyricsSource"), menuIcon: "quote.bubble")
                 }
                 .disabled(true)
                 .accessibilityIdentifier("lyricsSourceMenu")
@@ -2303,7 +2303,7 @@ struct NowPlayingMoreMenu: View {
                     viewAlbum(track)
                 } label: {
                     Label(String(format: L.string("coda.menu.goToAlbum"), album),
-                          systemImage: "music.note.list")
+                          menuIcon: "music.note.list")
                 }
             }
             // Go to artist is always a submenu, even for one
@@ -2314,14 +2314,14 @@ struct NowPlayingMoreMenu: View {
                     Button(artist) { player.onViewArtist?(artist) }
                 }
             } label: {
-                Label(L.string("coda.menu.goToArtist"), systemImage: "music.mic")
+                Label(L.string("coda.menu.goToArtist"), menuIcon: "music.mic")
             }
             .disabled(player.onViewArtist == nil)
             Divider()
             if let url = Self.shareURL(for: track) {
                 ShareLink(item: url) {
                     Label(L.string("coda.menu.share"),
-                          systemImage: "square.and.arrow.up")
+                          menuIcon: "square.and.arrow.up")
                 }
             }
             codaDownloadItems(track)
@@ -2343,7 +2343,7 @@ struct NowPlayingMoreMenu: View {
     private var codaSleepTimerMenu: some View {
         Menu {
             if let status = codaSleepStatus {
-                Label(status, systemImage: "timer")
+                Label(status, menuIcon: "timer")
                     .disabled(true)
                 Divider()
             }
@@ -2356,7 +2356,7 @@ struct NowPlayingMoreMenu: View {
             Button {
                 player.setSleepTimerEndOfSong()
             } label: {
-                Label(L.string("coda.menu.stopAtSongEnd"), systemImage: "music.note")
+                Label(L.string("coda.menu.stopAtSongEnd"), menuIcon: "music.note")
             }
             .disabled(player.currentTrack == nil)
             if codaSleepIsActive {
@@ -2367,7 +2367,7 @@ struct NowPlayingMoreMenu: View {
             }
         } label: {
             Label(codaSleepTitle,
-                  systemImage: codaSleepIsActive ? "timer.circle.fill" : "timer")
+                  menuIcon: codaSleepIsActive ? "timer.circle.fill" : "timer")
         }
         .disabled(player.currentTrack == nil && !codaSleepIsActive)
     }
@@ -2423,25 +2423,25 @@ struct NowPlayingMoreMenu: View {
             Button {
                 player.downloadQueue?.retry(track.videoId)
             } label: {
-                Label(L.string("coda.menu.resumeDownload"), systemImage: "play")
+                Label(L.string("coda.menu.resumeDownload"), menuIcon: "play")
             }
         } else if pendingItem != nil {
             Button(role: .destructive) {
                 removeDownload(track)
             } label: {
-                Label(L.string("coda.menu.cancelDownload"), systemImage: "xmark")
+                Label(L.string("coda.menu.cancelDownload"), menuIcon: "xmark")
             }
         } else if isSaved {
             Button(role: .destructive) {
                 removeDownload(track)
             } label: {
-                Label(L.string("coda.menu.removeDownload"), systemImage: "trash")
+                Label(L.string("coda.menu.removeDownload"), menuIcon: "trash")
             }
         } else if !isLocalOwn {
             Button {
                 Task { await player.download(track: track) }
             } label: {
-                Label(L.string("coda.menu.downloadEllipsis"), systemImage: "arrow.down.circle")
+                Label(L.string("coda.menu.downloadEllipsis"), menuIcon: "arrow.down.circle")
             }
         }
     }
@@ -2540,19 +2540,19 @@ struct NowPlayingMoreMenu: View {
                 Button(role: .destructive) {
                     removeDownload(track)
                 } label: {
-                    Label(L.string("downloads.removeFromCache"), systemImage: "trash")
+                    Label(L.string("downloads.removeFromCache"), menuIcon: "trash")
                 }
             } else if isSaved || pendingItem != nil {
                 Button(role: .destructive) {
                     removeDownload(track)
                 } label: {
-                    Label(L.string("downloads.cancelCaching"), systemImage: "trash")
+                    Label(L.string("downloads.cancelCaching"), menuIcon: "trash")
                 }
             } else if !isLocalOwn {
                 Button {
                     Task { await player.download(track: track) }
                 } label: {
-                    Label(L.string("search.download"), systemImage: "arrow.down.circle")
+                    Label(L.string("search.download"), menuIcon: "arrow.down.circle")
                 }
             }
         }
@@ -2592,7 +2592,7 @@ struct NowPlayingMoreMenu: View {
                 Button {
                     viewArtist(first)
                 } label: {
-                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "music.mic")
+                    Label(L.string("nowplaying.menu.viewArtist"), menuIcon: "music.mic")
                 }
             } else {
                 Menu {
@@ -2600,11 +2600,11 @@ struct NowPlayingMoreMenu: View {
                         Button {
                             viewArtist(artist)
                         } label: {
-                            Label(artist, systemImage: "music.mic")
+                            Label(artist, menuIcon: "music.mic")
                         }
                     }
                 } label: {
-                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "music.mic")
+                    Label(L.string("nowplaying.menu.viewArtist"), menuIcon: "music.mic")
                 }
             }
         }
@@ -2699,7 +2699,7 @@ private struct CodaLyricsSourceMenu: View {
                 Task { await store.useFoundLyrics(for: track) }
             } label: {
                 if isAutomatic {
-                    Label(L.string("coda.menu.autoBest"), systemImage: "checkmark")
+                    Label(L.string("coda.menu.autoBest"), menuIcon: "checkmark")
                 } else {
                     Text(L.string("coda.menu.autoBest"))
                 }
@@ -2710,7 +2710,7 @@ private struct CodaLyricsSourceMenu: View {
                 } label: {
                     if store.pickedCandidate?.id == candidate.id {
                         Label(L.platformName(candidate.platform),
-                              systemImage: "checkmark")
+                              menuIcon: "checkmark")
                     } else {
                         Text(L.platformName(candidate.platform))
                     }
@@ -2723,7 +2723,7 @@ private struct CodaLyricsSourceMenu: View {
         } label: {
             Label(store.isLoading ? L.string("coda.menu.lyricsSourceLoading")
                   : L.string("coda.menu.lyricsSource"),
-                  systemImage: "quote.bubble")
+                  menuIcon: "quote.bubble")
         }
         .accessibilityIdentifier("lyricsSourceMenu")
     }

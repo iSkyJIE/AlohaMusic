@@ -138,7 +138,7 @@ struct MusicBrowseShelves: View, Equatable {
                                     } label: {
                                         Label(
                                             L.string(likedCollectionIDs.contains(collection.id) ? "favorites.unlike" : "favorites.like"),
-                                            systemImage: likedCollectionIDs.contains(collection.id) ? "heart.slash" : "heart")
+                                            menuIcon: likedCollectionIDs.contains(collection.id) ? "heart.slash" : "heart")
                                     }
                                 }
                             }
@@ -236,7 +236,7 @@ struct MusicCollectionsPage: View {
                         } label: {
                             Label(
                                 L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                                menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
                         }
                     }
                 }

@@ -2071,12 +2071,12 @@ struct AlohaHomeView: View {
                 } label: {
                     Label(
                         styleLabel(style),
-                        systemImage: viewModel.settingsStore.settings.playerStyle == style ? "checkmark" : "paintpalette"
+                        menuIcon: viewModel.settingsStore.settings.playerStyle == style ? "checkmark" : "paintpalette"
                     )
                 }
             }
         } label: {
-            Label(L.string("settings.playerStyle"), systemImage: "paintpalette")
+            Label(L.string("settings.playerStyle"), menuIcon: "paintpalette")
                 .labelStyle(.iconOnly)
                 .glassCircleButton()
         }
@@ -2137,7 +2137,7 @@ struct AlohaHomeView: View {
                                 Button(role: .destructive) {
                                     viewModel.recentSearches.remove(query)
                                 } label: {
-                                    Label(L.string("home.delete"), systemImage: "trash")
+                                    Label(L.string("home.delete"), menuIcon: "trash")
                                 }
                             }
                         }
@@ -2382,17 +2382,17 @@ struct AlohaHomeView: View {
                                 // not by an alert on this page.
                                 viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
                             } label: {
-                                Label(L.string("home.rename"), systemImage: "pencil")
+                                Label(L.string("home.rename"), menuIcon: "pencil")
                             }
                             Button {
                                 Task { await viewModel.refresh(playlist) }
                             } label: {
-                                Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
+                                Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
                             }
                             Button(role: .destructive) {
                                 viewModel.delete(playlist)
                             } label: {
-                                Label(L.string("home.delete"), systemImage: "trash")
+                                Label(L.string("home.delete"), menuIcon: "trash")
                             }
                         }
                     }
@@ -2610,12 +2610,12 @@ struct AlohaHomeView: View {
                 } label: {
                     Label(
                         L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                        systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                        menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
                 }
                 Button(role: .destructive) {
                     Task { await viewModel.deleteHistoryEntry(entry) }
                 } label: {
-                    Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                    Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
                 }
             }
         } else if let savedPlaylistID = entry.savedPlaylistID,
@@ -2638,13 +2638,13 @@ struct AlohaHomeView: View {
                 Button {
                     viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
                 } label: {
-                    Label(L.string("collection.play"), systemImage: "play.fill")
+                    Label(L.string("collection.play"), menuIcon: "play.fill")
                 }
                 .disabled(playlist.tracks.isEmpty)
                 Button(role: .destructive) {
                     Task { await viewModel.deleteHistoryEntry(entry) }
                 } label: {
-                    Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                    Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
                 }
             }
         } else if let track = entry.track {
@@ -3077,7 +3077,7 @@ struct MyPlaylistsView: View {
                         Button {
                             viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
                         } label: {
-                            Label(L.string("collection.play"), systemImage: "play.fill")
+                            Label(L.string("collection.play"), menuIcon: "play.fill")
                         }
                         .disabled(playlist.tracks.isEmpty)
                         Button {
@@ -3086,12 +3086,12 @@ struct MyPlaylistsView: View {
                             // not by an alert on this page.
                             viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
                         } label: {
-                            Label(L.string("home.rename"), systemImage: "pencil")
+                            Label(L.string("home.rename"), menuIcon: "pencil")
                         }
                         Button {
                             Task { await viewModel.refresh(playlist) }
                         } label: {
-                            Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
+                            Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
                         }
                         Divider()
                         // (1.0.116) Yingxia's row menu says "Delete
@@ -3100,7 +3100,7 @@ struct MyPlaylistsView: View {
                         Button(role: .destructive) {
                             viewModel.delete(playlist)
                         } label: {
-                            Label(L.string("tracklist.deletePlaylist"), systemImage: "trash")
+                            Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
                         }
                     }
                 }
@@ -3373,7 +3373,7 @@ struct HistoryAllView: View {
                         } label: {
                             Label(
                                 L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                                menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
                         }
                         Button(role: .destructive) {
                             Task {
@@ -3381,7 +3381,7 @@ struct HistoryAllView: View {
                                 entries = await viewModel.loadAllHistory()
                             }
                         } label: {
-                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                            Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
                         }
                     }
                 } else if let savedPlaylistID = entry.savedPlaylistID,
@@ -3396,7 +3396,7 @@ struct HistoryAllView: View {
                         Button {
                             viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
                         } label: {
-                            Label(L.string("collection.play"), systemImage: "play.fill")
+                            Label(L.string("collection.play"), menuIcon: "play.fill")
                         }
                         .disabled(playlist.tracks.isEmpty)
                         Button(role: .destructive) {
@@ -3405,7 +3405,7 @@ struct HistoryAllView: View {
                                 entries = await viewModel.loadAllHistory()
                             }
                         } label: {
-                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                            Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
                         }
                     }
                 } else if let track = entry.track {
@@ -3594,58 +3594,58 @@ private struct TrackRowMenu: View {
         } label: {
             Label(
                 L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                menuIcon: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
         }
         Button {
             viewModel.player.playNext(track: track)
         } label: {
-            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+            Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
         }
         Button {
             viewModel.player.enqueue(track: track)
         } label: {
-            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
         }
         Button {
             viewModel.addToPlaylistTrack = track
         } label: {
-            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+            Label(L.string("search.addToPlaylist"), menuIcon: "text.badge.plus")
         }
         if let artist = track.artist, !artist.isEmpty {
             Button {
                 viewModel.artistDestination = artist
             } label: {
-                Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+                Label(L.string("artist.viewArtist"), menuIcon: "music.mic")
             }
         }
         if MusicAlbumLookup.canLook(track) {
             Button {
                 Task { await viewModel.openAlbum(for: track) }
             } label: {
-                Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+                Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
             }
         }
         Button {
             playMusicVideo()
         } label: {
-            Label(L.string("search.playMV"), systemImage: "music.note.tv")
+            Label(L.string("search.playMV"), menuIcon: "music.note.tv")
         }
         Divider()
         Button {
             Task { await viewModel.player.download(track: track) }
         } label: {
-            Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+            Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
         }
         if let removeFromHistory {
             Divider()
             Button(role: .destructive, action: removeFromHistory) {
-                Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
+                Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
             }
         }
         if let removeFromPlaylist {
             Divider()
             Button(role: .destructive, action: removeFromPlaylist) {
-                Label(L.string("tracklist.removeFromPlaylist"), systemImage: "minus.circle")
+                Label(L.string("tracklist.removeFromPlaylist"), menuIcon: "minus.circle")
             }
         }
     }
@@ -3989,7 +3989,7 @@ struct TrackListView: View {
                         Button {
                             player.enqueue(tracks: currentPlaylist.tracks)
                         } label: {
-                            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+                            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
                         }
                         .disabled(currentPlaylist.tracks.isEmpty)
                         Button {
@@ -3998,14 +3998,14 @@ struct TrackListView: View {
                             // not by an alert on this page.
                             viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))
                         } label: {
-                            Label(L.string("home.rename"), systemImage: "pencil")
+                            Label(L.string("home.rename"), menuIcon: "pencil")
                         }
                         // (1.0.99) The playlist's own photo (G1, Yingxia #3552,
                         // `MusicPlaylistViews.swift:289-299`): asked for as the reader
                         // asks for its background.
                         Divider()
                         Button { choosingPhoto = true } label: {
-                            Label(L.string(hasCustomPhoto ? "playlist.changeImage" : "playlist.chooseImage"), systemImage: "photo")
+                            Label(L.string(hasCustomPhoto ? "playlist.changeImage" : "playlist.chooseImage"), menuIcon: "photo")
                         }
                         if hasCustomPhoto {
                             Button(role: .destructive) {
@@ -4013,12 +4013,12 @@ struct TrackListView: View {
                                 artworkRevision += 1
                                 viewModel.artworkRevision += 1
                             } label: {
-                                Label(L.string("playlist.removeImage"), systemImage: "trash")
+                                Label(L.string("playlist.removeImage"), menuIcon: "trash")
                             }
                         }
                         Divider()
                         Button(role: .destructive) { deleting = true } label: {
-                            Label(L.string("tracklist.deletePlaylist"), systemImage: "trash")
+                            Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
                         }
                     } label: {
                         Label(L.string("player.more"), systemImage: "ellipsis")
@@ -5192,7 +5192,7 @@ struct PlayerBar: View {
             })
         .contextMenu {
             Button(role: .destructive) { player.stop() } label: {
-                Label(L.string("player.stop"), systemImage: "xmark")
+                Label(L.string("player.stop"), menuIcon: "xmark")
             }
         }
         // The bar's buttons stay separate accessibility elements (Yingxia `MusicMiniPlayer`,

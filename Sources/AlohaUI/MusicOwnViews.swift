@@ -567,32 +567,32 @@ struct MusicOwnTrackMenu: View {
         } label: {
             Label(
                 L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                menuIcon: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
         }
         Button { viewModel.player.playNext(track: track) } label: {
-            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+            Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
         }
         Button { viewModel.player.enqueue(track: track) } label: {
-            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
         }
         MusicPlaylistMenu(tracks: [track], viewModel: viewModel)
         if let artist = track.artist, !artist.isEmpty,
            MusicOwnArtistPage.view(for: track, artist: artist, viewModel: viewModel) != nil {
             Button { goToArtist(track, artist) } label: {
-                Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+                Label(L.string("artist.viewArtist"), menuIcon: "music.mic")
             }
         }
         if MusicAlbumLookup.known(track) != nil {
             Button { Task { await viewModel.openAlbum(for: track) } } label: {
-                Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+                Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
             }
         }
         Button { playMusicVideo() } label: {
-            Label(L.string("search.playMV"), systemImage: "music.note.tv")
+            Label(L.string("search.playMV"), menuIcon: "music.note.tv")
         }
         Divider()
         Button { Task { await viewModel.player.download(track: track) } } label: {
-            Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+            Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
         }
     }
 

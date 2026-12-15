@@ -157,20 +157,20 @@ struct LXSourcesSection: View {
                 Button {
                     Task { await store.moveToTop(source) }
                 } label: {
-                    Label(L.string("lx.moveToTop"), systemImage: "pin")
+                    Label(L.string("lx.moveToTop"), menuIcon: "pin")
                 }
             }
             if !source.updateURL.isEmpty {
                 Button {
                     Task { await update(source) }
                 } label: {
-                    Label(L.string("lx.update"), systemImage: "arrow.clockwise")
+                    Label(L.string("lx.update"), menuIcon: "arrow.clockwise")
                 }
             }
             Button(role: .destructive) {
                 Task { await store.remove(source) }
             } label: {
-                Label(L.string("lx.delete"), systemImage: "trash")
+                Label(L.string("lx.delete"), menuIcon: "trash")
             }
         }
     }

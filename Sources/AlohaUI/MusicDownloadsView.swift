@@ -1065,17 +1065,17 @@ struct MusicDownloadTrackMenu: View {
         } label: {
             Label(
                 L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                menuIcon: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
         }
         Button {
             player.playNext(track: track)
         } label: {
-            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+            Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
         }
         Button {
             player.enqueue(track: track)
         } label: {
-            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
         }
         // (1.0.93) Add to Playlist is a submenu, not a sheet button
         // — Yingxia `MusicPlaylistMenu`
@@ -1090,7 +1090,7 @@ struct MusicDownloadTrackMenu: View {
             Button {
                 viewModel.artistDestination = artist
             } label: {
-                Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+                Label(L.string("artist.viewArtist"), menuIcon: "music.mic")
             }
         }
         // (1.0.93) Go to Album shows whenever the song names its
@@ -1110,13 +1110,13 @@ struct MusicDownloadTrackMenu: View {
             Button {
                 Task { await viewModel.openAlbum(for: track) }
             } label: {
-                Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+                Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
             }
         }
         Button {
             playMusicVideo()
         } label: {
-            Label(L.string("search.playMV"), systemImage: "music.note.tv")
+            Label(L.string("search.playMV"), menuIcon: "music.note.tv")
         }
         Divider()
         // The download item — Yingxia `MusicDownloadMenuItems`
@@ -1142,17 +1142,17 @@ struct MusicDownloadTrackMenu: View {
             || downloadsStore.tracks.first(where: { $0.id == track.videoId })?.candidate?.platform == .local
         if isSaved && pendingItem == nil {
             Button(role: .destructive, action: remove) {
-                Label(L.string("downloads.removeFromCache"), systemImage: "trash")
+                Label(L.string("downloads.removeFromCache"), menuIcon: "trash")
             }
         } else if isSaved || pendingItem != nil {
             Button(role: .destructive, action: remove) {
-                Label(L.string("downloads.cancelCaching"), systemImage: "trash")
+                Label(L.string("downloads.cancelCaching"), menuIcon: "trash")
             }
         } else if !isLocalOwn {
             Button {
                 Task { await player.download(track: track) }
             } label: {
-                Label(L.string("search.download"), systemImage: "arrow.down.circle")
+                Label(L.string("search.download"), menuIcon: "arrow.down.circle")
             }
         }
         // Export — Yingxia `exportAction`
@@ -1160,7 +1160,7 @@ struct MusicDownloadTrackMenu: View {
         // (saved) file exports.
         if isSaved {
             Button(action: share) {
-                Label(L.string("downloads.export"), systemImage: "square.and.arrow.up")
+                Label(L.string("downloads.export"), menuIcon: "square.and.arrow.up")
             }
         }
     }
@@ -1229,7 +1229,7 @@ struct MusicPlaylistMenu: View {
                 viewModel.playlistPrompt = MusicPlaylistPrompt(.create(tracks, moveFrom: moving))
                 done?()
             } label: {
-                Label(L.string("search.newPlaylist"), systemImage: "plus")
+                Label(L.string("search.newPlaylist"), menuIcon: "plus")
             }
             ForEach(viewModel.playlists.filter { $0.playlistId != excluding && $0.playlistId != moving }) { playlist in
                 Button {
@@ -1254,14 +1254,14 @@ struct MusicPlaylistMenu: View {
                         if ok { done?() }
                     }
                 } label: {
-                    Label(playlist.displayTitle, systemImage: "music.note.list")
+                    Label(playlist.displayTitle, menuIcon: "music.note.list")
                 }
             }
         } label: {
             if moving != nil {
-                Label(L.string("playlist.moveTo"), systemImage: "arrowshape.turn.up.right")
+                Label(L.string("playlist.moveTo"), menuIcon: "arrowshape.turn.up.right")
             } else {
-                Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+                Label(L.string("search.addToPlaylist"), menuIcon: "text.badge.plus")
             }
         }
     }

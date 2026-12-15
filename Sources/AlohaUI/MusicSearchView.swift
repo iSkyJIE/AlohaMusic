@@ -681,7 +681,7 @@ struct MusicSearchView: View {
                                             Button(role: .destructive) {
                                                 recentSearches.remove(item)
                                             } label: {
-                                                Label(L.string("home.delete"), systemImage: "trash")
+                                                Label(L.string("home.delete"), menuIcon: "trash")
                                             }
                                         }
                                     }
@@ -1617,47 +1617,47 @@ struct MusicSearchView: View {
         } label: {
             Label(
                 L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                menuIcon: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
         }
         Button {
             viewModel.player.playNext(track: track)
         } label: {
-            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+            Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
         }
         Button {
             viewModel.player.enqueue(track: track)
         } label: {
-            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
         }
         Button {
             addToPlaylistTrack = track
         } label: {
-            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+            Label(L.string("search.addToPlaylist"), menuIcon: "text.badge.plus")
         }
         if let artist = track.artist, !artist.isEmpty {
             Button {
                 viewModel.artistDestination = artist
             } label: {
-                Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+                Label(L.string("artist.viewArtist"), menuIcon: "music.mic")
             }
         }
         if MusicAlbumLookup.canLook(track) {
             Button {
                 Task { await viewModel.openAlbum(for: track) }
             } label: {
-                Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+                Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
             }
         }
         Button {
             playMusicVideo(for: track, in: tracks, at: index)
         } label: {
-            Label(L.string("search.playMV"), systemImage: "music.note.tv")
+            Label(L.string("search.playMV"), menuIcon: "music.note.tv")
         }
         Divider()
         Button {
             Task { await viewModel.player.download(track: track) }
         } label: {
-            Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+            Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
         }
     }
 
@@ -2137,7 +2137,7 @@ struct MusicSearchView: View {
         } label: {
             Label(
                 L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
         }
     }
 

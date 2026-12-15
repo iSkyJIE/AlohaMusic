@@ -119,7 +119,7 @@ struct MusicPickerActions: View {
             Menu {
                 if playlist != nil { like(picked) }
                 Button { player.playNext(tracks: picked); picker.end() } label: {
-                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                    Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
                 }
                 // (Yingxia `:120`) The download items are skipped for the downloads context:
                 // these songs are already saved. Aloha has no `MusicDownloadMenuItems`
@@ -132,7 +132,7 @@ struct MusicPickerActions: View {
                         }
                         picker.end()
                     } label: {
-                        Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+                        Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
                     }
                 }
             } label: {
@@ -212,9 +212,9 @@ struct MusicPickerActions: View {
                     }
                     picker.end()
                 } label: {
-                    Label(picked.count == 1 ? L.string("picker.deleteSong") : String(format: L.string("picker.deleteSongs"), picked.count), systemImage: "trash")
+                    Label(picked.count == 1 ? L.string("picker.deleteSong") : String(format: L.string("picker.deleteSongs"), picked.count), menuIcon: "trash")
                 }
-            } label: { Label(L.string("home.delete"), systemImage: "trash") }
+            } label: { Label(L.string("home.delete"), menuIcon: "trash") }
             .disabled(picked.isEmpty)
         case .list:
             EmptyView()

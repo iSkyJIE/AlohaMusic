@@ -1057,7 +1057,7 @@ struct AlohaLibraryView: View {
         Menu {
             ForEach(extras, id: \.icon) { extra in
                 Button { destination = extra.destination } label: {
-                    Label(extra.title, systemImage: extra.icon)
+                    Label(extra.title, menuIcon: extra.icon)
                 }
             }
         } label: { shortcutCircle("ellipsis", interactive: true, side: side) }
@@ -1208,13 +1208,13 @@ struct AlohaLibraryView: View {
         Menu {
             Picker(L.string("coda.library.display"), selection: $layout) {
                 ForEach(AlohaLibraryLayout.allCases) { option in
-                    Label(option.title, systemImage: option.symbol).tag(option)
+                    Label(option.title, menuIcon: option.symbol).tag(option)
                 }
             }
             .pickerStyle(.inline)
             Divider()
             Button { reordering = true } label: {
-                Label(L.string("coda.library.reorder"), systemImage: "arrow.up.arrow.down")
+                Label(L.string("coda.library.reorder"), menuIcon: "arrow.up.arrow.down")
             }
             .disabled(count < 2)
         } label: {
@@ -1473,27 +1473,27 @@ struct AlohaLibraryView: View {
     private func playlistMenu(_ entry: AlohaLibraryEntry,
                               open: ((AlohaLibraryEntry) -> Void)? = nil) -> some View {
         Button { play(entry) } label: {
-            Label(L.string("coda.library.play"), systemImage: "play")
+            Label(L.string("coda.library.play"), menuIcon: "play")
         }
         Button {
             if let open { open(entry) } else { destination = .playlist(entry.id) }
         } label: {
-            Label(L.string("coda.library.open"), systemImage: "music.note.list")
+            Label(L.string("coda.library.open"), menuIcon: "music.note.list")
         }
         if canRename(entry) || canDelete(entry) || canUnsubscribe(entry) { Divider() }
         if canRename(entry) {
             Button {
                 renameText = entry.playlist.title
                 renaming = entry
-            } label: { Label(L.string("coda.library.renameAction"), systemImage: "pencil") }
+            } label: { Label(L.string("coda.library.renameAction"), menuIcon: "pencil") }
         }
         if canDelete(entry) {
             Button(role: .destructive) { removing = entry } label: {
-                Label(L.string("coda.library.delete"), systemImage: "trash")
+                Label(L.string("coda.library.delete"), menuIcon: "trash")
             }
         } else if canUnsubscribe(entry) {
             Button(role: .destructive) { removing = entry } label: {
-                Label(L.string("coda.library.unsubscribe"), systemImage: "star.slash")
+                Label(L.string("coda.library.unsubscribe"), menuIcon: "star.slash")
             }
         }
     }

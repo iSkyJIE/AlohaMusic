@@ -3889,11 +3889,11 @@ struct AlohaDiagnosticsView: View {
         .help(L.string("settings.diagnostics.refresh"))
         Menu {
             Button { exportLogs() } label: {
-                Label(L.string("settings.diagnostics.export"), systemImage: "square.and.arrow.up")
+                Label(L.string("settings.diagnostics.export"), menuIcon: "square.and.arrow.up")
             }.disabled(exporting)
             if let exportURL {
                 ShareLink(item: exportURL) {
-                    Label(L.string("settings.diagnostics.share"), systemImage: "square.and.arrow.up")
+                    Label(L.string("settings.diagnostics.share"), menuIcon: "square.and.arrow.up")
                 }
             }
         } label: {
@@ -5460,7 +5460,7 @@ struct AlohaSourcesAccountsView: View {
                         Button(role: .destructive) {
                             confirmingOfficialRemove = true
                         } label: {
-                            Label(L.string("sources.official.remove"), systemImage: "trash")
+                            Label(L.string("sources.official.remove"), menuIcon: "trash")
                         }
                     }
                     .accessibilityIdentifier("sources.official")
@@ -5480,14 +5480,14 @@ struct AlohaSourcesAccountsView: View {
                                 Task { await lxSources.setEnabled(source, enabled: !source.enabled) }
                             } label: {
                                 Label(L.string(source.enabled ? "sources.turnOff" : "sources.turnOn"),
-                                      systemImage: source.enabled ? "pause.circle" : "play.circle")
+                                      menuIcon: source.enabled ? "pause.circle" : "play.circle")
                             }
                             Button {
                                 UIPasteboard.general.string = "lx " + source.id
-                            } label: { Label(L.string("sources.copy"), systemImage: "doc.on.doc") }
+                            } label: { Label(L.string("sources.copy"), menuIcon: "doc.on.doc") }
                             Button(role: .destructive) {
                                 Task { await lxSources.remove(source) }
-                            } label: { Label(L.string("lx.delete"), systemImage: "trash") }
+                            } label: { Label(L.string("lx.delete"), menuIcon: "trash") }
                         }
                         .accessibilityIdentifier("sources.extra.lx." + source.id)
                     }
@@ -5510,11 +5510,11 @@ struct AlohaSourcesAccountsView: View {
                                 Task { await extSources.setEnabled(item, enabled: !item.enabled) }
                             } label: {
                                 Label(L.string(item.enabled ? "sources.turnOff" : "sources.turnOn"),
-                                      systemImage: item.enabled ? "pause.circle" : "play.circle")
+                                      menuIcon: item.enabled ? "pause.circle" : "play.circle")
                             }
                             Button(role: .destructive) {
                                 Task { await extSources.remove(item) }
-                            } label: { Label(L.string("ext.delete"), systemImage: "trash") }
+                            } label: { Label(L.string("ext.delete"), menuIcon: "trash") }
                         }
                         .accessibilityIdentifier("sources.extra.ext." + item.id)
                     }
@@ -5529,7 +5529,7 @@ struct AlohaSourcesAccountsView: View {
                     .contextMenu {
                         Button(role: .destructive) {
                             MusicServerLibrary.shared.remove(server.id)
-                        } label: { Label(L.string("own.removeServer"), systemImage: "trash") }
+                        } label: { Label(L.string("own.removeServer"), menuIcon: "trash") }
                     }
                     .accessibilityIdentifier("sources.extra.server." + server.id)
                 }
@@ -5549,7 +5549,7 @@ struct AlohaSourcesAccountsView: View {
                         .contextMenu {
                             if !folder.isDocuments {
                                 Button(role: .destructive) { ownModel.removeFolder(folder.id) } label: {
-                                    Label(L.string("lx.delete"), systemImage: "trash")
+                                    Label(L.string("lx.delete"), menuIcon: "trash")
                                 }
                             }
                         }

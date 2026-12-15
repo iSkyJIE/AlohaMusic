@@ -152,42 +152,42 @@ struct LikedSongsView: View {
                                     Button(role: .destructive) {
                                         Task { await viewModel.toggleLike(track: track) }
                                     } label: {
-                                        Label(L.string("favorites.unlike"), systemImage: "heart.slash")
+                                        Label(L.string("favorites.unlike"), menuIcon: "heart.slash")
                                     }
                                     Button {
                                         viewModel.player.playNext(track: track)
                                     } label: {
-                                        Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                                        Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
                                     }
                                     Button {
                                         viewModel.player.enqueue(track: track)
                                     } label: {
-                                        Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+                                        Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
                                     }
                                     Button {
                                         addToPlaylistTrack = track
                                     } label: {
-                                        Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+                                        Label(L.string("search.addToPlaylist"), menuIcon: "text.badge.plus")
                                     }
                                     if let artist = track.artist, !artist.isEmpty {
                                         Button {
                                             viewModel.artistDestination = artist
                                         } label: {
-                                            Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+                                            Label(L.string("artist.viewArtist"), menuIcon: "music.mic")
                                         }
                                     }
                                     if MusicAlbumLookup.canLook(track) {
                                         Button {
                                             Task { await viewModel.openAlbum(for: track) }
                                         } label: {
-                                            Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+                                            Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
                                         }
                                     }
                                     Divider()
                                     Button {
                                         Task { await viewModel.player.download(track: track) }
                                     } label: {
-                                        Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+                                        Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
                                     }
                                 }
                             // Yingxia `FavoriteHeartButton`
@@ -389,7 +389,7 @@ struct LikedCollectionsView: View {
                             Button(role: .destructive) {
                                 Task { await viewModel.toggleLike(collection: collection) }
                             } label: {
-                                Label(L.string("favorites.unlike"), systemImage: "heart.slash")
+                                Label(L.string("favorites.unlike"), menuIcon: "heart.slash")
                             }
                         }
                     }

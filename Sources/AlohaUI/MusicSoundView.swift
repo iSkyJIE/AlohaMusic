@@ -253,11 +253,11 @@ struct MusicSoundForm: View {
                 }
             }
             Section {
-                Button { draftName = ""; naming = true } label: { Label(L.string("sound.preset.saveEllipsis"), systemImage: "plus") }
+                Button { draftName = ""; naming = true } label: { Label(L.string("sound.preset.saveEllipsis"), menuIcon: "plus") }
                     .disabled(!sound.canSavePreset)
                 if let current = sound.currentPreset, current.isCustom {
-                    Button { draftName = current.name ?? ""; renaming = true } label: { Label(L.string("sound.preset.renameEllipsis"), systemImage: "pencil") }
-                    Button(role: .destructive) { sound.deletePreset(current.id) } label: { Label(L.string("sound.preset.delete"), systemImage: "trash") }
+                    Button { draftName = current.name ?? ""; renaming = true } label: { Label(L.string("sound.preset.renameEllipsis"), menuIcon: "pencil") }
+                    Button(role: .destructive) { sound.deletePreset(current.id) } label: { Label(L.string("sound.preset.delete"), menuIcon: "trash") }
                 }
             }
         } label: {
@@ -308,7 +308,7 @@ struct MusicSoundMenuButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Label(L.string("sound.menu"), systemImage: "slider.vertical.3")
+            Label(L.string("sound.menu"), menuIcon: "slider.vertical.3")
             Text(MusicSoundController.shared.summary)
         }
         .accessibilityIdentifier("music.sound")

@@ -645,12 +645,12 @@ struct AlohaAccountCardsSection: View {
         let ids = cardEntries.map(\.id)
         if query.isEmpty, let index = ids.firstIndex(of: entryID) {
             if index > 0 {
-                Button(L.string("accounts.moveUp"), systemImage: "arrow.up") {
+                Button(L.string("accounts.moveUp"), menuIcon: "arrow.up") {
                     move(entryID, by: -1)
                 }
             }
             if index < ids.count - 1 {
-                Button(L.string("accounts.moveDown"), systemImage: "arrow.down") {
+                Button(L.string("accounts.moveDown"), menuIcon: "arrow.down") {
                     move(entryID, by: 1)
                 }
             }
@@ -691,7 +691,7 @@ struct AlohaAccountCardsSection: View {
         .buttonStyle(AlohaAccountCardButtonStyle())
         .contextMenu {
             Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
-                   systemImage: isOn ? "minus" : "checkmark") {
+                   menuIcon: isOn ? "minus" : "checkmark") {
                 aggregate.setUsingGuest(ids, on: !isOn)
             }
             moveButtons(entry.id)
@@ -745,19 +745,19 @@ struct AlohaAccountCardsSection: View {
             // 移除账号 (account, destructive, last).
             if record == nil {
                 Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
-                       systemImage: isOn ? "minus" : "checkmark") {
+                       menuIcon: isOn ? "minus" : "checkmark") {
                     aggregate.toggle(source.id, signedIn: false, noAuth: noAuth)
                 }
                 Button(String(format: L.string("accounts.loginPlatform"), source.name.localized),
-                       systemImage: "person.badge.plus") { loginSource = source.id }
+                       menuIcon: "person.badge.plus") { loginSource = source.id }
                 moveButtons(source.id)
             } else {
                 Button(isOn ? L.string("accounts.disableAccount") : L.string("accounts.enableAccount"),
-                       systemImage: isOn ? "minus" : "checkmark") {
+                       menuIcon: isOn ? "minus" : "checkmark") {
                     aggregate.toggle(source.id, signedIn: true)
                 }
                 moveButtons(source.id)
-                Button(L.string("accounts.remove.button"), systemImage: "minus.circle",
+                Button(L.string("accounts.remove.button"), menuIcon: "minus.circle",
                        role: .destructive) { pendingRemoval = source.id }
             }
         }

@@ -7378,7 +7378,7 @@ private struct AlohaCodaQueueView: View {
             Button(role: .destructive) {
                 player.removeUpNext(trackIndex: item.trackIndex)
             } label: {
-                Label(L.string("coda.queue.remove"), systemImage: "minus.circle")
+                Label(L.string("coda.queue.remove"), menuIcon: "minus.circle")
             }
         }
         .accessibilityAction(named: Text(L.string("coda.queue.moveUp"))) {
