@@ -1919,6 +1919,12 @@ struct AlohaLandscapeChromeBar: View {
             .frame(width: proxy.size.width, height: 52)
         }
         .frame(height: 52)
+        // Coda pads inside the bar (GlassTabBar.swift:
+        // 529-531); caller-side padding stacked on the
+        // overlay's safe area and shortened the centre
+        // mini player (Jack 2026-12-14).
+        .padding(.horizontal, Self.sideInset)
+        .padding(.bottom, 12)
         .onChange(of: current) { _ in chosen = nil }
     }
 

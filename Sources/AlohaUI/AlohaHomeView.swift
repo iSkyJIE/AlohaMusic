@@ -1045,9 +1045,7 @@ struct AlohaRootView: View {
                         // not only a Cover Flow row's mark.
                         current: coverFlowChrome.current ?? coverFlowCenter.top?.current,
                         onSelect: { AlohaCoverFlowChrome.shared.request($0) })
-                        .padding(.horizontal, AlohaLandscapeChromeBar.sideInset)
-                        .padding(.bottom, 12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
                         .ignoresSafeArea()
                 }
             }

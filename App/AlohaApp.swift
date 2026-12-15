@@ -314,10 +314,7 @@ private struct AlohaMainNavigation: View {
                     accent: viewModel.settingsStore.settings.themeAccent,
                     current: landscapeShortcut,
                     onSelect: applyCoverFlowShortcut)
-                    .padding(.horizontal, AlohaLandscapeChromeBar.sideInset)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: .bottom)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
                     .ignoresSafeArea()
             }
         }
