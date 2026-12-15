@@ -98,6 +98,7 @@ enum KubaiSymbols {
     private static let tinted: [String: [Color: String]] = [
         "arrow.down.right.and.arrow.up.left": [.yellow: "k-minimize-yellow"],
         "arrow.up.arrow.down": [.teal: "k-arrow-up-down-teal"],
+        "circle.dotted": [.indigo: "k-circle-indigo"],
         "circle.lefthalf.filled": [.cyan: "k-moon-cyan"],
         "dock.rectangle": [.mint: "k-panel-bottom-mint"],
         "house.fill": [.green: "k-home-green"],
@@ -109,6 +110,8 @@ enum KubaiSymbols {
         "arrow.up.circle.fill": "k-cloud-upload-blue",
         "calendar.badge.clock": "k-calendar-clock-purple",
         "checkmark.circle.fill": "k-circle-check-green",
+        "circle.circle": "k-circle-dot-indigo",
+        "circle.dotted": "k-circle-gray",
         "clock.arrow.circlepath": "k-history-orange",
         "cloud.fill": "k-cloud-blue",
         "doc.badge.plus": "k-file-plus-orange",
@@ -138,6 +141,7 @@ enum KubaiSymbols {
         "text.badge.plus": "k-playlist-plus-teal",
         "textformat": "k-type-indigo",
         "trash": "k-trash-red",
+        "wand.and.stars": "k-wand-purple",
     ]
 }
 
