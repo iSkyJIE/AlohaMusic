@@ -1,0 +1,22 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    paths: [mainfix-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          unzip -o mainfix-bootstrap.zip
+          rm -f mainfix-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m "MainFix"
+          git push origin main
