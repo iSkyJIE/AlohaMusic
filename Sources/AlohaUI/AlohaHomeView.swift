@@ -1676,10 +1676,6 @@ struct AlohaHomeView: View {
     /// section exists only with the official source added
     /// (nothing built in, 2026-12-12); then the shelves view
     /// owns its own loading / failure UI.
-    private var hasPluginHome: Bool {
-        pluginManager.browsingPlatforms.contains { !$0.homeBlocks.isEmpty }
-    }
-
     /// The browse shelves exist only with a QQ/NetEase channel
     /// plugin in use (Jack 2026-12-14); an added official-source
     /// address alone shows no shelves.
@@ -1737,7 +1733,7 @@ struct AlohaHomeView: View {
             likedArtistCount: likedArtistCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
-            browseLoaded: hasChannelBrowse || hasPluginHome,
+            browseLoaded: hasChannelBrowse,
             hasOwnServers: !own.servers.isEmpty,
             showsLocal: own.showsLocal,
             // (1.0.98 G5) The empty decision's real browse and
@@ -1747,7 +1743,7 @@ struct AlohaHomeView: View {
             // Without a channel plugin (or a plugin home)
             // there is no `.browse` section at all.
             hasDownloads: !viewModel.downloadsStore.tracks.isEmpty,
-            browseHasShelves: (hasChannelBrowse && !viewModel.browseModel.sections.isEmpty) || hasPluginHome,
+            browseHasShelves: hasChannelBrowse && !viewModel.browseModel.sections.isEmpty,
             browseLoading: hasChannelBrowse && viewModel.browseModel.loading
         )
     }
@@ -2323,7 +2319,9 @@ struct AlohaHomeView: View {
                 onToggleLike: { collection in Task { await viewModel.toggleLike(collection: collection) } })
             .equatable()
             }
-            AlohaPluginHomeShelves(viewModel: viewModel)
+            // Music page is Yingxia only (Jack 2026-12-14):
+            // platform-plugin home shelves belong to Coda's
+            // 推荐/探索, never here.
             }
         case .history:
             // `.history` never reaches here: its title row, rows

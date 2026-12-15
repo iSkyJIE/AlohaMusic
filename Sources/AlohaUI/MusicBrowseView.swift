@@ -127,9 +127,8 @@ struct MusicBrowseShelves: View, Equatable {
                         // 1.0.121 eager deviation.
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(section.collections) { collection in
-                                NavigationLink {
-                                    MusicCollectionView(collection: collection, viewModel: viewModel)
-                                } label: {
+                                NavigationLink(value: AlohaBrowseRoute.collection(collection)) {
+
                                     CollectionCard(collection: collection, width: 148)
                                 }
                                 .buttonStyle(.plain)
@@ -226,9 +225,8 @@ struct MusicCollectionsPage: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 148 * 1.35), spacing: 20, alignment: .top)], alignment: .leading, spacing: 24) {
                 ForEach(section.collections) { collection in
-                    NavigationLink {
-                        MusicCollectionView(collection: collection, viewModel: viewModel)
-                    } label: {
+                    NavigationLink(value: AlohaBrowseRoute.collection(collection)) {
+
                         CollectionCard(collection: collection, width: nil)
                     }
                     .buttonStyle(.plain)
