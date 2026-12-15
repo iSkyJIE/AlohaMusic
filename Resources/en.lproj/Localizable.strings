@@ -1412,6 +1412,10 @@
 "coda.sort.artistName" = "Artist name";
 "coda.share" = "Share";
 "coda.viewArtist" = "View artist";
+"coda.songMenu.collect" = "Collect…";
+"coda.songMenu.viewArtist" = "View artist: %@";
+"coda.songMenu.copyLink" = "Copy link";
+"coda.songMenu.linkCopied" = "Link copied";
 "coda.albumDescription" = "About this album";
 "coda.playlistDescription" = "About this playlist";
 "coda.artistDescription" = "About this artist";

@@ -1385,6 +1385,10 @@
 "coda.sort.artistName" = "歌手名";
 "coda.share" = "分享";
 "coda.viewArtist" = "查看歌手";
+"coda.songMenu.collect" = "收藏…";
+"coda.songMenu.viewArtist" = "查看歌手：%@";
+"coda.songMenu.copyLink" = "複製連結";
+"coda.songMenu.linkCopied" = "連結已複製";
 "coda.albumDescription" = "專輯簡介";
 "coda.playlistDescription" = "歌單簡介";
 "coda.artistDescription" = "歌手簡介";

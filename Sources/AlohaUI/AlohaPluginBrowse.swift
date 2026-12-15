@@ -1708,6 +1708,93 @@ struct AlohaPluginSongRow: View {
     }
 }
 
+/// Song long-press menu, whole-page port of Coda TrackRow
+/// `contextMenuItems` (TrackList.swift:545-622, attached at
+/// :288 on every MusicTrackPanel row — 推荐 songs
+/// AggregateHomeView.swift:386-390, 探索 chart songs
+/// HomeView.swift:564, 探索 search songs SearchView.swift:
+/// 723,750-756). Order: 播放 / 下载 / 下一首播放 / Divider /
+/// 收藏… / Divider / 查看专辑 / 查看歌手：… (≤3) / Divider /
+/// 复制链接 / 分享. Aloha wording: 下载 is 缓存 (Jack).
+/// Gaps stated: Coda's QQ-only 歌曲相关内容 (:553-555) has
+/// no Aloha page; 从云盘/歌单中删除 (:565-580) only exist
+/// on those pages, not 推荐/探索; 减少推荐 is macOS-only
+/// (:582-600).
+struct AlohaPluginSongMenu: View {
+    let song: AlohaPluginSong
+    let songs: [AlohaPluginSong]
+    let index: Int
+    let title: String
+    @ObservedObject var viewModel: AlohaViewModel
+    var current: AlohaCoverFlowShortcut = .recommend
+
+    private var album: AlohaPluginAlbum? {
+        guard let value = song.data[AlohaPluginModels.albumKey],
+              let id = value["id"]?.string, !id.isEmpty else { return nil }
+        return AlohaPluginAlbum(
+            id: id, title: value["name"]?.string ?? song.album,
+            artistName: song.artists, coverURL: song.coverURL,
+            trackCount: nil, releaseType: nil, releaseDateMS: nil,
+            provider: song.provider)
+    }
+
+    private var artists: [AlohaPluginArtist] {
+        (song.data[AlohaPluginModels.artistsKey]?.array ?? []).compactMap { credit in
+            guard let id = credit["id"]?.string, !id.isEmpty,
+                  let name = credit["name"]?.string, !name.isEmpty else { return nil }
+            return AlohaPluginArtist(id: id, name: name, coverURL: nil,
+                                     provider: song.provider)
+        }.prefix(3).map { $0 }
+    }
+
+    /// Coda `musicShareURL` (Track.swift:199-207) via Aloha's
+    /// own share-URL builder (NowPlayingView.swift:2499, NowPlayingMoreMenu).
+    private var shareURL: URL? { NowPlayingMoreMenu.shareURL(for: song.playlistTrack) }
+
+    var body: some View {
+        Button(L.string("player.play")) {
+            alohaPlayPluginSongs(songs, at: index, title: title, viewModel: viewModel)
+        }
+        Button(L.string("collection.download")) {
+            AlohaPluginSongRegistry.shared.remember([song])
+            Task { await viewModel.player.download(track: song.playlistTrack) }
+        }
+        Button(L.string("search.playNext")) {
+            AlohaPluginSongRegistry.shared.remember([song])
+            viewModel.player.enqueue(tracks: [song.playlistTrack])
+        }
+        Divider()
+        Button(L.string("coda.songMenu.collect")) {
+            AlohaPluginSongRegistry.shared.remember([song])
+            viewModel.addToPlaylistTrack = song.playlistTrack
+        }
+        if album != nil || !artists.isEmpty {
+            Divider()
+            if let album {
+                NavigationLink(value: AlohaBrowseRoute.album(
+                    album, provider: song.provider, current: current)) {
+                    Text(L.string("collection.viewAlbum"))
+                }
+            }
+            ForEach(artists) { artist in
+                NavigationLink(value: AlohaBrowseRoute.artist(
+                    artist, provider: song.provider)) {
+                    Text(String(format: L.string("coda.songMenu.viewArtist"),
+                                AlohaContentText.display(artist.name)))
+                }
+            }
+        }
+        if let shareURL {
+            Divider()
+            Button(L.string("coda.songMenu.copyLink")) {
+                UIPasteboard.general.string = shareURL.absoluteString
+                AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
+            }
+            ShareLink(item: shareURL) { Text(L.string("coda.share")) }
+        }
+    }
+}
+
 /// Plays a song list from an index (MusicCollectionView
 /// `playTracks` shape); remembers the songs for the resolver.
 @MainActor
@@ -2710,6 +2797,7 @@ struct AlohaRecommendView: View {
                                         .frame(width: columnWidth, height: 56)
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu { AlohaPluginSongMenu(song: tracks[index], songs: tracks, index: index, title: title, viewModel: viewModel, current: .recommend) }
                             }
                         }
                     }
@@ -4015,6 +4103,7 @@ struct AlohaExploreView: View {
                                                        accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == songHits[index].song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, dense: true)
                                 }
                                 .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
+                                .contextMenu { AlohaPluginSongMenu(song: songHits[index].song, songs: songHits.map(\.song), index: index, title: trimmedQuery, viewModel: viewModel, current: .explore) }
                             }
                         }
                         .frame(width: columnWidth)
@@ -4340,6 +4429,7 @@ private struct AlohaExploreToplists: View {
                                                accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == row.song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, dense: true)
                         }
                         .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
+                        .contextMenu { AlohaPluginSongMenu(song: row.song, songs: rows.map(\.song), index: index, title: chart.title, viewModel: viewModel, current: .explore) }
                         .accessibilityLabel(String(format: L.string("coda.search.chartRankLabel"),
                                                    index + 1, AlohaContentText.display(row.song.title), AlohaContentText.display(row.song.artists)))
                     }
@@ -4962,6 +5052,7 @@ struct AlohaSearchKindView: View {
                         AlohaPluginSongRow(song: hit.song, accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == hit.song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, detail: true)
                     }
                     .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
+                    .contextMenu { AlohaPluginSongMenu(song: hit.song, songs: songs.map(\.song), index: index, title: query, viewModel: viewModel, current: .explore) }
                 }
             }
             .padding(.horizontal, inset - 12)
@@ -6143,27 +6234,10 @@ private struct AlohaPluginSongListPage: View {
         }
     }
 
-    /// Track row menu (TrackList.swift:545-622): play, play next, collect, cache.
-    @ViewBuilder
+    /// Track row menu: shared Coda menu (TrackList.swift:545-622).
     private func rowMenu(_ song: AlohaPluginSong, index: Int) -> some View {
-        let track = song.playlistTrack
-        Button(L.string("player.play")) {
-            alohaPlayPluginSongs(displayed, at: index, title: title, viewModel: viewModel)
-        }
-        Button(L.string("search.playNext")) {
-            AlohaPluginSongRegistry.shared.remember([song])
-            viewModel.player.enqueue(tracks: [track])
-        }
-        Divider()
-        Button { viewModel.addToPlaylistTrack = track } label: {
-            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
-        }
-        Button {
-            AlohaPluginSongRegistry.shared.remember([song])
-            Task { await viewModel.player.download(track: track) }
-        } label: {
-            Label(L.string("collection.download"), systemImage: "arrow.down.circle")
-        }
+        AlohaPluginSongMenu(song: song, songs: displayed, index: index,
+                            title: title, viewModel: viewModel, current: current)
     }
 }
 

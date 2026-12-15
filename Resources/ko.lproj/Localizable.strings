@@ -1385,6 +1385,10 @@
 "coda.sort.artistName" = "아티스트 이름";
 "coda.share" = "공유";
 "coda.viewArtist" = "아티스트 보기";
+"coda.songMenu.collect" = "컬렉션…";
+"coda.songMenu.viewArtist" = "아티스트 보기: %@";
+"coda.songMenu.copyLink" = "링크 복사";
+"coda.songMenu.linkCopied" = "링크가 복사되었습니다";
 "coda.albumDescription" = "앨범 소개";
 "coda.playlistDescription" = "플레이리스트 소개";
 "coda.artistDescription" = "아티스트 소개";

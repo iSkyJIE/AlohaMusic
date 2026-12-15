@@ -1385,6 +1385,10 @@
 "coda.sort.artistName" = "アーティスト名";
 "coda.share" = "共有";
 "coda.viewArtist" = "アーティストを見る";
+"coda.songMenu.collect" = "コレクション…";
+"coda.songMenu.viewArtist" = "アーティストを見る：%@";
+"coda.songMenu.copyLink" = "リンクをコピー";
+"coda.songMenu.linkCopied" = "リンクをコピーしました";
 "coda.albumDescription" = "アルバム紹介";
 "coda.playlistDescription" = "プレイリスト紹介";
 "coda.artistDescription" = "アーティスト紹介";
