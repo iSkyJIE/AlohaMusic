@@ -2603,7 +2603,6 @@ struct AlohaCloudSongsView: View {
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var accounts = AlohaAccountStore.shared
     @State private var songs: [AlohaPluginSong] = []
-    @State private var platform: AlohaScriptPlatform?
     @State private var loading = true
     @State private var error: String?
     @State private var showLogin = false
@@ -2615,12 +2614,22 @@ struct AlohaCloudSongsView: View {
 
     var body: some View {
         Group {
-            if let platform {
+            // The page exists from the first frame: the
+            // cloud platform is known synchronously, so
+            // render the song page (skeleton + Cover Flow
+            // row) while the fetch runs instead of after
+            // it — waiting for the network left the push
+            // landing on a spinner with no row, then the
+            // whole page popped in at once (Jack
+            // 2026-12-15: 点击云盘卡一次才显示页面).
+            if let platform = cloudPlatform {
                 AlohaPluginSongsView(
                     request: AlohaSongsPageRequest(
                         title: L.string("coda.library.cloud"),
                         platform: platform, songs: songs, current: .cloud),
-                    viewModel: viewModel)
+                    viewModel: viewModel,
+                    isLoading: loading, error: error,
+                    reload: { await load() })
             } else if loading {
                 ProgressView().controlSize(.large)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2666,7 +2675,6 @@ struct AlohaCloudSongsView: View {
     private func load() async {
         guard let found = cloudPlatform else {
             loading = false
-            platform = nil
             // Coda pops login for 云盘 with no auth
             // (IOSMainWindow.swift:1299-1301).
             showLogin = true
@@ -2678,11 +2686,9 @@ struct AlohaCloudSongsView: View {
             let fetched = try await found.cloudSongs()
             AlohaPluginSongRegistry.shared.remember(fetched)
             songs = fetched
-            platform = found
             error = nil
         } catch {
             self.error = error.localizedDescription
-            platform = nil
         }
     }
 }

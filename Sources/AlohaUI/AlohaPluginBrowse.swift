@@ -5160,13 +5160,24 @@ struct AlohaSongsPageRequest: Identifiable, Hashable {
 struct AlohaPluginSongsView: View {
     let request: AlohaSongsPageRequest
     @ObservedObject var viewModel: AlohaViewModel
+    /// 云盘 renders this page before its fetch lands
+    /// (Jack 2026-12-15: tapping 云盘 froze once before
+    /// the page showed — the page and its Cover Flow
+    /// row only existed after the network answered, so
+    /// the push landed on nothing and the row popped
+    /// in late). Loading/error ride through so the
+    /// page, skeleton and row are up at once.
+    var isLoading = false
+    var error: String? = nil
+    var reload: (() async -> Void)? = nil
 
     var body: some View {
         AlohaPluginSongListPage(
             title: request.title, subtitle: request.platform.descriptor.name,
             coverURL: request.songs.first?.coverURL, songs: request.songs,
-            isLoading: false, error: nil, viewModel: viewModel,
-            searchPlaceholderKey: "coda.searchInList", current: request.current)
+            isLoading: isLoading, error: error, viewModel: viewModel,
+            searchPlaceholderKey: "coda.searchInList", current: request.current,
+            reload: reload)
     }
 }
 
@@ -6007,7 +6018,12 @@ private struct AlohaPluginSongListPage: View {
             if artist != nil {
                 artistShelves
             } else {
-            VStack(spacing: 1) {
+            // Coda TrackListView rows are a LazyVStack
+            // (TrackList.swift:972); a plain VStack built
+            // every row up front, and a cloud drive's
+            // thousands of songs froze the page once
+            // before it showed (Jack 2026-12-15).
+            LazyVStack(spacing: 1) {
                 ForEach(Array(displayed.enumerated()), id: \.offset) { index, song in
                     Button {
                         alohaPlayPluginSongs(displayed, at: index, title: title, viewModel: viewModel)

@@ -1847,7 +1847,7 @@ private struct AlohaCoverFlowScreen: View {
 /// Coda `LandscapeChromeBar` (GlassTabBar.swift:411-548):
 /// height 52, spacing 10, shortcut capsules either side of
 /// the mini player; cell width from the bar width
-/// (:435-442, shortcutShare 0.58, innerInset 4).
+/// (:435-442 adaptivePlayer share, innerInset 4).
 /// Centre is the original legacyOverlay mini player
 /// (:494) at its original size/form (Jack 2026-12-14
 /// correction: centre was correct, do not resize it).
@@ -1862,7 +1862,8 @@ private struct AlohaCoverFlowScreen: View {
 /// row of buttons. Engine/touch/overlay/renderer are
 /// LiquidGlassTabBarMotion.swift, ported in
 /// AlohaLiquidGlassTabBar.swift. Cell formula
-/// :435-442 (share 0.58, innerInset 4, clamp 46...68),
+/// :435-442 (adaptive share 0.46, innerInset 4,
+/// clamp 34...56 — see cellWidth),
 /// spacing 10 (:427), height 52 (:414); side/bottom
 /// insets are the caller's (root mount), as before.
 struct AlohaLandscapeChromeBar: View {
@@ -1941,12 +1942,22 @@ struct AlohaLandscapeChromeBar: View {
         .onChange(of: current) { _ in chosen = nil }
     }
 
-    /// GlassTabBar.swift:435-442.
+    /// GlassTabBar.swift:435-442, adaptivePlayer form
+    /// (share 0.46, maxCell 56): the centre mini player
+    /// was too short on Jack's device (2026-12-15,
+    /// title squeezed to a sliver at narrow landscape
+    /// widths, where the 0.58 share + 46 floor left it
+    /// ~211pt against ~212pt of fixed content). Coda's
+    /// wide-screen share is the source for giving the
+    /// centre the room; the 46 floor is lowered to 34
+    /// because at those widths the floor, not the
+    /// share, is what starves the centre — no Coda
+    /// source covers a bar this narrow (stated gap).
     private static func cellWidth(forBarWidth width: CGFloat) -> CGFloat {
         let available = width - 10 * 2
         let insets: CGFloat = 4 * 4
-        let cell = (available * 0.58 - insets) / 7
-        return min(max(cell.rounded(), 46), 68)
+        let cell = (available * 0.46 - insets) / 7
+        return min(max(cell.rounded(), 34), 56)
     }
 
     /// GlassTabBar.swift:537-545.
