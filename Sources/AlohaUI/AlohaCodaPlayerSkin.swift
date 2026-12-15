@@ -5724,22 +5724,29 @@ private struct AlohaPlaybackDeviceButton: View {
 }
 
 /// Folded-phone glyph for the iPhone Duo (Jack's screenshot,
-/// 2026-12-13): one portrait phone outline, taller than wide,
-/// with the small horizontal home line near the bottom inside
-/// — like SF `iphone`, for the Duo folded. Not the earlier
-/// two-panel drawing. No SF Symbol name for the Duo is known,
-/// so this is not invented symbol guessing (an unknown name
-/// would render blank); sized to sit beside the 19pt SF
-/// device symbols.
+/// 2026-12-14, the system route picker's "iPhone扬声器" icon):
+/// a wide folded body — much wider than SF `iphone` — with
+/// near-square left corners, larger rounded right corners, the
+/// camera dot inside the top right, and the small horizontal
+/// home line centered near the bottom. No SF Symbol name for
+/// the Duo is known, so this is not invented symbol guessing
+/// (an unknown name would render blank); sized to sit beside
+/// the 19pt SF device symbols.
 private struct AlohaDuoGlyph: View {
     var body: some View {
-        ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+        ZStack {
+            UnevenRoundedRectangle(
+                topLeadingRadius: 2, bottomLeadingRadius: 2,
+                bottomTrailingRadius: 5, topTrailingRadius: 5,
+                style: .continuous)
                 .stroke(lineWidth: 1.6)
-                .frame(width: 12.5, height: 20)
+                .frame(width: 16.5, height: 20)
+            Circle()
+                .frame(width: 2.6, height: 2.6)
+                .offset(x: 4.6, y: -6.4)
             Capsule()
                 .frame(width: 5, height: 1.6)
-                .padding(.bottom, 2.6)
+                .offset(y: 7.2)
         }
         .frame(width: 24, height: 21)
     }
