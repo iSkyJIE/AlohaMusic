@@ -712,10 +712,30 @@ enum AlohaChannelPlugin {
     static func providerID(_ id: String) -> String {
         platform(id)?.provider ?? "aloha-" + id
     }
+    /// Channels the one 官方源 plugin answers internally
+    /// (Yingxia catalogs inside aloha-original).
+    static let officialChannels = ["qq", "netease", "kuwo", "migu", "apple"]
     static func platform(_ id: String) -> AlohaScriptPlatform? {
         let browsing = AlohaPluginManager.shared.browsingPlatforms
-        return browsing.first { $0.provider == "aloha-" + id }
-            ?? browsing.first { $0.provider == id }
+        if let real = browsing.first(where: { $0.provider == "aloha-" + id })
+            ?? browsing.first(where: { $0.provider == id }) {
+            return real
+        }
+        // 单映匣官方源可用 (Jack 2026-12-14): with only the 官方源
+        // plugin installed+enabled+card on, its internal Yingxia
+        // catalogs serve the channel — content and playback from
+        // the single plugin, as before plugin-only. A real
+        // platform plugin above still wins when present.
+        guard officialChannels.contains(id) else { return nil }
+        let manager = AlohaPluginManager.shared
+        guard manager.officialSourcePluginActive,
+              let runtime = manager.runtime(forSource: "aloha-original"),
+              let registration = runtime.sourceRegistrations["aloha-original"],
+              registration.has("x.aloha.channel@1", "call"),
+              let source = runtime.manifest.sources.first(where: { $0.id == "aloha-original" })
+        else { return nil }
+        return AlohaScriptPlatform(runtime: runtime, source: source,
+                                   registration: registration, channelID: id)
     }
     static func isAvailable(_ id: String) -> Bool { platform(id) != nil }
     static func isAvailable(_ platform: MusicPlatform) -> Bool { isAvailable(platform.rawValue) }
@@ -886,7 +906,8 @@ enum AlohaChannelPlugin {
     static func lyrics(_ platform: MusicPlatform, songID: String) async throws -> Lyrics {
         let provider = providerID(platform.rawValue)
         let manager = AlohaPluginManager.shared
-        guard manager.canFetchLyrics(provider: provider) else {
+        guard manager.canFetchLyrics(provider: provider)
+                || self.platform(platform.rawValue)?.channelID != nil else {
             throw SourceError.noResource
         }
         let song = AlohaPluginSongRegistry.shared.song(provider: provider, id: songID)
@@ -894,7 +915,15 @@ enum AlohaChannelPlugin {
                 id: songID, title: "", artists: "", album: "", coverURL: nil,
                 duration: 0, fee: 0,
                 data: [AlohaPluginData.handleKey: .string(songID)], provider: provider)
-        guard let plugin = try await manager.lyrics(provider: provider, song: song) else {
+        let fetched: AlohaPluginLyrics?
+        if let channel = self.platform(platform.rawValue), channel.channelID != nil {
+            let value = try await channel.call(
+                "lyrics@1", "getLyrics", AlohaPluginModels.json(song))
+            fetched = try AlohaPluginModels.lyrics(value)
+        } else {
+            fetched = try await manager.lyrics(provider: provider, song: song)
+        }
+        guard let plugin = fetched else {
             throw SourceError.noResource
         }
         var lines: [LyricLine] = []

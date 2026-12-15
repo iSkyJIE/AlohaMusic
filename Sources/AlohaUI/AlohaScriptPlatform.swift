@@ -86,6 +86,12 @@ extension Dictionary where Key == String, Value == String {
 final class AlohaScriptPlatform: ObservableObject {
     let runtime: AlohaPluginRuntime
     let source: AlohaPluginManifest.Source
+    /// 官方源 internal channel (qq/netease/kuwo/migu/apple) served by
+    /// the one aloha-original source through x.aloha.channel@1
+    /// (Jack 2026-12-14: 单映匣官方源可用). Not a platform entry:
+    /// never in enabledSources/browsingPlatforms, only handed to
+    /// AlohaChannelPlugin callers. Nil for real platform plugins.
+    let channelID: String?
     let manifest: AlohaPluginManifest
     @Published private(set) var registration: AlohaPluginSourceRegistration
     @Published private(set) var descriptor: AlohaPlatformDescriptor
@@ -96,7 +102,7 @@ final class AlohaScriptPlatform: ObservableObject {
 
     /// Immutable source id; readable off the main actor
     /// (stream provider resolution runs nonisolated).
-    nonisolated var provider: String { source.id }
+    nonisolated var provider: String { channelID.map { "aloha-" + $0 } ?? source.id }
 
     // Session
     private var credentials: [String: String] = [:]
@@ -104,9 +110,11 @@ final class AlohaScriptPlatform: ObservableObject {
     /// Session changes the plugin has yet to see; every call waits for them.
     private var sessionUpdate: Task<Void, Never>?
 
-    init(runtime: AlohaPluginRuntime, source: AlohaPluginManifest.Source, registration: AlohaPluginSourceRegistration) {
+    init(runtime: AlohaPluginRuntime, source: AlohaPluginManifest.Source, registration: AlohaPluginSourceRegistration,
+         channelID: String? = nil) {
         self.runtime = runtime
         self.source = source
+        self.channelID = channelID
         manifest = runtime.manifest
         self.registration = registration
         descriptor = Self.makeDescriptor(source: source, registration: registration)
@@ -120,12 +128,32 @@ final class AlohaScriptPlatform: ObservableObject {
 
     // MARK: - Calling the plugin (ScriptPlatform.swift:73-119)
 
-    func has(_ capability: String, _ member: String) -> Bool { registration.has(capability, member) }
+    func has(_ capability: String, _ member: String) -> Bool {
+        // Official-source channel: every catalog capability is
+        // answered by the x.aloha.channel@1 dispatcher.
+        if channelID != nil {
+            let supported: Set<String> = [
+                "searchSongs", "searchPlaylists", "searchAlbums", "searchArtists",
+                "getPlaylistDetail", "getAlbumDetail", "getArtistAlbums",
+                "getToplists", "getRecommendedCollections", "getNewAlbums",
+                "getLyrics", "getHomeFeed", "getSongs",
+            ]
+            return supported.contains(member)
+                && registration.has("x.aloha.channel@1", "call")
+        }
+        return registration.has(capability, member)
+    }
 
     func call(_ capability: String, _ member: String, _ arguments: AlohaJSONValue..., timeout: TimeInterval? = nil) async throws -> AlohaJSONValue {
         guard has(capability, member) else { throw AlohaPluginError.host("unsupported", L.string("plugin.error.unsupportedFeature")) }
         if let sessionUpdate { await sessionUpdate.value }
         do {
+            if let channelID {
+                return try await runtime.invoke(
+                    source: source.id, capability: "x.aloha.channel@1", member: "call",
+                    [.string(channelID), .string(capability), .string(member)] + arguments,
+                    timeout: timeout)
+            }
             return try await runtime.invoke(source: source.id, capability: capability, member: member, arguments, timeout: timeout)
         } catch let error as AlohaPluginError {
             throw Self.mapped(error)
