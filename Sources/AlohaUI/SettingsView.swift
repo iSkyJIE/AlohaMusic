@@ -1125,6 +1125,7 @@ struct SettingsView: View {
         AlohaSourcesAccountsView(
             settingsStore: settingsStore, subscription: subscription,
             lxSources: lxSources, extSources: extSources, ownModel: ownModel,
+            viewModel: viewModel,
             channelsPage: AnyView(
                 AlohaOfficialSourcePage(settingsStore: settingsStore,
                                         subscription: subscription) {
@@ -5138,6 +5139,9 @@ struct AlohaSourcesAccountsView: View {
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     let ownModel: MusicOwnModel?
+    /// Music page's 导入歌单 entry, also in this page's aux
+    /// bar (Jack 2026-12-14). Nil only without a music model.
+    let viewModel: AlohaViewModel?
     /// Channels section builder lives in SettingsView (toggles
     /// + key fields); passed in so rows push the real page.
     let channelsPage: AnyView
@@ -5198,7 +5202,26 @@ struct AlohaSourcesAccountsView: View {
         .navigationTitle(L.string("settings.sourcesAccounts.title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // Aux navigation button beside "+": 安装插件 —
+            // 导入歌单, same aux entry as the music page
+            // (square.and.arrow.down, Yingxia MusicView.swift:
+            // 202-215; Jack 2026-12-14 also here).
+            if let viewModel {
+                ToolbarItem(placement: .primaryAction) {
+                    AlohaPreservedSettingsLink(id: "import-playlist", showsChevron: false) {
+                        MusicPlaylistImportView(viewModel: viewModel)
+                    } label: {
+                        Label(L.string("music.import.title"), systemImage: "square.and.arrow.down")
+                            .labelStyle(.iconOnly)
+                            .glassCircleButton()
+                    }
+                    .accessibilityLabel(L.string("music.import.title"))
+                    .accessibilityIdentifier("sources.importPlaylist")
+                }
+            }
+            // Aux navigation bar (辅导航栏, same icon-only
+            // glass circle form as the music page aux bar,
+            // AlohaHomeView.swift:1935-1998; Jack
+            // 2026-12-14: not in the title bar): 安装插件 —
             // platform plugins (.codaplugin), NOT LX音源
             // (Jack 2026-12-12; see AlohaPluginInstall.swift).
             ToolbarItem(placement: .primaryAction) {
@@ -5206,13 +5229,19 @@ struct AlohaSourcesAccountsView: View {
                     AlohaPluginInstallView(settingsStore: settingsStore)
                 } label: {
                     Label(L.string("plugin.install.title"), systemImage: "puzzlepiece.extension")
+                        .labelStyle(.iconOnly)
+                        .glassCircleButton()
                 }
+                .accessibilityLabel(L.string("plugin.install.title"))
                 .accessibilityIdentifier("sources.plugins")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { adding = true } label: {
                     Label(L.string("sources.add"), systemImage: "plus")
+                        .labelStyle(.iconOnly)
+                        .glassCircleButton()
                 }
+                .accessibilityLabel(L.string("sources.add"))
                 .accessibilityIdentifier("sources.add")
             }
         }
