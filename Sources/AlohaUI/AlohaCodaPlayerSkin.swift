@@ -1932,10 +1932,13 @@ private struct AlohaCodaLyricsColumn: View {
         // `lineIndex(at:)` scan per realised line per tick.
         let active = activeLines
         GeometryReader { viewport in
-            let fontSize = min(48, max(36, 36 + (viewport.size.width - 600) * 0.035)).rounded()
+            // 2026-12-14 Jack: 简约歌词套我们歌词样式——字号按
+            // LyricsLook.scale 缩放本列自身字号（同 LyricsView
+            // scaledFontSize，映匣 MusicLyricsLook.scale）。
+            let fontSize = (min(48, max(36, 36 + (viewport.size.width - 600) * 0.035)).rounded()) * LyricsLook.shared.scale
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 25 * fontSize / 36) {
+                    LazyVStack(alignment: .leading, spacing: 25 * fontSize / 36 * LyricsLook.shared.lineSpacing) {
                         Color.clear.frame(height: viewport.size.height * anchor.y)
                         if let lyrics {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
@@ -2380,12 +2383,14 @@ private struct AlohaCodaLyricsColumn: View {
                 if showsTranslation, let translation = line.translation,
                    !translation.isEmpty {
                     Text(store.displayText(translation))
-                        .font(.system(
-                            size: UIFont.preferredFont(forTextStyle: .title3).pointSize,
+                        .font(LyricsLook.shared.font(
+                            size: UIFont.preferredFont(forTextStyle: .title3).pointSize * LyricsLook.shared.scale,
                             weight: .bold))
                         .padding(.top, 7)
                         .padding(.bottom, 4)
-                        .foregroundStyle(.white.opacity(isActive ? 0.76 : 0.25))
+                        .foregroundStyle(isActive
+                            ? LyricsLook.shared.sung(.white.opacity(0.76))
+                            : LyricsLook.shared.upcoming(.white.opacity(0.25)))
                 }
             }
             .foregroundStyle(.white)
@@ -2395,7 +2400,7 @@ private struct AlohaCodaLyricsColumn: View {
             .opacity(opacity)
             .scaleEffect(isActive || browsing || seekTarget == index ? 1 : 0.98,
                          anchor: .leading)
-            .shadow(color: .white.opacity(glows ? 0.14 : 0),
+            .shadow(color: LyricsLook.shared.sung(.white).opacity(glows ? 0.14 : 0),
                     radius: glows ? 12 : 0)
             .animation(reduceMotion ? nil
                        : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
@@ -2512,13 +2517,16 @@ private struct AlohaLyricMainText: View {
                 AlohaRubyText(
                     segments: [AlohaRubySegment(text)],
                     size: size, weight: weight,
-                    color: .white.opacity(0.25),
-                    rubyColor: .white.opacity(0.25 * 0.72)
+                    color: LyricsLook.shared.upcoming(.white.opacity(0.25)),
+                    rubyColor: LyricsLook.shared.upcoming(.white.opacity(0.25 * 0.72)),
+                    rounded: LyricsLook.shared.face == .rounded
                 )
             } else {
                 Text(text)
-                    .font(.system(size: size, weight: weight))
-                    .foregroundStyle(.white.opacity(isActive ? 1 : 0.25))
+                    .font(LyricsLook.shared.font(size: size, weight: weight))
+                    .foregroundStyle(isActive
+                        ? LyricsLook.shared.sung(.white)
+                        : LyricsLook.shared.upcoming(.white.opacity(0.25)))
             }
         }
         .opacity(karaoke ? 0 : 1)
@@ -2529,7 +2537,10 @@ private struct AlohaLyricMainText: View {
                 // only while presented and playing.
                 AlohaKaraokeLyricLine(
                     text: text, syllables: syllables, size: size,
-                    weight: weight, revision: revision,
+                    weight: weight,
+                    color: LyricsLook.shared.highlight ?? LyricsLook.shared.sung(.white),
+                    rounded: LyricsLook.shared.face == .rounded,
+                    revision: revision,
                     playing: playing, lyricTime: lyricTime)
                     .padding(-8) // Native drawing reserves room for glow and lifted ascenders.
                     .allowsHitTesting(false)
