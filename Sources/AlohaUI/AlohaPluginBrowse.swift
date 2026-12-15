@@ -898,10 +898,18 @@ enum AlohaChannelPlugin {
                 throw SourceError.noChannels
             }
         }
+        // Host QQ charts carry Yingxia's `toplist:` prefix
+        // (MusicCollectionCatalogs.swift chartPrefix); the
+        // plugin reads a chart by numeric id + type chart
+        // (Coda ScriptPlatform+Capabilities.swift:208,234).
+        let isChart = id == "qq" && playlistId.hasPrefix("toplist:")
+        let pluginID = isChart ? String(playlistId.dropFirst("toplist:".count)) : playlistId
+        var data: AlohaPluginData = ["playlistId": .string(pluginID)]
+        if isChart { data[AlohaPluginModels.kindKey] = .string("chart") }
         let playlist = AlohaPluginPlaylist(
-            id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
+            id: pluginID, title: playlistId, coverURL: nil, trackCount: 0,
             ownerID: nil, isOwned: nil, isSubscribed: nil,
-            data: ["playlistId": .string(playlistId)], provider: providerID(id))
+            data: data, provider: providerID(id))
         let value = try await plugin.call("catalog@1", "getPlaylistDetail",
                                           AlohaPluginModels.json(playlist))
         let songs = AlohaPluginModels.songs(value["songs"] ?? value, provider: providerID(id))

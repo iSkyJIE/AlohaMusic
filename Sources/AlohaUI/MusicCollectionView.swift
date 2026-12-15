@@ -516,10 +516,18 @@ struct MusicCollectionView: View {
                             albumIDs: albumIDs)
                     }
                 }
+                if tracks.isEmpty, let source {
+                    tracks = (try? await source.tracks(of: collection)) ?? []
+                }
                 loadFailed = tracks.isEmpty
             } catch {
-                loadFailed = true
-                loadError = error.localizedDescription
+                if let source, let host = try? await source.tracks(of: collection),
+                   !host.isEmpty {
+                    tracks = host; loadFailed = false; loadError = nil
+                } else {
+                    loadFailed = true
+                    loadError = error.localizedDescription
+                }
             }
             return
         }
