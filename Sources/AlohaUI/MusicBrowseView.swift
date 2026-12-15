@@ -127,7 +127,18 @@ struct MusicBrowseShelves: View, Equatable {
                         // 1.0.121 eager deviation.
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(section.collections) { collection in
-                                NavigationLink(value: AlohaBrowseRoute.collection(collection)) {
+                                // Yingxia tile opens the collection
+                                // in this same stack
+                                // (MusicMacBrowse.swift:106,113).
+                                // The home stack registers
+                                // AlohaHomeRoute in app and plugin;
+                                // AlohaBrowseRoute is registered
+                                // only in the plugin home stack
+                                // and the app's other tab stacks,
+                                // so browse-route cards tapped
+                                // dead on the app music page
+                                // (Jack 2026-12-15).
+                                NavigationLink(value: AlohaHomeRoute.collection(collection)) {
 
                                     CollectionCard(collection: collection, width: 148)
                                 }
@@ -225,7 +236,7 @@ struct MusicCollectionsPage: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 148 * 1.35), spacing: 20, alignment: .top)], alignment: .leading, spacing: 24) {
                 ForEach(section.collections) { collection in
-                    NavigationLink(value: AlohaBrowseRoute.collection(collection)) {
+                    NavigationLink(value: AlohaHomeRoute.collection(collection)) {
 
                         CollectionCard(collection: collection, width: nil)
                     }
