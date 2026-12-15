@@ -530,7 +530,21 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
         }
         let value = try await platform.call(
             "playback.audio@1", "getAudioSource", AlohaPluginModels.json(song), .string(level))
-        guard let address = value["url"]?.string,
+        // HLS rendition extra first, same order as the saved
+        // public-playlist path (`AlohaYouTubePlugin.media`):
+        // the YouTube plugin's primary url is the progressive
+        // m4a for Coda, and Aloha plays the `hlsAudioUrl`
+        // extra for instant start (plugin resolveMediaFresh).
+        // Taking only the progressive url here left every
+        // 推荐/探索歌单+专辑 song on the slow direct file --
+        // and under the resolver's detailed prober, whose
+        // mp4 sniff is codec-unknown and needs the decoder
+        // inspector inside 3 s (MusicProber.probeStream) --
+        // while saved public playlists played (Jack
+        // 2026-12-14). A playlist address probes as unknown
+        // completeness and plays.
+        let address = value["hlsAudioUrl"]?.string ?? value["url"]?.string
+        guard let address,
               let url = URL(string: address) ?? AlohaPluginURL.url(address) else {
             throw SourceError.noResource
         }
