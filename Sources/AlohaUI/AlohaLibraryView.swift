@@ -1057,7 +1057,7 @@ struct AlohaLibraryView: View {
         Menu {
             ForEach(extras, id: \.icon) { extra in
                 Button { destination = extra.destination } label: {
-                    Label(extra.title, menuIcon: extra.icon)
+                    Label(extra.title, systemImage: extra.icon)
                 }
             }
         } label: { shortcutCircle("ellipsis", interactive: true, side: side) }
@@ -1151,7 +1151,7 @@ struct AlohaLibraryView: View {
         } message: { entry in
             Text(String(format: L.string(entry.isOwn ? "coda.library.deleteMessage"
                                          : "coda.library.unsubscribeMessage"),
-                        AlohaContentText.display(entry.playlist.title), entry.platform.descriptor.name))
+                        entry.playlist.title, entry.platform.descriptor.name))
         }
         .alert(L.string("coda.library.create"), isPresented: Binding(
             get: { creatingFor != nil }, set: { if !$0 { creatingFor = nil } })) {
@@ -1208,13 +1208,13 @@ struct AlohaLibraryView: View {
         Menu {
             Picker(L.string("coda.library.display"), selection: $layout) {
                 ForEach(AlohaLibraryLayout.allCases) { option in
-                    Label(option.title, menuIcon: option.symbol).tag(option)
+                    Label(option.title, systemImage: option.symbol).tag(option)
                 }
             }
             .pickerStyle(.inline)
             Divider()
             Button { reordering = true } label: {
-                Label(L.string("coda.library.reorder"), menuIcon: "arrow.up.arrow.down")
+                Label(L.string("coda.library.reorder"), systemImage: "arrow.up.arrow.down")
             }
             .disabled(count < 2)
         } label: {
@@ -1473,27 +1473,27 @@ struct AlohaLibraryView: View {
     private func playlistMenu(_ entry: AlohaLibraryEntry,
                               open: ((AlohaLibraryEntry) -> Void)? = nil) -> some View {
         Button { play(entry) } label: {
-            Label(L.string("coda.library.play"), menuIcon: "play")
+            Label(L.string("coda.library.play"), systemImage: "play")
         }
         Button {
             if let open { open(entry) } else { destination = .playlist(entry.id) }
         } label: {
-            Label(L.string("coda.library.open"), menuIcon: "music.note.list")
+            Label(L.string("coda.library.open"), systemImage: "music.note.list")
         }
         if canRename(entry) || canDelete(entry) || canUnsubscribe(entry) { Divider() }
         if canRename(entry) {
             Button {
                 renameText = entry.playlist.title
                 renaming = entry
-            } label: { Label(L.string("coda.library.renameAction"), menuIcon: "pencil") }
+            } label: { Label(L.string("coda.library.renameAction"), systemImage: "pencil") }
         }
         if canDelete(entry) {
             Button(role: .destructive) { removing = entry } label: {
-                Label(L.string("coda.library.delete"), menuIcon: "trash")
+                Label(L.string("coda.library.delete"), systemImage: "trash")
             }
         } else if canUnsubscribe(entry) {
             Button(role: .destructive) { removing = entry } label: {
-                Label(L.string("coda.library.unsubscribe"), menuIcon: "star.slash")
+                Label(L.string("coda.library.unsubscribe"), systemImage: "star.slash")
             }
         }
     }
@@ -1764,7 +1764,7 @@ private struct AlohaLibraryCoverCard: View {
                         platformMarkDisc(badgePlatforms)
                     }
                 }
-            Text(AlohaContentText.display(title))
+            Text(title)
                 .font(.body.weight(.medium))
                 .lineLimit(2, reservesSpace: reservesTitleSpace)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1772,7 +1772,7 @@ private struct AlohaLibraryCoverCard: View {
                 .foregroundStyle(.primary)
                 .frame(maxWidth: width ?? .infinity, alignment: .leading)
             if let subtitle, !subtitle.isEmpty {
-                Text(AlohaContentText.display(subtitle))
+                Text(subtitle)
                     .font(.footnote)
                     .lineLimit(1)
                     .foregroundStyle(.secondary)
@@ -1923,7 +1923,7 @@ private struct AlohaLibraryReorderSheet: View {
             .frame(width: 44, height: 44).clipped()
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(AlohaContentText.display(entry.playlist.title)).font(.headline).lineLimit(1)
+                Text(entry.playlist.title).font(.headline).lineLimit(1)
                 Text(showsPlatform
                      ? "\(entry.platform.descriptor.name) · \(String(format: L.string("coda.songCount"), entry.playlist.trackCount))"
                      : String(format: L.string("coda.songCount"), entry.playlist.trackCount))
@@ -2295,7 +2295,7 @@ private struct AlohaCollectionsPage: View {
             .frame(width: side, height: side)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text(AlohaContentText.display(artist.name)).font(.headline).foregroundStyle(.primary).lineLimit(1)
+            Text(artist.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
         }
         .frame(width: side)
         .contentShape(Rectangle())
@@ -2524,9 +2524,9 @@ private struct AlohaPlayRankingPage: View {
                             .frame(width: 48, height: 48).clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(AlohaContentText.display(record.song.title)).font(.body.weight(.medium)).lineLimit(1)
-                                Text(AlohaContentText.display([record.song.artists, record.song.album]
-                                        .filter { !$0.isEmpty }.joined(separator: " - ")))
+                                Text(record.song.title).font(.body.weight(.medium)).lineLimit(1)
+                                Text([record.song.artists, record.song.album]
+                                        .filter { !$0.isEmpty }.joined(separator: " - "))
                                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 8)
@@ -2650,10 +2650,6 @@ struct AlohaCloudSongsView: View {
                 .alohaPlayerInset(player: viewModel.player)
             }
         }
-        // Showing page marks 云盘 (Coda coverFlowShortcut:
-        // the library destination in the path is the
-        // mark, IOSMainWindow.swift:1186-1191).
-        .onAppear { AlohaCoverFlowChrome.shared.setCurrent(.cloud) }
         .task(id: cloudPlatform?.provider ?? "") { await load() }
         .sheet(isPresented: $showLogin, onDismiss: { loginSession.end() }) {
             AlohaLoginSheet(settingsStore: viewModel.settingsStore,

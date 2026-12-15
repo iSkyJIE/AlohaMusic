@@ -17,17 +17,17 @@ import Combine
 // bundle, zh-Hans + en); no hardcoded Chinese-only UI.
 
 
-/// One channel (QQ / NetEase) as browse shelves + album lookup.
-/// A real platform plugin serves it when installed; otherwise
-/// the host Yingxia catalog does, behind the added tvbox
-/// official source (Jack 2026-12-14 15:44 HST: 单加 tvbox 地址
-/// 就有内容，宿主目录按映匣 — Yingxia MusicBrowse.swift shelves
-/// from QQMusicCatalog/NeteaseMusicCatalog browseSections).
-/// Plugin shelves keep the host shelves' ids/titles (charts /
-/// playlists / albums) from `coda.charts@1.getToplists`,
-/// `recommendations@1.getRecommendedCollections` and
-/// `coda.browse@1.getNewAlbums`; a capability the plugin lacks
-/// simply leaves that shelf out.
+/// One channel (QQ / NetEase) as browse shelves + album lookup,
+/// served only by its channel plugin (Jack 2026-12-14: platform
+/// parsing lives in plugins, none built in — the host
+/// QQ/NetEase catalogs no longer feed the shelves or
+/// "Go to Album", and an added official-source address alone
+/// unlocks neither). Shelves keep the host shelves' ids/titles
+/// (charts / playlists / albums) from the plugin's
+/// `coda.charts@1.getToplists`, `recommendations@1.
+/// getRecommendedCollections` and `coda.browse@1.getNewAlbums`;
+/// a capability the plugin lacks simply leaves that shelf out,
+/// and no plugin leaves the shelves empty.
 struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
     let platform: MusicPlatform
     var mayBeEmpty: Bool { true }
@@ -37,13 +37,7 @@ struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
     }
 
     func browseSections() async throws -> [MusicBrowseSection] {
-        guard let plugin = await plugin() else {
-            // Host Yingxia shelves behind the gate.
-            let enabled = await MainActor.run { AlohaChannelPlugin.hostAvailable(platform.rawValue) }
-            guard enabled, let source = AlohaChannelPlugin.hostCollectionSource(platform)
-            else { return [] }
-            return try await source.browseSections()
-        }
+        guard let plugin = await plugin() else { return [] }
         var sections: [MusicBrowseSection] = []
         var attempted = false
         var answered = false
@@ -81,36 +75,26 @@ struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
     }
 
     func searchCollections(_ query: String, kind: MusicCollection.Kind, page: Int) async throws -> [MusicCollection] {
-        guard page == 1 else { return [] }
-        guard let plugin = await plugin() else {
-            let enabled = await MainActor.run { AlohaChannelPlugin.hostAvailable(platform.rawValue) }
-            guard enabled, let source = AlohaChannelPlugin.hostCollectionSource(platform)
-            else { return [] }
-            return try await source.searchCollections(query, kind: kind, page: page)
-        }
+        guard page == 1, let plugin = await plugin() else { return [] }
         switch kind {
         case .album:
             return try await plugin.searchAlbums(keyword: query, limit: 30)
                 .map { albumCollection($0) }
         case .playlist:
-            return try await AlohaChannelPlugin.searchCollections(
-                platform.rawValue, query: query, kind: .playlist)
+            return try await MainActor.run {
+                try await AlohaChannelPlugin.searchCollections(
+                    platform.rawValue, query: query, kind: .playlist)
+            }
         }
     }
 
     func tracks(of collection: MusicCollection) async throws -> [PlaylistTrack] {
-        guard let plugin = await plugin() else {
-            let enabled = await MainActor.run { AlohaChannelPlugin.hostAvailable(platform.rawValue) }
-            guard enabled, let source = AlohaChannelPlugin.hostCollectionSource(platform)
-            else { throw SourceError.noChannels }
-            return try await source.tracks(of: collection)
-        }
+        guard let plugin = await plugin() else { throw SourceError.noChannels }
         if collection.kind == .playlist {
-            return try await AlohaChannelPlugin.playlistTracks(
-                platform.rawValue, playlistId: collection.collectionID).tracks
-        }
-        let provider = await MainActor.run {
-            AlohaChannelPlugin.providerID(platform.rawValue)
+            return try await MainActor.run {
+                try await AlohaChannelPlugin.playlistTracks(
+                    platform.rawValue, playlistId: collection.collectionID).tracks
+            }
         }
         let album = AlohaPluginAlbum(
             id: collection.collectionID, title: collection.title,
@@ -118,7 +102,7 @@ struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
             coverURL: collection.artworkURL,
             trackCount: collection.trackCount, releaseType: nil,
             releaseDateMS: nil,
-            provider: provider)
+            provider: AlohaChannelPlugin.providerID(platform.rawValue))
         let songs = try await plugin.albumSongs(album)
         await MainActor.run { AlohaPluginSongRegistry.shared.remember(songs) }
         return songs.map { song in
@@ -638,9 +622,9 @@ final class AlohaViewModel: ObservableObject {
     /// lists it. Sets the navigation destination; a no-op when
     /// there is nothing to look for.
     func openAlbum(for track: PlaylistTrack) async {
-        // Album lookup through the QQ/NetEase channel plugin
-        // in use, else the host catalog behind the added
-        // tvbox official source (Jack 2026-12-14 15:44 HST).
+        // Album lookup only through the QQ/NetEase channel
+        // plugins in use (Jack 2026-12-14); no plugin, no
+        // album page — an added address alone unlocks none.
         let sources: [any MusicCollectionSource] = [MusicPlatform.qq, .netease]
             .filter { AlohaChannelPlugin.isAvailable($0) }
             .map { AlohaChannelBrowseSource(platform: $0) }
@@ -986,9 +970,6 @@ struct AlohaRootView: View {
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @ObservedObject private var coverFlowCenter = AlohaCoverFlowCenter.shared
-    @ObservedObject private var coverFlowChrome = AlohaCoverFlowChrome.shared
-    @State private var showCloudLogin = false
-    @StateObject private var cloudLoginSession = AlohaPlatformLoginSession()
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #if DEBUG
@@ -1026,44 +1007,20 @@ struct AlohaRootView: View {
             // 1104,1355) — a page-drawn bar under this
             // one was the doubled bar (Jack 2026-12-14).
             .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
-            // Gated on the showing shortcut, as the app
-            // root is: a stale publisher from the page
-            // just left （音乐库 row over 探索/云盘登录）
-            // never covers the showing section (Coda
-            // derives the row from tab+path,
-            // IOSMainWindow.swift:1008-1026).
-            .overlay { AlohaCoverFlowRootOverlay(expected: coverFlowChrome.current, gated: true, settings: viewModel.settingsStore.settings) }
-            .overlay {
+            .overlay { AlohaCoverFlowRootOverlay(settings: viewModel.settingsStore.settings) }
+            .overlay(alignment: .bottom) {
                 if orientation.isLandscape, miniBarStyle == .coda {
-                    // Coda IOSMainWindow.swift:1028-1042
-                    // ZStack form (see app root): ignores
-                    // on the stack, never on the bar.
-                    ZStack {
-                        Color.clear
-                        AlohaLandscapeChromeBar(
+                    AlohaLandscapeChromeBar(
                         player: viewModel.player,
                         accent: viewModel.settingsStore.settings.themeAccent,
-                        // Coda bar current
-                        // (IOSMainWindow.swift:1034):
-                        // the shortcut matching what is
-                        // shown, ordinary pages included —
-                        // not only a Cover Flow row's mark.
-                        current: coverFlowChrome.current ?? coverFlowCenter.top?.current,
+                        current: coverFlowCenter.top?.current,
                         onSelect: { AlohaCoverFlowChrome.shared.request($0) })
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                    }
-                    .ignoresSafeArea()
+                        .padding(.horizontal, AlohaLandscapeChromeBar.sideInset)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .ignoresSafeArea()
                 }
             }
-            // 云盘 login gate (IOSMainWindow.swift:
-            // 1299-1301): the sheet, no page switch.
-            .onChange(of: coverFlowChrome.loginToken) { _, _ in showCloudLogin = true }
-            .sheet(isPresented: $showCloudLogin, onDismiss: { cloudLoginSession.end() }) {
-                AlohaLoginSheet(settingsStore: viewModel.settingsStore,
-                                initialSource: AlohaPluginManager.shared.enabledSources.first?.source.id ?? "",
-                                addsAccount: false, session: cloudLoginSession)
-            }
-            .onChange(of: cloudLoginSession.isFinished) { if $0 { showCloudLogin = false } }
             #endif
             // The colour theme (1.0.31, Yingxia ColorThemes):
             // the accent tints the home's controls and the mini
@@ -1355,15 +1312,7 @@ private struct AlohaPluginNavigationPage: View {
             }
         }
         .task { historyCount = await viewModel.loadAllHistory().count }
-        .onAppear {
-            Task { historyCount = await viewModel.loadAllHistory().count }
-            // Back on the More list: no shortcut page is
-            // showing (Coda coverFlowShortcut on a page
-            // with no trailing destination marks its tab,
-            // IOSMainWindow.swift:1186-1191 — More has
-            // none).
-            AlohaCoverFlowChrome.shared.setCurrent(nil)
-        }
+        .onAppear { Task { historyCount = await viewModel.loadAllHistory().count } }
         // Value destinations (Coda Navigation.swift:203):
         // anonymous pushes are not in the path and rotation
         // dropped recommend/explore back to this page.
@@ -1456,24 +1405,8 @@ private struct AlohaPluginNavigationPage: View {
             startsAtMusicSettings: false, embedded: true)
     }
 
-    /// The landscape shortcut a section page marks
-    /// (GlassTabBar.swift:376-408 leading/trailing);
-    /// sections the bar has no shortcut for mark none.
-    private func shortcut(for tab: AlohaMainTab) -> AlohaCoverFlowShortcut? {
-        switch tab {
-        case .recommend: .recommend
-        case .explore: .explore
-        case .library: .library
-        case .history: .recents
-        case .cache: .downloaded
-        case .favorites: .collections
-        default: nil
-        }
-    }
-
     @ViewBuilder
     private func destination(_ tab: AlohaMainTab) -> some View {
-        Group {
         switch tab {
         case .home, .more: EmptyView()
         case .playlists: MyPlaylistsView(viewModel: viewModel, path: Binding(
@@ -1491,13 +1424,6 @@ private struct AlohaPluginNavigationPage: View {
         case .library: AlohaLibraryView(viewModel: viewModel)
         case .settings: projectSettingsPage
         }
-        }
-        // The showing section records its shortcut, as
-        // Coda derives it from tab+path
-        // (IOSMainWindow.swift:1186-1191,1034) — entered
-        // by tile or by capsule alike, so the lens
-        // slides to the page actually showing.
-        .onAppear { AlohaCoverFlowChrome.shared.setCurrent(shortcut(for: tab)) }
     }
 }
 
@@ -1680,6 +1606,10 @@ struct AlohaHomeView: View {
     /// section exists only with the official source added
     /// (nothing built in, 2026-12-12); then the shelves view
     /// owns its own loading / failure UI.
+    private var hasPluginHome: Bool {
+        pluginManager.browsingPlatforms.contains { !$0.homeBlocks.isEmpty }
+    }
+
     /// The browse shelves exist only with a QQ/NetEase channel
     /// plugin in use (Jack 2026-12-14); an added official-source
     /// address alone shows no shelves.
@@ -1737,7 +1667,7 @@ struct AlohaHomeView: View {
             likedArtistCount: likedArtistCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
-            browseLoaded: hasChannelBrowse,
+            browseLoaded: hasChannelBrowse || hasPluginHome,
             hasOwnServers: !own.servers.isEmpty,
             showsLocal: own.showsLocal,
             // (1.0.98 G5) The empty decision's real browse and
@@ -1747,7 +1677,7 @@ struct AlohaHomeView: View {
             // Without a channel plugin (or a plugin home)
             // there is no `.browse` section at all.
             hasDownloads: !viewModel.downloadsStore.tracks.isEmpty,
-            browseHasShelves: hasChannelBrowse && !viewModel.browseModel.sections.isEmpty,
+            browseHasShelves: (hasChannelBrowse && !viewModel.browseModel.sections.isEmpty) || hasPluginHome,
             browseLoading: hasChannelBrowse && viewModel.browseModel.loading
         )
     }
@@ -1846,23 +1776,13 @@ struct AlohaHomeView: View {
             .alohaHomeDestinations(viewModel: viewModel, path: pathBinding)
             #if !ALOHA_APP
             // Landscape chrome shortcuts act in the plugin
-            // too, Coda's whole switch: `selectLandscape
-            // Shortcut`/`openShortcut` direction by capsule
-            // order (IOSMainWindow.swift:1198-1210), then
-            // `applyShortcut` (:1293-1305) — 云盘 asks for
-            // a login first and opens nothing, 音乐库 pops
-            // to its root, a trailing shortcut lands on
-            // that destination, never the library root
-            // alone. The page pushes left/right with the
-            // capsule order (`slide`, :1252-1291;
-            // PageSlide 0.38s 0.32/0.72/0/1).
+            // too (Coda selectLandscapeShortcut,
+            // IOSMainWindow.swift:1198-1202): push the
+            // section through 更多 — 云盘 pushes the cloud
+            // destination on the library stack
+            // (:1293-1303), never the library root alone.
             .onAppear {
                 AlohaCoverFlowChrome.shared.registerHandler { shortcut in
-                    let chrome = AlohaCoverFlowChrome.shared
-                    if shortcut == .cloud, !AlohaCoverFlowChrome.hasCloudPlatform {
-                        chrome.requestLogin()
-                        return
-                    }
                     let tab: AlohaMainTab = switch shortcut {
                     case .recommend: .recommend
                     case .explore: .explore
@@ -1871,39 +1791,9 @@ struct AlohaHomeView: View {
                     case .downloaded: .cache
                     case .collections: .favorites
                     }
-                    // Already there: 音乐库 pops its stack
-                    // to root (applyShortcut :1295), every
-                    // other shortcut is a no-op — re-setting
-                    // the same path reloaded the page.
-                    if shortcut == chrome.current {
-                        if shortcut == .library {
-                            var path = NavigationPath()
-                            path.append(AlohaHomeRoute.more)
-                            path.append(tab)
-                            AlohaPluginNavPathStore.shared.path = path
-                        }
-                        return
-                    }
-                    let forward = shortcut.orderIndex >= (chrome.current?.orderIndex ?? 0)
-                    AlohaPageSlideDirection.set(forward)
-                    chrome.setCurrent(shortcut)
-                    var path = NavigationPath()
-                    path.append(AlohaHomeRoute.more)
-                    path.append(tab)
-                    if shortcut == .cloud { path.append(AlohaLibraryRoute.cloud) }
-                    // Still transaction (PhoneCoverFlow.swift:
-                    // 413-415 navigate behind the picture):
-                    // the root row overlay is the one push;
-                    // the stack's own push must not run under
-                    // it. No CATransition here — in the plugin
-                    // the page container found is the host's
-                    // (gap: ordinary->ordinary in the plugin
-                    // has no snapshot push of its own).
-                    var still = Transaction()
-                    still.disablesAnimations = true
-                    withTransaction(still) {
-                        AlohaPluginNavPathStore.shared.path = path
-                    }
+                    AlohaPluginNavPathStore.shared.path = shortcut == .cloud
+                        ? NavigationPath([AlohaHomeRoute.more, tab, AlohaLibraryRoute.cloud])
+                        : NavigationPath([AlohaHomeRoute.more, tab])
                 }
             }
             #endif
@@ -2075,12 +1965,12 @@ struct AlohaHomeView: View {
                 } label: {
                     Label(
                         styleLabel(style),
-                        menuIcon: viewModel.settingsStore.settings.playerStyle == style ? "checkmark" : "paintpalette"
+                        systemImage: viewModel.settingsStore.settings.playerStyle == style ? "checkmark" : "paintpalette"
                     )
                 }
             }
         } label: {
-            Label(L.string("settings.playerStyle"), menuIcon: "paintpalette")
+            Label(L.string("settings.playerStyle"), systemImage: "paintpalette")
                 .labelStyle(.iconOnly)
                 .glassCircleButton()
         }
@@ -2141,7 +2031,7 @@ struct AlohaHomeView: View {
                                 Button(role: .destructive) {
                                     viewModel.recentSearches.remove(query)
                                 } label: {
-                                    Label(L.string("home.delete"), menuIcon: "trash")
+                                    Label(L.string("home.delete"), systemImage: "trash")
                                 }
                             }
                         }
@@ -2323,9 +2213,7 @@ struct AlohaHomeView: View {
                 onToggleLike: { collection in Task { await viewModel.toggleLike(collection: collection) } })
             .equatable()
             }
-            // Music page is Yingxia only (Jack 2026-12-14):
-            // platform-plugin home shelves belong to Coda's
-            // 推荐/探索, never here.
+            AlohaPluginHomeShelves(viewModel: viewModel)
             }
         case .history:
             // `.history` never reaches here: its title row, rows
@@ -2386,17 +2274,17 @@ struct AlohaHomeView: View {
                                 // not by an alert on this page.
                                 viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
                             } label: {
-                                Label(L.string("home.rename"), menuIcon: "pencil")
+                                Label(L.string("home.rename"), systemImage: "pencil")
                             }
                             Button {
                                 Task { await viewModel.refresh(playlist) }
                             } label: {
-                                Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
+                                Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
                             }
                             Button(role: .destructive) {
                                 viewModel.delete(playlist)
                             } label: {
-                                Label(L.string("home.delete"), menuIcon: "trash")
+                                Label(L.string("home.delete"), systemImage: "trash")
                             }
                         }
                     }
@@ -2547,10 +2435,10 @@ struct AlohaHomeView: View {
                             .font(.caption)
                             .fontWeight(.semibold)
                             .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
-                        Text(AlohaContentText.display(track.title))
+                        Text(track.title)
                             .font(.headline)
                             .lineLimit(1)
-                        Text("\(AlohaContentText.display(track.displayArtist ?? L.string("player.unknownArtist"))) · \(AlohaContentText.display(point.source ?? sourceName(for: track))) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(point.position)))")
+                        Text("\(track.displayArtist ?? L.string("player.unknownArtist")) · \(point.source ?? sourceName(for: track)) · \(String(format: L.string("home.stoppedAt"), formatTrackDuration(point.position)))")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -2614,12 +2502,12 @@ struct AlohaHomeView: View {
                 } label: {
                     Label(
                         L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                        menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                        systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
                 }
                 Button(role: .destructive) {
                     Task { await viewModel.deleteHistoryEntry(entry) }
                 } label: {
-                    Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
+                    Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
                 }
             }
         } else if let savedPlaylistID = entry.savedPlaylistID,
@@ -2642,13 +2530,13 @@ struct AlohaHomeView: View {
                 Button {
                     viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
                 } label: {
-                    Label(L.string("collection.play"), menuIcon: "play.fill")
+                    Label(L.string("collection.play"), systemImage: "play.fill")
                 }
                 .disabled(playlist.tracks.isEmpty)
                 Button(role: .destructive) {
                     Task { await viewModel.deleteHistoryEntry(entry) }
                 } label: {
-                    Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
+                    Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
                 }
             }
         } else if let track = entry.track {
@@ -2891,7 +2779,7 @@ private struct PlaylistShelfCard: View {
             // .black.opacity(0.12), radius: 6, y: 3)`).
             .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
             VStack(alignment: .leading, spacing: 2) {
-                Text(AlohaContentText.display(playlist.displayTitle))
+                Text(playlist.displayTitle)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                 Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
@@ -3047,7 +2935,7 @@ struct MyPlaylistsView: View {
                                 }
                             }
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(AlohaContentText.display(playlist.displayTitle))
+                                Text(playlist.displayTitle)
                                     .font(.headline)
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
@@ -3081,7 +2969,7 @@ struct MyPlaylistsView: View {
                         Button {
                             viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
                         } label: {
-                            Label(L.string("collection.play"), menuIcon: "play.fill")
+                            Label(L.string("collection.play"), systemImage: "play.fill")
                         }
                         .disabled(playlist.tracks.isEmpty)
                         Button {
@@ -3090,12 +2978,12 @@ struct MyPlaylistsView: View {
                             // not by an alert on this page.
                             viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
                         } label: {
-                            Label(L.string("home.rename"), menuIcon: "pencil")
+                            Label(L.string("home.rename"), systemImage: "pencil")
                         }
                         Button {
                             Task { await viewModel.refresh(playlist) }
                         } label: {
-                            Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
+                            Label(L.string("home.refresh"), systemImage: "arrow.clockwise")
                         }
                         Divider()
                         // (1.0.116) Yingxia's row menu says "Delete
@@ -3104,7 +2992,7 @@ struct MyPlaylistsView: View {
                         Button(role: .destructive) {
                             viewModel.delete(playlist)
                         } label: {
-                            Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
+                            Label(L.string("tracklist.deletePlaylist"), systemImage: "trash")
                         }
                     }
                 }
@@ -3199,7 +3087,7 @@ private struct HistoryCollectionRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(AlohaContentText.display(collection.title))
+                Text(collection.title)
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -3224,7 +3112,7 @@ private struct HistoryCollectionRow: View {
     static func detailsText(_ collection: MusicCollection) -> String {
         var parts: [String] = []
         if let subtitle = collection.subtitle, !subtitle.isEmpty {
-            parts.append(AlohaContentText.display(subtitle))
+            parts.append(subtitle)
         }
         if let count = collection.trackCount {
             parts.append(String(format: L.string("home.tracksCount"), count))
@@ -3272,7 +3160,7 @@ private struct HistorySavedPlaylistRow: View {
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(AlohaContentText.display(playlist.displayTitle))
+                Text(playlist.displayTitle)
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -3377,7 +3265,7 @@ struct HistoryAllView: View {
                         } label: {
                             Label(
                                 L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                                menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
                         }
                         Button(role: .destructive) {
                             Task {
@@ -3385,7 +3273,7 @@ struct HistoryAllView: View {
                                 entries = await viewModel.loadAllHistory()
                             }
                         } label: {
-                            Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
+                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
                         }
                     }
                 } else if let savedPlaylistID = entry.savedPlaylistID,
@@ -3400,7 +3288,7 @@ struct HistoryAllView: View {
                         Button {
                             viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
                         } label: {
-                            Label(L.string("collection.play"), menuIcon: "play.fill")
+                            Label(L.string("collection.play"), systemImage: "play.fill")
                         }
                         .disabled(playlist.tracks.isEmpty)
                         Button(role: .destructive) {
@@ -3409,7 +3297,7 @@ struct HistoryAllView: View {
                                 entries = await viewModel.loadAllHistory()
                             }
                         } label: {
-                            Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
+                            Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
                         }
                     }
                 } else if let track = entry.track {
@@ -3598,58 +3486,58 @@ private struct TrackRowMenu: View {
         } label: {
             Label(
                 L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                menuIcon: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
         }
         Button {
             viewModel.player.playNext(track: track)
         } label: {
-            Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
+            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
         }
         Button {
             viewModel.player.enqueue(track: track)
         } label: {
-            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
+            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
         }
         Button {
             viewModel.addToPlaylistTrack = track
         } label: {
-            Label(L.string("search.addToPlaylist"), menuIcon: "text.badge.plus")
+            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
         }
         if let artist = track.artist, !artist.isEmpty {
             Button {
                 viewModel.artistDestination = artist
             } label: {
-                Label(L.string("artist.viewArtist"), menuIcon: "music.mic")
+                Label(L.string("artist.viewArtist"), systemImage: "music.mic")
             }
         }
         if MusicAlbumLookup.canLook(track) {
             Button {
                 Task { await viewModel.openAlbum(for: track) }
             } label: {
-                Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
+                Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
             }
         }
         Button {
             playMusicVideo()
         } label: {
-            Label(L.string("search.playMV"), menuIcon: "music.note.tv")
+            Label(L.string("search.playMV"), systemImage: "music.note.tv")
         }
         Divider()
         Button {
             Task { await viewModel.player.download(track: track) }
         } label: {
-            Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
+            Label(L.string("search.download"), systemImage: "arrow.down.to.line")
         }
         if let removeFromHistory {
             Divider()
             Button(role: .destructive, action: removeFromHistory) {
-                Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
+                Label(L.string("history.removeFromHistory"), systemImage: "minus.circle")
             }
         }
         if let removeFromPlaylist {
             Divider()
             Button(role: .destructive, action: removeFromPlaylist) {
-                Label(L.string("tracklist.removeFromPlaylist"), menuIcon: "minus.circle")
+                Label(L.string("tracklist.removeFromPlaylist"), systemImage: "minus.circle")
             }
         }
     }
@@ -3801,37 +3689,10 @@ struct TrackListView: View {
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(AlohaContentText.display(currentPlaylist.displayTitle))
+        .navigationTitle(currentPlaylist.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
-        // 沉浸 landscape Cover Flow (Coda PlaylistDetail
-        // View.swift:142: a playlist detail publishes
-        // its songs unconditionally; PhoneCoverFlow
-        // .swift:157-176 a detail row whatever tab
-        // pushed it) — an own/favourited playlist's page
-        // never published, so landscape inside it had
-        // no Cover Flow (Jack 2026-12-14). The row is
-        // the shown (filtered) songs; a tap plays the
-        // whole playlist from that song, as the row
-        // tap does (tracksSection).
-        .alohaPhoneCoverFlow(
-            title: currentPlaylist.displayTitle,
-            items: shownTracks.enumerated().map { index, track in
-                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
-                                   coverURL: track.coverURLString.flatMap(URL.init(string:)),
-                                   title: track.title, subtitle: track.displayArtist ?? "")
-            },
-            isLoading: false,
-            settings: viewModel.settingsStore.settings,
-            player: viewModel.player, current: nil,
-            isDetail: true,
-            onPlay: { shownIndex in
-                guard shownTracks.indices.contains(shownIndex) else { return }
-                let track = shownTracks[shownIndex]
-                let index = currentPlaylist.tracks.firstIndex(where: { $0.id == track.id }) ?? 0
-                player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
-            })
         // (1.0.116) The filter field (Yingxia
         // `.musicOwnSearch(text:prompt:)`,
         // `App/MusicPlaylistViews.swift:288-291`): the same
@@ -3993,7 +3854,7 @@ struct TrackListView: View {
                         Button {
                             player.enqueue(tracks: currentPlaylist.tracks)
                         } label: {
-                            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
+                            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
                         }
                         .disabled(currentPlaylist.tracks.isEmpty)
                         Button {
@@ -4002,14 +3863,14 @@ struct TrackListView: View {
                             // not by an alert on this page.
                             viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))
                         } label: {
-                            Label(L.string("home.rename"), menuIcon: "pencil")
+                            Label(L.string("home.rename"), systemImage: "pencil")
                         }
                         // (1.0.99) The playlist's own photo (G1, Yingxia #3552,
                         // `MusicPlaylistViews.swift:289-299`): asked for as the reader
                         // asks for its background.
                         Divider()
                         Button { choosingPhoto = true } label: {
-                            Label(L.string(hasCustomPhoto ? "playlist.changeImage" : "playlist.chooseImage"), menuIcon: "photo")
+                            Label(L.string(hasCustomPhoto ? "playlist.changeImage" : "playlist.chooseImage"), systemImage: "photo")
                         }
                         if hasCustomPhoto {
                             Button(role: .destructive) {
@@ -4017,12 +3878,12 @@ struct TrackListView: View {
                                 artworkRevision += 1
                                 viewModel.artworkRevision += 1
                             } label: {
-                                Label(L.string("playlist.removeImage"), menuIcon: "trash")
+                                Label(L.string("playlist.removeImage"), systemImage: "trash")
                             }
                         }
                         Divider()
                         Button(role: .destructive) { deleting = true } label: {
-                            Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
+                            Label(L.string("tracklist.deletePlaylist"), systemImage: "trash")
                         }
                     } label: {
                         Label(L.string("player.more"), systemImage: "ellipsis")
@@ -4659,10 +4520,10 @@ struct NowPlayingPanel: View {
                     HStack(spacing: 14) {
                         cover
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(AlohaContentText.display(player.currentTrack?.title ?? ""))
+                            Text(player.currentTrack?.title ?? "")
                                 .font(.headline)
                                 .lineLimit(1)
-                            Text(AlohaContentText.display(artistLine))
+                            Text(artistLine)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -4680,16 +4541,6 @@ struct NowPlayingPanel: View {
         }
         .padding(14)
         .contentPanel(cornerRadius: 20)
-        // On iPad this panel floats over the music list.
-        // Without a gesture of its own, a tap in the blank
-        // space between the cover and the controls fell
-        // through to the song row underneath and played it
-        // instead of opening Now Playing (Yingxia 1.8.52,
-        // `MusicPlayerViews.swift:128-137`, #6396). Claim the
-        // panel itself; the margins beside a panel capped at
-        // maxWidth still reach the list.
-        .contentShape(.rect(cornerRadius: 20))
-        .onTapGesture { player.openNowPlaying() }
         .frame(maxWidth: 1240)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
@@ -5057,7 +4908,7 @@ struct PlayerBar: View {
                         .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(AlohaContentText.display(player.currentTrack?.title ?? ""))
+                    Text(player.currentTrack?.title ?? "")
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     if let errorKey = player.errorKey {
@@ -5075,7 +4926,7 @@ struct PlayerBar: View {
                     } else if !inline {
                         // Inline drops the artist line
                         // (App/MusicMiniPlayer.swift:60-62).
-                        Text(AlohaContentText.display(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist")))
+                        Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -5196,7 +5047,7 @@ struct PlayerBar: View {
             })
         .contextMenu {
             Button(role: .destructive) { player.stop() } label: {
-                Label(L.string("player.stop"), menuIcon: "xmark")
+                Label(L.string("player.stop"), systemImage: "xmark")
             }
         }
         // The bar's buttons stay separate accessibility elements (Yingxia `MusicMiniPlayer`,
