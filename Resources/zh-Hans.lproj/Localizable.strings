@@ -1119,6 +1119,8 @@
 "accounts.qr.singleDeviceHint" = "只有一台设备？截图二维码，到%@的扫一扫里从相册识别，然后回到这里。尚未确认是否支持相册识别，可能同时需要另一个设备用以登录";
 "accounts.qr.waitingScan" = "等待扫码";
 "accounts.remove.button" = "移除账号";
+"accounts.moveUp" = "上移";
+"accounts.moveDown" = "下移";
 "accounts.remove.message" = "移除本机保存的登录凭证，之后可以重新登录。";
 "accounts.remove.title" = "移除此账号？";
 "accounts.validity" = "登录状态：%@";

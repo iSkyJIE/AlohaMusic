@@ -1092,6 +1092,8 @@
 "accounts.qr.singleDeviceHint" = "只有一台裝置？截圖二維碼，到%@的掃一掃裡從相簿辨識，然後回到這裡。尚未確認是否支援相簿辨識，可能同時需要另一個裝置用以登入";
 "accounts.qr.waitingScan" = "等待掃碼";
 "accounts.remove.button" = "移除帳號";
+"accounts.moveUp" = "上移";
+"accounts.moveDown" = "下移";
 "accounts.remove.message" = "移除本機儲存的登入憑證，之後可以重新登入。";
 "accounts.remove.title" = "移除此帳號？";
 "accounts.validity" = "登入狀態：%@";

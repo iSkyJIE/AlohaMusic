@@ -1119,6 +1119,8 @@
 "accounts.qr.singleDeviceHint" = "Only one device? Screenshot the QR code, recognize it from the photo library in %@'s scanner, then come back here. Album recognition may not be supported; you may need another device to sign in.";
 "accounts.qr.waitingScan" = "Waiting for scan";
 "accounts.remove.button" = "Remove account";
+"accounts.moveUp" = "Move up";
+"accounts.moveDown" = "Move down";
 "accounts.remove.message" = "Removes the sign-in credentials saved on this device. You can sign in again later.";
 "accounts.remove.title" = "Remove this account?";
 "accounts.validity" = "Sign-in status: %@";

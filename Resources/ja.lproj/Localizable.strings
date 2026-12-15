@@ -1092,6 +1092,8 @@
 "accounts.qr.singleDeviceHint" = "デバイスが1台だけですか？QRコードをスクリーンショットし、%@のスキャナーで写真ライブラリから読み取って、ここに戻ってください。アルバム認識に対応していない場合があり、別のデバイスが必要なことがあります";
 "accounts.qr.waitingScan" = "スキャン待ち";
 "accounts.remove.button" = "アカウントを削除";
+"accounts.moveUp" = "上へ移動";
+"accounts.moveDown" = "下へ移動";
 "accounts.remove.message" = "このデバイスに保存されたログイン認証情報を削除します。あとで再度ログインできます。";
 "accounts.remove.title" = "このアカウントを削除しますか？";
 "accounts.validity" = "ログイン状態：%@";
