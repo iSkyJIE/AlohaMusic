@@ -1,0 +1,23 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    paths: [accountmenu-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - run: |
+          unzip -o accountmenu-bootstrap.zip
+          rm -f accountmenu-bootstrap.zip .github/workflows/bootstrap.yml
+          find Sources \( -name "InnerTubeClient.swift" -o -name "ChannelProviders.swift" \) -delete
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m "AccountMenu"
+          git push origin dev
