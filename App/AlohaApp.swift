@@ -559,8 +559,14 @@ private struct AlohaMainNavigation: View {
         let rowBefore = landscape && coverFlowCenter.top != nil
             && coverFlowCenter.top?.current == landscapeShortcut
         let rowAfter: Bool = switch shortcut {
-        case .library, .cloud, .recents, .collections: true
-        case .recommend, .explore, .downloaded: false
+        // 已下载/缓存 is a row page too (Coda
+        // PhoneCoverFlow.swift:165-167 .downloaded ->
+        // .songs; DownloadedMusicView.swift:76-77):
+        // hidesNew like the other trailing rows, or
+        // the portrait cache page shows under the
+        // push and the leaving row covers it.
+        case .library, .cloud, .recents, .downloaded, .collections: true
+        case .recommend, .explore: false
         }
         let rowInvolved = rowBefore || rowAfter
         // Coda `slide` whole set (IOSMainWindow.swift:

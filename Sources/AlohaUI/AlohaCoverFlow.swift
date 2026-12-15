@@ -1326,7 +1326,7 @@ struct AlohaCoverFlowRootOverlay: View {
 
     private var expectsRow: Bool {
         switch expected {
-        case .library, .cloud, .recents, .collections: true
+        case .library, .cloud, .recents, .downloaded, .collections: true
         default: false
         }
     }

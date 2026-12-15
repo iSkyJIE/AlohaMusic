@@ -490,6 +490,36 @@ struct MusicDownloadsView: View {
         .background { ThemeBackdrop(settings: player.themeSettings) }
         .navigationTitle(L.string("downloads.title"))
         .navigationBarTitleDisplayMode(.inline)
+        // 沉浸 landscape Cover Flow: Coda's 已下载 is a
+        // songs row page like 最近播放 — the destination
+        // derives a row (PhoneCoverFlow.swift:165-167
+        // .downloaded -> .songs) and the page publishes
+        // it unconditionally (DownloadedMusicView.swift:
+        // 76-77 phoneCoverFlow title/tracks/isLoading);
+        // the trailing 下载 capsule lands on it
+        // (GlassTabBar.swift:380,389,401;
+        // IOSMainWindow.swift:1293-1305 applyShortcut
+        // libraryPath = [destination]). This page never
+        // published, so landscape had no cache row and
+        // the leaving 最近播放 row stayed over it with
+        // the 下载 capsule marked (Jack 2026-12-14:
+        // 缓存歌曲页也废了）. Empty cache is still the
+        // row page (empty state), as 最近播放/音乐库.
+        // A cover tap plays the cached table from that
+        // song, as the row tap does (`play(_:)`).
+        .alohaPhoneCoverFlow(
+            title: L.string("downloads.title"),
+            items: cachedTracks.enumerated().map { index, track in
+                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
+                                   coverURL: downloadsStore.localArtworkURL(for: track)
+                                       ?? track.coverURLString.flatMap(URL.init(string:)),
+                                   title: track.title, subtitle: track.displayArtist ?? "")
+            },
+            isLoading: false,
+            settings: viewModel.settingsStore.settings,
+            player: player, current: .downloaded,
+            allowsEmpty: true,
+            onPlay: { player.playLocalTracks(cachedTracks, at: $0) })
         // A downloaded album/playlist opens its saved songs
         // (1.0.78) — Yingxia `MusicDownloadedTile`'s `RouteLink`
         // (`App/MusicDownloadsView.swift:303-341`): a Button +
@@ -844,6 +874,25 @@ private struct MusicDownloadedCollectionView: View {
             .background { ThemeBackdrop(settings: player.themeSettings) }
             .navigationTitle(collection.title)
             .navigationBarTitleDisplayMode(.inline)
+            // Same Coda page with a collection
+            // (DownloadedMusicView.swift:76-77 title =
+            // collection name): its saved songs publish
+            // as a detail row, tap plays from that song
+            // as the row tap does.
+            .alohaPhoneCoverFlow(
+                title: collection.title,
+                items: savedTracks.enumerated().map { index, track in
+                    AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
+                                       coverURL: downloadsStore.localArtworkURL(for: track)
+                                           ?? track.coverURLString.flatMap(URL.init(string:)),
+                                       title: track.title, subtitle: track.displayArtist ?? "")
+                },
+                isLoading: false,
+                settings: viewModel.settingsStore.settings,
+                player: player, current: .downloaded,
+                isDetail: true,
+                allowsEmpty: true,
+                onPlay: { player.playLocalTracks(savedTracks, at: $0) })
             // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
             .alohaPlayerInset(player: player, contentGap: 16)
             .toolbar {
