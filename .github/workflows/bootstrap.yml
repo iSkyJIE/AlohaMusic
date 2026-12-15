@@ -1,0 +1,22 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    paths: [duoglyph-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - run: |
+          unzip -o duoglyph-bootstrap.zip
+          rm -f duoglyph-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m "DuoGlyph"
+          git push origin dev
