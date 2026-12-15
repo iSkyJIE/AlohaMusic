@@ -50,7 +50,9 @@ import UIKit
 //   group, and 登录账号 opens the 尚未安装平台插件 sheet.
 //
 // Deviations (stated, never faked): one account per source —
-// Coda's multi-account manager and reorder are not ported.
+// Coda's multi-account manager is not ported; card
+// reorder (context-menu 上移/下移, MusicAccountsSection
+// .swift:177,192,227-247) is ported over card-entry ids.
 // Aggregate state is
 // per-platform (`AlohaAggregateMode` below, mirroring
 // `AggregateMode.swift:18-24,143-174`); browsing/search
@@ -353,16 +355,28 @@ final class AlohaAggregateMode: ObservableObject {
     /// second card tap. Only an explicit card tap off
     /// lands here; auth platforms keep Coda guest-off.
     @Published private(set) var guestOffProviders: Set<String>
+    /// Card order (`AggregateMode.order`/`setOrder`,
+    /// AggregateMode.swift): account-card entry ids in
+    /// user order; unknown ids keep registry order after.
+    @Published private(set) var cardOrder: [String]
 
     private static let disabledKey = "aloha.aggregate.disabledProviders"
     private static let guestKey = "aloha.aggregate.guestProviders"
     private static let guestOffKey = "aloha.aggregate.guestOffProviders"
+    private static let cardOrderKey = "aloha.aggregate.cardOrder"
     private let defaults = UserDefaults.standard
 
     private init() {
         disabledProviders = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
         guestProviders = Set(defaults.stringArray(forKey: Self.guestKey) ?? [])
         guestOffProviders = Set(defaults.stringArray(forKey: Self.guestOffKey) ?? [])
+        cardOrder = defaults.stringArray(forKey: Self.cardOrderKey) ?? []
+    }
+
+    /// `AggregateMode.setOrder`: persist the card order.
+    func setCardOrder(_ order: [String]) {
+        cardOrder = order
+        defaults.set(order, forKey: Self.cardOrderKey)
     }
 
     /// `AggregateMode.isEnabled` (:143).
@@ -514,7 +528,14 @@ struct AlohaAccountCardsSection: View {
                 entries.append(CardEntry(plugin: entry.plugin, sources: [entry.source]))
             }
         }
-        return entries.filter { entry in
+        // User card order first (Coda aggregate.order);
+        // entries never moved keep registry order after.
+        let ranked = entries.enumerated().sorted { a, b in
+            let ia = aggregate.cardOrder.firstIndex(of: a.element.id) ?? Int.max
+            let ib = aggregate.cardOrder.firstIndex(of: b.element.id) ?? Int.max
+            return ia == ib ? a.offset < b.offset : ia < ib
+        }.map(\.element)
+        return ranked.filter { entry in
             needle.isEmpty
                 || entry.plugin.manifest.name.localized.localizedCaseInsensitiveContains(needle)
                 || entry.sources.contains {
@@ -617,6 +638,36 @@ struct AlohaAccountCardsSection: View {
         }
     }
 
+    /// Coda `moveButtons` (MusicAccountsSection.swift:
+    /// 227-237): 上移 unless first, 下移 unless last.
+    @ViewBuilder
+    private func moveButtons(_ entryID: String) -> some View {
+        let ids = cardEntries.map(\.id)
+        if query.isEmpty, let index = ids.firstIndex(of: entryID) {
+            if index > 0 {
+                Button(L.string("accounts.moveUp"), menuIcon: "arrow.up") {
+                    move(entryID, by: -1)
+                }
+            }
+            if index < ids.count - 1 {
+                Button(L.string("accounts.moveDown"), menuIcon: "arrow.down") {
+                    move(entryID, by: 1)
+                }
+            }
+        }
+    }
+
+    /// Coda `move` (:239-247): swap with the neighbour,
+    /// 0.2s easeInOut, persist via setOrder.
+    private func move(_ entryID: String, by offset: Int) {
+        var ids = cardEntries.map(\.id)
+        guard let index = ids.firstIndex(of: entryID) else { return }
+        let target = min(max(index + offset, 0), ids.count - 1)
+        guard target != index else { return }
+        ids.swapAt(index, target)
+        withAnimation(.easeInOut(duration: 0.2)) { aggregate.setCardOrder(ids) }
+    }
+
     /// 原始 group card: plugin name （原始）, first source's
     /// palette; on only while all five sources are used,
     /// tap switches all five together. No login (the
@@ -640,9 +691,10 @@ struct AlohaAccountCardsSection: View {
         .buttonStyle(AlohaAccountCardButtonStyle())
         .contextMenu {
             Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
-                   systemImage: isOn ? "minus" : "checkmark") {
+                   menuIcon: isOn ? "minus" : "checkmark") {
                 aggregate.setUsingGuest(ids, on: !isOn)
             }
+            moveButtons(entry.id)
         }
         .accessibilityIdentifier("accounts." + entry.plugin.id)
         .accessibilityLabel(entry.plugin.manifest.name.localized)
@@ -688,21 +740,24 @@ struct AlohaAccountCardsSection: View {
         }
         .buttonStyle(AlohaAccountCardButtonStyle())
         .contextMenu {
-            // Coda context menus (:179-183 account, :189-193
-            // guest), minus reorder (not ported).
+            // Coda context menus (:175-179 account, :189-193
+            // guest): toggle, 登录 (guest) / moveButtons,
+            // 移除账号 (account, destructive, last).
             if record == nil {
                 Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
-                       systemImage: isOn ? "minus" : "checkmark") {
+                       menuIcon: isOn ? "minus" : "checkmark") {
                     aggregate.toggle(source.id, signedIn: false, noAuth: noAuth)
                 }
                 Button(String(format: L.string("accounts.loginPlatform"), source.name.localized),
-                       systemImage: "person.badge.plus") { loginSource = source.id }
+                       menuIcon: "person.badge.plus") { loginSource = source.id }
+                moveButtons(source.id)
             } else {
                 Button(isOn ? L.string("accounts.disableAccount") : L.string("accounts.enableAccount"),
-                       systemImage: isOn ? "minus" : "checkmark") {
+                       menuIcon: isOn ? "minus" : "checkmark") {
                     aggregate.toggle(source.id, signedIn: true)
                 }
-                Button(L.string("accounts.remove.button"), systemImage: "minus.circle",
+                moveButtons(source.id)
+                Button(L.string("accounts.remove.button"), menuIcon: "minus.circle",
                        role: .destructive) { pendingRemoval = source.id }
             }
         }
@@ -711,6 +766,13 @@ struct AlohaAccountCardsSection: View {
         .accessibilityValue(isOn ? L.string("accounts.enabled") : L.string("accounts.disabled"))
         .accessibilityHint(isOn ? L.string("accounts.hint.disable") : L.string("accounts.hint.enable"))
         .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction(named: L.string("accounts.moveUp")) { move(source.id, by: -1) }
+        .accessibilityAction(named: L.string("accounts.moveDown")) { move(source.id, by: 1) }
+        .accessibilityAction(named: record == nil
+            ? String(format: L.string("accounts.loginPlatform"), source.name.localized)
+            : L.string("accounts.remove.button")) {
+            if record == nil { loginSource = source.id } else { pendingRemoval = source.id }
+        }
     }
 }
 
@@ -1106,6 +1168,7 @@ final class AlohaPlatformLoginSession: ObservableObject {
             AlohaDiagnostics.shared.record("\(source) 登录凭证保存失败：\(error.localizedDescription)",
                                            level: "error", tag: "account")
             login.status = error.localizedDescription
+            login.message = error.localizedDescription
         }
     }
 }
@@ -1244,6 +1307,9 @@ struct AlohaPlatformLoginPage: View {
             }
         }
         .onAppear { session.start(addsAccount: addsAccount) }
+        .sheet(isPresented: Binding(get: { login.verification != nil }, set: { if !$0 { login.cancelVerification() } })) {
+            login.verification
+        }
         .alohaQRLoginLifecycle(isPending: login.method == .qr && login.watchesForeground) {
             session.start(addsAccount: addsAccount)
         }

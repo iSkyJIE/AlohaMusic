@@ -7,15 +7,13 @@ import FoundationNetworking
 // MARK: - Lyrics (Yingxia `MusicLyrics` / `MusicOnlineTTML` /
 // `MusicTimedLyrics` / `MusicLyricsChoice`, adapted)
 //
-// Jack 2026-12-14: all platform parsing lives in plugins. The
-// host has NO QQ / NetEase / Kuwo lyric or search endpoint:
-// platform lyrics arrive only through an installed plugin's
-// `lyrics@1.getLyrics` (the aloha-qq / aloha-netease /
-// aloha-kuwo sources of the 官方源 plugin), injected into
-// `LyricsLoader` / `MusicLyricsSearch` by the UI layer as
-// `lyricFetch` + plugin catalogs. Without a plugin the loader
-// simply finds no platform lyric — it never falls back to a
-// built-in endpoint. The other lyric sources are the
+// Jack 2026-12-14 15:44 HST: 宿主目录按映匣恢复 — QQ / NetEase /
+// Kuwo lyric endpoints are host catalog again (`OnlineLyrics`
+// below, Yingxia MusicLyrics.swift), gated by the UI layer on
+// the added official source / 官方源 plugin card, with a real
+// platform plugin's `lyrics@1.getLyrics` still preferred. The
+// UI injects the choice into `LyricsLoader` /
+// `MusicLyricsSearch` as `lyricFetch` + catalogs. The other lyric sources are the
 // listener's own lyrics server (`MusicLyricsAPI.swift`), a
 // local/server song's own lyric (saved / own-library paths in
 // the UI layer), a user-pasted mirrored lyric, an imported
@@ -796,6 +794,133 @@ private struct TTMLParagraph {
         let time = begin ?? words.first?.time ?? 0
         let timed = begin != nil || !words.isEmpty
         return (LyricLine(time: time, text: trimmed, words: words), timed, key, inlineTranslations)
+    }
+}
+
+// MARK: - Online lyric fetchers
+
+/// One platform's public lyric endpoint. The three fetchers below
+/// are the only network code in this file; everything else is pure
+/// parsing. A fetcher throws `.noResource` when the service has no
+/// lyric for the song (empty lyric, missing field, non-zero code)
+/// — the loader then tries the next platform ID.
+public enum OnlineLyrics {
+    /// QQ: `c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg`,
+    /// `lyric` field is LRC text. Verified live 2026-12-07
+    /// (mid 0039MnYb0qxYhV, 68 lines).
+    public static func qq(songID: String, session: URLSession) async throws -> Lyrics {
+        var components = URLComponents(string: "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg")!
+        components.queryItems = [
+            URLQueryItem(name: "songmid", value: songID),
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "nobase64", value: "1"),
+            URLQueryItem(name: "g_tk", value: "5381"),
+        ]
+        var request = URLRequest(url: components.url!, timeoutInterval: 8)
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        let (data, response) = try await session.fetchData(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root.jsonInt("code") == 0,
+              let text = root.jsonString("lyric") else {
+            throw SourceError.noResource
+        }
+        let (lines, synced) = LyricParser.parseLRCWithSync(text)
+        guard !lines.isEmpty else { throw SourceError.noResource }
+        // QQ's `trans` is the translation lyric, matched onto the
+        // lines by nearest time (Yingxia `MusicLyrics.parse`).
+        let translated: [LyricLine]
+        if let trans = root.jsonString("trans"), !trans.isEmpty {
+            translated = LyricParser.addingTranslation(lines, translation: trans)
+        } else {
+            translated = lines
+        }
+        return Lyrics(lines: translated, sourceLabel: "QQ", synced: synced)
+    }
+
+    /// NetEase: `music.163.com/api/song/lyric`, `lrc.lyric` is
+    /// LRC text; `yrc.lyric` (when present) is the word-timed
+    /// variant and wins — parsed by its own YRC parser
+    /// (Yingxia `MusicLyrics.parseYRC`), never by the LRC
+    /// parser: YRC lines (`[12345,6789](0,123,0)word…`) carry
+    /// no `[mm:ss]` stamps, so the LRC parser found nothing in
+    /// them and every NetEase word-timed lyric came back empty.
+    /// A malformed YRC falls back to the LRC text. Verified live
+    /// 2026-12-07 (id 2668397359, 65 lines).
+    public static func netease(songID: String, session: URLSession) async throws -> Lyrics {
+        var components = URLComponents(string: "https://music.163.com/api/song/lyric")!
+        components.queryItems = [
+            URLQueryItem(name: "id", value: songID),
+            URLQueryItem(name: "lv", value: "-1"),
+            URLQueryItem(name: "kv", value: "-1"),
+            URLQueryItem(name: "tv", value: "-1"),
+        ]
+        var request = URLRequest(url: components.url!, timeoutInterval: 8)
+        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        let (data, response) = try await session.fetchData(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SourceError.noResource
+        }
+        let yrc = root.jsonDict("yrc")?.jsonString("lyric") ?? ""
+        let lrc = root.jsonDict("lrc")?.jsonString("lyric") ?? ""
+        var lines: [LyricLine]
+        var synced = true
+        if !yrc.isEmpty, let yrcLines = LyricParser.parseYRC(yrc) {
+            lines = yrcLines
+        } else {
+            let parsed = LyricParser.parseLRCWithSync(lrc)
+            lines = parsed.lines
+            synced = parsed.synced
+        }
+        guard !lines.isEmpty else { throw SourceError.noResource }
+        // NetEase's `tlyric` is the translation lyric, matched
+        // onto the lines by nearest time (Yingxia
+        // `MusicLyrics.parse`).
+        if let tlyric = root.jsonDict("tlyric")?.jsonString("lyric"), !tlyric.isEmpty {
+            lines = LyricParser.addingTranslation(lines, translation: tlyric)
+        }
+        return Lyrics(lines: lines, sourceLabel: "NetEase", synced: synced)
+    }
+
+    /// Kuwo: `m.kuwo.cn/newh5/singles/songinfoandlrc`, `data.lrclist`
+    /// is `[{lineLyric, time}]` with `time` in seconds as a string.
+    /// Shape per the public LX Music Kuwo source; NOT verified from
+    /// this VM (the endpoint answers status 301 from datacenter IPs
+    /// on 2026-12-07), so a failure here is expected on some
+    /// networks and the loader moves on.
+    public static func kuwo(songID: String, session: URLSession) async throws -> Lyrics {
+        let bare = songID.replacingOccurrences(of: "MUSIC_", with: "")
+        var components = URLComponents(string: "http://m.kuwo.cn/newh5/singles/songinfoandlrc")!
+        components.queryItems = [URLQueryItem(name: "musicId", value: bare)]
+        var request = URLRequest(url: components.url!, timeoutInterval: 8)
+        request.setValue("https://www.kuwo.cn/", forHTTPHeaderField: "Referer")
+        let (data, response) = try await session.fetchData(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root.jsonInt("status") == 200 else {
+            throw SourceError.noResource
+        }
+        let list = root.jsonDict("data")?.jsonArray("lrclist") ?? []
+        var lines: [LyricLine] = []
+        for entry in list {
+            guard let text = entry.jsonString("lineLyric"),
+                  !text.trimmingCharacters(in: .whitespaces).isEmpty,
+                  let time = entry.jsonDouble("time") ?? Double(entry.jsonString("time") ?? "") else { continue }
+            lines.append(LyricLine(time: time, text: text))
+        }
+        guard !lines.isEmpty else { throw SourceError.noResource }
+        return Lyrics(lines: lines.sorted { $0.time < $1.time }, sourceLabel: "Kuwo")
+    }
+
+    /// Fetch by platform, for a track's song ID on that platform.
+    public static func fetch(platform: MusicPlatform, songID: String, session: URLSession) async throws -> Lyrics {
+        switch platform {
+        case .qq: return try await qq(songID: songID, session: session)
+        case .netease: return try await netease(songID: songID, session: session)
+        case .kuwo: return try await kuwo(songID: songID, session: session)
+        case .migu, .ext, .server, .local: throw SourceError.noResource
+        }
     }
 }
 

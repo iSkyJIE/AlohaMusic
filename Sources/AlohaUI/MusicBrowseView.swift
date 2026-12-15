@@ -127,9 +127,8 @@ struct MusicBrowseShelves: View, Equatable {
                         // 1.0.121 eager deviation.
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(section.collections) { collection in
-                                NavigationLink {
-                                    MusicCollectionView(collection: collection, viewModel: viewModel)
-                                } label: {
+                                NavigationLink(value: AlohaBrowseRoute.collection(collection)) {
+
                                     CollectionCard(collection: collection, width: 148)
                                 }
                                 .buttonStyle(.plain)
@@ -139,7 +138,7 @@ struct MusicBrowseShelves: View, Equatable {
                                     } label: {
                                         Label(
                                             L.string(likedCollectionIDs.contains(collection.id) ? "favorites.unlike" : "favorites.like"),
-                                            systemImage: likedCollectionIDs.contains(collection.id) ? "heart.slash" : "heart")
+                                            menuIcon: likedCollectionIDs.contains(collection.id) ? "heart.slash" : "heart")
                                     }
                                 }
                             }
@@ -226,9 +225,8 @@ struct MusicCollectionsPage: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 148 * 1.35), spacing: 20, alignment: .top)], alignment: .leading, spacing: 24) {
                 ForEach(section.collections) { collection in
-                    NavigationLink {
-                        MusicCollectionView(collection: collection, viewModel: viewModel)
-                    } label: {
+                    NavigationLink(value: AlohaBrowseRoute.collection(collection)) {
+
                         CollectionCard(collection: collection, width: nil)
                     }
                     .buttonStyle(.plain)
@@ -238,7 +236,7 @@ struct MusicCollectionsPage: View {
                         } label: {
                             Label(
                                 L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                                menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
                         }
                     }
                 }

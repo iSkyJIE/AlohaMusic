@@ -826,7 +826,7 @@
 "settings.appearance.collapseTabBar" = "捲動時收合標籤列";
 "settings.appearance.iconStyle" = "圖示樣式";
 "settings.appearance.iconStyleSystem" = "系統圖示";
-"settings.appearance.miniBarStyle" = "迷你條風格";
+"settings.appearance.miniBarStyle" = "風格";
 "settings.appearance.miniBarAloha" = "經典";
 "settings.appearance.miniBarCoda" = "沉浸";
 "settings.appearance.contentScript" = "來源文字跟隨介面繁簡";
@@ -1092,6 +1092,8 @@
 "accounts.qr.singleDeviceHint" = "只有一台裝置？截圖二維碼，到%@的掃一掃裡從相簿辨識，然後回到這裡。尚未確認是否支援相簿辨識，可能同時需要另一個裝置用以登入";
 "accounts.qr.waitingScan" = "等待掃碼";
 "accounts.remove.button" = "移除帳號";
+"accounts.moveUp" = "上移";
+"accounts.moveDown" = "下移";
 "accounts.remove.message" = "移除本機儲存的登入憑證，之後可以重新登入。";
 "accounts.remove.title" = "移除此帳號？";
 "accounts.validity" = "登入狀態：%@";
@@ -1383,6 +1385,10 @@
 "coda.sort.artistName" = "歌手名";
 "coda.share" = "分享";
 "coda.viewArtist" = "查看歌手";
+"coda.songMenu.collect" = "收藏…";
+"coda.songMenu.viewArtist" = "查看歌手：%@";
+"coda.songMenu.copyLink" = "複製連結";
+"coda.songMenu.linkCopied" = "連結已複製";
 "coda.albumDescription" = "專輯簡介";
 "coda.playlistDescription" = "歌單簡介";
 "coda.artistDescription" = "歌手簡介";
@@ -1577,3 +1583,7 @@
 "accounts.login.phoneInvalid" = "請填寫 11 位大陸手機號";
 "accounts.login.phoneCodeMissing" = "請填寫手機號和簡訊中的驗證碼";
 "accounts.login.noCredentials" = "平台沒有返回登入憑證";
+
+"plugin.page.closed" = "網頁已關閉";
+"plugin.page.lost" = "網頁已被系統中斷";
+"plugin.page.onlyLogin" = "只能在登入頁開啟時顯示網頁";

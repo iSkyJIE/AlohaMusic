@@ -681,7 +681,7 @@ struct MusicSearchView: View {
                                             Button(role: .destructive) {
                                                 recentSearches.remove(item)
                                             } label: {
-                                                Label(L.string("home.delete"), systemImage: "trash")
+                                                Label(L.string("home.delete"), menuIcon: "trash")
                                             }
                                         }
                                     }
@@ -1617,47 +1617,47 @@ struct MusicSearchView: View {
         } label: {
             Label(
                 L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                menuIcon: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
         }
         Button {
             viewModel.player.playNext(track: track)
         } label: {
-            Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+            Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
         }
         Button {
             viewModel.player.enqueue(track: track)
         } label: {
-            Label(L.string("search.enqueue"), systemImage: "text.line.last.and.arrowtriangle.forward")
+            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
         }
         Button {
             addToPlaylistTrack = track
         } label: {
-            Label(L.string("search.addToPlaylist"), systemImage: "text.badge.plus")
+            Label(L.string("search.addToPlaylist"), menuIcon: "text.badge.plus")
         }
         if let artist = track.artist, !artist.isEmpty {
             Button {
                 viewModel.artistDestination = artist
             } label: {
-                Label(L.string("artist.viewArtist"), systemImage: "music.mic")
+                Label(L.string("artist.viewArtist"), menuIcon: "music.mic")
             }
         }
         if MusicAlbumLookup.canLook(track) {
             Button {
                 Task { await viewModel.openAlbum(for: track) }
             } label: {
-                Label(L.string("collection.viewAlbum"), systemImage: "square.stack")
+                Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
             }
         }
         Button {
             playMusicVideo(for: track, in: tracks, at: index)
         } label: {
-            Label(L.string("search.playMV"), systemImage: "music.note.tv")
+            Label(L.string("search.playMV"), menuIcon: "music.note.tv")
         }
         Divider()
         Button {
             Task { await viewModel.player.download(track: track) }
         } label: {
-            Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+            Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
         }
     }
 
@@ -1770,22 +1770,13 @@ struct MusicSearchView: View {
         }
     }
 
-    /// A channel plugin's album search (`search@1.searchAlbums`)
-    /// as collections; no plugin, no albums (Jack 2026-12-14:
-    /// no host QQ/NetEase album catalog).
+    /// Album search as collections: a real channel plugin's
+    /// `search@1.searchAlbums`, else the host QQ/NetEase
+    /// catalog behind the added tvbox official source
+    /// (Jack 2026-12-14 15:44 HST).
     @MainActor
     private static func pluginAlbums(_ id: String, query: String) async -> [MusicCollection] {
-        guard let plugin = AlohaChannelPlugin.platform(id),
-              let platform = MusicPlatform(rawValue: id) else { return [] }
-        let albums = (try? await plugin.searchAlbums(keyword: query, limit: 30)) ?? []
-        return albums.map { album in
-            MusicCollection(
-                kind: .album, platform: platform, collectionID: album.id,
-                title: album.title,
-                subtitle: album.artistName.isEmpty ? nil : album.artistName,
-                artworkURLString: album.coverURL?.absoluteString,
-                trackCount: album.trackCount)
-        }
+        (try? await AlohaChannelPlugin.searchCollections(id, query: query, kind: .album)) ?? []
     }
 
     private func runSearch() async {
@@ -1815,11 +1806,11 @@ struct MusicSearchView: View {
         // page 1 away. `merge` dedups across the two pages. The
         // artists kind is always deep in Yingxia (same lines):
         // an artist's songs fill more than one page.
-        // Nothing built in (Jack 2026-12-12, 2026-12-14):
-        // catalogs, YouTube search and Apple metadata exist
-        // only through their plugins; an added official-source
-        // address alone unlocks no host catalog. User
-        // extensions always.
+        // Catalogs are Yingxia's in the host again, behind
+        // the added tvbox official source (Jack 2026-12-14
+        // 15:44 HST: 单加 tvbox 地址就有内容); a real platform
+        // plugin still wins its channel. YouTube search only
+        // through its plugin. User extensions always.
         let extCatalogs = viewModel.extSources.catalogs()
         // YouTube runs alongside the catalogs (1.0.138) and is
         // best-effort like Apple: a failure (bot-check included)
@@ -1830,9 +1821,9 @@ struct MusicSearchView: View {
         async let youtube: [PlaylistTrack] = (try? await AlohaYouTubePlugin.searchTracks(query: text)) ?? []
         let deep = hasActiveFilters || selectedKind == .artists
         let perPlatform = await withTaskGroup(of: (MusicPlatform, Result<[PlaylistTrack], Error>).self) { group in
-            // Channel plugin present → it answers that channel;
-            // absent → that channel is not searched at all
-            // (Jack 2026-12-14: no host catalog fallback).
+            // Real channel plugin present → it answers that
+            // channel; absent → the host catalog answers
+            // behind the gate; neither → not searched.
             for platform in [MusicPlatform.qq, .netease, .migu, .kuwo]
             where AlohaChannelPlugin.isAvailable(platform) {
                 group.addTask { @MainActor in
@@ -2146,7 +2137,7 @@ struct MusicSearchView: View {
         } label: {
             Label(
                 L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                systemImage: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
         }
     }
 

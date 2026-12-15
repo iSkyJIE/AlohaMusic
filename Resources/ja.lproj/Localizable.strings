@@ -826,7 +826,7 @@
 "settings.appearance.collapseTabBar" = "スクロール時にタブバーを縮小";
 "settings.appearance.iconStyle" = "アイコンのスタイル";
 "settings.appearance.iconStyleSystem" = "システムシンボル";
-"settings.appearance.miniBarStyle" = "ミニバーのスタイル";
+"settings.appearance.miniBarStyle" = "スタイル";
 "settings.appearance.miniBarAloha" = "クラシック";
 "settings.appearance.miniBarCoda" = "没入";
 "settings.appearance.contentScript" = "ソースのテキストをアプリの字体で表示";
@@ -1092,6 +1092,8 @@
 "accounts.qr.singleDeviceHint" = "デバイスが1台だけですか？QRコードをスクリーンショットし、%@のスキャナーで写真ライブラリから読み取って、ここに戻ってください。アルバム認識に対応していない場合があり、別のデバイスが必要なことがあります";
 "accounts.qr.waitingScan" = "スキャン待ち";
 "accounts.remove.button" = "アカウントを削除";
+"accounts.moveUp" = "上へ移動";
+"accounts.moveDown" = "下へ移動";
 "accounts.remove.message" = "このデバイスに保存されたログイン認証情報を削除します。あとで再度ログインできます。";
 "accounts.remove.title" = "このアカウントを削除しますか？";
 "accounts.validity" = "ログイン状態：%@";
@@ -1383,6 +1385,10 @@
 "coda.sort.artistName" = "アーティスト名";
 "coda.share" = "共有";
 "coda.viewArtist" = "アーティストを見る";
+"coda.songMenu.collect" = "コレクション…";
+"coda.songMenu.viewArtist" = "アーティストを見る：%@";
+"coda.songMenu.copyLink" = "リンクをコピー";
+"coda.songMenu.linkCopied" = "リンクをコピーしました";
 "coda.albumDescription" = "アルバム紹介";
 "coda.playlistDescription" = "プレイリスト紹介";
 "coda.artistDescription" = "アーティスト紹介";
@@ -1577,3 +1583,7 @@
 "accounts.login.phoneInvalid" = "11桁の中国本土の電話番号を入力してください";
 "accounts.login.phoneCodeMissing" = "電話番号とSMSの認証コードを入力してください";
 "accounts.login.noCredentials" = "プラットフォームがログイン情報を返しませんでした";
+
+"plugin.page.closed" = "ウェブページが閉じられました";
+"plugin.page.lost" = "ウェブページがシステムにより中断されました";
+"plugin.page.onlyLogin" = "ウェブページはログイン画面が開いている間だけ表示できます";

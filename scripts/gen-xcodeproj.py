@@ -44,6 +44,12 @@ CORE_FILES = [
     "SHA256.swift",
     "MusicCollections.swift",
     "MusicBrowse.swift",
+    "MusicCatalogs.swift",
+    "MusicMiguKuwo.swift",
+    "MusicCollectionCatalogs.swift",
+    "NeteaseCollections.swift",
+    "AppleMusicCatalog.swift",
+    "SpotifyClient.swift",
     "FavoritesStore.swift",
     "MusicMatching.swift",
     "Database.swift",
@@ -82,6 +88,7 @@ CORE_FILES = [
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
+    "AlohaPluginWebPage.swift",
     "AlohaModule.swift",
     "AlohaContext.swift",
     "AlohaHomeView.swift",

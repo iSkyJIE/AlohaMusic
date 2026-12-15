@@ -3,7 +3,7 @@ import XCTest
 @testable import AlohaCore
 
 // Spotify parsing: embed token extraction, track mapping, input
-// parsing, (pure, no network).
+// parsing, and the InnerTube search-result picker (pure, no network).
 //
 // All ids/URLs here are synthetic (example.invalid, TEST ids) —
 // no real playlist or track is referenced.

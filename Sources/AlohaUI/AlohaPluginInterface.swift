@@ -20,6 +20,10 @@ final class AlohaPluginInterface: ObservableObject, AlohaPluginInterfaceServices
     static let shared = AlohaPluginInterface()
 
     @Published var webSession: AlohaPluginWebSession?
+    /// The plugin page shown over the sign-in page. (Coda 0.1.7 PluginInterface.swift:19-23.)
+    @Published private(set) var page: AlohaPluginWebPage?
+    /// Sign-ins in progress, the only places that show a plugin page.
+    private let signIns = NSHashTable<AlohaScriptQRLogin>.weakObjects()
     private let picker = AlohaFilePicker()
 
     private init() {}
@@ -29,11 +33,28 @@ final class AlohaPluginInterface: ObservableObject, AlohaPluginInterfaceServices
     func openWebSession(_ request: AlohaPluginWebSessionRequest, plugin: AlohaPluginManifest) async throws -> AlohaPluginWebSessionResult {
         // One page at a time; a new request ends the previous one.
         webSession?.finish(.failure(CancellationError()))
-        let session = AlohaPluginWebSession(request: request, pluginName: plugin.name.localized)
+        let session = AlohaPluginWebSession(request: request, plugin: plugin, isOverSignIn: isSigningIn(plugin))
         webSession = session
         defer { if webSession === session { webSession = nil } }
-        return try await session.run()
+        return try await withTaskCancellationHandler { try await session.run() } onCancel: { Task { @MainActor in session.cancel() } }
     }
+
+    func openPage(_ request: AlohaPluginPageRequest, plugin: AlohaPluginManifest) -> any AlohaPluginPage {
+        AlohaPluginWebPage(request: request, plugin: plugin, interface: self)
+    }
+
+    func register(_ login: AlohaScriptQRLogin) { signIns.add(login) }
+
+    private func isSigningIn(_ plugin: AlohaPluginManifest) -> Bool { signIns.allObjects.contains { $0.pluginID == plugin.id } }
+
+    func show(_ page: AlohaPluginWebPage) -> Bool {
+        guard isSigningIn(page.plugin) else { return false }
+        if self.page !== page { self.page?.dismiss() }
+        self.page = page
+        return true
+    }
+
+    func hide(_ page: AlohaPluginWebPage) { if self.page === page { self.page = nil } }
 
     func openExternal(_ url: URL) {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
@@ -62,26 +83,33 @@ final class AlohaPluginInterface: ObservableObject, AlohaPluginInterfaceServices
 /// One plugin sign-in page: an isolated web view whose cookies go back to the
 /// plugin once the page reaches the address or sets the cookie it waits for.
 @MainActor
-final class AlohaPluginWebSession: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKHTTPCookieStoreObserver {
+final class AlohaPluginWebSession: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     let id = UUID()
     let request: AlohaPluginWebSessionRequest
+    let pluginID: String
     let pluginName: String
+    /// Asked for during the plugin's sign-in: the sign-in page shows it, because
+    /// the main window cannot present anything while that page is open.
+    let isOverSignIn: Bool
     let webView: WKWebView
     @Published private(set) var address = ""
     @Published private(set) var isLoading = false
     private var continuation: CheckedContinuation<AlohaPluginWebSessionResult, Error>?
     private var finished = false
+    private var cookieWatch: Task<Void, Never>?
 
-    init(request: AlohaPluginWebSessionRequest, pluginName: String) {
+    init(request: AlohaPluginWebSessionRequest, plugin: AlohaPluginManifest, isOverSignIn: Bool) {
         self.request = request
-        self.pluginName = pluginName
+        pluginID = plugin.id
+        pluginName = plugin.name.localized
+        self.isOverSignIn = isOverSignIn
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.customUserAgent = request.userAgent
         webView.navigationDelegate = self
-        configuration.websiteDataStore.httpCookieStore.add(self)
+        webView.uiDelegate = self
     }
 
     var title: String { request.title ?? String(format: L.string("plugin.webSession.title"), pluginName) }
@@ -95,8 +123,10 @@ final class AlohaPluginWebSession: NSObject, ObservableObject, Identifiable, WKN
             if let made = HTTPCookie(properties: properties) { await store.setCookie(made) }
         }
         return try await withCheckedThrowingContinuation { continuation in
+            guard !finished else { return continuation.resume(throwing: CancellationError()) }
             self.continuation = continuation
             webView.load(URLRequest(url: request.url))
+            watchCookies()
         }
     }
 
@@ -105,15 +135,16 @@ final class AlohaPluginWebSession: NSObject, ObservableObject, Identifiable, WKN
     func finish(_ result: Result<AlohaPluginWebSessionResult, Error>) {
         guard !finished else { return }
         finished = true
-        webView.configuration.websiteDataStore.httpCookieStore.remove(self)
+        cookieWatch?.cancel()
         webView.stopLoading()
         continuation?.resume(with: result)
         continuation = nil
     }
 
-    private func complete() {
+    /// `address` is where the page was heading when it matched; that load never starts.
+    func complete(at address: String? = nil) {
         guard !finished else { return }
-        let url = webView.url?.absoluteString ?? request.url.absoluteString
+        let url = address ?? webView.url?.absoluteString ?? request.url.absoluteString
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             let list = cookies.map { cookie in
                 ["name": cookie.name, "value": cookie.value, "domain": cookie.domain, "path": cookie.path]
@@ -128,7 +159,7 @@ final class AlohaPluginWebSession: NSObject, ObservableObject, Identifiable, WKN
         let address = navigationAction.request.url?.absoluteString ?? ""
         let reached = await MainActor.run { request.finishURLPrefixes.contains { !$0.isEmpty && address.hasPrefix($0) } }
         if reached {
-            await MainActor.run { complete() }
+            await MainActor.run { complete(at: address) }
             return .cancel
         }
         return .allow
@@ -145,15 +176,33 @@ final class AlohaPluginWebSession: NSObject, ObservableObject, Identifiable, WKN
         Task { @MainActor in isLoading = false }
     }
 
-    // MARK: WKHTTPCookieStoreObserver
+    // MARK: WKUIDelegate
 
-    nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
-        cookieStore.getAllCookies { cookies in
-            let names = Set(cookies.filter { !$0.value.isEmpty }.map(\.name))
-            Task { @MainActor [weak self] in
-                guard let self, !self.request.finishCookies.isEmpty,
-                      self.request.finishCookies.contains(where: names.contains) else { return }
-                self.complete()
+    /// Sign-in with another service opens a window; there is only this one.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.targetFrame == nil, action.request.url?.scheme == "https" { webView.load(action.request) }
+        return nil
+    }
+
+    // MARK: Cookies
+
+    /// Looks for the cookie that ends the sign-in while the page is open. Not a
+    /// `WKHTTPCookieStoreObserver`: on NetEase's sign-in page WebKit never
+    /// called it although cookies were set, and the page stayed up after the
+    /// user had signed in. (Coda 0.1.7 PluginInterface.swift:174-195.)
+    private func watchCookies() {
+        guard !request.finishCookies.isEmpty else { return }
+        cookieWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                guard let store = self?.webView.configuration.websiteDataStore.httpCookieStore else { return }
+                let cookies = await store.allCookies()
+                guard let self, !self.finished else { return }
+                guard cookies.contains(where: { !$0.value.isEmpty && self.request.finishCookies.contains($0.name) }) else { continue }
+                // The reply's other cookies arrive one by one.
+                try? await Task.sleep(for: .milliseconds(400))
+                return self.complete()
             }
         }
     }
@@ -175,6 +224,7 @@ struct AlohaPluginWebSessionView: View {
                 Spacer()
                 if session.isLoading { ProgressView().controlSize(.small) }
                 Button(L.string("plugin.cancel")) { session.cancel() }
+                if let finish = session.request.finishButton { Button(finish) { session.complete() }.bold() }
             }
             .padding(16)
             AlohaPluginWebBrowser(webView: session.webView)
@@ -183,7 +233,7 @@ struct AlohaPluginWebSessionView: View {
     }
 }
 
-private struct AlohaPluginWebBrowser: UIViewRepresentable {
+struct AlohaPluginWebBrowser: UIViewRepresentable {
     let webView: WKWebView
     func makeUIView(context: Context) -> WKWebView { webView }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
@@ -197,7 +247,8 @@ struct AlohaPluginInterfaceHost: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear { interface.install() }
-            .sheet(item: Binding(get: { interface.webSession }, set: { if $0 == nil { interface.webSession?.cancel() } })) { session in
+            .sheet(item: Binding(get: { interface.webSession.flatMap { $0.isOverSignIn ? nil : $0 } },
+                                 set: { if $0 == nil, interface.webSession?.isOverSignIn == false { interface.webSession?.cancel() } })) { session in
                 AlohaPluginWebSessionView(session: session)
                     .interactiveDismissDisabled()
             }

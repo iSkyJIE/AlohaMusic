@@ -193,40 +193,40 @@ struct MusicArtistView: View {
                                 } label: {
                                     Label(
                                         L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"),
-                                        systemImage: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
+                                        menuIcon: viewModel.isLikedSync(track: track) ? "heart.slash" : "heart")
                                 }
                                 Button {
                                     viewModel.player.playNext(track: track)
                                 } label: {
-                                    Label(L.string("search.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                                    Label(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward")
                                 }
                                 Button {
                                     viewModel.player.enqueue(track: track)
                                 } label: {
-                                    Label(L.string("search.enqueue"), systemImage: "text.append")
+                                    Label(L.string("search.enqueue"), menuIcon: "text.append")
                                 }
                                 Button {
                                     viewModel.addToPlaylistTrack = track
                                 } label: {
-                                    Label(L.string("search.addToPlaylist"), systemImage: "plus")
+                                    Label(L.string("search.addToPlaylist"), menuIcon: "plus")
                                 }
                                 if MusicAlbumLookup.canLook(track) {
                                     Button {
                                         Task { await viewModel.openAlbum(for: track) }
                                     } label: {
-                                        Label(L.string("collection.viewAlbum"), systemImage: "opticaldisc")
+                                        Label(L.string("collection.viewAlbum"), menuIcon: "opticaldisc")
                                     }
                                 }
                                 Button {
                                     playMusicVideo(for: track, at: index)
                                 } label: {
-                                    Label(L.string("search.playMV"), systemImage: "play.rectangle")
+                                    Label(L.string("search.playMV"), menuIcon: "play.rectangle")
                                 }
                                 Divider()
                                 Button {
                                     Task { await viewModel.player.download(track: track) }
                                 } label: {
-                                    Label(L.string("search.download"), systemImage: "arrow.down.to.line")
+                                    Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
                                 }
                             }
                     }
@@ -351,10 +351,10 @@ struct MusicArtistView: View {
 
     private func load() async {
         guard !loaded, !isLoading else { return }
-        // Nothing built in (Jack 2026-12-14): artist discovery
-        // only through the channel/global plugins in use; an
-        // added official-source address alone unlocks no host
-        // catalog, and with no plugin the page stays empty.
+        // Artist discovery through the channel/global plugins
+        // in use, or the host Yingxia catalog behind the added
+        // tvbox official source (Jack 2026-12-14 15:44 HST);
+        // with neither the page stays empty.
         let channels = [MusicPlatform.qq, .netease, .migu, .kuwo]
             .filter { AlohaChannelPlugin.isAvailable($0) }
         guard !channels.isEmpty || !AlohaGlobalPlugin.platforms.isEmpty
@@ -390,23 +390,14 @@ struct MusicArtistView: View {
             let normalized = SourcedSearch.normalize(artist)
             return normalized.contains(wanted) || wanted.contains(normalized)
         }
-        // Albums: QQ + NetEase channel-plugin album search
-        // (`search@1.searchAlbums`), same filter on the
-        // subtitle (the album's artist).
+        // Albums: QQ + NetEase album search (real plugin
+        // `search@1.searchAlbums`, else host catalog), same
+        // filter on the subtitle (the album's artist).
         let perSource = await withTaskGroup(of: [MusicCollection].self) { group in
             for id in ["qq", "netease"] where AlohaChannelPlugin.isAvailable(id) {
                 group.addTask { @MainActor in
-                    guard let plugin = AlohaChannelPlugin.platform(id),
-                          let platform = MusicPlatform(rawValue: id) else { return [] }
-                    let found = (try? await plugin.searchAlbums(keyword: query, limit: 30)) ?? []
-                    return found.map { album in
-                        MusicCollection(
-                            kind: .album, platform: platform, collectionID: album.id,
-                            title: album.title,
-                            subtitle: album.artistName.isEmpty ? nil : album.artistName,
-                            artworkURLString: album.coverURL?.absoluteString,
-                            trackCount: album.trackCount)
-                    }
+                    (try? await AlohaChannelPlugin.searchCollections(
+                        id, query: query, kind: .album)) ?? []
                 }
             }
             var collected: [[MusicCollection]] = []
@@ -422,28 +413,14 @@ struct MusicArtistView: View {
         // lacks the artist) and Apple's albums for the artist,
         // both through their channel plugins (`search@1.
         // searchArtists` / `catalog@1.getArtistAlbums`).
-        if record == nil, let plugin = AlohaChannelPlugin.platform("netease") {
-            let found = (try? await plugin.searchArtists(keyword: query, limit: 10)) ?? []
+        if record == nil {
+            let found = await AlohaChannelPlugin.searchArtists("netease", query: query)
             record = found.first { SourcedSearch.normalize($0.name) == wanted }
-                .map { MusicArtist(artistID: $0.id, name: $0.name, platform: .netease,
-                                   artworkURLString: $0.coverURL?.absoluteString) }
         }
         if let appleArtist = await appleArtist() {
             appleRecord = appleArtist
-            if let plugin = AlohaChannelPlugin.platform("apple") {
-                let artist = AlohaPluginArtist(
-                    id: appleArtist.artistID, name: appleArtist.name,
-                    coverURL: appleArtist.artworkURL, provider: "aloha-apple")
-                let found = (try? await plugin.artistAlbums(artist, limit: 30)) ?? []
-                appleAlbums = found.map { album in
-                    AppleMusicMetadata(
-                        kind: .album, collectionID: album.id,
-                        artistID: appleArtist.artistID, title: album.title,
-                        artist: album.artistName.isEmpty ? nil : album.artistName,
-                        artworkURLString: album.coverURL?.absoluteString,
-                        trackCount: album.trackCount)
-                }
-            }
+            appleAlbums = await AlohaChannelPlugin.appleArtistAlbums(
+                artistID: appleArtist.artistID, name: appleArtist.name)
         }
         // A liked artist keeps the picture found here for Liked
         // Artists (1.0.107, Yingxia `App/MusicView.swift:993-994`).
@@ -458,14 +435,10 @@ struct MusicArtistView: View {
     /// picture is Apple's).
     private func appleArtist() async -> MusicArtist? {
         if let artist, artist.platform == nil { return artist }
-        // Apple only through its channel plugin
-        // (`search@1.searchArtists`); no plugin, no record.
-        guard let plugin = AlohaChannelPlugin.platform("apple") else { return nil }
-        let found = (try? await plugin.searchArtists(keyword: name, limit: 10)) ?? []
-        let matches = found.map {
-            MusicArtist(artistID: $0.id, name: $0.name,
-                        artworkURLString: $0.coverURL?.absoluteString)
-        }
+        // Apple through its channel plugin
+        // (`search@1.searchArtists`), else the host Apple
+        // catalog behind the gate; neither, no record.
+        let matches = await AlohaChannelPlugin.searchArtists("apple", query: name)
         return matches.first { SourcedSearch.normalize($0.name) == SourcedSearch.normalize(name) }
             ?? matches.first
     }

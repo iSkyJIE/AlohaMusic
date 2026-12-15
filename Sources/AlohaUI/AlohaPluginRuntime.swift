@@ -30,6 +30,10 @@ struct AlohaPluginError: LocalizedError, Equatable, Sendable {
     static func host(_ code: String, _ message: String) -> AlohaPluginError { AlohaPluginError(code: code, message: message) }
 
     static let timedOut = AlohaPluginError(code: "timeout", message: L.string("plugin.error.timedOut"))
+    /// The page behind `coda.ui.openPage` was closed. (Coda 0.1.7 PluginRuntime.swift:15-16.)
+    static let pageClosed = AlohaPluginError(code: "cancelled", message: L.string("plugin.page.closed"))
+    /// The system ended the page's process; `page.load()` starts it over. (Coda :17-18.)
+    static let pageLost = AlohaPluginError(code: "page-lost", message: L.string("plugin.page.lost"))
     static let notRunning = AlohaPluginError(code: "not-running", message: L.string("plugin.error.notRunning"))
 
     var errorDescription: String? { message }
@@ -73,6 +77,7 @@ struct AlohaPluginSourceRegistration: Equatable, Sendable {
 @MainActor
 protocol AlohaPluginInterfaceServices: AnyObject {
     func openWebSession(_ request: AlohaPluginWebSessionRequest, plugin: AlohaPluginManifest) async throws -> AlohaPluginWebSessionResult
+    func openPage(_ request: AlohaPluginPageRequest, plugin: AlohaPluginManifest) -> any AlohaPluginPage
     func openExternal(_ url: URL)
     func toast(_ text: String, plugin: AlohaPluginManifest)
     /// A file the user picks, or nil when cancelled.
@@ -89,11 +94,33 @@ struct AlohaPluginWebSessionRequest: Sendable {
     var finishURLPrefixes: [String]
     /// Cookies to set before loading (name, value, domain).
     var cookies: [[String: String]]
+    /// The title of a button that finishes it, for pages that end without either.
+    var finishButton: String?
 }
 
 struct AlohaPluginWebSessionResult: Sendable {
     var url: String
     var cookies: [[String: String]]
+}
+
+/// `coda.ui.openPage`: a background page on one origin.
+/// (Coda 0.1.7 PluginRuntime.swift:88-105, names only.)
+struct AlohaPluginPageRequest: Sendable {
+    var url: URL
+    var userAgent: String?
+    /// Other hosts the page's scripts may reach through `codaFetch`.
+    var fetchHosts: Set<String>
+}
+
+@MainActor
+protocol AlohaPluginPage: AnyObject, Sendable {
+    func load() async throws
+    func evaluate(_ script: String, arguments: [String: AlohaJSONValue]) async throws -> AlohaJSONValue
+    func runPackageScript(_ source: String) async throws
+    func cookies() async -> [[String: String]]
+    func show(title: String?) throws
+    func hide()
+    func close()
 }
 
 enum AlohaPluginServices {
@@ -131,6 +158,7 @@ final class AlohaPluginRuntime: @unchecked Sendable {
     private var nextCall = 1
     private let registrationsLock = OSAllocatedUnfairLock<[String: AlohaPluginSourceRegistration]>(initialState: [:])
     private var files: [String: URL] = [:]
+    private var pages: [String: any AlohaPluginPage] = [:]
     private var isClosed = false
 
     /// `protocolClasses` replaces the network in tests (recorded responses).
@@ -213,6 +241,9 @@ final class AlohaPluginRuntime: @unchecked Sendable {
             context = nil
             for url in files.values { url.stopAccessingSecurityScopedResource() }
             files.removeAll()
+            let open = Array(pages.values)
+            pages.removeAll()
+            if !open.isEmpty { Task { @MainActor in open.forEach { $0.close() } } }
         }
     }
 
@@ -684,7 +715,8 @@ final class AlohaPluginRuntime: @unchecked Sendable {
                 let request = AlohaPluginWebSessionRequest(
                     url: url, userAgent: options["userAgent"] as? String, title: options["title"] as? String,
                     finishCookies: list(finish["cookie"]), finishURLPrefixes: list(finish["urlPrefix"]),
-                    cookies: (options["cookies"] as? [[String: Any]] ?? []).map { $0.mapValues { "\($0)" } })
+                    cookies: (options["cookies"] as? [[String: Any]] ?? []).map { $0.mapValues { "\($0)" } },
+                    finishButton: finish["button"] as? String)
                 let manifest = manifest
                 Task { @MainActor in
                     guard let services = AlohaPluginServices.interface else { settle(.failure(.host("unsupported", "No web view"))); return }
@@ -692,6 +724,53 @@ final class AlohaPluginRuntime: @unchecked Sendable {
                         let result = try await services.openWebSession(request, plugin: manifest)
                         settle(.success(["url": result.url, "cookies": result.cookies]))
                     } catch { settle(.failure(.host("cancelled", error.localizedDescription))) }
+                }
+            case "ui.openPage":
+                try requirePermission("ui.web")
+                let options = args.first?.toDictionary() as? [String: Any] ?? [:]
+                guard let address = options["url"] as? String, let url = URL(string: address), url.scheme == "https", let host = url.host else {
+                    throw HostFailure("invalid-argument", "openPage needs an https url")
+                }
+                let fetchHosts = Set((options["fetchHosts"] as? [String] ?? []).map { $0.lowercased() })
+                for host in fetchHosts.union([host]) where !manifest.allows(host: host) {
+                    throw HostFailure("permission-denied", "Host \(host) is not listed in plugin.json hosts")
+                }
+                let request = AlohaPluginPageRequest(url: url, userAgent: options["userAgent"] as? String, fetchHosts: fetchHosts)
+                let manifest = manifest
+                Task { @MainActor [weak self] in
+                    guard let services = AlohaPluginServices.interface else { settle(.failure(.host("unsupported", "No web view"))); return }
+                    let page = services.openPage(request, plugin: manifest)
+                    do {
+                        try await page.load()
+                        guard let self, let handle = self.register(page) else { page.close(); return }
+                        settle(.success(handle))
+                    } catch {
+                        page.close()
+                        settle(.failure(Self.pluginError(error)))
+                    }
+                }
+            case "page.load", "page.evaluate", "page.runScript", "page.cookies", "page.show", "page.hide", "page.close":
+                guard let handle = args.first?.toString(), let page = pages[handle] else { throw HostFailure("cancelled", "The page is closed") }
+                if name == "page.close" { pages[handle] = nil }
+                let text = args.count > 1 && args[1].isString ? args[1].toString() : nil
+                var arguments: [String: AlohaJSONValue] = [:]
+                if name == "page.evaluate", args.count > 2, case .object(let object) = AlohaJSONValue(any: args[2].toObject()) { arguments = object }
+                var source = text ?? ""
+                if name == "page.runScript" { source = try packageScript(source) }
+                let (script, values) = (source, arguments)
+                Task { @MainActor in
+                    do {
+                        switch name {
+                        case "page.load": try await page.load()
+                        case "page.evaluate": settle(.success(try await page.evaluate(script, arguments: values).any)); return
+                        case "page.runScript": try await page.runPackageScript(script)
+                        case "page.cookies": settle(.success(await page.cookies())); return
+                        case "page.show": try page.show(title: text)
+                        case "page.hide": page.hide()
+                        default: page.close()
+                        }
+                        settle(.success(NSNull()))
+                    } catch { settle(.failure(Self.pluginError(error))) }
                 }
             case "ui.openExternal":
                 guard let address = args.first?.toString(), let url = URL(string: address),
@@ -708,6 +787,32 @@ final class AlohaPluginRuntime: @unchecked Sendable {
         } catch {
             settle(.failure(.host("host", error.localizedDescription)))
         }
+    }
+
+    /// Keeps an opened page for later calls; nil when the plugin has stopped.
+    /// (Coda 0.1.7 PluginRuntime.swift:766-789, names only.)
+    private func register(_ page: any AlohaPluginPage) -> String? {
+        queue.sync {
+            guard !isClosed else { return nil }
+            let handle = UUID().uuidString
+            pages[handle] = page
+            return handle
+        }
+    }
+
+    /// A JavaScript file of the plugin's own package.
+    private func packageScript(_ path: String) throws -> String {
+        guard !path.isEmpty, !path.hasPrefix("/"), path.hasSuffix(".js"), !path.split(separator: "/").contains("..") else {
+            throw HostFailure("invalid-argument", "Bad script path")
+        }
+        guard let text = try? String(contentsOf: directory.appendingPathComponent(path), encoding: .utf8) else {
+            throw HostFailure("invalid-argument", "No script \(path) in the package")
+        }
+        return text
+    }
+
+    private static func pluginError(_ error: Error) -> AlohaPluginError {
+        error as? AlohaPluginError ?? (error is CancellationError ? .pageClosed : .host("page", error.localizedDescription))
     }
 
     // MARK: Networking

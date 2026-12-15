@@ -256,6 +256,28 @@ enum LoadingStyle: String, CaseIterable, Identifiable {
     static var isClassic: Bool { !DotShaders.supported || UserDefaults.standard.string(forKey: key) == classic.rawValue }
 }
 
+/// Aloha's loading mark everywhere (Jack 2026-12-14
+/// premises): the Settings choice — breathing dots
+/// (Yingxia `BreathingDots`) or Classic spinner
+/// (`LoadingStyle.isClassic`, DotPatterns.swift:121-136)
+/// — dyed the colour theme's accent by the caller.
+/// Observes the style key so a Settings change applies
+/// at once, as `AlohaBrowseLoading` does.
+struct AlohaLoadingMark: View {
+    var size: CGFloat = 28
+    let color: Color
+    @AppStorage(LoadingStyle.key) private var loadingStyle = LoadingStyle.dots.rawValue
+
+    var body: some View {
+        if LoadingStyle.isClassic {
+            ProgressView().tint(color)
+                .frame(width: size, height: size)
+        } else {
+            BreathingDots(size: size, color: color)
+        }
+    }
+}
+
 /// Dots over a box: one per `pitch`, centred in the box (`HeroCover.swift:73-121`).
 struct HeroDotGrid {
     let box: CGSize

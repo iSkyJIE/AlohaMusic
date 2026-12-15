@@ -431,6 +431,33 @@ struct MusicCollectionView: View {
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player)
+        // 沉浸 landscape Cover Flow (Coda AlbumDetailView
+        // .swift:58 / PlaylistDetailView.swift:142: album
+        // and playlist details publish their songs
+        // unconditionally; PhoneCoverFlow.swift:82-85,
+        // 157-176 a detail row whatever tab pushed it).
+        // This host collection page — the page a
+        // favourited playlist/album opens into — never
+        // published, so landscape inside it had no Cover
+        // Flow (Jack 2026-12-14). Song covers fall back
+        // to the collection cover (Coda PhoneFlowSongs
+        // .cover, PhoneCoverFlow.swift:91-92); loading
+        // shows the row's loading state, a failed load
+        // does not (AlbumDetailView.swift:58
+        // `isLoading && errorMessage == nil`).
+        .alohaPhoneCoverFlow(
+            title: collection.title,
+            items: tracks.enumerated().map { index, track in
+                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
+                                   coverURL: track.coverURLString.flatMap(URL.init(string:))
+                                       ?? apple?.artworkURL ?? collection.artworkURL,
+                                   title: track.title, subtitle: track.displayArtist ?? "")
+            },
+            isLoading: isLoading && !loadFailed,
+            settings: viewModel.settingsStore.settings,
+            player: viewModel.player, current: nil,
+            isDetail: true,
+            onPlay: { playTracks(from: $0) })
         // (G1) The edit mode's bar while the picker is active —
         // Yingxia `.musicPickerBar(picker, tracks: tracks)`
         // (`App/MusicView.swift:1083`): pinned to the bottom of
@@ -457,24 +484,27 @@ struct MusicCollectionView: View {
     /// come from the chart endpoint (see
     /// QQMusicCatalog.tracks(of:)).
     private var source: (any MusicCollectionSource)? {
-        // Only the listener's own libraries are host-served;
-        // QQ/NetEase collections come from their channel
-        // plugins in `loadTracks` (Jack 2026-12-14: no host
-        // catalog fallback behind an added address).
+        // Own libraries always host-served; QQ/NetEase
+        // collections come from a real channel plugin in
+        // `loadTracks`, else the host Yingxia catalog behind
+        // the added tvbox official source (Jack 2026-12-14
+        // 15:44 HST).
         switch collection.platform {
         case .server: return MusicServerCatalog()
         case .local: return MusicLocalCatalog()
-        case .qq, .netease, .kuwo, .migu, .ext: return nil
+        case .qq, .netease:
+            return AlohaChannelPlugin.hostAvailable(collection.platform.rawValue)
+                ? AlohaChannelPlugin.hostCollectionSource(collection.platform) : nil
+        case .kuwo, .migu, .ext: return nil
         }
     }
 
     private func loadTracks() async {
-        // Channel plugin present → it reads the collection
-        // (catalog@1.getPlaylistDetail / getAlbumDetail);
-        // absent → the error state below, never a host catalog
-        // (Jack 2026-12-14).
-        if AlohaChannelPlugin.isAvailable(collection.platform),
-           let plugin = AlohaChannelPlugin.platform(collection.platform.rawValue) {
+        // Real channel plugin present → it reads the
+        // collection (catalog@1.getPlaylistDetail /
+        // getAlbumDetail); absent → the host catalog source
+        // below, behind the official-source gate.
+        if let plugin = AlohaChannelPlugin.platform(collection.platform.rawValue) {
             guard !isLoading else { return }
             isLoading = true; loadError = nil
             defer { isLoading = false }
@@ -513,10 +543,18 @@ struct MusicCollectionView: View {
                             albumIDs: albumIDs)
                     }
                 }
+                if tracks.isEmpty, let source {
+                    tracks = (try? await source.tracks(of: collection)) ?? []
+                }
                 loadFailed = tracks.isEmpty
             } catch {
-                loadFailed = true
-                loadError = error.localizedDescription
+                if let source, let host = try? await source.tracks(of: collection),
+                   !host.isEmpty {
+                    tracks = host; loadFailed = false; loadError = nil
+                } else {
+                    loadFailed = true
+                    loadError = error.localizedDescription
+                }
             }
             return
         }
@@ -648,8 +686,9 @@ struct MusicCollectionView: View {
     /// album, so the title has to match after normalizing (the
     /// search already ranks by title).
     private func loadAppleEnrichment() async {
-        // Apple metadata only through its channel plugin
-        // (Jack 2026-12-14); no plugin, header stays as is.
+        // Apple metadata through its channel plugin, else
+        // the host Apple catalog behind the gate; neither,
+        // header stays as is.
         guard AlohaChannelPlugin.isAvailable("apple"),
               collection.kind == .album else { return }
         let query = ([collection.title] + [collection.subtitle].compactMap { $0 }).joined(separator: " ")

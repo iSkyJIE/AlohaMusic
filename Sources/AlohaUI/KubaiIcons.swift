@@ -111,6 +111,7 @@ enum KubaiSymbols {
         "checkmark.circle.fill": "k-circle-check-green",
         "clock.arrow.circlepath": "k-history-orange",
         "cloud.fill": "k-cloud-blue",
+        "doc.badge.plus": "k-file-plus-orange",
         "doc.on.doc": "k-copy-blue",
         "doc.text": "k-file-text-blue",
         "doc.text.magnifyingglass": "k-file-search-gray",
@@ -118,6 +119,7 @@ enum KubaiSymbols {
         "externaldrive.badge.timemachine": "k-hard-drive-indigo",
         "folder": "k-folder-blue",
         "folder.fill": "k-folder-blue",
+        "folder.badge.plus": "k-folder-blue",
         "globe": "k-globe-mint",
         "icloud.fill": "k-cloud-blue",
         "link": "k-link-blue",
@@ -226,5 +228,136 @@ private struct KubaiGlyph: View {
             frame = nil
             playing = false
         }
+    }
+}
+
+// MARK: - Kubai menu icons (Yingxia 1.8.52)
+//
+// Yingxia `App/MenuIcons.swift` (owner, 12-14), ported with
+// its `m-` symbol assets (`App/Assets.xcassets/KubaiMenu`,
+// custom symbols drawn from the `kubai-icons` line set, MIT)
+// into `Resources/Kubai.xcassets`, which both targets carry.
+// Trimmed to the symbols Aloha's menus actually use
+// (Jack 2026-12-14, package size); the rest of Yingxia's
+// set is not shipped. Two adaptations: the symbols load
+// from the owning bundle
+// (`IconStyle.bundle`, so the plugin framework renders too),
+// and Jack's icon-style setting applies here as everywhere —
+// the system style keeps SF Symbols in menus too.
+
+/// Menu pictures in the Kubai line style (owner, 12-14): the app's ⋯, context and pull-down menus use Kubai line
+/// icons instead of SF Symbols, the same family as the Kubai icons on the Sources page and in Settings.
+///
+/// Call sites keep naming the SF Symbol they always used (`Label(title, menuIcon: "trash")`), so this one table
+/// decides the look: a name listed here draws the Kubai symbol `m-<kubai name>`, anything else stays the SF
+/// Symbol. The `m-` assets (App/Assets.xcassets/KubaiMenu) are custom symbols drawn from the `kubai-icons` line
+/// set (MIT, see ThirdPartyNotices.txt), so UIKit and AppKit size, tint and align them like system symbols in
+/// menus; a plain picture would be drawn at its own size. Symbols without a fitting Kubai icon (Play Next,
+/// Add to Up Next, unfavourite, unlock, ...) are left out on purpose and stay SF.
+enum MenuIcon {
+    static let kubai: [String: String] = [
+        "antenna.radiowaves.left.and.right": "radio-tower",
+        "arrow.clockwise": "rotate-cw",
+        "arrow.down": "arrow-down",
+        "arrow.down.circle": "circle-arrow-down",
+        "arrow.down.circle.dotted": "download",
+        "arrow.down.to.line": "arrow-down-to-line",
+        "arrow.down.to.line.compact": "arrow-down-to-line",
+        "arrow.up": "arrow-up",
+        "arrow.up.arrow.down": "arrow-up-down",
+        "arrowshape.turn.up.right": "forward",
+        "character": "letters",
+        "checkmark": "check",
+        "doc.on.doc": "copy",
+        "info.circle": "info",
+        "link": "link",
+        "minus.circle": "circle-minus",
+        "music.mic": "mic",
+        "music.note": "music",
+        "music.note.list": "playlist",
+        "music.note.tv": "tv",
+        "paintpalette": "palette",
+        "pencil": "pencil",
+        "person.badge.plus": "user-round-plus",
+        "person.crop.circle.badge.plus": "user-round-plus",
+        "photo": "image",
+        "pin": "pin",
+        "play": "play",
+        "play.fill": "play",
+        "play.rectangle": "rectangle-horizontal-play",
+        "plus": "plus",
+        "quote.bubble": "message-square-quote",
+        "slider.vertical.3": "sliders-vertical",
+        "square.and.arrow.up": "share",
+        "square.stack": "layers",
+        "square.stack.3d.down.right": "layers",
+        "star.slash": "star-off",
+        "text.quote": "message-square-quote",
+        "text.badge.plus": "list-plus",
+        "text.magnifyingglass": "text-search",
+        "timer": "timer",
+        "timer.circle.fill": "timer",
+        "trash": "trash",
+        "tv": "tv",
+        "waveform": "audio-waveform",
+        "xmark": "x",
+    ]
+
+    /// The Kubai symbol for an SF Symbol name, or the SF Symbol itself when Kubai has no fitting icon
+    /// (or the icon style is the system one).
+    static func image(_ symbol: String) -> Image {
+        guard UserDefaults.standard.string(forKey: IconStyle.key) != IconStyle.system.rawValue,
+              let name = kubai[symbol] else { return Image(systemName: symbol) }
+        // Through the UIImage: SwiftUI drops a custom symbol named by `Image(_:)` from menus it hands to UIKit as a
+        // bar button's menu (a toolbar `Menu`, such as the RSS page's More), so those items showed no icon at all,
+        // while SF Symbols and the same symbol as a UIImage show (iOS 17 and 27).
+        if let image = UIImage(named: "m-" + name, in: IconStyle.bundle, compatibleWith: nil) {
+            return Image(uiImage: image.withRenderingMode(.alwaysTemplate))
+        }
+        return Image(systemName: symbol)
+    }
+
+    /// The same for UIKit menus (UIAction / UIMenu images, e.g. the player's menus).
+    static func uiImage(_ symbol: String) -> UIImage? {
+        if UserDefaults.standard.string(forKey: IconStyle.key) != IconStyle.system.rawValue,
+           let name = kubai[symbol],
+           let image = UIImage(named: "m-" + name, in: IconStyle.bundle, compatibleWith: nil) { return image }
+        return UIImage(systemName: symbol)
+    }
+}
+
+extension Label where Title == Text, Icon == Image {
+    /// A menu item's label: `menuIcon` is the SF Symbol name; ``MenuIcon`` draws its Kubai counterpart.
+    init(_ titleKey: LocalizedStringKey, menuIcon symbol: String) {
+        self.init { Text(titleKey) } icon: { MenuIcon.image(symbol) }
+    }
+
+    @_disfavoredOverload
+    init<S: StringProtocol>(_ title: S, menuIcon symbol: String) {
+        self.init { Text(title) } icon: { MenuIcon.image(symbol) }
+    }
+}
+
+extension Button where Label == SwiftUI.Label<Text, Image> {
+    init<S: StringProtocol>(_ title: S, menuIcon symbol: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
+        self.init(role: role, action: action) { SwiftUI.Label(title, menuIcon: symbol) }
+    }
+}
+
+extension Menu where Label == SwiftUI.Label<Text, Image> {
+    init<S: StringProtocol>(_ title: S, menuIcon symbol: String, @ViewBuilder content: () -> Content) {
+        self.init(content: content) { SwiftUI.Label(title, menuIcon: symbol) }
+    }
+}
+
+extension Toggle where Label == SwiftUI.Label<Text, Image> {
+    init<S: StringProtocol>(_ title: S, menuIcon symbol: String, isOn: Binding<Bool>) {
+        self.init(isOn: isOn) { SwiftUI.Label(title, menuIcon: symbol) }
+    }
+}
+
+extension Picker where Label == SwiftUI.Label<Text, Image> {
+    init<S: StringProtocol>(_ title: S, menuIcon symbol: String, selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {
+        self.init(selection: selection, content: content) { SwiftUI.Label(title, menuIcon: symbol) }
     }
 }

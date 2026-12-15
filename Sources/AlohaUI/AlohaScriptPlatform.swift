@@ -120,7 +120,9 @@ final class AlohaScriptPlatform: ObservableObject {
 
     // MARK: - Calling the plugin (ScriptPlatform.swift:73-119)
 
-    func has(_ capability: String, _ member: String) -> Bool { registration.has(capability, member) }
+    func has(_ capability: String, _ member: String) -> Bool {
+        registration.has(capability, member)
+    }
 
     func call(_ capability: String, _ member: String, _ arguments: AlohaJSONValue..., timeout: TimeInterval? = nil) async throws -> AlohaJSONValue {
         guard has(capability, member) else { throw AlohaPluginError.host("unsupported", L.string("plugin.error.unsupportedFeature")) }
@@ -375,7 +377,9 @@ final class AlohaScriptQRLogin: AlohaPlatformQRLogin {
     private let channelSpecs: [ChannelSpec]
     private var key: String?
     private var promptText = ""
+    let pluginID: String
     private let offered: [Method]
+    private var relay: AnyCancellable?
 
     /// Sending a text and signing in may stop at a check of the platform's own,
     /// which the user takes their time over. (Coda `ScriptPlatform.swift:414-416`.)
@@ -394,6 +398,7 @@ final class AlohaScriptQRLogin: AlohaPlatformQRLogin {
 
     init(platform: AlohaScriptPlatform) {
         self.platform = platform
+        pluginID = platform.runtime.manifest.id
         let raw = platform.registration.value("auth@1", "qrChannels")?.array ?? []
         channelSpecs = raw.compactMap { item in
             guard let id = item["id"]?.string, let name = item["name"]?.string else { return nil }
@@ -404,6 +409,24 @@ final class AlohaScriptQRLogin: AlohaPlatformQRLogin {
         super.init()
         channel = channelSpecs.first?.channel
         method = offered.first ?? .qr
+        // A page the plugin shows goes over this sign-in; redraw the sheet with it.
+        AlohaPluginInterface.shared.register(self)
+        relay = AlohaPluginInterface.shared.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    private var page: AlohaPluginWebPage? {
+        AlohaPluginInterface.shared.page.flatMap { $0.plugin.id == pluginID ? $0 : nil }
+    }
+    private var webSession: AlohaPluginWebSession? {
+        AlohaPluginInterface.shared.webSession.flatMap { $0.isOverSignIn && $0.pluginID == pluginID ? $0 : nil }
+    }
+    override var verification: AnyView? {
+        if let webSession { return AnyView(AlohaPluginWebSessionView(session: webSession).id(webSession.id).interactiveDismissDisabled()) }
+        return page.map { AnyView(AlohaPluginWebPageView(page: $0).id($0.id).interactiveDismissDisabled()) }
+    }
+    override func cancelVerification() {
+        webSession?.cancel()
+        page?.dismiss()
     }
 
     private var selectedSpec: ChannelSpec? { channelSpecs.first { $0.channel.id == channel?.id } ?? channelSpecs.first }
@@ -422,6 +445,7 @@ final class AlohaScriptQRLogin: AlohaPlatformQRLogin {
         cancelForm()
     }
     override func cancelForm() {
+        cancelVerification()
         guard let platform, platform.has("auth@1", "cancelLogin") else { return }
         Task { _ = try? await platform.call("auth@1", "cancelLogin") }
     }
@@ -556,6 +580,9 @@ class AlohaPlatformQRLogin: ObservableObject {
     var watchesForeground: Bool { hasPendingCode }
     /// Whether returning to the app should rerun `run()` for the pending code.
     var canResume: Bool { hasPendingCode }
+    /// A check the platform puts over the code (Qishui's security verification).
+    var verification: AnyView? { nil }
+    func cancelVerification() {}
 
     /// Shows a new code (or resumes the pending one) and waits until the
     /// login is confirmed. Nil when the code expired or the platform refused

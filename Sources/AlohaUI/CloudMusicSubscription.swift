@@ -11,12 +11,14 @@ import Combine
 // (`MusicCloudChannels.swift:102-103`, `Store.swift:1443`).
 // The listener adds the official source in 来源与账号
 // (AddSourceSheet recognises a subscription document with
-// `yingxiaMusic`). Jack 2026-12-14: all source/platform
-// parsing lives in plugins, none built in — the added
-// address by itself unlocks no host channels, catalogs or
-// browse shelves; that content exists only through the
-// installed 官方源 plugin (its aloha-qq/netease/kuwo/migu/
-// apple sources) and other platform plugins. The added
+// `yingxiaMusic`). Jack 2026-12-14 15:44 HST: 映匣是怎样的，
+// 我们本身的音乐就是怎样 — the host catalogs are Yingxia's
+// again (QQ/NetEase/Kuwo/Migu/Apple search, shelves, albums,
+// artists, lyrics), and adding the tvbox address alone gives
+// content, as before; playback resolution stays in the 官方源
+// plugin (tvbox six channels, parse only). A real platform
+// plugin still wins over the host catalog for its channel.
+// The added
 // address + last good copy are cached in the data
 // directory for the 来源与账号 row/detail only; removing
 // the source clears both and the listing goes empty again.
@@ -34,15 +36,23 @@ final class CloudMusicSubscription: ObservableObject {
     /// built-in channels/catalogs at all.
     @Published private(set) var officialSourceURL: URL?
     var hasOfficialSource: Bool {
-        // Plugin only (Jack 2026-12-14): an added address
-        // alone unlocks nothing — no host catalogs, channels
-        // or shelves behind it. The 官方源 plugin must be
-        // installed+enabled with its account card （使用此音源，
-        // aloha-original aggregate state) switched on;
-        // switched off, no content either.
-        AlohaAggregateMode.shared.isUsingGuest("aloha-original", noAuth: true)
-            && AlohaPluginManager.shared.officialSourcePluginActive
+        // 单加 tvbox 地址就有内容 (Jack 2026-12-14 15:44 HST):
+        // the added address alone unlocks the host Yingxia
+        // catalogs. Installing the 官方源 plugin (parse only)
+        // with its account card （使用此音源， aloha-original
+        // aggregate state) switched on unlocks them too, so
+        // either entry works alone; neither = no catalog
+        // content (渠道不内置、添加源才有).
+        officialSourceURL != nil
+            || (AlohaAggregateMode.shared.isUsingGuest("aloha-original", noAuth: true)
+                && AlohaPluginManager.shared.officialSourcePluginActive)
     }
+
+    /// The live subscription, for the channel seam
+    /// (`AlohaChannelPlugin.hostEnabled`) which has no view
+    /// model to ask. Set by every init; app and plugin each
+    /// build one over the same data directory.
+    @MainActor static weak var shared: CloudMusicSubscription?
     /// 音乐类 listing: the 官方源 row follows the same
     /// gate as its content — added address, or plugin
     /// installed+enabled with its account card switched
@@ -88,6 +98,7 @@ final class CloudMusicSubscription: ObservableObject {
         self.network = context.network
         self.session = URLSession(configuration: .ephemeral)
         loadCache()
+        Self.shared = self
     }
 
     /// Test / preview entry point: no host context.
@@ -96,6 +107,7 @@ final class CloudMusicSubscription: ObservableObject {
         self.network = OfflineNetwork()
         self.session = URLSession(configuration: .ephemeral)
         loadCache()
+        Self.shared = self
     }
 
     private final class OfflineNetwork: AlohaNetworkMonitoring {

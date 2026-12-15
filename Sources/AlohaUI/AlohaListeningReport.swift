@@ -647,7 +647,7 @@ struct AlohaListeningReportView: View {
                     .accessibilityLabel("分享听歌报告")
                 Menu {
                     Button(role: .destructive) { confirmsClear = true } label: {
-                        Label("清除听歌记录", systemImage: "trash")
+                        Label("清除听歌记录", menuIcon: "trash")
                     }
                     .disabled(log.events.isEmpty)
                 } label: { iconLabel("ellipsis") }

@@ -870,6 +870,46 @@ private struct TurntableRoutePicker: UIViewRepresentable {
 /// are drawn with shapes at Yingxia's exact design
 /// coordinates; the dot wave stands in for HeroDotGrid (no
 /// audio-level tap in the plugin).
+
+/// The Studio skin's colours (Yingxia `Studio`,
+/// `App/MusicStudioSkin.swift:159-215` at 1.8.52): soft, in
+/// black, greys and one red, following the appearance — the
+/// same soft greys, inverted in the dark (#6331). Dynamic
+/// UIColors, so every surface below follows the scheme
+/// without a forced `.light`.
+enum StudioPalette {
+    static var red: Color { Color(red: 0.93, green: 0.2, blue: 0.2) }
+    static let ink: Color = adaptive(light: 0.07, dark: 0.93)
+    static let grey: Color = adaptive(light: 0.55, dark: 0.62)
+    static let ground: Color = adaptive(light: (0.925, 0.925, 0.94), dark: (0.09, 0.09, 0.10))
+    static let cardTop: Color = adaptive(light: 0.995, dark: 0.17)
+    static let cardBottom: Color = adaptive(light: 0.965, dark: 0.13)
+    static let knobTop: Color = adaptive(light: 1, dark: 0.34)
+    static let knobBottom: Color = adaptive(light: 0.93, dark: 0.24)
+    static let surface: Color = adaptive(light: 0.975, dark: 0.18)
+    static let pill: Color = adaptive(light: 0.95, dark: 0.22)
+    static let pillStroke: Color = adaptive(light: 0.82, dark: 0.32)
+    static let pillLabel: Color = adaptive(light: 0.4, dark: 0.68)
+    static let track: Color = adaptive(light: 0.84, dark: 0.30)
+    static let dots: Color = adaptive(light: 0.8, dark: 0.32)
+    static let faint: Color = adaptive(light: 0.5, dark: 0.62)
+    static let highlight: Color = adaptive(light: 1, dark: 0.28)
+    static let playGlyph: Color = adaptive(light: 1, dark: 0.09)
+    static let glow: Color = adaptive(light: (1, 1, 1), dark: (0.22, 0.22, 0.26))
+    static let tint: Color = adaptive(light: (0.86, 0.86, 0.92), dark: (0.10, 0.10, 0.14))
+
+    private static func adaptive(light: Double, dark: Double) -> Color {
+        adaptive(light: (light, light, light), dark: (dark, dark, dark))
+    }
+
+    private static func adaptive(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(rgb.0), green: CGFloat(rgb.1), blue: CGFloat(rgb.2), alpha: 1)
+        })
+    }
+}
+
 struct StudioSkinView: View {
     let player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
@@ -896,9 +936,9 @@ struct StudioSkinView: View {
     private static let designHeight: CGFloat = 812
     private static let deck: CGFloat = 296
 
-    private let ink = Color(white: 0.07)
-    private let studioGrey = Color(white: 0.55)
-    private let studioRed = Color(red: 0.93, green: 0.2, blue: 0.2)
+    private let ink = StudioPalette.ink
+    private let studioGrey = StudioPalette.grey
+    private let studioRed = StudioPalette.red
 
     /// The system volume, through the hidden MPVolumeView
     /// (Yingxia's `MusicStudioPhone.volume`).
@@ -943,10 +983,10 @@ struct StudioSkinView: View {
         .background { StudioBackdropView() }
         .background { MusicVolumeSlider.HiddenVolumeView(system: system).frame(width: 1, height: 1).opacity(0.01) }
         .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { level = Double($0) }
-        .environment(\.colorScheme, .light)
-        // The root forces dark (see NowPlayingView); the light
-        // skin needs its own preferred scheme, as before.
-        .preferredColorScheme(.light)
+        // No forced light (Yingxia 1.8.52,
+        // `MusicStudioSkin.swift:866-868`): Studio follows
+        // the appearance, and the root no longer forces dark
+        // over it (see NowPlayingView).
     }
 
     // MARK: Header
@@ -1063,9 +1103,9 @@ struct StudioSkinView: View {
                         // Classic keeps a spinner (Yingxia `MusicSkinPlayButton`, `App/MusicPlayerSkins.swift:436-485`).
                         if LoadingStyle.isClassic {
                             ProgressView()
-                                .tint(.white)
+                                .tint(StudioPalette.playGlyph)
                         } else {
-                            BreathingDots(size: 68 * 0.36, color: .white)
+                            BreathingDots(size: 68 * 0.36, color: StudioPalette.playGlyph)
                         }
                     } else {
                         // Yingxia `MusicSkinPlayButton` (diameter 68
@@ -1073,7 +1113,7 @@ struct StudioSkinView: View {
                         // right by diameter x 0.03 while it shows play.
                         Image(systemName: player.errorKey != nil ? "arrow.clockwise" : (player.isPlaying ? "pause.fill" : "play.fill"))
                             .font(.system(size: 68 * 0.36, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(StudioPalette.playGlyph)
                             .offset(x: !player.isPlaying && player.errorKey == nil ? 68 * 0.03 : 0)
                             .contentTransition(.symbolEffect(.replace))
                     }
@@ -1090,9 +1130,9 @@ struct StudioSkinView: View {
         }
         .padding(8)
         .background {
-            Capsule().fill(Color(white: 0.97))
+            Capsule().fill(StudioPalette.surface)
                 .shadow(color: .black.opacity(0.08), radius: 14, y: 8)
-                .shadow(color: .white, radius: 6, x: -3, y: -3)
+                .shadow(color: StudioPalette.highlight, radius: 6, x: -3, y: -3)
         }
     }
 
@@ -1132,13 +1172,13 @@ struct StudioSkinView: View {
             HStack(spacing: 4) {
                 Label(title, systemImage: symbol)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color(white: 0.4))
+                    .foregroundStyle(StudioPalette.pillLabel)
                     .lineLimit(1)
                     .padding(.horizontal, 9)
                     .frame(height: 24)
                     .background {
-                        Capsule().fill(Color(white: 0.95))
-                            .overlay { Capsule().strokeBorder(Color(white: 0.82), lineWidth: 0.5) }
+                        Capsule().fill(StudioPalette.pill)
+                            .overlay { Capsule().strokeBorder(StudioPalette.pillStroke, lineWidth: 0.5) }
                     }
                 Spacer(minLength: 0)
                 StudioSwitchView(on: on, action: toggle)
@@ -1160,7 +1200,7 @@ struct StudioSkinView: View {
 private struct StudioRoutePickerView: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
-        view.tintColor = UIColor(white: 0.3, alpha: 1)
+        view.tintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.8, alpha: 1) : UIColor(white: 0.3, alpha: 1) }
         view.activeTintColor = UIColor(red: 0.93, green: 0.2, blue: 0.2, alpha: 1)
         view.prioritizesVideoDevices = false
         return view
@@ -1174,9 +1214,9 @@ private struct StudioRoutePickerView: UIViewRepresentable {
 private struct StudioBackdropView: View {
     var body: some View {
         ZStack {
-            Color(red: 0.925, green: 0.925, blue: 0.94)
-            RadialGradient(colors: [.white.opacity(0.85), .white.opacity(0)], center: .init(x: 0.3, y: 0.15), startRadius: 0, endRadius: 900)
-            RadialGradient(colors: [Color(red: 0.86, green: 0.86, blue: 0.92).opacity(0.7), .clear], center: .init(x: 0.85, y: 0.95), startRadius: 0, endRadius: 700)
+            StudioPalette.ground
+            RadialGradient(colors: [StudioPalette.glow.opacity(0.85), StudioPalette.glow.opacity(0)], center: .init(x: 0.3, y: 0.15), startRadius: 0, endRadius: 900)
+            RadialGradient(colors: [StudioPalette.tint.opacity(0.7), .clear], center: .init(x: 0.85, y: 0.95), startRadius: 0, endRadius: 700)
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
@@ -1192,8 +1232,8 @@ private struct StudioTimeView: View {
 
     var body: some View {
         let total = Int(max(0, seconds.isFinite ? seconds : 0).rounded(.down))
-        (Text("\(total / 60)").foregroundColor(Color(white: 0.07))
-            + Text(String(format: ":%02d", total % 60)).foregroundColor(Color(white: 0.6)))
+        (Text("\(total / 60)").foregroundColor(StudioPalette.ink)
+            + Text(String(format: ":%02d", total % 60)).foregroundColor(StudioPalette.grey))
             .font(.system(size: size, weight: .semibold))
             .monospacedDigit()
             .tracking(-size * 0.045)
@@ -1209,9 +1249,9 @@ private struct StudioCardView: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(LinearGradient(colors: [Color(white: 0.995), Color(white: 0.965)], startPoint: .top, endPoint: .bottom))
+            .fill(LinearGradient(colors: [StudioPalette.cardTop, StudioPalette.cardBottom], startPoint: .top, endPoint: .bottom))
             .shadow(color: .black.opacity(0.07), radius: 16, y: 8)
-            .shadow(color: .white.opacity(0.9), radius: 4, x: -2, y: -2)
+            .shadow(color: StudioPalette.highlight.opacity(0.9), radius: 4, x: -2, y: -2)
     }
 }
 
@@ -1221,10 +1261,10 @@ private struct StudioKnobView: View {
 
     var body: some View {
         Circle()
-            .fill(LinearGradient(colors: [Color(white: 1), Color(white: 0.93)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .fill(LinearGradient(colors: [StudioPalette.knobTop, StudioPalette.knobBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
             .frame(width: diameter, height: diameter)
             .shadow(color: .black.opacity(0.12), radius: 6, x: 2, y: 4)
-            .shadow(color: .white, radius: 4, x: -2, y: -2)
+            .shadow(color: StudioPalette.highlight, radius: 4, x: -2, y: -2)
     }
 }
 
@@ -1241,7 +1281,7 @@ private struct StudioRoundButtonView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: diameter / 3, weight: .semibold))
-                .foregroundStyle(Color(white: 0.07))
+                .foregroundStyle(StudioPalette.ink)
                 .opacity(enabled ? 0.8 : 0.3)
                 .frame(width: diameter, height: diameter)
                 .background { StudioKnobView(diameter: diameter) }
@@ -1261,7 +1301,7 @@ private struct StudioSwitchView: View {
     var body: some View {
         Button(action: action) {
             Capsule()
-                .fill(on ? Color(red: 0.93, green: 0.2, blue: 0.2) : Color(white: 0.84))
+                .fill(on ? StudioPalette.red : StudioPalette.track)
                 .frame(width: 44, height: 26)
                 .overlay(alignment: on ? .trailing : .leading) {
                     Circle().fill(.white).padding(3).shadow(color: .black.opacity(0.18), radius: 2, y: 1)
@@ -1336,7 +1376,7 @@ private struct StudioWaveformView: View {
             // `App/MusicStudioSkin.swift:309-311` at 903fe33:
             // lines 2, before 1, size 13, current 16).
             MusicSkinLyrics(player: player, lines: 2, before: 1, size: 13, currentSize: 16,
-                            lit: Color(white: 0.07), dim: Color(white: 0.6),
+                            lit: StudioPalette.ink, dim: StudioPalette.grey,
                             empty: player.currentTrack?.album ?? L.string("lyrics.none"))
                 .frame(height: 70, alignment: .top)
                 .clipped()
@@ -1390,7 +1430,7 @@ private struct StudioWaveformView: View {
                         let played = CGFloat(col) / CGFloat(max(1, cols - 1)) < progress
                         ctx.fill(
                             Path(ellipseIn: CGRect(x: cx - dot / 2, y: cy - dot / 2, width: dot, height: dot)),
-                            with: .color((played ? Color(white: 0.07) : Color(white: 0.8))
+                            with: .color((played ? StudioPalette.ink : StudioPalette.dots)
                                 .opacity(0.6 + 0.4 * Double(inside))))
                     }
                 }
@@ -1409,7 +1449,7 @@ private extension View {
     @ViewBuilder func studioQueuePresentation() -> some View {
         if #available(iOS 16.4, *) {
             self
-                .presentationBackground(Color(white: 0.975))
+                .presentationBackground(StudioPalette.surface)
                 .presentationCompactAdaptation(.popover)
         } else {
             self
@@ -1432,13 +1472,13 @@ private struct StudioQueueView: View {
             HStack(spacing: 8) {
                 Text(L.string("nowplaying.upNext")).font(.system(size: 15, weight: .semibold))
                 if left > 0 {
-                    Text("\(left)").font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(Color(white: 0.55))
+                    Text("\(left)").font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(StudioPalette.grey)
                 }
                 Spacer()
             }
             .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 8)
             if tracks.isEmpty {
-                Text(L.string("nowplaying.upNext.empty")).font(.system(size: 13)).foregroundStyle(Color(white: 0.55))
+                Text(L.string("nowplaying.upNext.empty")).font(.system(size: 13)).foregroundStyle(StudioPalette.grey)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
@@ -1455,8 +1495,7 @@ private struct StudioQueueView: View {
             }
         }
         .frame(width: 360, height: 460)
-        .foregroundStyle(Color(white: 0.07))
-        .environment(\.colorScheme, .light)
+        .foregroundStyle(StudioPalette.ink)
         .studioQueuePresentation()
     }
 
@@ -1467,9 +1506,9 @@ private struct StudioQueueView: View {
                 Group {
                     if now {
                         Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "speaker.fill")
-                            .foregroundStyle(Color(red: 0.93, green: 0.2, blue: 0.2))
+                            .foregroundStyle(StudioPalette.red)
                     } else {
-                        Text("\(index + 1)").monospacedDigit().foregroundStyle(Color(white: 0.55))
+                        Text("\(index + 1)").monospacedDigit().foregroundStyle(StudioPalette.grey)
                     }
                 }
                 .font(.system(size: 12, weight: .semibold))
@@ -1477,16 +1516,16 @@ private struct StudioQueueView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title)
                         .font(.system(size: 14, weight: now ? .semibold : .regular))
-                        .foregroundStyle(now ? Color(red: 0.93, green: 0.2, blue: 0.2) : Color(white: 0.07))
+                        .foregroundStyle(now ? StudioPalette.red : StudioPalette.ink)
                         .lineLimit(1)
                     Text(track.displayArtist ?? L.string("player.unknownArtist"))
                         .font(.system(size: 12))
-                        .foregroundStyle(Color(white: 0.55))
+                        .foregroundStyle(StudioPalette.grey)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if let duration = track.durationSeconds {
-                    Text(formatTime(duration)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color(white: 0.55))
+                    Text(formatTime(duration)).font(.system(size: 12)).monospacedDigit().foregroundStyle(StudioPalette.grey)
                 }
             }
             .padding(.horizontal, 10)
@@ -1654,7 +1693,7 @@ private struct StudioTurntableView: View {
                 Text(formatTime(dragging * total))
                     .font(.system(size: 11, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(Color(white: 0.5))
+                    .foregroundStyle(StudioPalette.faint)
                     .position(x: side * 0.86, y: side * 0.9)
             }
         }
@@ -1819,6 +1858,40 @@ private struct TurntableSync: Equatable {
     }
 }
 
+/// Tells the stage what it follows, from a view of its own
+/// (Yingxia `TurntableStageSync`, `MusicTurntableSkin.swift:
+/// 666-687` at 1.8.52). Read in the skin's body, the song's
+/// position (ticking every half second here) made the whole
+/// skin draw again on every tick: an open menu flickered,
+/// and picking a deck or a style lagged (#6290, #6400). Here
+/// a tick redraws only this empty view. `.onChange(of:
+/// initial:)` is iOS 17 and the deployment target is iOS 16,
+/// so the first sync runs in `onAppear` instead; `sync`
+/// no-ops while the stage is nil, and the `deck` flip
+/// re-syncs the moment a stage lands.
+private struct TurntableStageSync: View {
+    let player: PlayerViewModel
+    @ObservedObject var director: TurntableStageDirector
+    let size: CGSize
+    let top: CGFloat
+    let bottom: CGFloat
+    let panel: String
+
+    var body: some View {
+        Color.clear
+            .onChange(of: TurntableSync(player: player, size: size, top: top, bottom: bottom,
+                                        browsing: panel == "records", lyrics: panel == "lyrics",
+                                        deck: director.stage?.kind)) { _ in
+                director.sync(player, size: size, top: top, bottom: bottom, panel: panel)
+            }
+            .onAppear {
+                director.sync(player, size: size, top: top, bottom: bottom, panel: panel)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 struct TurntableSkinView: View {
     let player: PlayerViewModel
     /// Yingxia's `moreMenu`, passed in from the parent (1.0.34): the same full menu every skin gets.
@@ -1855,6 +1928,17 @@ struct TurntableSkinView: View {
     @State private var topInset: CGFloat = 0
     @State private var bottomInset: CGFloat = 0
 
+    /// The scene and its clocks run only while this skin is
+    /// the one showing (Yingxia 1.8.52, `MusicTurntableSkin
+    /// .swift:249-255`): switching skins cross-fades the old
+    /// one out with the player still presented, so
+    /// `nowPlayingPresented` alone left the SceneKit stage
+    /// and 60 fps clocks running through the fade; a clock
+    /// still running can keep a removal transition from
+    /// ever finishing, leaving the hidden skin over the
+    /// window eating clicks (#5847).
+    private var live: Bool { player.nowPlayingPresented && player.presentedStyle == .turntable }
+
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
@@ -1880,7 +1964,7 @@ struct TurntableSkinView: View {
                 // line of text says so — never a substitute
                 // disc, never a crash.
                 if let stage = director.stage {
-                    TurntableStageView(director: director, stage: stage, active: true, pace: director.pace,
+                    TurntableStageView(director: director, stage: stage, active: live, pace: director.pace,
                                        browsing: panelState == "records",
                                        recordsPerPoint: 1.0 / Double(max(40, size.height * (wide ? 0.11 : 0.08))),
                                        scroll: { director.scroll(by: $0) },
@@ -1919,18 +2003,17 @@ struct TurntableSkinView: View {
                     }
                 }
             }
-            // Yingxia's `TurntableSync`: the stage hears only when what it follows changes
-            // — never from the representable's own update path (1.0.33).
-            .onChange(of: TurntableSync(player: player, size: screen, top: topInset, bottom: bottomInset,
-                                        browsing: panelState == "records", lyrics: panelState == "lyrics",
-                                        deck: director.stage?.kind)) { _ in
-                director.sync(player, size: screen, top: topInset, bottom: bottomInset, panel: panelState)
-            }
-            // `.onChange(of:initial:)` is iOS 17 and the deployment target is iOS 16, so
-            // the first sync runs here instead; `sync` no-ops while the stage is nil, and
-            // the `deck` flip above re-syncs the moment a stage lands.
-            .onAppear {
-                director.sync(player, size: screen, top: topInset, bottom: bottomInset, panel: panelState)
+            // Yingxia's `TurntableSync`: the stage hears only
+            // when what it follows changes — never from the
+            // representable's own update path (1.0.33), and
+            // from a view of its own (Yingxia 1.8.52,
+            // `MusicTurntableSkin.swift:286-289,666-687`): read
+            // in this body, the song's position made the whole
+            // skin draw again on every tick, its top buttons
+            // and the Record Player menu with it.
+            .background {
+                TurntableStageSync(player: player, director: director, size: screen,
+                                   top: topInset, bottom: bottomInset, panel: panelState)
             }
         }
         .foregroundStyle(.white)
@@ -1956,7 +2039,7 @@ struct TurntableSkinView: View {
     private var backdrop: some View {
         ZStack {
             Color(white: 0.04)
-            TurntableDots(tint: tint, playing: player.isPlaying)
+            TurntableDots(tint: tint, playing: player.isPlaying && live)
             RadialGradient(
                 colors: [tint.opacity(0.55), tint.opacity(0.16), .clear],
                 center: UnitPoint(x: 0.62, y: 0.32),
@@ -1990,7 +2073,7 @@ struct TurntableSkinView: View {
         wide: Bool
     ) -> some View {
         // Read every frame from the scene, so it slides and fades with the shelf.
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: director.pace != .moving)) { _ in
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !live || director.pace != .moving)) { _ in
             captionFrame(track: track, index: index, stage: stage, screen: screen, insets: insets, wide: wide)
         }
     }

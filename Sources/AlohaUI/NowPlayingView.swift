@@ -183,7 +183,10 @@ struct NowPlayingView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        // Studio follows the appearance (Yingxia 1.8.52,
+        // `MusicNowPlayingScreen.swift:39-42`: the forced
+        // `.light` is gone); the other skins stay dark.
+        .preferredColorScheme(player.presentedStyle == .studio ? nil : .dark)
         .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
         .onAppear {
@@ -277,24 +280,21 @@ struct NowPlayingView: View {
         .tint(.white)
         .overlay(alignment: .top) {
             if coversScreen {
-                HStack {
-                    Button {
-                        player.closeNowPlaying()
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 16, weight: .semibold))
-                            .frame(width: 40, height: 40)
-                            .background(.white.opacity(0.14), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L.string("player.close"))
-                    Spacer(minLength: 0)
+                // The grabber closes, and it is the only thing
+                // that does (Yingxia 1.8.52,
+                // `MusicNowPlayingScreen.swift:140-157`, #6645):
+                // the chevron beside it closed the same screen,
+                // a finger's width apart. The tap is on the
+                // grabber's own row, wide enough for a thumb.
+                Button { player.closeNowPlaying() } label: {
                     grabber
-                    Spacer(minLength: 0)
-                    Color.clear.frame(width: 40, height: 40)
+                        .frame(width: 120, height: 34)
+                        .contentShape(.rect)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("player.close"))
+                .accessibilityIdentifier("music.close")
+                .padding(.top, 4)
             }
         }
         .background { standardBackground.ignoresSafeArea() }
@@ -303,13 +303,14 @@ struct NowPlayingView: View {
         .presentationDragIndicator(.visible)
     }
 
-    /// The centred grabber capsule in the top overlay row
-    /// (Yingxia: white 0.35, 36x5, +8pt top of its own).
+    /// The sheet's drag indicator, drawn where the
+    /// full-screen form has none: a swipe down still closes
+    /// it, and a tap on it closes too (Yingxia 1.8.52,
+    /// `MusicNowPlayingScreen.swift:249-255`, #6645).
     private var grabber: some View {
         Capsule()
             .fill(.white.opacity(0.35))
             .frame(width: 36, height: 5)
-            .padding(.top, 8)
             .accessibilityHidden(true)
     }
 
@@ -364,9 +365,13 @@ struct NowPlayingView: View {
 
     // MARK: - Cover / panels
 
-    /// The scrubber, the status row, the transport, the volume
-    /// and the bottom bar, in Yingxia's order and paddings
-    /// (scrubber top 16, volume top 4). The scrubber fill is
+    /// The scrubber, the status row, the transport and the
+    /// row of Shuffle, Lyrics, AirPlay, Up Next and Repeat,
+    /// in Yingxia's order and paddings (scrubber top 16,
+    /// bottom bar top 18; no volume slider — Yingxia 1.8.52,
+    /// `MusicNowPlayingScreen.swift:216-228`: the phone's
+    /// buttons, Control Center and the AirPlay device set
+    /// the volume). The scrubber fill is
     /// white — 0.78 at rest, 1 while dragging (Yingxia
     /// `MusicScrubber`, `MusicPlayerViews.swift:877`; the 1.0.35
     /// theme-accent fill was wrong).
@@ -376,9 +381,7 @@ struct NowPlayingView: View {
                 .padding(.top, 16)
             statusRow
             transportRow
-            VolumeBar()
-                .padding(.top, 4)
-            bottomBar
+            bottomBar.padding(.top, 18)
         }
     }
 
@@ -596,6 +599,18 @@ struct NowPlayingView: View {
                     .font(compact ? .subheadline : .title3)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                // What the channel is sending (Yingxia 1.8.52,
+                // `MusicNowPlayingScreen.swift:278-291`, #6644):
+                // the other looks print the codec and rate
+                // under the title. Aloha's format is the probed
+                // one (`currentQualityFormat`); unknown codec
+                // prints nothing, as the quality menu treats it.
+                if let format = player.currentQualityFormat, format.codec != .unknown {
+                    Text(format.label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(.white.opacity(0.14), in: Capsule())
+                        .padding(.top, 2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button {
@@ -669,7 +684,7 @@ struct NowPlayingView: View {
     /// `MusicNowPlayingScreen.swift`), so the countdown
     /// re-renders only this row.
     private var statusRow: some View {
-        NowPlayingStatusRow(player: player, showRepeat: panel != .upNext)
+        NowPlayingStatusRow(player: player)
     }
 
     // MARK: - Transport row
@@ -741,58 +756,92 @@ struct NowPlayingView: View {
 
     // MARK: - Bottom bar
 
-    /// 50pt, three equal parts: lyrics / AirPlay / Up Next.
-    /// Selected: white 0.9 circle + the average cover colour
-    /// darkened by 0.4 (Yingxia's `toggle`); unselected:
-    /// secondary. Glyph `.body` semibold in a 40pt frame.
+    /// Shuffle, Lyrics, AirPlay, Up Next and Repeat, evenly
+    /// spaced (Yingxia 1.8.52, `MusicNowPlayingScreen.swift:
+    /// 438-478`): Shuffle and Repeat left the status row for
+    /// this one, as big as its other buttons and lit the same
+    /// way when on. The Up Next panel has both too, so while
+    /// it is open they step aside, keeping their places.
+    /// Yingxia hides both for an audiobook (`offersRepeat`);
+    /// Aloha has no audiobook, so the row always has them.
     private var bottomBar: some View {
-        HStack(spacing: 0) {
-            bottomBarButton(
-                systemName: "quote.bubble",
-                isSelected: panel == .lyrics,
-                label: L.string("lyrics.title")
-            ) {
-                if panel == .lyrics {
-                    panel = .none
-                } else {
-                    panel = .lyrics
-                }
-            }
-            AirPlayButton()
-                .frame(width: 40, height: 40)
-                .frame(maxWidth: .infinity)
+        HStack {
+            Spacer()
+            shuffleButton.modifier(MusicBarStepAside(hidden: panel == .upNext))
+            Spacer()
+            bottomBarToggle(.lyrics, symbol: "quote.bubble", label: L.string("lyrics.title"))
+            Spacer()
+            AirPlayButton().frame(width: 44, height: 44)
                 .accessibilityLabel(L.string("nowplaying.airPlay"))
-            bottomBarButton(
-                systemName: "list.bullet",
-                isSelected: panel == .upNext,
-                label: L.string("nowplaying.upNext")
-            ) {
-                if panel == .upNext {
-                    panel = .none
-                } else {
-                    panel = .upNext
-                }
-            }
+            Spacer()
+            bottomBarToggle(.upNext, symbol: "list.bullet", label: L.string("nowplaying.upNext"))
+            Spacer()
+            repeatButton.modifier(MusicBarStepAside(hidden: panel == .upNext))
+            Spacer()
         }
+        .animation(.smooth, value: panel)
         .frame(height: 50)
     }
 
-    private func bottomBarButton(systemName: String, isSelected: Bool, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ZStack {
-                if isSelected {
-                    Circle()
-                        .fill(.white.opacity(0.9))
-                        .frame(width: 40, height: 40)
-                }
-                Image(systemName: systemName)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(isSelected ? averageColor.color.darkened(by: 0.4) : .secondary)
-            }
-            .frame(maxWidth: .infinity)
+    private func bottomBarToggle(_ target: Panel, symbol: String, label: String) -> some View {
+        let on = panel == target
+        return Button {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { panel = on ? .none : target }
+        } label: {
+            MusicBarFace(on: on, tint: averageColor.color) { Image(systemName: symbol).font(.body.weight(.semibold)) }
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Shuffle, at the start of the bottom row (Yingxia
+    /// `MusicShuffleButton`, `MusicNowPlayingScreen.swift:
+    /// 551-570`): lit when on; one song has nothing to shuffle.
+    private var shuffleButton: some View {
+        Button { player.toggleShuffle() } label: {
+            MusicBarFace(on: player.queue?.isShuffling == true, tint: averageColor.color) {
+                Image(systemName: "shuffle").font(.body.weight(.semibold))
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled((player.queue?.tracks.count ?? 0) < 2)
+        .accessibilityLabel(L.string("nowplaying.shuffle"))
+        .accessibilityAddTraits(player.queue?.isShuffling == true ? .isSelected : [])
+    }
+
+    /// Repeat, at the end of the bottom row (Yingxia
+    /// `MusicRepeatButton`, `MusicNowPlayingScreen.swift:
+    /// 572-595`): a tap moves Off to All to One and back;
+    /// Off is two arrows pointing right; All and One are lit
+    /// as Shuffle is. Icon 17pt.
+    private var repeatButton: some View {
+        Button { player.cycleRepeatMode() } label: {
+            MusicBarFace(on: (player.queue?.repeatMode ?? .off) != .off, tint: averageColor.color) { repeatSymbol }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string("nowplaying.menu.repeat"))
+        .accessibilityValue(repeatLabel)
+    }
+
+    @ViewBuilder
+    private var repeatSymbol: some View {
+        switch player.queue?.repeatMode ?? .off {
+        case .off:
+            RepeatOffIcon(size: 17)
+        case .all:
+            Image(systemName: "repeat").font(.system(size: 17, weight: .semibold))
+        case .one:
+            Image(systemName: "repeat.1").font(.system(size: 17, weight: .semibold))
+        }
+    }
+
+    private var repeatLabel: String {
+        switch player.queue?.repeatMode ?? .off {
+        case .off: return L.string("nowplaying.repeat.off")
+        case .all: return L.string("nowplaying.repeat.all")
+        case .one: return L.string("nowplaying.repeat.one")
+        }
     }
 
     // MARK: - Refusal toast
@@ -867,6 +916,20 @@ struct NowPlayingOpening: View {
         }
     }
 
+    /// Whether this opening needs the wait: the classic
+    /// (Standard) layout needs no initialization — no 3D
+    /// deck to build — so it shows at once with no centered
+    /// loading (Yingxia 1.8.52, `MusicNowPlayingScreen
+    /// .swift:746-790`, #6177). The other styles keep the
+    /// wait; 简约 keeps its own opening unchanged. This only
+    /// gates what is visible: the phase machine still runs
+    /// to `.open`, so switching style later cannot strand
+    /// the player on the wait screen. (Yingxia also skips
+    /// sideways Glass/Studio, which show the standard layout
+    /// there; Aloha's skins stay themselves sideways, so
+    /// they keep the wait.)
+    private var needsWait: Bool { player.presentedStyle != .standard }
+
     var body: some View {
         ZStack {
             // Opaque theme ground under every skin: the
@@ -881,10 +944,10 @@ struct NowPlayingOpening: View {
                 ThemeBackdrop(settings: viewModel.settingsStore.settings)
                     .ignoresSafeArea()
             }
-            if phaseStore.phase != .open {
+            if needsWait && phaseStore.phase != .open {
                 NowPlayingWait(player: player, tint: averageColor.color)
             }
-            if phaseStore.phase != .opening {
+            if !needsWait || phaseStore.phase != .opening {
                 NowPlayingView(player: player, viewModel: viewModel)
                     .transition(.opacity)
             }
@@ -920,8 +983,11 @@ struct NowPlayingOpening: View {
 private struct NowPlayingWait: View {
     let player: PlayerViewModel
     let tint: Color
+    @Environment(\.colorScheme) private var scheme
 
-    private var light: Bool { player.presentedStyle == .studio }
+    /// Studio's ground is light only in the light appearance
+    /// (Yingxia 1.8.52, `MusicNowPlayingScreen.swift:789-816`).
+    private var light: Bool { player.presentedStyle == .studio && scheme == .light }
 
     var body: some View {
         ZStack {
@@ -937,7 +1003,7 @@ private struct NowPlayingWait: View {
                 BreathingField(pattern: .current).ignoresSafeArea()
             }
         }
-        .preferredColorScheme(light ? .light : .dark)
+        .preferredColorScheme(player.presentedStyle == .studio ? nil : .dark)
         .accessibilityElement()
         .accessibilityLabel(L.string("nowplaying.playingNow"))
     }
@@ -945,7 +1011,7 @@ private struct NowPlayingWait: View {
     @ViewBuilder private var ground: some View {
         switch player.presentedStyle {
         case .studio:
-            Color(red: 0.925, green: 0.925, blue: 0.94)
+            StudioPalette.ground
         case .glass, .turntable, .coda:
             Color.black
         case .standard:
@@ -1107,7 +1173,7 @@ struct MusicQualityMenu: View {
             Section(L.string("play.quality.thisSong")) {
                 ForEach(MusicQualityChoice.allCases) { choice in
                     Button { player.playQuality(choice.preference) } label: {
-                        if choice == current { Label(choice.title, systemImage: "checkmark") } else { Text(choice.title) }
+                        if choice == current { Label(choice.title, menuIcon: "checkmark") } else { Text(choice.title) }
                     }
                     .disabled(player.changingQuality)
                 }
@@ -1125,7 +1191,7 @@ struct MusicQualityMenu: View {
             .pickerStyle(.menu)
         } label: {
             // A label and a second line, as Skip intro / outro: a menu shows the line under the title.
-            Label(L.string("play.quality.title"), systemImage: player.changingQuality ? "hourglass" : "waveform")
+            Label(L.string("play.quality.title"), menuIcon: player.changingQuality ? "hourglass" : "waveform")
             Text(format.map { $0.codec == .unknown ? L.string("play.quality.unconfirmed") : $0.label } ?? L.string("play.quality.unconfirmed"))
         }
         .accessibilityIdentifier("music.quality")
@@ -1156,9 +1222,40 @@ struct MusicQualityMenu: View {
 /// Yingxia isolates the same moving part as its own view
 /// (`SleepTimerBadge`, `SleepTimer.swift:173`), so the countdown
 /// re-renders only this row.
+/// One of the bottom row's buttons: the glyph dim on its
+/// own, or dark on a bright disc when on (a panel open,
+/// Shuffle on, Repeat All or One), so the state reads at a
+/// glance (Yingxia `MusicBarFace`, `MusicNowPlayingScreen
+/// .swift:523-537`). 40-point discs in 44-point tap areas.
+struct MusicBarFace<Glyph: View>: View {
+    let on: Bool
+    /// The cover's colour, which the glyph takes on the disc.
+    let tint: Color
+    @ViewBuilder var glyph: Glyph
+
+    var body: some View {
+        glyph
+            .foregroundStyle(on ? AnyShapeStyle(tint.darkened(by: 0.4)) : AnyShapeStyle(.secondary))
+            .frame(width: 40, height: 40)
+            .background(on ? Color.white.opacity(0.9) : .clear, in: Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+            .animation(.smooth(duration: 0.2), value: on)
+    }
+}
+
+/// Shuffle and Repeat while the Up Next panel, which has
+/// its own, is open: still there, so the row doesn't move
+/// (Yingxia `MusicBarStepAside`, `:539-546`).
+struct MusicBarStepAside: ViewModifier {
+    let hidden: Bool
+    func body(content: Content) -> some View {
+        content.opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden)
+    }
+}
+
 struct NowPlayingStatusRow: View {
     let player: PlayerViewModel
-    let showRepeat: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -1178,15 +1275,12 @@ struct NowPlayingStatusRow: View {
             .lineLimit(1)
             sleepBadge
             Spacer(minLength: 0)
-            if showRepeat {
-                repeatButton
-            }
         }
         .animation(.smooth, value: player.sleepTimerRemaining != nil || player.sleepEndsWithItem)
-        .animation(.smooth, value: showRepeat)
-        // A fixed height: the repeat button's larger tap area
+        // A fixed height: the sleep badge's larger tap area
         // overhangs the row instead of pushing the transport
-        // down, so the page doesn't move when the queue opens.
+        // down, so the page doesn't move (Yingxia 1.8.52:
+        // Shuffle and Repeat moved to the bottom row).
         .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26, alignment: .leading)
         .padding(.top, 2)
     }
@@ -1206,7 +1300,7 @@ struct NowPlayingStatusRow: View {
                 // submenu, then Turn Off (`SleepTimerBadge`,
                 // `App/SleepTimer.swift:168-196`).
                 SleepTimerMenu(player: player)
-                Button(L.string("nowplaying.sleep.off"), systemImage: "xmark") { player.setSleepTimer(minutes: nil) }
+                Button(L.string("nowplaying.sleep.off"), menuIcon: "xmark") { player.setSleepTimer(minutes: nil) }
             } label: {
                 Label(sleepBadgeText, systemImage: "moon.zzz.fill")
                     .font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
@@ -1225,44 +1319,6 @@ struct NowPlayingStatusRow: View {
         }
         return L.string("nowplaying.sleep.endOfSong")
     }
-
-    /// Yingxia's `MusicRepeatButton` (`MusicNowPlayingScreen.swift:468-505`):
-    /// Off = two hand-drawn right arrows, All / One = system
-    /// symbols 15pt semibold, all white; tapping cycles
-    /// Off → All → One. 44pt tap area, trailing.
-    private var repeatButton: some View {
-        Button { player.cycleRepeatMode() } label: {
-            repeatSymbol
-                .foregroundStyle(.white)
-                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(L.string("nowplaying.menu.repeat"))
-        .accessibilityValue(repeatLabel)
-    }
-
-    @ViewBuilder
-    private var repeatSymbol: some View {
-        switch player.queue?.repeatMode ?? .off {
-        case .off:
-            RepeatOffIcon()
-        case .all:
-            Image(systemName: "repeat")
-                .font(.system(size: 15, weight: .semibold))
-        case .one:
-            Image(systemName: "repeat.1")
-                .font(.system(size: 15, weight: .semibold))
-        }
-    }
-
-    private var repeatLabel: String {
-        switch player.queue?.repeatMode ?? .off {
-        case .off: return L.string("nowplaying.repeat.off")
-        case .all: return L.string("nowplaying.repeat.all")
-        case .one: return L.string("nowplaying.repeat.one")
-        }
-    }
 }
 
 // MARK: - Repeat Off icon
@@ -1271,10 +1327,10 @@ struct NowPlayingStatusRow: View {
 /// glyph, `MusicNowPlayingScreen.swift:468-505`): shafts
 /// stroked, triangular heads filled, on a Canvas — 15pt.
 struct RepeatOffIcon: View {
-    private static let iconSize: CGFloat = 15
+    var size: CGFloat = 15
 
     var body: some View {
-        let arrowScale = Self.iconSize / 12
+        let arrowScale = size / 12
         Canvas { context, size in
             let lineWidth = 1.34 * arrowScale
             let start = lineWidth / 2
@@ -1667,7 +1723,7 @@ struct UpNextPanelView: View {
             Button(role: .destructive) {
                 player.removeFromQueue(trackIndex: index)
             } label: {
-                Label(L.string("nowplaying.upNext.remove"), systemImage: "trash")
+                Label(L.string("nowplaying.upNext.remove"), menuIcon: "trash")
             }
         }
     }
@@ -1866,7 +1922,7 @@ private struct LyricsScriptMenu: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Label(L.string("nowplaying.convertScript"), systemImage: "character")
+            Label(L.string("nowplaying.convertScript"), menuIcon: "character")
         }
     }
 }
@@ -1957,6 +2013,9 @@ struct NowPlayingMoreMenu: View {
         // for 简约 only; other skins keep the system menu
         // behaviour and their own accessibility label.
         .modifier(AlohaCodaMenuStyle(enabled: labelStyle == .coda))
+        // Yingxia 1.8.52 (`MusicNowPlayingScreen.swift:362-372`):
+        // the menu keeps its written order.
+        .menuOrder(.fixed)
         .accessibilityLabel(labelStyle == .coda
                             ? L.string("coda.moreActions")
                             : L.string("player.more"))
@@ -1999,15 +2058,23 @@ struct NowPlayingMoreMenu: View {
         }
     }
 
-    /// 简约 takes Coda's portrait menu alone
-    /// (NowPlayingView.swift:1677-1708); the other four skins
-    /// keep Yingxia's menu below, unchanged.
+    /// 简约 takes Coda's portrait menu first
+    /// (NowPlayingView.swift:1677-1708), then every other
+    /// function of our player's menu (Yingxia
+    /// `MusicNowPlayingScreen.swift:299-369`) — Jack
+    /// 2026-12-14: 简约更多菜单接上我们播放器更多菜单全部
+    /// 功能. Duplicates appear once, in Coda's form:
+    /// go-to album/artist, lyrics timing, sleep timer,
+    /// download. The other four skins keep Yingxia's
+    /// menu below, unchanged.
     @ViewBuilder
     private var content: some View {
         if labelStyle == .coda {
             codaContent
+            Divider()
+            yingxiaContent(coda: true)
         } else {
-            yingxiaContent
+            yingxiaContent(coda: false)
         }
     }
 
@@ -2019,19 +2086,19 @@ struct NowPlayingMoreMenu: View {
     /// "Choose Lyrics…" is the candidate picker (1.0.102); the hand-edit editor keeps its own entry
     /// (Aloha's own feature — Yingxia has no hand-edit editor). Sound (1.0.106) follows Quality.
     @ViewBuilder
-    private var yingxiaContent: some View {
+    private func yingxiaContent(coda: Bool) -> some View {
         if let track = player.currentTrack {
             Button {
                 player.toggleLikeCurrentTrack()
             } label: {
                 Label(
                     L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
-                    systemImage: player.isCurrentTrackLiked ? "heart.slash" : "heart")
+                    menuIcon: player.isCurrentTrackLiked ? "heart.slash" : "heart")
             }
             Button {
                 menuSheet = .songInfo
             } label: {
-                Label(L.string("nowplaying.menu.songInfo"), systemImage: "info.circle")
+                Label(L.string("nowplaying.menu.songInfo"), menuIcon: "info.circle")
             }
             // Add to Playlist is Yingxia's submenu (1.0.114),
             // not a sheet button: New Playlist… plus each
@@ -2042,12 +2109,14 @@ struct NowPlayingMoreMenu: View {
             // New Playlist… closes the player first: the name
             // prompt is asked at the root, under this cover.
             MusicPlaylistMenu(tracks: [track], viewModel: viewModel, onCreate: { player.nowPlayingPresented = false })
-            artistItems(track)
-            if let viewAlbum = player.onViewAlbum, showsAlbumItem(track) {
+            if !coda {
+                artistItems(track)
+            }
+            if !coda, let viewAlbum = player.onViewAlbum, showsAlbumItem(track) {
                 Button {
                     viewAlbum(track)
                 } label: {
-                    Label(L.string("nowplaying.menu.viewAlbum"), systemImage: "square.stack")
+                    Label(L.string("nowplaying.menu.viewAlbum"), menuIcon: "square.stack")
                 }
             }
             // Play MV only once the lookup has found one
@@ -2058,7 +2127,7 @@ struct NowPlayingMoreMenu: View {
                 Button {
                     player.openMusicVideo()
                 } label: {
-                    Label(L.string("nowplaying.playMV"), systemImage: "music.note.tv")
+                    Label(L.string("nowplaying.playMV"), menuIcon: "music.note.tv")
                 }
             }
             if player.lyricsStore != nil {
@@ -2069,7 +2138,7 @@ struct NowPlayingMoreMenu: View {
                 Button {
                     menuSheet = .lyricsPicker
                 } label: {
-                    Label(L.string("lyrics.choose"), systemImage: "text.magnifyingglass")
+                    Label(L.string("lyrics.choose"), menuIcon: "text.magnifyingglass")
                 }
                 // The hand-edit editor keeps its own entry:
                 // Yingxia has no hand-edit editor, so this row has
@@ -2078,13 +2147,13 @@ struct NowPlayingMoreMenu: View {
                 Button {
                     menuSheet = .lyricsEditor
                 } label: {
-                    Label(L.string("lyrics.editorTitle"), systemImage: "text.quote")
+                    Label(L.string("lyrics.editorTitle"), menuIcon: "text.quote")
                 }
-                if player.lyricsStore?.hasSyncedLyrics == true {
+                if !coda, player.lyricsStore?.hasSyncedLyrics == true {
                     Button {
                         onShowLyricsTiming()
                     } label: {
-                        Label(L.string("nowplaying.lyricsTime"), systemImage: "timer")
+                        Label(L.string("nowplaying.lyricsTime"), menuIcon: "timer")
                     }
                 }
                 if player.lyricsStore?.lyricsContainChinese == true, let store = player.lyricsStore {
@@ -2096,7 +2165,7 @@ struct NowPlayingMoreMenu: View {
                 Button {
                     menuSheet = .lyricsAppearance
                 } label: {
-                    Label(L.string("lyrics.settings"), systemImage: "paintpalette")
+                    Label(L.string("lyrics.settings"), menuIcon: "paintpalette")
                 }
                 .accessibilityIdentifier("music.lyricsLook.open")
             }
@@ -2111,14 +2180,14 @@ struct NowPlayingMoreMenu: View {
             Button {
                 player.openVideoPlayer()
             } label: {
-                Label(L.string("nowplaying.menu.openInVideoPlayer"), systemImage: "play.rectangle")
+                Label(L.string("nowplaying.menu.openInVideoPlayer"), menuIcon: "play.rectangle")
             }
             .disabled(player.isResolving)
         } else {
             Button {
                 menuSheet = .channels
             } label: {
-                Label(L.string("nowplaying.menu.channels"), systemImage: "antenna.radiowaves.left.and.right")
+                Label(L.string("nowplaying.menu.channels"), menuIcon: "antenna.radiowaves.left.and.right")
             }
         }
         // (1.0.103) Per-song quality, after Channels/Video and
@@ -2134,7 +2203,20 @@ struct NowPlayingMoreMenu: View {
         // song, channel stream or not — the page itself says
         // when the playing stream can't be tapped (HLS).
         MusicSoundMenuButton { menuSheet = .sound }
-        downloadItems
+        if !coda {
+            downloadItems
+        }
+        if coda {
+            // Coda's playback controls (NowPlayingView.swift:
+            // 1748-1762): shuffle toggle beside repeat.
+            Toggle(isOn: Binding(
+                get: { player.queue?.isShuffling == true },
+                set: { _ in player.toggleShuffle() }
+            )) {
+                Label(L.string("nowplaying.shuffle"), menuIcon: "shuffle")
+            }
+            .disabled((player.queue?.tracks.count ?? 0) < 2)
+        }
         // Yingxia's `MusicRepeatPicker`
         // (`MusicNowPlayingScreen.swift:468-478`): the label
         // carries the current mode's symbol (`repeat`, One's
@@ -2145,12 +2227,12 @@ struct NowPlayingMoreMenu: View {
             get: { player.queue?.repeatMode ?? .off },
             set: { player.setRepeatMode($0) }
         )) {
-            Label(L.string("nowplaying.repeat.off"), systemImage: "repeat").tag(RepeatMode.off)
-            Label(L.string("nowplaying.repeat.all"), systemImage: "repeat").tag(RepeatMode.all)
-            Label(L.string("nowplaying.repeat.one"), systemImage: "repeat.1").tag(RepeatMode.one)
+            Label(L.string("nowplaying.repeat.off"), menuIcon: "repeat").tag(RepeatMode.off)
+            Label(L.string("nowplaying.repeat.all"), menuIcon: "repeat").tag(RepeatMode.all)
+            Label(L.string("nowplaying.repeat.one"), menuIcon: "repeat.1").tag(RepeatMode.one)
         } label: {
             Label(L.string("nowplaying.menu.repeat"),
-                  systemImage: player.queue?.repeatMode == .one ? "repeat.1" : "repeat")
+                  menuIcon: player.queue?.repeatMode == .one ? "repeat.1" : "repeat")
         }
         .pickerStyle(.menu)
         // Yingxia's Player Style picker
@@ -2165,21 +2247,24 @@ struct NowPlayingMoreMenu: View {
                 Text(playerStyleName(style)).tag(style)
             }
         } label: {
-            Label(L.string("nowplaying.menu.playerStyle"), systemImage: "paintpalette")
+            Label(L.string("nowplaying.menu.playerStyle"), menuIcon: "paintpalette")
         }
         .pickerStyle(.menu)
-        SleepTimerMenu(player: player)
+        if !coda {
+            SleepTimerMenu(player: player)
+        }
         Button(role: .destructive) {
             player.stop()
         } label: {
-            Label(L.string("player.stop"), systemImage: "xmark")
+            Label(L.string("player.stop"), menuIcon: "xmark")
         }
     }
 
-    /// 简约's menu is Coda's portrait menu alone, in Coda's
-    /// order (NowPlayingView.swift:1677-1708): lyrics source,
-    /// lyrics timing, sleep timer, go to album / artist, share,
-    /// download. No Yingxia item appears here. Coda copy with
+    /// 简约's menu opens with Coda's portrait menu, in
+    /// Coda's order (NowPlayingView.swift:1677-1708):
+    /// lyrics source, lyrics timing, sleep timer, go to
+    /// album / artist, share, download; `content` then
+    /// appends the rest of our player's menu. Coda copy with
     /// no Aloha localization key yet is Coda's own literal
     /// (gap: Resources not touched here); album/share omit
     /// themselves when Aloha has nothing to open/share, as
@@ -2196,7 +2281,7 @@ struct NowPlayingMoreMenu: View {
                 // row, disabled (NowPlayingView.swift:2102).
                 Menu {
                 } label: {
-                    Label(L.string("coda.menu.lyricsSource"), systemImage: "quote.bubble")
+                    Label(L.string("coda.menu.lyricsSource"), menuIcon: "quote.bubble")
                 }
                 .disabled(true)
                 .accessibilityIdentifier("lyricsSourceMenu")
@@ -2218,7 +2303,7 @@ struct NowPlayingMoreMenu: View {
                     viewAlbum(track)
                 } label: {
                     Label(String(format: L.string("coda.menu.goToAlbum"), album),
-                          systemImage: "music.note.list")
+                          menuIcon: "music.note.list")
                 }
             }
             // Go to artist is always a submenu, even for one
@@ -2229,14 +2314,14 @@ struct NowPlayingMoreMenu: View {
                     Button(artist) { player.onViewArtist?(artist) }
                 }
             } label: {
-                Label(L.string("coda.menu.goToArtist"), systemImage: "music.mic")
+                Label(L.string("coda.menu.goToArtist"), menuIcon: "music.mic")
             }
             .disabled(player.onViewArtist == nil)
             Divider()
             if let url = Self.shareURL(for: track) {
                 ShareLink(item: url) {
                     Label(L.string("coda.menu.share"),
-                          systemImage: "square.and.arrow.up")
+                          menuIcon: "square.and.arrow.up")
                 }
             }
             codaDownloadItems(track)
@@ -2258,7 +2343,7 @@ struct NowPlayingMoreMenu: View {
     private var codaSleepTimerMenu: some View {
         Menu {
             if let status = codaSleepStatus {
-                Label(status, systemImage: "timer")
+                Label(status, menuIcon: "timer")
                     .disabled(true)
                 Divider()
             }
@@ -2271,7 +2356,7 @@ struct NowPlayingMoreMenu: View {
             Button {
                 player.setSleepTimerEndOfSong()
             } label: {
-                Label(L.string("coda.menu.stopAtSongEnd"), systemImage: "music.note")
+                Label(L.string("coda.menu.stopAtSongEnd"), menuIcon: "music.note")
             }
             .disabled(player.currentTrack == nil)
             if codaSleepIsActive {
@@ -2282,7 +2367,7 @@ struct NowPlayingMoreMenu: View {
             }
         } label: {
             Label(codaSleepTitle,
-                  systemImage: codaSleepIsActive ? "timer.circle.fill" : "timer")
+                  menuIcon: codaSleepIsActive ? "timer.circle.fill" : "timer")
         }
         .disabled(player.currentTrack == nil && !codaSleepIsActive)
     }
@@ -2338,25 +2423,25 @@ struct NowPlayingMoreMenu: View {
             Button {
                 player.downloadQueue?.retry(track.videoId)
             } label: {
-                Label(L.string("coda.menu.resumeDownload"), systemImage: "play")
+                Label(L.string("coda.menu.resumeDownload"), menuIcon: "play")
             }
         } else if pendingItem != nil {
             Button(role: .destructive) {
                 removeDownload(track)
             } label: {
-                Label(L.string("coda.menu.cancelDownload"), systemImage: "xmark")
+                Label(L.string("coda.menu.cancelDownload"), menuIcon: "xmark")
             }
         } else if isSaved {
             Button(role: .destructive) {
                 removeDownload(track)
             } label: {
-                Label(L.string("coda.menu.removeDownload"), systemImage: "trash")
+                Label(L.string("coda.menu.removeDownload"), menuIcon: "trash")
             }
         } else if !isLocalOwn {
             Button {
                 Task { await player.download(track: track) }
             } label: {
-                Label(L.string("coda.menu.downloadEllipsis"), systemImage: "arrow.down.circle")
+                Label(L.string("coda.menu.downloadEllipsis"), menuIcon: "arrow.down.circle")
             }
         }
     }
@@ -2455,19 +2540,19 @@ struct NowPlayingMoreMenu: View {
                 Button(role: .destructive) {
                     removeDownload(track)
                 } label: {
-                    Label(L.string("downloads.removeFromCache"), systemImage: "trash")
+                    Label(L.string("downloads.removeFromCache"), menuIcon: "trash")
                 }
             } else if isSaved || pendingItem != nil {
                 Button(role: .destructive) {
                     removeDownload(track)
                 } label: {
-                    Label(L.string("downloads.cancelCaching"), systemImage: "trash")
+                    Label(L.string("downloads.cancelCaching"), menuIcon: "trash")
                 }
             } else if !isLocalOwn {
                 Button {
                     Task { await player.download(track: track) }
                 } label: {
-                    Label(L.string("search.download"), systemImage: "arrow.down.circle")
+                    Label(L.string("search.download"), menuIcon: "arrow.down.circle")
                 }
             }
         }
@@ -2507,7 +2592,7 @@ struct NowPlayingMoreMenu: View {
                 Button {
                     viewArtist(first)
                 } label: {
-                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "music.mic")
+                    Label(L.string("nowplaying.menu.viewArtist"), menuIcon: "music.mic")
                 }
             } else {
                 Menu {
@@ -2515,11 +2600,11 @@ struct NowPlayingMoreMenu: View {
                         Button {
                             viewArtist(artist)
                         } label: {
-                            Label(artist, systemImage: "music.mic")
+                            Label(artist, menuIcon: "music.mic")
                         }
                     }
                 } label: {
-                    Label(L.string("nowplaying.menu.viewArtist"), systemImage: "music.mic")
+                    Label(L.string("nowplaying.menu.viewArtist"), menuIcon: "music.mic")
                 }
             }
         }
@@ -2614,7 +2699,7 @@ private struct CodaLyricsSourceMenu: View {
                 Task { await store.useFoundLyrics(for: track) }
             } label: {
                 if isAutomatic {
-                    Label(L.string("coda.menu.autoBest"), systemImage: "checkmark")
+                    Label(L.string("coda.menu.autoBest"), menuIcon: "checkmark")
                 } else {
                     Text(L.string("coda.menu.autoBest"))
                 }
@@ -2625,7 +2710,7 @@ private struct CodaLyricsSourceMenu: View {
                 } label: {
                     if store.pickedCandidate?.id == candidate.id {
                         Label(L.platformName(candidate.platform),
-                              systemImage: "checkmark")
+                              menuIcon: "checkmark")
                     } else {
                         Text(L.platformName(candidate.platform))
                     }
@@ -2638,7 +2723,7 @@ private struct CodaLyricsSourceMenu: View {
         } label: {
             Label(store.isLoading ? L.string("coda.menu.lyricsSourceLoading")
                   : L.string("coda.menu.lyricsSource"),
-                  systemImage: "quote.bubble")
+                  menuIcon: "quote.bubble")
         }
         .accessibilityIdentifier("lyricsSourceMenu")
     }

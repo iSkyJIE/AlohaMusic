@@ -1125,6 +1125,7 @@ struct SettingsView: View {
         AlohaSourcesAccountsView(
             settingsStore: settingsStore, subscription: subscription,
             lxSources: lxSources, extSources: extSources, ownModel: ownModel,
+            viewModel: viewModel,
             channelsPage: AnyView(
                 AlohaOfficialSourcePage(settingsStore: settingsStore,
                                         subscription: subscription) {
@@ -3888,11 +3889,11 @@ struct AlohaDiagnosticsView: View {
         .help(L.string("settings.diagnostics.refresh"))
         Menu {
             Button { exportLogs() } label: {
-                Label(L.string("settings.diagnostics.export"), systemImage: "square.and.arrow.up")
+                Label(L.string("settings.diagnostics.export"), menuIcon: "square.and.arrow.up")
             }.disabled(exporting)
             if let exportURL {
                 ShareLink(item: exportURL) {
-                    Label(L.string("settings.diagnostics.share"), systemImage: "square.and.arrow.up")
+                    Label(L.string("settings.diagnostics.share"), menuIcon: "square.and.arrow.up")
                 }
             }
         } label: {
@@ -5105,11 +5106,18 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
 //   colors follow Aloha colour theme per Jack).
 // - Context menu: extraMenu (:680-699) turn on/off, copy,
 //   remove — LX/ext rows.
-// - Add: "+" opens AddSourceSheet (:2101-2300): paste box
+// - Add: "+" opens AddSourceSheet (origin/main
+//   SourcesLibraryView.swift:2319-2558): paste box
 //   (padding 14, radius 16, primary 0.05 + 0.08 stroke),
-//   found links, Add button, other ways (file/server).
-//   Aloha kinds: LX link, ext link, file (.js/.ext), media
-//   server, local folder. LAN/live-plugin ways dropped.
+//   found links, Add button, other ways as full-width rows
+//   in one card (:2494-2534, 60fd2500). Aloha kinds: LX
+//   link, ext link, file (.js/.ext), media server, local
+//   folder. LAN/live-plugin/encrypt-script ways dropped
+//   (no such Aloha feature; stated gap).
+// - Clipboard: a copied source link is added when this page
+//   shows (ClipboardSubscriptions :2888-2987, modifier at
+//   :214), tried/already-added links left alone, Telegram
+//   links never auto-added.
 
 private enum AlohaSourceFilter: String, CaseIterable, Identifiable {
     case all, accounts, music
@@ -5135,9 +5143,21 @@ struct AlohaSourcesAccountsView: View {
     @ObservedObject var subscription: CloudMusicSubscription
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
     @ObservedObject private var aggregateMode = AlohaAggregateMode.shared
+    /// Aux-bar pushes (导入歌单 / 安装插件) keep the
+    /// preserved-route store, but their buttons sit
+    /// directly in the ToolbarItem and their destinations
+    /// on the page — a custom link view inside the toolbar
+    /// item stays in the title bar on Duo instead of
+    /// joining the aux bar (Jack 2026-12-14 screenshot:
+    /// the plain-Button “+” moved, the two links did not).
+    @ObservedObject private var subrouteStore = AlohaSettingsSubrouteStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     let ownModel: MusicOwnModel?
+    /// Music page's 导入歌单 entry, also in this page's aux
+    /// bar (Jack 2026-12-14). Nil only without a music model.
+    let viewModel: AlohaViewModel?
     /// Channels section builder lives in SettingsView (toggles
     /// + key fields); passed in so rows push the real page.
     let channelsPage: AnyView
@@ -5198,23 +5218,55 @@ struct AlohaSourcesAccountsView: View {
         .navigationTitle(L.string("settings.sourcesAccounts.title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // Aux navigation button beside "+": 安装插件 —
+            // 导入歌单, same aux entry as the music page
+            // (square.and.arrow.down, Yingxia MusicView.swift:
+            // 202-215; Jack 2026-12-14 also here).
+            if viewModel != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { subrouteStore.current = "import-playlist" } label: {
+                        Label(L.string("music.import.title"), systemImage: "square.and.arrow.down")
+                            .labelStyle(.iconOnly)
+                            .glassCircleButton()
+                    }
+                    .accessibilityLabel(L.string("music.import.title"))
+                    .accessibilityIdentifier("sources.importPlaylist")
+                }
+            }
+            // Aux navigation bar (辅导航栏, same icon-only
+            // glass circle form as the music page aux bar,
+            // AlohaHomeView.swift:1935-1998; Jack
+            // 2026-12-14: not in the title bar): 安装插件 —
             // platform plugins (.codaplugin), NOT LX音源
             // (Jack 2026-12-12; see AlohaPluginInstall.swift).
             ToolbarItem(placement: .primaryAction) {
-                AlohaPreservedSettingsLink(id: "plugin-install", showsChevron: false) {
-                    AlohaPluginInstallView(settingsStore: settingsStore)
-                } label: {
+                Button { subrouteStore.current = "plugin-install" } label: {
                     Label(L.string("plugin.install.title"), systemImage: "puzzlepiece.extension")
+                        .labelStyle(.iconOnly)
+                        .glassCircleButton()
                 }
+                .accessibilityLabel(L.string("plugin.install.title"))
                 .accessibilityIdentifier("sources.plugins")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { adding = true } label: {
                     Label(L.string("sources.add"), systemImage: "plus")
+                        .labelStyle(.iconOnly)
+                        .glassCircleButton()
                 }
+                .accessibilityLabel(L.string("sources.add"))
                 .accessibilityIdentifier("sources.add")
             }
+        }
+        // Aux-bar destinations, on the page (not inside the
+        // toolbar items — see subrouteStore above). Same
+        // preserved binding AlohaPreservedSettingsLink uses.
+        .navigationDestination(item: subrouteStore.binding(id: "import-playlist", sceneActive: scenePhase == .active)) { _ in
+            if let viewModel {
+                MusicPlaylistImportView(viewModel: viewModel)
+            }
+        }
+        .navigationDestination(item: subrouteStore.binding(id: "plugin-install", sceneActive: scenePhase == .active)) { _ in
+            AlohaPluginInstallView(settingsStore: settingsStore)
         }
         .sheet(isPresented: $adding) {
             AlohaAddSourceSheet(settingsStore: settingsStore, subscription: subscription,
@@ -5231,6 +5283,10 @@ struct AlohaSourcesAccountsView: View {
                 subscription.removeOfficialSource()
             }
         }
+        // Yingxia SourcesLibraryView.swift:214
+        // `.modifier(ClipboardSubscriptions())`.
+        .modifier(AlohaClipboardSources(subscription: subscription,
+                                        lxSources: lxSources, extSources: extSources))
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -5254,8 +5310,11 @@ struct AlohaSourcesAccountsView: View {
 
     private func stat(_ value: Int, _ label: String, symbol: String, tint: Color) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(tint).frame(width: 40, height: 40)
+            // Two icon styles (Jack 2026-12-14): Kubai
+            // artwork / system symbol via GlyphTile, same
+            // mapping as the rows below.
+            GlyphTile(symbol: KubaiSymbols.artwork(symbol, tint: tint) ?? symbol,
+                      tint: tint, size: 40)
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(value)").font(.system(size: 26, weight: .bold, design: .rounded))
                     .monospacedDigit().contentTransition(.numericText())
@@ -5301,7 +5360,11 @@ struct AlohaSourcesAccountsView: View {
                     Button {
                         withAnimation(.smooth(duration: 0.3)) { filter = kind }
                     } label: {
-                        Label(L.string(kind.titleKey), systemImage: kind.symbol)
+                        HStack(spacing: 6) {
+                            GlyphTile(symbol: KubaiSymbols.artwork(kind.symbol, tint: accent) ?? kind.symbol,
+                                      tint: filter == kind ? accent : .secondary, size: 16)
+                            Text(L.string(kind.titleKey))
+                        }
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1).fixedSize()
                             .foregroundStyle(filter == kind ? accent : .secondary)
@@ -5420,7 +5483,7 @@ struct AlohaSourcesAccountsView: View {
                         Button(role: .destructive) {
                             confirmingOfficialRemove = true
                         } label: {
-                            Label(L.string("sources.official.remove"), systemImage: "trash")
+                            Label(L.string("sources.official.remove"), menuIcon: "trash")
                         }
                     }
                     .accessibilityIdentifier("sources.official")
@@ -5440,14 +5503,14 @@ struct AlohaSourcesAccountsView: View {
                                 Task { await lxSources.setEnabled(source, enabled: !source.enabled) }
                             } label: {
                                 Label(L.string(source.enabled ? "sources.turnOff" : "sources.turnOn"),
-                                      systemImage: source.enabled ? "pause.circle" : "play.circle")
+                                      menuIcon: source.enabled ? "pause.circle" : "play.circle")
                             }
                             Button {
                                 UIPasteboard.general.string = "lx " + source.id
-                            } label: { Label(L.string("sources.copy"), systemImage: "doc.on.doc") }
+                            } label: { Label(L.string("sources.copy"), menuIcon: "doc.on.doc") }
                             Button(role: .destructive) {
                                 Task { await lxSources.remove(source) }
-                            } label: { Label(L.string("lx.delete"), systemImage: "trash") }
+                            } label: { Label(L.string("lx.delete"), menuIcon: "trash") }
                         }
                         .accessibilityIdentifier("sources.extra.lx." + source.id)
                     }
@@ -5470,11 +5533,11 @@ struct AlohaSourcesAccountsView: View {
                                 Task { await extSources.setEnabled(item, enabled: !item.enabled) }
                             } label: {
                                 Label(L.string(item.enabled ? "sources.turnOff" : "sources.turnOn"),
-                                      systemImage: item.enabled ? "pause.circle" : "play.circle")
+                                      menuIcon: item.enabled ? "pause.circle" : "play.circle")
                             }
                             Button(role: .destructive) {
                                 Task { await extSources.remove(item) }
-                            } label: { Label(L.string("ext.delete"), systemImage: "trash") }
+                            } label: { Label(L.string("ext.delete"), menuIcon: "trash") }
                         }
                         .accessibilityIdentifier("sources.extra.ext." + item.id)
                     }
@@ -5489,7 +5552,7 @@ struct AlohaSourcesAccountsView: View {
                     .contextMenu {
                         Button(role: .destructive) {
                             MusicServerLibrary.shared.remove(server.id)
-                        } label: { Label(L.string("own.removeServer"), systemImage: "trash") }
+                        } label: { Label(L.string("own.removeServer"), menuIcon: "trash") }
                     }
                     .accessibilityIdentifier("sources.extra.server." + server.id)
                 }
@@ -5509,7 +5572,7 @@ struct AlohaSourcesAccountsView: View {
                         .contextMenu {
                             if !folder.isDocuments {
                                 Button(role: .destructive) { ownModel.removeFolder(folder.id) } label: {
-                                    Label(L.string("lx.delete"), systemImage: "trash")
+                                    Label(L.string("lx.delete"), menuIcon: "trash")
                                 }
                             }
                         }
@@ -5522,7 +5585,7 @@ struct AlohaSourcesAccountsView: View {
 }
 
 /// Add a Source (Yingxia AddSourceSheet,
-/// SourcesLibraryView.swift:2101-2300), music kinds only:
+/// SourcesLibraryView.swift:2319-2558), music kinds only:
 /// paste a link (official source tried first, then LX, then
 /// extension), add from
 /// file, media server, local folder.
@@ -5540,6 +5603,8 @@ struct AlohaAddSourceSheet: View {
     @State private var server: MusicServerDraft?
     @State private var failure: String?
     @State private var adding = false
+    // Yingxia AddSourceSheet :2329 (60fd2500).
+    @State private var detent = PresentationDetent.medium
 
     private var links: [String] {
         text.split(whereSeparator: { $0.isWhitespace })
@@ -5589,8 +5654,7 @@ struct AlohaAddSourceSheet: View {
                     .tint(accent)
                     .disabled(adding || links.isEmpty)
                     .accessibilityIdentifier("sources.add.confirm")
-                    Divider().padding(.vertical, 4)
-                    otherWays
+                    otherWays.padding(.top, 6)
                 }
                 .padding(.horizontal, 20).padding(.vertical, 20)
                 .frame(maxWidth: 640).frame(maxWidth: .infinity)
@@ -5609,8 +5673,18 @@ struct AlohaAddSourceSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .onAppear { focused = true }
+        .presentationDetents([.medium, .large], selection: $detent)
+        .onAppear {
+            // No keyboard on open (Jack 2026-12-14); tap the
+            // paste box to type. Yingxia autofocuses when
+            // empty (AddSourceSheet onAppear, SourcesLibraryView
+            // :2206-2214) — overridden here.
+            #if DEBUG
+            // `-qaAddSheetFull 1`: the sheet at full height
+            // (Yingxia :2390-2393).
+            if UserDefaults.standard.bool(forKey: "qaAddSheetFull") { detent = .large }
+            #endif
+        }
         .fileImporter(isPresented: $choosesFile,
                       allowedContentTypes: [.javaScript, .plainText, .data]) { result in
             Task { await addFile(result) }
@@ -5666,27 +5740,40 @@ struct AlohaAddSourceSheet: View {
         }
     }
 
+    /// The other ways to add, as rows of one card under the
+    /// Add button (Yingxia SourcesLibraryView.swift:
+    /// 2494-2534, 60fd2500: the row of small grey links read
+    /// poorly and cut its titles short). Yingxia's LAN /
+    /// Live Plugins / Encrypt a Script rows have no Aloha
+    /// counterpart and are dropped (stated gap); Aloha's
+    /// local-folder way keeps its place as a row. Folder
+    /// tint blue as Yingxia's folder glyph
+    /// (CollectionCard :1854-1878, k-folder-blue/.blue).
     private var otherWays: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Button { choosesFile = true } label: {
-                Label(L.string("lx.addFromFile109"), systemImage: "doc.badge.plus")
+        VStack(alignment: .leading, spacing: 10) {
+            AlohaAddSheetCard {
+                Button { choosesFile = true } label: {
+                    AlohaAddSheetRow(symbol: "doc.badge.plus", tint: .orange,
+                                     title: L.string("lx.addFromFile109"), opensPage: false)
+                }
+                .disabled(adding)
+                .accessibilityIdentifier("sources.add.file")
+                AlohaAddSheetDivider()
+                Button { server = MusicServerDraft() } label: {
+                    AlohaAddSheetRow(symbol: "server.rack", tint: .blue,
+                                     title: L.string("own.addServer"), opensPage: false)
+                }
+                .accessibilityIdentifier("sources.add.server")
+                AlohaAddSheetDivider()
+                Button { choosesFolder = true } label: {
+                    AlohaAddSheetRow(symbol: "folder.badge.plus", tint: .blue,
+                                     title: L.string("own.addFolder"), opensPage: false)
+                }
+                .disabled(ownModel == nil)
+                .accessibilityIdentifier("sources.add.folder")
             }
-            .disabled(adding)
-            .accessibilityIdentifier("sources.add.file")
-            Button { server = MusicServerDraft() } label: {
-                Label(L.string("own.addServer"), systemImage: "server.rack")
-            }
-            .accessibilityIdentifier("sources.add.server")
-            Button { choosesFolder = true } label: {
-                Label(L.string("own.addFolder"), systemImage: "folder.badge.plus")
-            }
-            .disabled(ownModel == nil)
-            .accessibilityIdentifier("sources.add.folder")
         }
-        .font(.subheadline.weight(.semibold))
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
+        .buttonStyle(AlohaAddSheetRowStyle())
     }
 
     private func add() {
@@ -5755,6 +5842,172 @@ struct AlohaAddSourceSheet: View {
         case .failure(let error):
             failure = error.localizedDescription
         }
+    }
+}
+
+/// A card of rows in Add a Source, drawn as the paste box
+/// above it is (Yingxia `AddSheetCard`,
+/// SourcesLibraryView.swift:2605-2613).
+private struct AlohaAddSheetCard<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 1) }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// One way to add: its icon on a small tile (as Settings
+/// rows have), its title in full, and a chevron when it
+/// opens a page of its own (Yingxia `AddSheetRow`
+/// :2617-2640; iPhone/iPad 50pt, the Mac 40pt form does
+/// not apply). The tile is Aloha's `SettingsIconTile`
+/// (Kubai artwork per icon style, else SF Symbol), the
+/// counterpart of Yingxia's `SettingsIcon`; title stays
+/// primary, theme colour accents nothing here.
+private struct AlohaAddSheetRow: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let opensPage: Bool
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsIconTile(symbol: symbol, tint: tint)
+            Text(title).font(.body).foregroundStyle(.primary)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if opensPage {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The line between two rows, starting under the titles as
+/// in a grouped list (Yingxia `AddSheetDivider`
+/// :2645-2652; icon 30 on iPhone/iPad).
+private struct AlohaAddSheetDivider: View {
+    var body: some View { Divider().padding(.leading, 14 + 30 + 12) }
+}
+
+/// A row lights up while pressed, as a list row does; a
+/// disabled row fades (Yingxia `AddSheetRowStyle`
+/// :2655-2663).
+private struct AlohaAddSheetRowStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(.primary.opacity(configuration.isPressed ? 0.08 : 0))
+            .opacity(enabled ? 1 : 0.45)
+    }
+}
+
+/// A source link copied in another app is added when the
+/// Sources page shows it (Yingxia
+/// `ClipboardSubscriptions`, SourcesLibraryView.swift:
+/// 2888-2987, #6070): as the page appears, or as the app
+/// comes back while the page is on screen, never on other
+/// screens. Only a link that loads as something Add a
+/// Source accepts is added (official source, LX, then
+/// extension — the sheet's order); one already added, or
+/// tried before, is left alone, and one copied item is
+/// looked at once. Asking whether the clipboard holds a
+/// link shows no paste prompt; the link is read only when
+/// there is one. A copied Telegram link is a chat being
+/// shared and is never added (#6652; hosts per
+/// TelegramSource.swift:23 — Aloha has no Telegram source
+/// or endpoint-proxy form, so the host check is the whole
+/// exclusion, stated adaptation).
+private struct AlohaClipboardSources: ViewModifier {
+    @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
+    let extSources: ExtLibraryStore?
+    @Environment(\.scenePhase) private var scenePhase
+    /// The page is on screen, not under a pushed page or in another tab.
+    @State private var showing = false
+
+    /// The clipboard's change count last looked at.
+    @MainActor private static var seenChange: Int?
+    /// Links already tried, kept across launches so the same copied link is never added twice.
+    private static let triedKey = "sources.clipboardLinksTried"
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { showing = true; Task { await check() } }
+            .onDisappear { showing = false }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, showing { Task { await check() } }
+            }
+    }
+
+    @MainActor private func check() async {
+        guard let link = await Self.copiedLink(), let url = URL(string: link),
+              !["t.me", "telegram.me", "telegram.dog", "www.t.me"]
+                .contains(url.host()?.lowercased() ?? "") else { return }
+        let tried = UserDefaults.standard.stringArray(forKey: Self.triedKey) ?? []
+        guard !tried.contains(link),
+              subscription.officialSourceURL?.absoluteString != link,
+              !(lxSources?.sources.contains(where: { $0.origin == link }) ?? false),
+              !(extSources?.extensions.contains(where: { $0.origin == link }) ?? false)
+        else { return }
+        UserDefaults.standard.set(Array((tried + [link]).suffix(50)), forKey: Self.triedKey)
+        // A link that loads as nothing Add a Source accepts
+        // (a web page, say) is passed over without a word.
+        if (try? await subscription.addOfficialSource(url)) != nil { return }
+        if let lxSources, (try? await lxSources.importFromURL(link)) != nil { return }
+        if let extSources { _ = try? await extSources.importFromURL(link) }
+    }
+
+    /// The http(s) link the clipboard holds, once per copied item; nil when it holds none.
+    @MainActor private static func copiedLink() async -> String? {
+        #if DEBUG
+        // QA: `-qaClipboardLink <text>` stands in for the clipboard once per launch, since a simulator's clipboard
+        // follows the Mac's.
+        if let text = UserDefaults.standard.string(forKey: "qaClipboardLink") {
+            guard seenChange == nil else { return nil }
+            seenChange = 0
+            return firstLink(text)
+        }
+        #endif
+        // Read away from the main thread: reading the clipboard waits on the system, and on the viewer's answer to the
+        // paste prompt, which MetricKit reported as main-thread hangs here (b2865baab665).
+        let seen = seenChange
+        guard let board = await Task.detached(priority: .userInitiated, operation: { readBoard(after: seen) }).value,
+              board.change != seenChange else { return nil }
+        seenChange = board.change
+        if board.hasURLs { return board.url.flatMap(firstLink) }
+        guard board.hasStrings, await hasWebLink() else { return nil }
+        return await Task.detached(priority: .userInitiated, operation: { UIPasteboard.general.string }).value.flatMap(firstLink)
+    }
+
+    /// The clipboard's change count and, when it holds a link, that link (read, so the paste prompt may show); nil when it
+    /// hasn't changed since `seen`.
+    nonisolated private static func readBoard(after seen: Int?) -> (change: Int, hasURLs: Bool, url: String?, hasStrings: Bool)? {
+        let board = UIPasteboard.general
+        let change = board.changeCount
+        guard change != seen else { return nil }
+        if board.hasURLs { return (change, true, board.url?.absoluteString, false) }
+        return (change, false, nil, board.hasStrings)
+    }
+
+    /// Whether the clipboard's text looks like a web link, asked without reading it (so without a prompt).
+    nonisolated private static func hasWebLink() async -> Bool {
+        await withCheckedContinuation { continuation in
+            UIPasteboard.general.detectPatterns(for: [\UIPasteboard.DetectedValues.probableWebURL]) { @Sendable result in
+                let found = (try? result.get())?.contains(\UIPasteboard.DetectedValues.probableWebURL) ?? false
+                continuation.resume(returning: found)
+            }
+        }
+    }
+
+    nonisolated private static func firstLink(_ text: String) -> String? {
+        text.split(whereSeparator: \.isWhitespace).map(String.init)
+            .first { $0.hasPrefix("http://") || $0.hasPrefix("https://") }
     }
 }
 

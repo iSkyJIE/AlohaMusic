@@ -3660,11 +3660,10 @@ public final class PlayerViewModel {
             cachedResolver = subscription.makeResolver(
                 settings: settings, extraProviders: lx.0 + ext.0 + plugin.0,
                 extraOrder: lx.1 + ext.1 + plugin.1,
-                // Catalog companion lookup through plugin
-                // catalogs only (Jack 2026-12-14: no host
-                // QQ/NetEase/Kuwo/Migu catalogs): the channel
-                // plugins that are in use, plus the global
-                // platform plugins.
+                // Catalog companion lookup: channel plugin in
+                // use, else host Yingxia catalog behind the
+                // gate (Jack 2026-12-14 15:44 HST), plus the
+                // global platform plugins.
                 catalogs: [MusicPlatform.qq, .netease, .kuwo, .migu]
                     .filter { AlohaChannelPlugin.isAvailable($0) }
                     .map { AlohaChannelCatalog(platform: $0) as any MusicCatalogSource }

@@ -358,13 +358,13 @@ public actor MusicPlaylistMatcher {
     /// (Yingxia `MusicSearchModel.supplementary`, `MusicSearchModel.swift:88`, c7e2eba).
     public static let supplementary: Set<MusicPlatform> = [.migu, .kuwo]
 
-    /// No built-in catalogs (Jack 2026-12-14: platform
-    /// parsing lives in plugins, none in the host). Callers
-    /// supply the channel/global plugin catalogs (QQ, NetEase,
-    /// Migu, Kuwo order kept there); the default is empty, so
-    /// a matcher built without catalogs matches nothing.
+    /// The default catalogs in Yingxia's order: QQ, NetEase, Migu, Kuwo
+    /// (Yingxia `MusicSearchModel.defaultCatalogs`,
+    /// `Sources/TVCore/MusicSearchModel.swift:71-74`, HEAD 016a5780;
+    /// Jack 2026-12-14 15:44 HST: 宿主目录按映匣恢复). Callers that
+    /// gate on the added official source pass their own list.
     public static func defaultCatalogs() -> [any MusicCatalogSource] {
-        []
+        [QQMusicCatalog(), NeteaseMusicCatalog(), MiguMusicCatalog(), KuwoMusicCatalog()]
     }
 
     let catalogs: [any MusicCatalogSource]

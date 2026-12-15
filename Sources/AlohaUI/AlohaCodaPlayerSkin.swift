@@ -1293,7 +1293,7 @@ struct CodaPlayerSkinView: View {
         case .comments:
             if let track = player.currentTrack, let commentsStore,
                commentsStore.trackKey == AlohaSongCommentsStore.key(for: track) {
-                AlohaSongCommentsColumn(track: track, model: commentsStore,
+                AlohaSongCommentsColumn(track: track, model: commentsStore, accent: accent,
                                         onLogin: { openCommentsLogin(commentsStore) })
                     .id(commentsStore.trackKey)
                     .transition(.opacity)
@@ -1334,7 +1334,7 @@ struct CodaPlayerSkinView: View {
                     onControlsVisibilityChange: onControlsVisibilityChange)
                     .id(key)
             } else if store.isLoading {
-                ProgressView().controlSize(.small).tint(.white)
+                AlohaLoadingMark(size: 44, color: accent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(key)
             } else {
@@ -1462,7 +1462,7 @@ struct CodaPlayerSkinView: View {
             } label: {
                 HStack(spacing: 4) {
                     if player.changingQuality {
-                        ProgressView().controlSize(.mini).tint(.white)
+                        AlohaLoadingMark(size: 12, color: accent)
                     } else if level == .lossless || level == .hires || level == .master
                         || level == .highest {
                         AlohaQualityWaveMark()
@@ -1599,7 +1599,8 @@ struct CodaPlayerSkinView: View {
         .accessibilityValue(active ? L.string("coda.player.enabled") : "")
     }
 
-    /// Play/pause with the loading spinner inside the button,
+    /// Play/pause with Aloha's loading mark (Settings
+    /// dots/Classic, theme accent) inside the button,
     /// still tappable while resolving — including while
     /// playing (PlayerBar.swift:1078-1105). Aloha exposes no
     /// buffering flag, so resolving is the loading signal.
@@ -1612,7 +1613,7 @@ struct CodaPlayerSkinView: View {
         } label: {
             ZStack {
                 if loading {
-                    ProgressView().tint(.white)
+                    AlohaLoadingMark(size: size, color: accent)
                 } else {
                     Image(systemName: icon)
                         .font(.system(size: size, weight: .semibold))
@@ -1931,10 +1932,13 @@ private struct AlohaCodaLyricsColumn: View {
         // `lineIndex(at:)` scan per realised line per tick.
         let active = activeLines
         GeometryReader { viewport in
-            let fontSize = min(48, max(36, 36 + (viewport.size.width - 600) * 0.035)).rounded()
+            // 2026-12-14 Jack: 简约歌词套我们歌词样式——字号按
+            // LyricsLook.scale 缩放本列自身字号（同 LyricsView
+            // scaledFontSize，映匣 MusicLyricsLook.scale）。
+            let fontSize = (min(48, max(36, 36 + (viewport.size.width - 600) * 0.035)).rounded()) * LyricsLook.shared.scale
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 25 * fontSize / 36) {
+                    LazyVStack(alignment: .leading, spacing: 25 * fontSize / 36 * LyricsLook.shared.lineSpacing) {
                         Color.clear.frame(height: viewport.size.height * anchor.y)
                         if let lyrics {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
@@ -2379,12 +2383,14 @@ private struct AlohaCodaLyricsColumn: View {
                 if showsTranslation, let translation = line.translation,
                    !translation.isEmpty {
                     Text(store.displayText(translation))
-                        .font(.system(
-                            size: UIFont.preferredFont(forTextStyle: .title3).pointSize,
+                        .font(LyricsLook.shared.font(
+                            size: UIFont.preferredFont(forTextStyle: .title3).pointSize * LyricsLook.shared.scale,
                             weight: .bold))
                         .padding(.top, 7)
                         .padding(.bottom, 4)
-                        .foregroundStyle(.white.opacity(isActive ? 0.76 : 0.25))
+                        .foregroundStyle(isActive
+                            ? LyricsLook.shared.sung(.white.opacity(0.76))
+                            : LyricsLook.shared.upcoming(.white.opacity(0.25)))
                 }
             }
             .foregroundStyle(.white)
@@ -2394,7 +2400,7 @@ private struct AlohaCodaLyricsColumn: View {
             .opacity(opacity)
             .scaleEffect(isActive || browsing || seekTarget == index ? 1 : 0.98,
                          anchor: .leading)
-            .shadow(color: .white.opacity(glows ? 0.14 : 0),
+            .shadow(color: LyricsLook.shared.sung(.white).opacity(glows ? 0.14 : 0),
                     radius: glows ? 12 : 0)
             .animation(reduceMotion ? nil
                        : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
@@ -2511,13 +2517,16 @@ private struct AlohaLyricMainText: View {
                 AlohaRubyText(
                     segments: [AlohaRubySegment(text)],
                     size: size, weight: weight,
-                    color: .white.opacity(0.25),
-                    rubyColor: .white.opacity(0.25 * 0.72)
+                    color: LyricsLook.shared.upcoming(.white.opacity(0.25)),
+                    rubyColor: LyricsLook.shared.upcoming(.white.opacity(0.25 * 0.72)),
+                    rounded: LyricsLook.shared.face == .rounded
                 )
             } else {
                 Text(text)
-                    .font(.system(size: size, weight: weight))
-                    .foregroundStyle(.white.opacity(isActive ? 1 : 0.25))
+                    .font(LyricsLook.shared.font(size: size, weight: weight))
+                    .foregroundStyle(isActive
+                        ? LyricsLook.shared.sung(.white)
+                        : LyricsLook.shared.upcoming(.white.opacity(0.25)))
             }
         }
         .opacity(karaoke ? 0 : 1)
@@ -2528,7 +2537,10 @@ private struct AlohaLyricMainText: View {
                 // only while presented and playing.
                 AlohaKaraokeLyricLine(
                     text: text, syllables: syllables, size: size,
-                    weight: weight, revision: revision,
+                    weight: weight,
+                    color: LyricsLook.shared.highlight ?? LyricsLook.shared.sung(.white),
+                    rounded: LyricsLook.shared.face == .rounded,
+                    revision: revision,
                     playing: playing, lyricTime: lyricTime)
                     .padding(-8) // Native drawing reserves room for glow and lifted ascenders.
                     .allowsHitTesting(false)
@@ -5712,22 +5724,29 @@ private struct AlohaPlaybackDeviceButton: View {
 }
 
 /// Folded-phone glyph for the iPhone Duo (Jack's screenshot,
-/// 2026-12-13): one portrait phone outline, taller than wide,
-/// with the small horizontal home line near the bottom inside
-/// — like SF `iphone`, for the Duo folded. Not the earlier
-/// two-panel drawing. No SF Symbol name for the Duo is known,
-/// so this is not invented symbol guessing (an unknown name
-/// would render blank); sized to sit beside the 19pt SF
-/// device symbols.
+/// 2026-12-14, the system route picker's "iPhone扬声器" icon):
+/// a wide folded body — much wider than SF `iphone` — with
+/// near-square left corners, larger rounded right corners, the
+/// camera dot inside the top right, and the small horizontal
+/// home line centered near the bottom. No SF Symbol name for
+/// the Duo is known, so this is not invented symbol guessing
+/// (an unknown name would render blank); sized to sit beside
+/// the 19pt SF device symbols.
 private struct AlohaDuoGlyph: View {
     var body: some View {
-        ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+        ZStack {
+            UnevenRoundedRectangle(
+                topLeadingRadius: 2, bottomLeadingRadius: 2,
+                bottomTrailingRadius: 5, topTrailingRadius: 5,
+                style: .continuous)
                 .stroke(lineWidth: 1.6)
-                .frame(width: 12.5, height: 20)
+                .frame(width: 16.5, height: 20)
+            Circle()
+                .frame(width: 2.6, height: 2.6)
+                .offset(x: 4.6, y: -6.4)
             Capsule()
                 .frame(width: 5, height: 1.6)
-                .padding(.bottom, 2.6)
+                .offset(y: 7.2)
         }
         .frame(width: 24, height: 21)
     }
@@ -6052,6 +6071,8 @@ final class AlohaSongCommentsStore: ObservableObject {
 struct AlohaSongCommentsColumn: View {
     let track: PlaylistTrack
     @ObservedObject var model: AlohaSongCommentsStore
+    /// Colour-theme accent for the loading mark.
+    let accent: Color
     /// Opens the existing login sheet for this platform when
     /// signed out; nil keeps the plain login hint.
     var onLogin: (() -> Void)? = nil
@@ -6146,7 +6167,7 @@ struct AlohaSongCommentsColumn: View {
             LazyVStack(alignment: .leading, spacing: 20) {
                 if model.comments.isEmpty {
                     if model.isLoading {
-                        ProgressView().tint(.white)
+                        AlohaLoadingMark(size: 44, color: accent)
                             .frame(maxWidth: .infinity, minHeight: 140)
                     } else if let error = model.errorMessage {
                         VStack(spacing: 16) {
@@ -6190,7 +6211,7 @@ struct AlohaSongCommentsColumn: View {
                         Button {
                             Task { await model.loadMore() }
                         } label: {
-                            if model.isLoadingMore { ProgressView().tint(.white) }
+                            if model.isLoadingMore { AlohaLoadingMark(size: 24, color: accent) }
                             else {
                                 Text(L.string(model.loadMoreError == nil
                                               ? "coda.comments.loadMore" : "coda.comments.retry"))
@@ -6346,7 +6367,7 @@ struct AlohaSongCommentsColumn: View {
                         }
                     } label: {
                         Group {
-                            if model.isSubmitting { ProgressView().tint(.white) }
+                            if model.isSubmitting { AlohaLoadingMark(size: 24, color: accent) }
                             else { Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)) }
                         }
                         .frame(width: 42, height: 42)
@@ -6681,7 +6702,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         // (NowPlayingAddToPlaylistColumn.swift:145-152).
         .modifier(AlohaPlayerPanelKeyboardInset())
         .disabled(isSaving)
-        .overlay { if isSaving { ProgressView().tint(.white) } }
+        .overlay { if isSaving { AlohaLoadingMark(size: 36, color: accent) } }
         .task(id: platforms.map(\.provider).joined(separator: "|")) {
             await loadPlatforms()
         }
@@ -7364,7 +7385,7 @@ private struct AlohaCodaQueueView: View {
             Button(role: .destructive) {
                 player.removeUpNext(trackIndex: item.trackIndex)
             } label: {
-                Label(L.string("coda.queue.remove"), systemImage: "minus.circle")
+                Label(L.string("coda.queue.remove"), menuIcon: "minus.circle")
             }
         }
         .accessibilityAction(named: Text(L.string("coda.queue.moveUp"))) {
@@ -8221,8 +8242,11 @@ private struct AlohaSourcePickerSheet: View {
             .disabled(player.changingQuality)
             .overlay {
                 if player.changingQuality {
-                    ProgressView(L.string("coda.sourcePicker.switching"))
-                        .padding(16)
+                    VStack(spacing: 12) {
+                        AlohaLoadingMark(size: 36, color: player.themeAccent)
+                        Text(L.string("coda.sourcePicker.switching"))
+                    }
+                    .padding(16)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
@@ -8451,7 +8475,7 @@ private struct AlohaSourcePickerSheet: View {
             if section.rows.isEmpty {
                 if isComparing {
                     HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
+                        AlohaLoadingMark(size: 20, color: player.themeAccent)
                         Text(L.string("coda.sourcePicker.loadingQuality"))
                             .foregroundStyle(.secondary)
                     }
@@ -8635,7 +8659,7 @@ private struct AlohaSourceOptionLabel: View {
             }
             Spacer(minLength: 8)
             if isLoading {
-                ProgressView().controlSize(.small)
+                AlohaLoadingMark(size: 20, color: accent)
             } else if isCurrent {
                 Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(accent)
             } else if isAvailable {

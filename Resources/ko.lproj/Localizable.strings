@@ -826,7 +826,7 @@
 "settings.appearance.collapseTabBar" = "스크롤 시 탭 막대 축소";
 "settings.appearance.iconStyle" = "아이콘 스타일";
 "settings.appearance.iconStyleSystem" = "시스템 기호";
-"settings.appearance.miniBarStyle" = "미니 바 스타일";
+"settings.appearance.miniBarStyle" = "스타일";
 "settings.appearance.miniBarAloha" = "클래식";
 "settings.appearance.miniBarCoda" = "몰입";
 "settings.appearance.contentScript" = "소스 텍스트를 앱의 문자로 표시";
@@ -1092,6 +1092,8 @@
 "accounts.qr.singleDeviceHint" = "기기가 하나뿐인가요? QR 코드를 캡처한 뒤 %@의 스캐너에서 사진 보관함으로 인식하고 여기로 돌아오세요. 앨범 인식을 지원하지 않을 수 있으며 다른 기기가 필요할 수 있습니다";
 "accounts.qr.waitingScan" = "스캔 대기 중";
 "accounts.remove.button" = "계정 제거";
+"accounts.moveUp" = "위로 이동";
+"accounts.moveDown" = "아래로 이동";
 "accounts.remove.message" = "이 기기에 저장된 로그인 자격 증명을 제거합니다. 나중에 다시 로그인할 수 있습니다.";
 "accounts.remove.title" = "이 계정을 제거할까요?";
 "accounts.validity" = "로그인 상태: %@";
@@ -1383,6 +1385,10 @@
 "coda.sort.artistName" = "아티스트 이름";
 "coda.share" = "공유";
 "coda.viewArtist" = "아티스트 보기";
+"coda.songMenu.collect" = "컬렉션…";
+"coda.songMenu.viewArtist" = "아티스트 보기: %@";
+"coda.songMenu.copyLink" = "링크 복사";
+"coda.songMenu.linkCopied" = "링크가 복사되었습니다";
 "coda.albumDescription" = "앨범 소개";
 "coda.playlistDescription" = "플레이리스트 소개";
 "coda.artistDescription" = "아티스트 소개";
@@ -1577,3 +1583,7 @@
 "accounts.login.phoneInvalid" = "11자리 중국 본토 전화번호를 입력하세요";
 "accounts.login.phoneCodeMissing" = "전화번호와 문자 인증 코드를 입력하세요";
 "accounts.login.noCredentials" = "플랫폼이 로그인 정보를 반환하지 않았습니다";
+
+"plugin.page.closed" = "웹페이지가 닫혔습니다";
+"plugin.page.lost" = "웹페이지가 시스템에 의해 중단되었습니다";
+"plugin.page.onlyLogin" = "웹페이지는 로그인 화면이 열려 있을 때만 표시할 수 있습니다";

@@ -150,7 +150,7 @@ private struct MusicLikedArtistRow: View {
             Button(role: .destructive) {
                 Task { await viewModel.toggleLike(artist: artist) }
             } label: {
-                Label(L.string("favorites.unlike"), systemImage: "heart.slash")
+                Label(L.string("favorites.unlike"), menuIcon: "heart.slash")
             }
         }
     }
