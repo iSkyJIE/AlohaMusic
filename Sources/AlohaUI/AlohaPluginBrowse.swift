@@ -802,7 +802,7 @@ enum AlohaChannelPlugin {
     /// The host catalog for a channel, nil for channels the
     /// host does not search (apple/spotify/kugou/qishui are
     /// metadata/import only).
-    static func hostCatalog(_ platform: MusicPlatform) -> (any MusicCatalogSource)? {
+    nonisolated static func hostCatalog(_ platform: MusicPlatform) -> (any MusicCatalogSource)? {
         switch platform {
         case .qq: QQMusicCatalog()
         case .netease: NeteaseMusicCatalog()
@@ -815,7 +815,7 @@ enum AlohaChannelPlugin {
     /// Host collection source (QQ/NetEase albums+playlists+
     /// shelves, Yingxia MusicCollectionCatalogs.swift /
     /// MusicNeteaseCollections.swift).
-    static func hostCollectionSource(_ platform: MusicPlatform) -> (any MusicCollectionSource & MusicBrowseSource)? {
+    nonisolated static func hostCollectionSource(_ platform: MusicPlatform) -> (any MusicCollectionSource & MusicBrowseSource)? {
         switch platform {
         case .qq: QQMusicCatalog()
         case .netease: NeteaseMusicCatalog()
