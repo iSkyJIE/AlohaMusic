@@ -431,6 +431,33 @@ struct MusicCollectionView: View {
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player)
+        // 沉浸 landscape Cover Flow (Coda AlbumDetailView
+        // .swift:58 / PlaylistDetailView.swift:142: album
+        // and playlist details publish their songs
+        // unconditionally; PhoneCoverFlow.swift:82-85,
+        // 157-176 a detail row whatever tab pushed it).
+        // This host collection page — the page a
+        // favourited playlist/album opens into — never
+        // published, so landscape inside it had no Cover
+        // Flow (Jack 2026-12-14). Song covers fall back
+        // to the collection cover (Coda PhoneFlowSongs
+        // .cover, PhoneCoverFlow.swift:91-92); loading
+        // shows the row's loading state, a failed load
+        // does not (AlbumDetailView.swift:58
+        // `isLoading && errorMessage == nil`).
+        .alohaPhoneCoverFlow(
+            title: collection.title,
+            items: tracks.enumerated().map { index, track in
+                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
+                                   coverURL: track.coverURLString.flatMap(URL.init(string:))
+                                       ?? apple?.artworkURL ?? collection.artworkURL,
+                                   title: track.title, subtitle: track.displayArtist ?? "")
+            },
+            isLoading: isLoading && !loadFailed,
+            settings: viewModel.settingsStore.settings,
+            player: viewModel.player, current: nil,
+            isDetail: true,
+            onPlay: { playTracks(from: $0) })
         // (G1) The edit mode's bar while the picker is active —
         // Yingxia `.musicPickerBar(picker, tracks: tracks)`
         // (`App/MusicView.swift:1083`): pinned to the bottom of

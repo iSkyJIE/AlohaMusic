@@ -3801,6 +3801,33 @@ struct TrackListView: View {
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
+        // 沉浸 landscape Cover Flow (Coda PlaylistDetail
+        // View.swift:142: a playlist detail publishes
+        // its songs unconditionally; PhoneCoverFlow
+        // .swift:157-176 a detail row whatever tab
+        // pushed it) — an own/favourited playlist's page
+        // never published, so landscape inside it had
+        // no Cover Flow (Jack 2026-12-14). The row is
+        // the shown (filtered) songs; a tap plays the
+        // whole playlist from that song, as the row
+        // tap does (tracksSection).
+        .alohaPhoneCoverFlow(
+            title: currentPlaylist.displayTitle,
+            items: shownTracks.enumerated().map { index, track in
+                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
+                                   coverURL: track.coverURLString.flatMap(URL.init(string:)),
+                                   title: track.title, subtitle: track.displayArtist ?? "")
+            },
+            isLoading: false,
+            settings: viewModel.settingsStore.settings,
+            player: viewModel.player, current: nil,
+            isDetail: true,
+            onPlay: { shownIndex in
+                guard shownTracks.indices.contains(shownIndex) else { return }
+                let track = shownTracks[shownIndex]
+                let index = currentPlaylist.tracks.firstIndex(where: { $0.id == track.id }) ?? 0
+                player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
+            })
         // (1.0.116) The filter field (Yingxia
         // `.musicOwnSearch(text:prompt:)`,
         // `App/MusicPlaylistViews.swift:288-291`): the same
