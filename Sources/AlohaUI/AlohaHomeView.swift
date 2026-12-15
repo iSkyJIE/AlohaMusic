@@ -1033,9 +1033,14 @@ struct AlohaRootView: View {
             // derives the row from tab+path,
             // IOSMainWindow.swift:1008-1026).
             .overlay { AlohaCoverFlowRootOverlay(expected: coverFlowChrome.current, gated: true, settings: viewModel.settingsStore.settings) }
-            .overlay(alignment: .bottom) {
+            .overlay {
                 if orientation.isLandscape, miniBarStyle == .coda {
-                    AlohaLandscapeChromeBar(
+                    // Coda IOSMainWindow.swift:1028-1042
+                    // ZStack form (see app root): ignores
+                    // on the stack, never on the bar.
+                    ZStack {
+                        Color.clear
+                        AlohaLandscapeChromeBar(
                         player: viewModel.player,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         // Coda bar current
@@ -1046,7 +1051,8 @@ struct AlohaRootView: View {
                         current: coverFlowChrome.current ?? coverFlowCenter.top?.current,
                         onSelect: { AlohaCoverFlowChrome.shared.request($0) })
                         .frame(maxHeight: .infinity, alignment: .bottom)
-                        .ignoresSafeArea()
+                    }
+                    .ignoresSafeArea()
                 }
             }
             // 云盘 login gate (IOSMainWindow.swift:

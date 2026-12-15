@@ -852,7 +852,20 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                     if tabs.mode != .tabBar { tabs.mode = .tabBar }
                     if !tabs.sidebar.isHidden { tabs.sidebar.isHidden = true }
                     didHideBar = true
-                } else if didHideBar {
+                } else if didHideBar || tabs.isTabBarHidden {
+                    // Coda's probe unconditionally mirrors
+                    // hidesBar (IOSMainWindow.swift:
+                    // 1665-1668). Gating restore on this
+                    // probe instance's didHideBar lost the
+                    // main navigation when SwiftUI remade
+                    // the probe across a fold/turn: portrait
+                    // apply saw didHideBar false and left
+                    // the bar hidden (Jack 2026-12-14,
+                    // inner portrait 回不去主导航栏).
+                    // A hidden bar while hidesBar is false
+                    // is ours to restore; when it is not
+                    // hidden, mode/sidebar stay untouched
+                    // (long-press enlarged sidebar settles).
                     didHideBar = false
                     if tabs.mode != .automatic { tabs.mode = .automatic }
                     if tabs.sidebar.isHidden { tabs.sidebar.isHidden = false }

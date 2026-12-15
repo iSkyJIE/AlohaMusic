@@ -302,20 +302,30 @@ private struct AlohaMainNavigation: View {
             AlohaCoverFlowRootOverlay(expected: landscapeShortcut, gated: true,
                                       settings: viewModel.settingsStore.settings)
         }
-        .overlay(alignment: .bottom) {
+        .overlay {
             if showsChromeBar {
                 // LandscapeChromeBar.sideInset verbatim
                 // (GlassTabBar.swift:416-426): 52 with a
                 // home indicator, else 16 — bottom inset
                 // only; the invented `|| leading` widened
                 // the bar's margins on Duo.
-                AlohaLandscapeChromeBar(
-                    player: viewModel.player,
-                    accent: viewModel.settingsStore.settings.themeAccent,
-                    current: landscapeShortcut,
-                    onSelect: applyCoverFlowShortcut)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .ignoresSafeArea()
+                // Coda IOSMainWindow.swift:1028-1042: the
+                // ZStack ignores the safe area, the bar
+                // frames to its bottom. ignoresSafeArea on
+                // the bar itself expanded its maxHeight
+                // frame past the screen bottom, clipping
+                // the row half off on Duo inner landscape
+                // (Jack 2026-12-14).
+                ZStack {
+                    Color.clear
+                    AlohaLandscapeChromeBar(
+                        player: viewModel.player,
+                        accent: viewModel.settingsStore.settings.themeAccent,
+                        current: landscapeShortcut,
+                        onSelect: applyCoverFlowShortcut)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .ignoresSafeArea()
             }
         }
         // Geometry only refreshes the shared window
