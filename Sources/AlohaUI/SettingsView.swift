@@ -5310,8 +5310,11 @@ struct AlohaSourcesAccountsView: View {
 
     private func stat(_ value: Int, _ label: String, symbol: String, tint: Color) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(tint).frame(width: 40, height: 40)
+            // Two icon styles (Jack 2026-12-14): Kubai
+            // artwork / system symbol via GlyphTile, same
+            // mapping as the rows below.
+            GlyphTile(symbol: KubaiSymbols.artwork(symbol, tint: tint) ?? symbol,
+                      tint: tint, size: 40)
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(value)").font(.system(size: 26, weight: .bold, design: .rounded))
                     .monospacedDigit().contentTransition(.numericText())
@@ -5357,7 +5360,11 @@ struct AlohaSourcesAccountsView: View {
                     Button {
                         withAnimation(.smooth(duration: 0.3)) { filter = kind }
                     } label: {
-                        Label(L.string(kind.titleKey), systemImage: kind.symbol)
+                        HStack(spacing: 6) {
+                            GlyphTile(symbol: KubaiSymbols.artwork(kind.symbol, tint: accent) ?? kind.symbol,
+                                      tint: filter == kind ? accent : .secondary, size: 16)
+                            Text(L.string(kind.titleKey))
+                        }
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1).fixedSize()
                             .foregroundStyle(filter == kind ? accent : .secondary)
