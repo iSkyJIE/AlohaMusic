@@ -1168,6 +1168,7 @@ final class AlohaPlatformLoginSession: ObservableObject {
             AlohaDiagnostics.shared.record("\(source) 登录凭证保存失败：\(error.localizedDescription)",
                                            level: "error", tag: "account")
             login.status = error.localizedDescription
+            login.message = error.localizedDescription
         }
     }
 }
