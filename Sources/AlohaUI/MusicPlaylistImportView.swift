@@ -153,14 +153,12 @@ struct MusicPlaylistImportView: View {
             Task { await addOwn() }
             return
         }
-        // Jack 2026-12-14: all platform parsing is in plugins.
-        // The link is read by its aloha-<platform> plugin source
-        // (catalog@1.getPlaylistDetail — qq/netease/kuwo/migu/
-        // apple/spotify/kugou/qishui alike); no plugin, the
-        // clear plugin copy, never a host reader. Matching
-        // catalogs likewise come only from plugins (channel
-        // plugins, user music extensions, global platforms).
-        // No source = no matches.
+        // The link is read by its real platform plugin when
+        // installed, else by the host Yingxia readers behind
+        // the added tvbox official source (Jack 2026-12-14
+        // 15:44 HST). Matching catalogs likewise: channel
+        // plugin or host catalog, user music extensions,
+        // global platforms. No source = no matches.
         let channelCatalogs: [any MusicCatalogSource] =
             [MusicPlatform.qq, .netease, .migu, .kuwo]
             .filter { AlohaChannelPlugin.isAvailable($0) }

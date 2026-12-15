@@ -457,24 +457,27 @@ struct MusicCollectionView: View {
     /// come from the chart endpoint (see
     /// QQMusicCatalog.tracks(of:)).
     private var source: (any MusicCollectionSource)? {
-        // Only the listener's own libraries are host-served;
-        // QQ/NetEase collections come from their channel
-        // plugins in `loadTracks` (Jack 2026-12-14: no host
-        // catalog fallback behind an added address).
+        // Own libraries always host-served; QQ/NetEase
+        // collections come from a real channel plugin in
+        // `loadTracks`, else the host Yingxia catalog behind
+        // the added tvbox official source (Jack 2026-12-14
+        // 15:44 HST).
         switch collection.platform {
         case .server: return MusicServerCatalog()
         case .local: return MusicLocalCatalog()
-        case .qq, .netease, .kuwo, .migu, .ext: return nil
+        case .qq, .netease:
+            return AlohaChannelPlugin.hostAvailable(collection.platform.rawValue)
+                ? AlohaChannelPlugin.hostCollectionSource(collection.platform) : nil
+        case .kuwo, .migu, .ext: return nil
         }
     }
 
     private func loadTracks() async {
-        // Channel plugin present → it reads the collection
-        // (catalog@1.getPlaylistDetail / getAlbumDetail);
-        // absent → the error state below, never a host catalog
-        // (Jack 2026-12-14).
-        if AlohaChannelPlugin.isAvailable(collection.platform),
-           let plugin = AlohaChannelPlugin.platform(collection.platform.rawValue) {
+        // Real channel plugin present → it reads the
+        // collection (catalog@1.getPlaylistDetail /
+        // getAlbumDetail); absent → the host catalog source
+        // below, behind the official-source gate.
+        if let plugin = AlohaChannelPlugin.platform(collection.platform.rawValue) {
             guard !isLoading else { return }
             isLoading = true; loadError = nil
             defer { isLoading = false }
@@ -648,8 +651,9 @@ struct MusicCollectionView: View {
     /// album, so the title has to match after normalizing (the
     /// search already ranks by title).
     private func loadAppleEnrichment() async {
-        // Apple metadata only through its channel plugin
-        // (Jack 2026-12-14); no plugin, header stays as is.
+        // Apple metadata through its channel plugin, else
+        // the host Apple catalog behind the gate; neither,
+        // header stays as is.
         guard AlohaChannelPlugin.isAvailable("apple"),
               collection.kind == .album else { return }
         let query = ([collection.title] + [collection.subtitle].compactMap { $0 }).joined(separator: " ")

@@ -687,19 +687,20 @@ enum AlohaYouTubePlugin {
 }
 
 // MARK: - Channel plugins qq/netease/kuwo/migu/apple/spotify/kugou/qishui
-// (Jack 2026-12-12; spotify/kugou/qishui + lyrics/import 2026-12-14)
+// (Jack 2026-12-12; spotify/kugou/qishui + lyrics/import 2026-12-14;
+// host catalog restored 2026-12-14 15:44 HST)
 //
-// Original catalog content is not built in either: each channel
-// works through its installed+enabled+used AlohaPlugin
-// (search@1 / catalog@1 / lyrics@1, catalog only — playback
-// still resolves through LX sources unchanged). All platform
-// parsing lives in the plugin (the 官方源 plugin's aloha-qq /
-// aloha-netease / aloha-kuwo / aloha-migu / aloha-apple /
-// aloha-spotify / aloha-kugou / aloha-qishui sources): playlist
-// import reads and QQ/NetEase/Kuwo lyrics go through here, and
-// without the plugin they fail with the clear no-source copy —
-// the host has no platform reader or lyric endpoint to fall
-// back to.
+// 映匣是怎样的，我们本身的音乐就是怎样 (Jack 2026-12-14): the
+// host catalog is Yingxia's again — QQ/NetEase/Kuwo/Migu/Apple
+// search, shelves, playlists, albums, artists, lyrics in
+// AlohaCore (MusicCatalogs/MusicMiguKuwo/MusicCollectionCatalogs/
+// NeteaseCollections/AppleMusicCatalog/SpotifyClient), gated on
+// the added tvbox official source (or the 官方源 plugin card on).
+// The 官方源 plugin itself only resolves playback (tvbox six
+// channels). A real platform plugin installed+enabled+used for
+// a channel still wins over the host catalog for that channel;
+// without either, the channel fails with the clear no-source
+// copy. Playback resolution never happens in the host.
 @MainActor
 enum AlohaChannelPlugin {
     /// Channel ids (MusicPlatform raw values). A channel is
@@ -712,32 +713,31 @@ enum AlohaChannelPlugin {
     static func providerID(_ id: String) -> String {
         platform(id)?.provider ?? "aloha-" + id
     }
-    /// Channels the one 官方源 plugin answers internally
-    /// (Yingxia catalogs inside aloha-original).
-    static let officialChannels = ["qq", "netease", "kuwo", "migu", "apple"]
+    /// A real platform plugin for the channel, if one is
+    /// installed+enabled+used. The 官方源 plugin is NOT one:
+    /// it only resolves playback, it serves no catalog
+    /// (Jack 2026-12-14 15:44 HST; the officialsingle
+    /// x.aloha.channel@1 internal-catalog fallback is gone).
     static func platform(_ id: String) -> AlohaScriptPlatform? {
         let browsing = AlohaPluginManager.shared.browsingPlatforms
-        if let real = browsing.first(where: { $0.provider == "aloha-" + id })
-            ?? browsing.first(where: { $0.provider == id }) {
-            return real
-        }
-        // 单映匣官方源可用 (Jack 2026-12-14): with only the 官方源
-        // plugin installed+enabled+card on, its internal Yingxia
-        // catalogs serve the channel — content and playback from
-        // the single plugin, as before plugin-only. A real
-        // platform plugin above still wins when present.
-        guard officialChannels.contains(id) else { return nil }
-        let manager = AlohaPluginManager.shared
-        guard manager.officialSourcePluginActive,
-              let runtime = manager.runtime(forSource: "aloha-original"),
-              let registration = runtime.sourceRegistrations["aloha-original"],
-              registration.has("x.aloha.channel@1", "call"),
-              let source = runtime.manifest.sources.first(where: { $0.id == "aloha-original" })
-        else { return nil }
-        return AlohaScriptPlatform(runtime: runtime, source: source,
-                                   registration: registration, channelID: id)
+        return browsing.first(where: { $0.provider == "aloha-" + id })
+            ?? browsing.first(where: { $0.provider == id })
     }
-    static func isAvailable(_ id: String) -> Bool { platform(id) != nil }
+    /// Channels the host Yingxia catalog serves (search /
+    /// shelves / collections / artists / lyrics / import).
+    static let hostChannels = ["qq", "netease", "kuwo", "migu", "apple", "spotify", "kugou", "qishui"]
+    /// Host catalog gate: 单加 tvbox 地址就有内容 — the added
+    /// official source, or the 官方源 plugin card switched on
+    /// (`CloudMusicSubscription.hasOfficialSource`).
+    static var hostEnabled: Bool {
+        CloudMusicSubscription.shared?.hasOfficialSource ?? false
+    }
+    static func hostAvailable(_ id: String) -> Bool {
+        hostEnabled && hostChannels.contains(id)
+    }
+    static func isAvailable(_ id: String) -> Bool {
+        platform(id) != nil || hostAvailable(id)
+    }
     static func isAvailable(_ platform: MusicPlatform) -> Bool { isAvailable(platform.rawValue) }
     static var anyAvailable: Bool { ids.contains { isAvailable($0) } }
 
@@ -761,10 +761,48 @@ enum AlohaChannelPlugin {
 
     static func searchTracks(_ platform: MusicPlatform, query: String,
                              limit: Int = 30) async throws -> [PlaylistTrack] {
-        guard let plugin = self.platform(platform.rawValue) else { throw SourceError.noChannels }
-        let songs = try await plugin.searchSongs(keyword: query, limit: limit)
-        AlohaPluginSongRegistry.shared.remember(songs)
-        return songs.map { track($0, id: platform.rawValue) }
+        if let plugin = self.platform(platform.rawValue) {
+            let songs = try await plugin.searchSongs(keyword: query, limit: limit)
+            AlohaPluginSongRegistry.shared.remember(songs)
+            return songs.map { track($0, id: platform.rawValue) }
+        }
+        // Host Yingxia catalog (Yingxia MusicCatalog.swift /
+        // MusicMiguKuwo.swift): pages of 20 until the limit.
+        guard hostAvailable(platform.rawValue),
+              let catalog = hostCatalog(platform) else { throw SourceError.noChannels }
+        var tracks = try await catalog.search(query, page: 1)
+        var page = 2
+        while tracks.count < limit, page <= 3 {
+            let more = (try? await catalog.search(query, page: page)) ?? []
+            if more.isEmpty { break }
+            tracks += more
+            page += 1
+        }
+        return Array(tracks.prefix(limit))
+    }
+
+    /// The host catalog for a channel, nil for channels the
+    /// host does not search (apple/spotify/kugou/qishui are
+    /// metadata/import only).
+    static func hostCatalog(_ platform: MusicPlatform) -> (any MusicCatalogSource)? {
+        switch platform {
+        case .qq: QQMusicCatalog()
+        case .netease: NeteaseMusicCatalog()
+        case .migu: MiguMusicCatalog()
+        case .kuwo: KuwoMusicCatalog()
+        case .ext, .server, .local: nil
+        }
+    }
+
+    /// Host collection source (QQ/NetEase albums+playlists+
+    /// shelves, Yingxia MusicCollectionCatalogs.swift /
+    /// MusicNeteaseCollections.swift).
+    static func hostCollectionSource(_ platform: MusicPlatform) -> (any MusicCollectionSource & MusicBrowseSource)? {
+        switch platform {
+        case .qq: QQMusicCatalog()
+        case .netease: NeteaseMusicCatalog()
+        case .migu, .kuwo, .ext, .server, .local: nil
+        }
     }
 
     /// search@1.searchPlaylists as collections (qq/netease
@@ -772,8 +810,25 @@ enum AlohaChannelPlugin {
     /// albums). Kuwo/migu return none.
     static func searchCollections(_ id: String, query: String,
                                   kind: MusicCollection.Kind) async throws -> [MusicCollection] {
-        guard let plugin = platform(id), let platform = MusicPlatform(rawValue: id) else {
+        guard let platform = MusicPlatform(rawValue: id) else {
             throw SourceError.noChannels
+        }
+        guard let plugin = platform(id) else {
+            // Host catalog: QQ/NetEase collection search;
+            // Apple albums as collections (metadata only).
+            guard hostAvailable(id) else { throw SourceError.noChannels }
+            if id == "apple" {
+                guard kind == .album else { return [] }
+                return try await appleAlbums(query: query).map {
+                    MusicCollection(kind: .album, platform: platform,
+                                    collectionID: $0.collectionID ?? "",
+                                    title: $0.title, subtitle: $0.artist,
+                                    artworkURLString: $0.artworkURLString,
+                                    trackCount: $0.trackCount)
+                }
+            }
+            guard let source = hostCollectionSource(platform) else { return [] }
+            return try await source.searchCollections(query, kind: kind, page: 1)
         }
         let value = try await plugin.call("search@1", "searchPlaylists",
                                           .string(query), .number(30), .number(0))
@@ -790,7 +845,41 @@ enum AlohaChannelPlugin {
     /// (apple: an album's tracks).
     static func playlistTracks(_ id: String, playlistId: String) async throws
         -> (title: String?, tracks: [PlaylistTrack]) {
-        guard let plugin = platform(id) else { throw SourceError.noChannels }
+        guard let plugin = platform(id) else {
+            // Host catalog: QQ/NetEase collection tracks,
+            // Kuwo/Migu playlist reads, Apple album tracks.
+            guard hostAvailable(id) else { throw SourceError.noChannels }
+            switch id {
+            case "qq", "netease":
+                guard let platform = MusicPlatform(rawValue: id),
+                      let source = hostCollectionSource(platform) else {
+                    throw SourceError.noChannels
+                }
+                let collection = MusicCollection(
+                    kind: .playlist, platform: platform,
+                    collectionID: playlistId, title: playlistId)
+                return (nil, try await source.tracks(of: collection))
+            case "kuwo":
+                let found = try await KuwoMusicCatalog()
+                    .playlist(id: playlistId, limit: MusicCollections.trackLimit)
+                return (found.name, found.tracks)
+            case "migu":
+                let found = try await MiguMusicCatalog()
+                    .playlist(id: playlistId, limit: MusicCollections.trackLimit)
+                return (found.name, found.tracks)
+            case "apple":
+                let tracks = try await appleAlbumTracks(collectionID: playlistId)
+                return (nil, tracks.map {
+                    PlaylistTrack(videoId: $0.trackID ?? "", title: $0.title,
+                                  artist: $0.artist,
+                                  durationSeconds: $0.durationSeconds,
+                                  coverURLString: $0.artworkURLString,
+                                  album: $0.album)
+                })
+            default:
+                throw SourceError.noChannels
+            }
+        }
         let playlist = AlohaPluginPlaylist(
             id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
             ownerID: nil, isOwned: nil, isSubscribed: nil,
@@ -817,8 +906,13 @@ enum AlohaChannelPlugin {
             throw MusicPlaylistImportError.unrecognized
         }
         guard let plugin = platform(id) else {
-            throw MusicPlaylistImportError.failed(
-                "\(link.service.name) playlists are read by the \(link.service.name) plugin.")
+            // Host Yingxia readers (MusicPlaylistReaders.swift)
+            // behind the official-source gate.
+            guard hostAvailable(id) else {
+                throw MusicPlaylistImportError.failed(
+                    "\(link.service.name) playlists are read by the \(link.service.name) plugin.")
+            }
+            return try await MusicPlaylistReader().readHost(link)
         }
         var data: AlohaPluginData = [
             "playlistId": .string(link.id),
@@ -865,7 +959,13 @@ enum AlohaChannelPlugin {
     static func fetchSpotifyPlaylist(playlistId: String, sourceInput: String) async throws
         -> SavedPlaylist
     {
-        guard let plugin = platform("spotify") else { throw SourceError.noChannels }
+        guard let plugin = platform("spotify") else {
+            // Host Spotify reader (SpotifyClient.swift, embed
+            // page, no login) behind the gate.
+            guard hostAvailable("spotify") else { throw SourceError.noChannels }
+            return try await SpotifyClient().fetchPlaylist(
+                playlistId: playlistId, sourceInput: sourceInput)
+        }
         let playlist = AlohaPluginPlaylist(
             id: playlistId, title: playlistId, coverURL: nil, trackCount: 0,
             ownerID: nil, isOwned: nil, isSubscribed: nil,
@@ -904,10 +1004,16 @@ enum AlohaChannelPlugin {
     /// Throws `SourceError.noResource` when no plugin serves
     /// the platform or it has no lyric for the song.
     static func lyrics(_ platform: MusicPlatform, songID: String) async throws -> Lyrics {
+        // No real platform plugin: host Yingxia lyric
+        // endpoints (OnlineLyrics) behind the gate.
+        if self.platform(platform.rawValue) == nil,
+           hostAvailable(platform.rawValue) {
+            return try await OnlineLyrics.fetch(
+                platform: platform, songID: songID, session: .shared)
+        }
         let provider = providerID(platform.rawValue)
         let manager = AlohaPluginManager.shared
-        guard manager.canFetchLyrics(provider: provider)
-                || self.platform(platform.rawValue)?.channelID != nil else {
+        guard manager.canFetchLyrics(provider: provider) else {
             throw SourceError.noResource
         }
         let song = AlohaPluginSongRegistry.shared.song(provider: provider, id: songID)
@@ -915,14 +1021,7 @@ enum AlohaChannelPlugin {
                 id: songID, title: "", artists: "", album: "", coverURL: nil,
                 duration: 0, fee: 0,
                 data: [AlohaPluginData.handleKey: .string(songID)], provider: provider)
-        let fetched: AlohaPluginLyrics?
-        if let channel = self.platform(platform.rawValue), channel.channelID != nil {
-            let value = try await channel.call(
-                "lyrics@1", "getLyrics", AlohaPluginModels.json(song))
-            fetched = try AlohaPluginModels.lyrics(value)
-        } else {
-            fetched = try await manager.lyrics(provider: provider, song: song)
-        }
+        let fetched = try await manager.lyrics(provider: provider, song: song)
         guard let plugin = fetched else {
             throw SourceError.noResource
         }
@@ -945,7 +1044,10 @@ enum AlohaChannelPlugin {
 
     // Apple metadata shapes for the search page / album page.
     static func appleSongs(query: String) async throws -> [AppleMusicMetadata] {
-        guard let plugin = platform("apple") else { throw SourceError.noChannels }
+        guard let plugin = platform("apple") else {
+            guard hostAvailable("apple") else { throw SourceError.noChannels }
+            return try await hostApple.searchSongs(query)
+        }
         return try await plugin.searchSongs(keyword: query, limit: 25).map {
             AppleMusicMetadata(kind: .song, trackID: $0.id,
                                collectionID: $0.data["collectionId"]?.string,
@@ -958,7 +1060,10 @@ enum AlohaChannelPlugin {
     }
 
     static func appleAlbums(query: String) async throws -> [AppleMusicMetadata] {
-        guard let plugin = platform("apple") else { throw SourceError.noChannels }
+        guard let plugin = platform("apple") else {
+            guard hostAvailable("apple") else { throw SourceError.noChannels }
+            return try await hostApple.searchAlbums(query)
+        }
         let value = try await plugin.call("search@1", "searchPlaylists",
                                           .string(query), .number(25), .number(0))
         return AlohaPluginModels.playlists(value, provider: providerID("apple")).map {
@@ -969,7 +1074,17 @@ enum AlohaChannelPlugin {
         }
     }
 
+    /// Host Apple metadata catalog, storefronts following
+    /// the interface language.
+    static var hostApple: AppleMusicCatalog {
+        AppleMusicCatalog(languageCode: AppLanguage.resolvedLanguage())
+    }
+
     static func appleAlbumTracks(collectionID: String) async throws -> [AppleMusicMetadata] {
+        if platform("apple") == nil {
+            guard hostAvailable("apple") else { throw SourceError.noChannels }
+            return try await hostApple.albumTracks(collectionID: collectionID)
+        }
         let result = try await playlistTracks("apple", playlistId: collectionID)
         return result.tracks.map {
             AppleMusicMetadata(kind: .song, trackID: $0.videoId, collectionID: collectionID,
@@ -977,6 +1092,46 @@ enum AlohaChannelPlugin {
                                artworkURLString: $0.coverURLString,
                                durationSeconds: $0.durationSeconds)
         }
+    }
+
+    /// Artist search: real plugin first, else host catalog
+    /// (NetEase searchArtists / Apple searchArtists).
+    static func searchArtists(_ id: String, query: String) async -> [MusicArtist] {
+        if let plugin = platform(id) {
+            let found = (try? await plugin.searchArtists(keyword: query, limit: 10)) ?? []
+            return found.map {
+                MusicArtist(artistID: $0.id, name: $0.name,
+                            platform: MusicPlatform(rawValue: id),
+                            artworkURLString: $0.coverURL?.absoluteString)
+            }
+        }
+        guard hostAvailable(id) else { return [] }
+        if id == "netease" {
+            return (try? await NeteaseMusicCatalog().searchArtists(query, page: 1)) ?? []
+        }
+        if id == "apple" {
+            return (try? await hostApple.searchArtists(query)) ?? []
+        }
+        return []
+    }
+
+    /// An Apple artist's albums: real plugin first, else host.
+    static func appleArtistAlbums(artistID: String, name: String) async -> [AppleMusicMetadata] {
+        if let plugin = platform("apple") {
+            let artist = AlohaPluginArtist(
+                id: artistID, name: name, coverURL: nil, provider: "aloha-apple")
+            let found = (try? await plugin.artistAlbums(artist, limit: 30)) ?? []
+            return found.map { album in
+                AppleMusicMetadata(
+                    kind: .album, collectionID: album.id,
+                    artistID: artistID, title: album.title,
+                    artist: album.artistName.isEmpty ? nil : album.artistName,
+                    artworkURLString: album.coverURL?.absoluteString,
+                    trackCount: album.trackCount)
+            }
+        }
+        guard hostAvailable("apple") else { return [] }
+        return (try? await hostApple.artistAlbums(artistID: artistID)) ?? []
     }
 }
 

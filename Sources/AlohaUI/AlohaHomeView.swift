@@ -17,17 +17,17 @@ import Combine
 // bundle, zh-Hans + en); no hardcoded Chinese-only UI.
 
 
-/// One channel (QQ / NetEase) as browse shelves + album lookup,
-/// served only by its channel plugin (Jack 2026-12-14: platform
-/// parsing lives in plugins, none built in — the host
-/// QQ/NetEase catalogs no longer feed the shelves or
-/// "Go to Album", and an added official-source address alone
-/// unlocks neither). Shelves keep the host shelves' ids/titles
-/// (charts / playlists / albums) from the plugin's
-/// `coda.charts@1.getToplists`, `recommendations@1.
-/// getRecommendedCollections` and `coda.browse@1.getNewAlbums`;
-/// a capability the plugin lacks simply leaves that shelf out,
-/// and no plugin leaves the shelves empty.
+/// One channel (QQ / NetEase) as browse shelves + album lookup.
+/// A real platform plugin serves it when installed; otherwise
+/// the host Yingxia catalog does, behind the added tvbox
+/// official source (Jack 2026-12-14 15:44 HST: 单加 tvbox 地址
+/// 就有内容，宿主目录按映匣 — Yingxia MusicBrowse.swift shelves
+/// from QQMusicCatalog/NeteaseMusicCatalog browseSections).
+/// Plugin shelves keep the host shelves' ids/titles (charts /
+/// playlists / albums) from `coda.charts@1.getToplists`,
+/// `recommendations@1.getRecommendedCollections` and
+/// `coda.browse@1.getNewAlbums`; a capability the plugin lacks
+/// simply leaves that shelf out.
 struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
     let platform: MusicPlatform
     var mayBeEmpty: Bool { true }
@@ -37,7 +37,13 @@ struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
     }
 
     func browseSections() async throws -> [MusicBrowseSection] {
-        guard let plugin = await plugin() else { return [] }
+        guard let plugin = await plugin() else {
+            // Host Yingxia shelves behind the gate.
+            let enabled = await MainActor.run { AlohaChannelPlugin.hostAvailable(platform.rawValue) }
+            guard enabled, let source = AlohaChannelPlugin.hostCollectionSource(platform)
+            else { return [] }
+            return try await source.browseSections()
+        }
         var sections: [MusicBrowseSection] = []
         var attempted = false
         var answered = false
@@ -75,7 +81,13 @@ struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
     }
 
     func searchCollections(_ query: String, kind: MusicCollection.Kind, page: Int) async throws -> [MusicCollection] {
-        guard page == 1, let plugin = await plugin() else { return [] }
+        guard page == 1 else { return [] }
+        guard let plugin = await plugin() else {
+            let enabled = await MainActor.run { AlohaChannelPlugin.hostAvailable(platform.rawValue) }
+            guard enabled, let source = AlohaChannelPlugin.hostCollectionSource(platform)
+            else { return [] }
+            return try await source.searchCollections(query, kind: kind, page: page)
+        }
         switch kind {
         case .album:
             return try await plugin.searchAlbums(keyword: query, limit: 30)
@@ -87,7 +99,12 @@ struct AlohaChannelBrowseSource: MusicBrowseSource, MusicCollectionSource {
     }
 
     func tracks(of collection: MusicCollection) async throws -> [PlaylistTrack] {
-        guard let plugin = await plugin() else { throw SourceError.noChannels }
+        guard let plugin = await plugin() else {
+            let enabled = await MainActor.run { AlohaChannelPlugin.hostAvailable(platform.rawValue) }
+            guard enabled, let source = AlohaChannelPlugin.hostCollectionSource(platform)
+            else { throw SourceError.noChannels }
+            return try await source.tracks(of: collection)
+        }
         if collection.kind == .playlist {
             return try await AlohaChannelPlugin.playlistTracks(
                 platform.rawValue, playlistId: collection.collectionID).tracks
@@ -621,9 +638,9 @@ final class AlohaViewModel: ObservableObject {
     /// lists it. Sets the navigation destination; a no-op when
     /// there is nothing to look for.
     func openAlbum(for track: PlaylistTrack) async {
-        // Album lookup only through the QQ/NetEase channel
-        // plugins in use (Jack 2026-12-14); no plugin, no
-        // album page — an added address alone unlocks none.
+        // Album lookup through the QQ/NetEase channel plugin
+        // in use, else the host catalog behind the added
+        // tvbox official source (Jack 2026-12-14 15:44 HST).
         let sources: [any MusicCollectionSource] = [MusicPlatform.qq, .netease]
             .filter { AlohaChannelPlugin.isAvailable($0) }
             .map { AlohaChannelBrowseSource(platform: $0) }
