@@ -5675,13 +5675,15 @@ struct AlohaAddSourceSheet: View {
         }
         .presentationDetents([.medium, .large], selection: $detent)
         .onAppear {
-            var autofocus = true
+            // No keyboard on open (Jack 2026-12-14); tap the
+            // paste box to type. Yingxia autofocuses when
+            // empty (AddSourceSheet onAppear, SourcesLibraryView
+            // :2206-2214) — overridden here.
             #if DEBUG
             // `-qaAddSheetFull 1`: the sheet at full height
-            // without the keyboard (Yingxia :2390-2393).
-            if UserDefaults.standard.bool(forKey: "qaAddSheetFull") { detent = .large; autofocus = false }
+            // (Yingxia :2390-2393).
+            if UserDefaults.standard.bool(forKey: "qaAddSheetFull") { detent = .large }
             #endif
-            focused = autofocus
         }
         .fileImporter(isPresented: $choosesFile,
                       allowedContentTypes: [.javaScript, .plainText, .data]) { result in

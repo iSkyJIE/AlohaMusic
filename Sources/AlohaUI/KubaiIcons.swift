@@ -119,6 +119,7 @@ enum KubaiSymbols {
         "externaldrive.badge.timemachine": "k-hard-drive-indigo",
         "folder": "k-folder-blue",
         "folder.fill": "k-folder-blue",
+        "folder.badge.plus": "k-folder-blue",
         "globe": "k-globe-mint",
         "icloud.fill": "k-cloud-blue",
         "link": "k-link-blue",
