@@ -850,7 +850,7 @@
 "settings.appearance.collapseTabBar" = "滚动时收起标签栏";
 "settings.appearance.iconStyle" = "图标样式";
 "settings.appearance.iconStyleSystem" = "系统图标";
-"settings.appearance.miniBarStyle" = "迷你条风格";
+"settings.appearance.miniBarStyle" = "风格";
 "settings.appearance.miniBarAloha" = "经典";
 "settings.appearance.miniBarCoda" = "沉浸";
 "settings.appearance.contentScript" = "来源文字跟随界面简繁";

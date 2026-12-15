@@ -850,7 +850,7 @@
 "settings.appearance.collapseTabBar" = "Collapse Tab Bar When Scrolling";
 "settings.appearance.iconStyle" = "Icon Style";
 "settings.appearance.iconStyleSystem" = "System Symbols";
-"settings.appearance.miniBarStyle" = "Mini Bar Style";
+"settings.appearance.miniBarStyle" = "Style";
 "settings.appearance.miniBarAloha" = "Classic";
 "settings.appearance.miniBarCoda" = "Immersive";
 "settings.appearance.contentScript" = "Show Source Text in the App's Script";

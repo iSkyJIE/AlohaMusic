@@ -826,7 +826,7 @@
 "settings.appearance.collapseTabBar" = "捲動時收合標籤列";
 "settings.appearance.iconStyle" = "圖示樣式";
 "settings.appearance.iconStyleSystem" = "系統圖示";
-"settings.appearance.miniBarStyle" = "迷你條風格";
+"settings.appearance.miniBarStyle" = "風格";
 "settings.appearance.miniBarAloha" = "經典";
 "settings.appearance.miniBarCoda" = "沉浸";
 "settings.appearance.contentScript" = "來源文字跟隨介面繁簡";

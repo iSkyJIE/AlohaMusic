@@ -826,7 +826,7 @@
 "settings.appearance.collapseTabBar" = "スクロール時にタブバーを縮小";
 "settings.appearance.iconStyle" = "アイコンのスタイル";
 "settings.appearance.iconStyleSystem" = "システムシンボル";
-"settings.appearance.miniBarStyle" = "ミニバーのスタイル";
+"settings.appearance.miniBarStyle" = "スタイル";
 "settings.appearance.miniBarAloha" = "クラシック";
 "settings.appearance.miniBarCoda" = "没入";
 "settings.appearance.contentScript" = "ソースのテキストをアプリの字体で表示";

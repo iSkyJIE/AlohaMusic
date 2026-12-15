@@ -826,7 +826,7 @@
 "settings.appearance.collapseTabBar" = "스크롤 시 탭 막대 축소";
 "settings.appearance.iconStyle" = "아이콘 스타일";
 "settings.appearance.iconStyleSystem" = "시스템 기호";
-"settings.appearance.miniBarStyle" = "미니 바 스타일";
+"settings.appearance.miniBarStyle" = "스타일";
 "settings.appearance.miniBarAloha" = "클래식";
 "settings.appearance.miniBarCoda" = "몰입";
 "settings.appearance.contentScript" = "소스 텍스트를 앱의 문자로 표시";
