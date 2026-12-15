@@ -111,6 +111,7 @@ enum KubaiSymbols {
         "checkmark.circle.fill": "k-circle-check-green",
         "clock.arrow.circlepath": "k-history-orange",
         "cloud.fill": "k-cloud-blue",
+        "doc.badge.plus": "k-file-plus-orange",
         "doc.on.doc": "k-copy-blue",
         "doc.text": "k-file-text-blue",
         "doc.text.magnifyingglass": "k-file-search-gray",
