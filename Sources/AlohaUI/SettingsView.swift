@@ -5143,6 +5143,15 @@ struct AlohaSourcesAccountsView: View {
     @ObservedObject var subscription: CloudMusicSubscription
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
     @ObservedObject private var aggregateMode = AlohaAggregateMode.shared
+    /// Aux-bar pushes (导入歌单 / 安装插件) keep the
+    /// preserved-route store, but their buttons sit
+    /// directly in the ToolbarItem and their destinations
+    /// on the page — a custom link view inside the toolbar
+    /// item stays in the title bar on Duo instead of
+    /// joining the aux bar (Jack 2026-12-14 screenshot:
+    /// the plain-Button “+” moved, the two links did not).
+    @ObservedObject private var subrouteStore = AlohaSettingsSubrouteStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     let ownModel: MusicOwnModel?
@@ -5212,11 +5221,9 @@ struct AlohaSourcesAccountsView: View {
             // 导入歌单, same aux entry as the music page
             // (square.and.arrow.down, Yingxia MusicView.swift:
             // 202-215; Jack 2026-12-14 also here).
-            if let viewModel {
+            if viewModel != nil {
                 ToolbarItem(placement: .primaryAction) {
-                    AlohaPreservedSettingsLink(id: "import-playlist", showsChevron: false) {
-                        MusicPlaylistImportView(viewModel: viewModel)
-                    } label: {
+                    Button { subrouteStore.current = "import-playlist" } label: {
                         Label(L.string("music.import.title"), systemImage: "square.and.arrow.down")
                             .labelStyle(.iconOnly)
                             .glassCircleButton()
@@ -5232,9 +5239,7 @@ struct AlohaSourcesAccountsView: View {
             // platform plugins (.codaplugin), NOT LX音源
             // (Jack 2026-12-12; see AlohaPluginInstall.swift).
             ToolbarItem(placement: .primaryAction) {
-                AlohaPreservedSettingsLink(id: "plugin-install", showsChevron: false) {
-                    AlohaPluginInstallView(settingsStore: settingsStore)
-                } label: {
+                Button { subrouteStore.current = "plugin-install" } label: {
                     Label(L.string("plugin.install.title"), systemImage: "puzzlepiece.extension")
                         .labelStyle(.iconOnly)
                         .glassCircleButton()
@@ -5251,6 +5256,17 @@ struct AlohaSourcesAccountsView: View {
                 .accessibilityLabel(L.string("sources.add"))
                 .accessibilityIdentifier("sources.add")
             }
+        }
+        // Aux-bar destinations, on the page (not inside the
+        // toolbar items — see subrouteStore above). Same
+        // preserved binding AlohaPreservedSettingsLink uses.
+        .navigationDestination(item: subrouteStore.binding(id: "import-playlist", sceneActive: scenePhase == .active)) { _ in
+            if let viewModel {
+                MusicPlaylistImportView(viewModel: viewModel)
+            }
+        }
+        .navigationDestination(item: subrouteStore.binding(id: "plugin-install", sceneActive: scenePhase == .active)) { _ in
+            AlohaPluginInstallView(settingsStore: settingsStore)
         }
         .sheet(isPresented: $adding) {
             AlohaAddSourceSheet(settingsStore: settingsStore, subscription: subscription,
