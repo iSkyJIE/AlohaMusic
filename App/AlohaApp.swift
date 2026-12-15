@@ -563,15 +563,16 @@ private struct AlohaMainNavigation: View {
         case .recommend, .explore, .downloaded: false
         }
         let rowInvolved = rowBefore || rowAfter
-        // One layer moves (Coda `slide`,
-        // IOSMainWindow.swift:1261-1303 + PhoneCoverFlow
-        // slide :395-420): a row before or after means
-        // the single Cover Flow screen is that layer —
-        // no snapshot, no container push, no hide
-        // animation under it. Only ordinary-to-ordinary
-        // takes Coda's snapshot+container push.
-        let prepared = (reduceMotion || rowInvolved) ? nil
-            : AlohaPageSlide.prepare()
+        // Coda `slide` whole set (IOSMainWindow.swift:
+        // 1252-1291): prepare the snapshot BEFORE the
+        // change in every case (not tapped, not reduce
+        // motion, :1260); hidesOld/hidesNew (:1270-1283)
+        // keep a page under a row from ever showing,
+        // while picture/container/row all push on the
+        // one PageSlide timing. Skipping prepare when a
+        // row was involved left the swapped-in portrait
+        // page bare in the strip the row had not reached.
+        let prepared = reduceMotion ? nil : AlohaPageSlide.prepare()
         // The push supplies the motion, so the switch
         // itself (selection, More path, pop-to-root)
         // must not also animate under it: a still
@@ -588,12 +589,9 @@ private struct AlohaMainNavigation: View {
             }
             openSection(target, cloud: shortcut == .cloud)
         }
-        if rowInvolved {
-            // Still page under the moving row; only the
-            // tab view's cross-fade is dropped.
-            if !reduceMotion { AlohaPageSlide.dropTabFade() }
-        } else if let prepared, let index = barTabs.firstIndex(of: visible) {
-            prepared.run(forward: forward, tab: index)
+        if let prepared, let index = barTabs.firstIndex(of: visible) {
+            prepared.run(forward: forward, tab: index,
+                         hidesOld: rowBefore, hidesNew: rowAfter)
         } else {
             prepared?.cancel()
             // No picture could be prepared: Coda's

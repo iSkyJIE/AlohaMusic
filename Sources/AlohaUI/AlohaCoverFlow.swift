@@ -362,7 +362,7 @@ enum AlohaPageSlide {
         /// the stack's top page to change as well —
         /// the same "target page is in" fact Coda's
         /// check reads off the tab swap.
-        func run(forward: Bool, tab index: Int) {
+        func run(forward: Bool, tab index: Int, hidesOld: Bool = false, hidesNew: Bool = false) {
             var waited = 0
             func check() {
                 let tabShown = controller.selectedIndex == index
@@ -370,17 +370,29 @@ enum AlohaPageSlide {
                 let pageSwapped = index != initialIndex
                     || AlohaPageSlide.navigationTop(in: controller.selectedViewController)
                         .map(ObjectIdentifier.init) != initialTop
-                if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward) }
+                if (tabShown && pageSwapped) || waited > 60 { return start(forward: forward, hidesOld: hidesOld, hidesNew: hidesNew) }
                 waited += 1
                 DispatchQueue.main.async(execute: check)
             }
             check()
         }
 
-        private func start(forward: Bool) {
+        private func start(forward: Bool, hidesOld: Bool, hidesNew: Bool) {
+            // Coda Prepared.start (IOSMainWindow.swift:1421-1466):
+            // a page under a Cover Flow row is never shown —
+            // hidesOld hides the picture, hidesNew holds the
+            // container at opacity 0 until the row covers it.
+            if hidesOld { picture?.isHidden = true }
             let width = container.bounds.width
             let side: CGFloat = forward ? 1 : -1
             CATransaction.begin()
+            if hidesNew {
+                let hide = CABasicAnimation(keyPath: "opacity")
+                hide.fromValue = 0
+                hide.toValue = 0
+                hide.duration = AlohaPageSlide.duration + 0.3
+                container.layer.add(hide, forKey: "aloha.tabHide")
+            }
             CATransaction.setCompletionBlock { [picture] in picture?.removeFromSuperview() }
             let incoming = CABasicAnimation(keyPath: "transform.translation.x")
             incoming.fromValue = side * width
@@ -714,6 +726,8 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
             didSet { if hidesBar != oldValue { attempts = 0 } }
         }
         private var attempts = 0
+        /// The bar is hidden by us and owed a restore.
+        private var didHideBar = false
         /// While the chrome bar replaces the sidebar, the
         /// tab controller can re-inset the page beside the
         /// hidden sidebar on any later layout pass (tab
@@ -826,10 +840,22 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                 // itself and recomputes the safe area — and
                 // hand the choice back (.automatic) with the
                 // bar, so portrait/classic keep Duo's sidebar.
-                let mode: UITabBarController.Mode = hidesBar ? .tabBar : .automatic
-                if tabs.mode != mode { tabs.mode = mode }
-                if tabs.sidebar.isHidden != hidesBar {
-                    tabs.sidebar.isHidden = hidesBar
+                // Only on the hide/restore transition, never
+                // on every apply: Coda's probe touches nothing
+                // but setTabBarHidden (IOSMainWindow.swift:
+                // 1642-1678), and re-asserting .automatic /
+                // sidebar.isHidden on each SwiftUI update kept
+                // Duo's sidebar in its enlarged labelled form
+                // (the form a long press summons) instead of
+                // letting it settle back to icons.
+                if hidesBar {
+                    if tabs.mode != .tabBar { tabs.mode = .tabBar }
+                    if !tabs.sidebar.isHidden { tabs.sidebar.isHidden = true }
+                    didHideBar = true
+                } else if didHideBar {
+                    didHideBar = false
+                    if tabs.mode != .automatic { tabs.mode = .automatic }
+                    if tabs.sidebar.isHidden { tabs.sidebar.isHidden = false }
                 }
                 if tabs.isTabBarHidden != hidesBar {
                     tabs.setTabBarHidden(hidesBar, animated: false)
@@ -1230,43 +1256,37 @@ struct AlohaCoverFlowRootOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
 
-    // ONE layer moves. Coda keeps a single PhoneCoverFlow
-    // view at the root and swaps its page inside it, the
-    // leaving row held as a Core Animation picture while
-    // the live row stays hidden (PhoneCoverFlow.swift:
-    // 395-420 slide, IOSMainWindow.swift:1008-1026,
-    // 1248-1256 insertion identity / removal push).
-    // Aloha has no flip picture, so the single live
-    // screen itself is the only moving layer: it slides
-    // out over a static opaque theme backdrop, its
-    // content swaps while it is fully out, and it slides
-    // back in. Never two live rows, never a row over a
-    // moving/fading page container, never a second
-    // backdrop — those stacked layers are what ghosted
-    // double titles, flashed white and duplicated the
-    // cached page in Jack's video (2026-12-13, dev182).
+    // Root layer, whole set per Coda (Wow-CaiCai/Coda
+    // 0.1.7): ONE PhoneCoverFlow overlay above the tab
+    // interface and below the chrome bar
+    // (IOSMainWindow.swift:1008-1042), its page derived
+    // from tab+path; a shortcut switch is ONE 0.38s push
+    // (Theme.swift:192-196 PageSlide; IOSMainWindow
+    // .swift:1198-1210 openShortcut direction by capsule
+    // order, :1252-1291 slide, :1293-1305 applyShortcut;
+    // PhoneCoverFlow.swift:382-420 select/slide: leaving
+    // picture and incoming row move together, same
+    // duration/curve; :422-460 enter, :616-645 exit).
+    // Aloha has no CoverFlowFlip picture (gap, stated):
+    // the leaving live row is that picture's stand-in and
+    // pushes out in the same single motion as the
+    // incoming row — never 0.19 out + swap + 0.19 in,
+    // never a direct cut in, never two motions.
     /// The row the single screen currently shows.
     @State private var displayed: AlohaCoverFlowCenter.Entry?
-    /// Signed offset as a fraction of the width:
-    /// 0 in place, ±1 fully out on that side.
+    /// The leaving row, only while the one push runs
+    /// (Coda flip.holdOut picture, PhoneCoverFlow.swift:
+    /// 395-420).
+    @State private var leaving: AlohaCoverFlowCenter.Entry?
+    /// Signed offsets as fractions of the width.
     @State private var offset: CGFloat = 0
+    @State private var leavingOffset: CGFloat = 0
     /// Cancels a superseded turn (rapid capsule taps:
     /// the latest row wins, no queued animations).
     @State private var turn = 0
-    /// A row target whose publisher has not landed yet:
-    /// the displayed row holds (Coda derives its row
-    /// synchronously from tab+path, so it never blanks
-    /// between row pages, IOSMainWindow.swift:1008-1026).
-    @State private var awaitingRow = false
-    /// Owner a turn is already heading to, so the
-    /// paired expected/owner changes of one switch
-    /// do not restart the same turn twice.
+    /// Owner a turn is already heading to, so paired
+    /// expected/owner changes do not restart it.
     @State private var turningTo: UUID?
-    /// The backdrop rides with the screen coming in /
-    /// leaving over an ordinary page (one opaque piece
-    /// covering/revealing it); between rows it stays
-    /// static while the screen swaps behind it.
-    @State private var backdropMoves = true
 
     private var entry: AlohaCoverFlowCenter.Entry? {
         // A detail row is unconditional: empty/loading
@@ -1304,40 +1324,42 @@ struct AlohaCoverFlowRootOverlay: View {
         return displayed
     }
 
+    /// PageSlide verbatim (Theme.swift:192-196):
+    /// 0.38s, timingCurve 0.32/0.72/0/1 — bar, pages
+    /// and row all move on this one timing.
     private var slide: Animation {
-        .timingCurve(0.32, 0.72, 0, 1, duration: 0.19)
+        .timingCurve(0.32, 0.72, 0, 1, duration: 0.38)
     }
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                if miniBarStyle == .coda, shown == nil, orientation.isLandscape,
+                if miniBarStyle == .coda, displayed == nil, leaving == nil,
+                   orientation.isLandscape,
                    entry != nil || (gated && expectsRow),
                    let settings {
-                    // A row page （音乐库/最近播放） is the
-                    // showing section but its publisher
-                    // has not landed (tab just swapped,
-                    // history still loading): cover the
-                    // portrait page under us with the
-                    // opaque theme canvas at once, so it
-                    // never flashes before the row
-                    // (Jack 2026-12-14). Coda derives its
-                    // row synchronously from tab+path and
-                    // hides the page under it
-                    // (IOSMainWindow.swift:1008-1026,
-                    // 1270-1283 hidesOld/hidesNew); this
-                    // cover is that hidden page.
+                    // Row expected, publisher not landed:
+                    // opaque theme canvas covers the page
+                    // under us (Coda hidesNew,
+                    // IOSMainWindow.swift:1270-1283).
                     ThemeBackdrop(settings: settings)
                         .ignoresSafeArea()
                 }
+                // Leaving row under incoming row, both
+                // opaque, one push (PhoneCoverFlow.swift:
+                // 395-420). Each carries its own backdrop
+                // so no strip shows the page beneath.
+                if let leaving {
+                    ThemeBackdrop(settings: leaving.settings)
+                        .ignoresSafeArea()
+                        .offset(x: leavingOffset * proxy.size.width)
+                    screen(leaving)
+                        .offset(x: leavingOffset * proxy.size.width)
+                }
                 if let shown {
-                    // Static opaque floor: the strip the
-                    // screen has not reached (or has left)
-                    // is theme canvas, never the page
-                    // under it. It does not move or fade.
                     ThemeBackdrop(settings: shown.settings)
                         .ignoresSafeArea()
-                        .offset(x: backdropMoves ? offset * proxy.size.width : 0)
+                        .offset(x: offset * proxy.size.width)
                     screen(shown)
                         .offset(x: offset * proxy.size.width)
                 }
@@ -1345,7 +1367,7 @@ struct AlohaCoverFlowRootOverlay: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .ignoresSafeArea()
-        .allowsHitTesting(displayed != nil && offset == 0)
+        .allowsHitTesting(displayed != nil && offset == 0 && leaving == nil)
         .onAppear { sync() }
         .onChange(of: entry?.owner) { _, _ in sync() }
         .onChange(of: expected) { _, _ in sync() }
@@ -1356,123 +1378,121 @@ struct AlohaCoverFlowRootOverlay: View {
         }
     }
 
-    /// Drive the single screen to `entry`. Called on
-    /// every fact that can change the target row; a new
-    /// call supersedes any turn still running.
+    /// Drive the single screen to `entry` with Coda's
+    /// one push. A new call supersedes a running turn:
+    /// the row then showing becomes the leaving row.
     private func sync() {
         turn += 1
         let token = turn
-        // 经典: cut at once, no Coda slide-out over the
-        // Yingxia page (see the struct note).
-        guard miniBarStyle == .coda else {
+        // 经典 (Yingxia) / portrait: cut, no Coda push.
+        guard miniBarStyle == .coda, orientation.isLandscape else {
             turningTo = nil
             displayed = nil
+            leaving = nil
             offset = 0
-            awaitingRow = false
-            return
-        }
-        // Portrait (or no row anywhere): cut, never
-        // animate a row over the portrait page.
-        guard orientation.isLandscape else {
-            turningTo = nil
-            displayed = nil
-            offset = 0
-            awaitingRow = false
+            leavingOffset = 0
             return
         }
         if let entry {
             if turningTo == entry.owner, displayed?.owner != entry.owner { return }
-            turningTo = entry.owner
-            awaitingRow = false
             if displayed?.owner == entry.owner {
+                turningTo = entry.owner
                 if offset != 0 { settle(token) }
                 return
             }
-            if displayed == nil || reduceMotion {
-                // Direct row screen, no slide-in: the
-                // tab underneath has already swapped
-                // to this section's portrait page, so
-                // sliding in over it (backdrop riding
-                // along) uncovered that portrait page
-                // for the whole slide — the flash Jack
-                // reported on 音乐库/最近播放
-                // (2026-12-14). Coda's row is the root
-                // layer itself with the page under it
-                // hidden (IOSMainWindow.swift:
-                // 1008-1026, 1270-1283); here the row
-                // simply is there, backdrop static.
+            turningTo = entry.owner
+            // Forward: incoming from the right, leaving
+            // to the left; back, reverse (CoverFlowPush,
+            // PhoneCoverFlow.swift:47-70).
+            let side: CGFloat = AlohaPageSlideDirection.forward ? 1 : -1
+            if reduceMotion {
                 displayed = entry
-                backdropMoves = false
+                leaving = nil
                 offset = 0
-            } else {
-                // Row to row: out, swap while fully out
-                // behind the static backdrop, back in
-                // from the other side. One screen, one
-                // motion at a time.
-                let side: CGFloat = AlohaPageSlideDirection.forward ? 1 : -1
-                backdropMoves = false
-                withAnimation(slide) { offset = -side }
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                    guard token == turn else { return }
-                    // Latest target wins if it moved on.
-                    displayed = self.entry ?? entry
-                    offset = side
-                    settle(token)
-                }
+                leavingOffset = 0
+                return
             }
-            return
-        }
-        // No row for the showing page.
-        if gated, expectsRow, displayed != nil {
-            // No hold timer (Coda derives its row
-            // synchronously, IOSMainWindow.swift:
-            // 1008-1026; the 0.8s hold stalled every
-            // switch to an empty/unpublished row,
-            // Jack 2026-12-13): slide out at once.
-            // If the publisher lands mid-out, sync()
-            // swaps the new row in from the other
-            // side; if it never lands, leave()
-            // finishes and the ordinary page shows.
-            awaitingRow = true
-            turningTo = nil
-            leave(token)
+            // Ordinary -> row (enter, :422-460) and
+            // row -> row (slide, :395-420) are the same
+            // single push; ordinary -> row simply has
+            // no leaving row, the snapshot picture under
+            // us (AlohaApp hidesNew) is the leaving page.
+            leaving = displayed
+            leavingOffset = 0
+            displayed = entry
+            offset = side
+            settle(token, leavingSide: -side)
             return
         }
         turningTo = nil
-        awaitingRow = false
+        if gated, expectsRow, displayed != nil, !reduceMotion {
+            // Host difference, stated: Coda derives its
+            // row synchronously from tab+path
+            // (IOSMainWindow.swift:1008-1026) so row->row
+            // never passes through no-row; Aloha's row is
+            // published by the showing page, which lands
+            // a beat after the shortcut. Hold the leaving
+            // row that beat so the switch stays ONE push
+            // instead of out-then-back-in; if no row
+            // lands, leave as exit (:616-645).
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                guard token == turn, entry == nil else { return }
+                leave(token)
+            }
+            return
+        }
         leave(token)
     }
 
-    private func settle(_ token: Int) {
+    /// Run the one push to rest, then drop the leaving
+    /// row (Coda handOver, PhoneCoverFlow.swift:462-476:
+    /// live row under the picture first, picture goes).
+    private func settle(_ token: Int, leavingSide: CGFloat? = nil) {
         Task { @MainActor in
-            // Let the out/in-place state land first.
             await Task.yield()
             guard token == turn else { return }
-            withAnimation(slide) { offset = 0 }
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            withAnimation(slide) {
+                offset = 0
+                if let leavingSide { leavingOffset = leavingSide }
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
             guard token == turn else { return }
-            backdropMoves = true
+            leaving = nil
+            leavingOffset = 0
         }
     }
 
-    /// Out over the ordinary page now showing (already
-    /// swapped in still, underneath), then gone.
+    /// Row -> ordinary (exit, PhoneCoverFlow.swift:
+    /// 616-645): the whole row pushes off over the page
+    /// coming in under it, same 0.38s push.
     private func leave(_ token: Int) {
-        guard displayed != nil else { offset = 0; return }
-        guard !reduceMotion else {
-            displayed = nil
+        guard let current = displayed else {
             offset = 0
             return
         }
-        let side: CGFloat = AlohaPageSlideDirection.leavingForward ? -1 : 1
-        backdropMoves = true
-        withAnimation(slide) { offset = side }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            guard token == turn, entry == nil else { return }
+        guard !reduceMotion else {
             displayed = nil
+            leaving = nil
             offset = 0
+            leavingOffset = 0
+            return
+        }
+        // Already leaving this row: let it finish.
+        if leaving?.owner == current.owner, displayed == nil { return }
+        leaving = current
+        leavingOffset = offset
+        displayed = nil
+        offset = 0
+        let side: CGFloat = AlohaPageSlideDirection.leavingForward ? -1 : 1
+        Task { @MainActor in
+            await Task.yield()
+            guard token == turn else { return }
+            withAnimation(slide) { leavingOffset = side }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard token == turn, entry == nil else { return }
+            leaving = nil
+            leavingOffset = 0
         }
     }
 

@@ -1891,12 +1891,19 @@ struct AlohaHomeView: View {
                     path.append(AlohaHomeRoute.more)
                     path.append(tab)
                     if shortcut == .cloud { path.append(AlohaLibraryRoute.cloud) }
-                    AlohaPluginNavPathStore.shared.path = path
-                    #if os(iOS)
-                    if !UIAccessibility.isReduceMotionEnabled {
-                        AlohaPageSlide.push(forward: forward)
+                    // Still transaction (PhoneCoverFlow.swift:
+                    // 413-415 navigate behind the picture):
+                    // the root row overlay is the one push;
+                    // the stack's own push must not run under
+                    // it. No CATransition here — in the plugin
+                    // the page container found is the host's
+                    // (gap: ordinary->ordinary in the plugin
+                    // has no snapshot push of its own).
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    withTransaction(still) {
+                        AlohaPluginNavPathStore.shared.path = path
                     }
-                    #endif
                 }
             }
             #endif
