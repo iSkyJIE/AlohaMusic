@@ -603,15 +603,33 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
 //
 // YouTube is not built in: it works only when the youtube
 // platform plugin (.codaplugin, source id "youtube") is
-// installed, enabled and switched on in 账号管理
-// (browsingPlatforms). Playback/download/MV/Spotify matching
+// installed and enabled. Playback/download/MV/Spotify matching
 // and pasted YouTube playlists all go through the plugin's
 // search@1 / playback.audio@1 / catalog@1; without it they
 // fail honestly instead of using a built-in InnerTube client.
+//
+// Public playlists and direct playback do NOT require sign-in
+// or the 账号管理 guest card (Jack 2026-12-14: installed the
+// YouTube plugin, old public playlist still would not play).
+// The plugin gained auth@1 in 1.1.0, which flipped it from
+// no-auth default-on to Coda guest-off, so gating this on
+// browsingPlatforms silently broke every saved public
+// playlist for signed-out users. Coda itself only gates
+// aggregate browsing on guest state (AggregateMode.swift:
+// 98-100 browsingProviders); search needs no account
+// (:107-108 searchProviders = every platform). Recommend/
+// explore still use browsingPlatforms elsewhere. An explicit
+// card tap off (disabledProviders / guestOffProviders) is
+// still respected.
 @MainActor
 enum AlohaYouTubePlugin {
     static var platform: AlohaScriptPlatform? {
-        AlohaPluginManager.shared.browsingPlatforms.first { $0.provider == "youtube" }
+        let aggregate = AlohaAggregateMode.shared
+        guard aggregate.isEnabled("youtube"),
+              !aggregate.guestOffProviders.contains("youtube")
+        else { return nil }
+        return AlohaPluginManager.shared.enabledPlatforms
+            .first { $0.provider == "youtube" }
     }
     static var isAvailable: Bool { platform != nil }
 
@@ -810,7 +828,7 @@ enum AlohaChannelPlugin {
     /// albums). Kuwo/migu return none.
     static func searchCollections(_ id: String, query: String,
                                   kind: MusicCollection.Kind) async throws -> [MusicCollection] {
-        guard let platform = MusicPlatform(rawValue: id) else {
+        guard let musicPlatform = MusicPlatform(rawValue: id) else {
             throw SourceError.noChannels
         }
         guard let plugin = platform(id) else {
@@ -820,20 +838,20 @@ enum AlohaChannelPlugin {
             if id == "apple" {
                 guard kind == .album else { return [] }
                 return try await appleAlbums(query: query).map {
-                    MusicCollection(kind: .album, platform: platform,
+                    MusicCollection(kind: .album, platform: musicPlatform,
                                     collectionID: $0.collectionID ?? "",
                                     title: $0.title, subtitle: $0.artist,
                                     artworkURLString: $0.artworkURLString,
                                     trackCount: $0.trackCount)
                 }
             }
-            guard let source = hostCollectionSource(platform) else { return [] }
+            guard let source = hostCollectionSource(musicPlatform) else { return [] }
             return try await source.searchCollections(query, kind: kind, page: 1)
         }
         let value = try await plugin.call("search@1", "searchPlaylists",
                                           .string(query), .number(30), .number(0))
         return AlohaPluginModels.playlists(value, provider: providerID(id)).map {
-            MusicCollection(kind: kind, platform: platform, collectionID: $0.id,
+            MusicCollection(kind: kind, platform: musicPlatform, collectionID: $0.id,
                             title: $0.title,
                             subtitle: $0.data[AlohaPluginModels.creatorNameKey]?.string,
                             artworkURLString: $0.coverURL?.absoluteString,
@@ -2246,35 +2264,47 @@ struct AlohaRecommendView: View {
         }
     }
 
+    /// AggregateFeatureCard (AggregateHomeView.swift:126-161):
+    /// one control for the whole card — Button(action: open)
+    /// (:140) whose open() (:176-178) pushes the destination,
+    /// else plays. Aloha had a Button under an overlay
+    /// NavigationLink with a Color.clear label; the clear
+    /// overlay never took the tap, so the big cards did
+    /// nothing (Jack 2026-12-14). The card itself is the
+    /// link's label, as the shelf cards below already are;
+    /// mix keeps Coda's play-on-tap.
+    @ViewBuilder
     private func featureCard(_ feature: Feature) -> some View {
-        Button {
-            if case .mix = feature.action {
+        switch feature.action {
+        case .daily:
+            NavigationLink(value: AlohaBrowseRoute.songs(AlohaSongsPageRequest(
+                title: feature.headline, platform: feature.platform, songs: feature.tracks))) {
+                featuredCardBody(feature)
+            }
+            .buttonStyle(.plain)
+            .contextMenu { playMenu(feature) }
+        case .playlist(let playlist):
+            NavigationLink(value: AlohaBrowseRoute.playlist(
+                playlist, provider: feature.platform.provider, current: .recommend)) {
+                featuredCardBody(feature)
+            }
+            .buttonStyle(.plain)
+            .contextMenu { playMenu(feature) }
+        case .mix:
+            Button {
                 Task { await playMix(feature) }
+            } label: {
+                featuredCardBody(feature)
             }
-        } label: {
-            featuredCardBody(feature)
+            .buttonStyle(.plain)
+            .contextMenu { playMenu(feature) }
         }
-        .buttonStyle(.plain)
-        .contextMenu { Button(L.string("player.play"), systemImage: "play.fill") {
+    }
+
+    /// .contextMenu play item (AggregateHomeView.swift:157).
+    private func playMenu(_ feature: Feature) -> some View {
+        Button(L.string("player.play"), systemImage: "play.fill") {
             Task { await playFeature(feature) }
-        } }
-        .overlay {
-            switch feature.action {
-            case .daily:
-                NavigationLink(value: AlohaBrowseRoute.songs(AlohaSongsPageRequest(
-                    title: feature.headline, platform: feature.platform, songs: feature.tracks))) {
-                    Color.clear
-                }
-                .buttonStyle(.plain)
-            case .playlist(let playlist):
-                NavigationLink(value: AlohaBrowseRoute.playlist(
-                    playlist, provider: feature.platform.provider, current: .recommend)) {
-                    Color.clear
-                }
-                .buttonStyle(.plain)
-            case .mix:
-                EmptyView()
-            }
         }
     }
 
