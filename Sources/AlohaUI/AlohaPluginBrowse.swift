@@ -421,6 +421,8 @@ extension AlohaPluginSong {
         var catalogIDs: [MusicPlatform: String] = [.ext: provider + "\u{1}" + id]
         if provider == "qq" || provider == "aloha-qq" { catalogIDs[.qq] = id }
         if provider == "netease" || provider == "aloha-netease" { catalogIDs[.netease] = id }
+        if provider == "kuwo" || provider == "aloha-kuwo" { catalogIDs[.kuwo] = id }
+        if provider == "migu" || provider == "aloha-migu" { catalogIDs[.migu] = id }
         return PlaylistTrack(
             videoId: "plugin:\(provider):\(id)", title: title,
             artist: artists.isEmpty ? nil : artists,
@@ -700,13 +702,20 @@ enum AlohaYouTubePlugin {
 // back to.
 @MainActor
 enum AlohaChannelPlugin {
-    /// Channel ids (MusicPlatform raw values). Plugin/source
-    /// ids are "aloha-<channel>" so they never overwrite Coda
-    /// platform plugins (qq/netease/…).
+    /// Channel ids (MusicPlatform raw values). A channel is
+    /// served by whichever installed plugin provides it: an
+    /// "aloha-<channel>" source or the Coda platform plugin
+    /// itself (qq/netease/… — Jack 2026-12-14: 官方源只有映匣，
+    /// 平台内容由各自平台插件提供；只认 aloha- 时装了 QQ/网易
+    /// 插件首页货架/搜索/歌词全空、官方源也无歌可解析).
     static let ids = ["qq", "netease", "migu", "kuwo", "apple", "spotify", "kugou", "qishui"]
-    static func providerID(_ id: String) -> String { "aloha-" + id }
+    static func providerID(_ id: String) -> String {
+        platform(id)?.provider ?? "aloha-" + id
+    }
     static func platform(_ id: String) -> AlohaScriptPlatform? {
-        AlohaPluginManager.shared.browsingPlatforms.first { $0.provider == providerID(id) }
+        let browsing = AlohaPluginManager.shared.browsingPlatforms
+        return browsing.first { $0.provider == "aloha-" + id }
+            ?? browsing.first { $0.provider == id }
     }
     static func isAvailable(_ id: String) -> Bool { platform(id) != nil }
     static func isAvailable(_ platform: MusicPlatform) -> Bool { isAvailable(platform.rawValue) }
@@ -953,7 +962,11 @@ enum AlohaChannelPlugin {
 enum AlohaGlobalPlugin {
     static var platforms: [AlohaScriptPlatform] {
         AlohaPluginManager.shared.browsingPlatforms.filter {
+            // qq/netease/kuwo/migu answer through their channel
+            // (AlohaChannelPlugin) — asking them again here
+            // would duplicate every search/companion result.
             $0.provider != "youtube" && !$0.provider.hasPrefix("aloha-")
+                && !["qq", "netease", "kuwo", "migu"].contains($0.provider)
                 && $0.has("search@1", "searchSongs")
         }
     }
