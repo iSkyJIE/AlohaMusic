@@ -6821,13 +6821,13 @@ struct AlohaLicensesView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
 
     private struct Entry { let name: String; let url: String; let license: String? }
-    private struct Group { let titleKey: String; let entries: [Entry] }
+    private struct LicenseGroup { let titleKey: String; let entries: [Entry] }
 
-    private static let groups: [Group] = [
-        Group(titleKey: "about.licenses.derived", entries: [
+    private static let groups: [LicenseGroup] = [
+        LicenseGroup(titleKey: "about.licenses.derived", entries: [
             Entry(name: "missuo/kumone", url: "https://github.com/missuo/kumone", license: "LGPL-3.0"),
         ]),
-        Group(titleKey: "about.licenses.integrated", entries: [
+        LicenseGroup(titleKey: "about.licenses.integrated", entries: [
             Entry(name: "映匣 jo32/tvbox-silicon", url: "https://github.com/jo32/tvbox-silicon", license: "GPL-3.0"),
             Entry(name: "Coda Wow-CaiCai/Coda", url: "https://github.com/Wow-CaiCai/Coda", license: "AGPL-3.0-or-later"),
             Entry(name: "dimitris-c/AudioStreaming", url: "https://github.com/dimitris-c/AudioStreaming", license: "MIT"),
@@ -6841,7 +6841,7 @@ struct AlohaLicensesView: View {
             Entry(name: "sodahub-org/sodam", url: "https://github.com/sodahub-org/sodam", license: nil),
             Entry(name: "lucide-icons/lucide", url: "https://github.com/lucide-icons/lucide", license: "ISC"),
         ]),
-        Group(titleKey: "about.licenses.movedToPlugins", entries: [
+        LicenseGroup(titleKey: "about.licenses.movedToPlugins", entries: [
             Entry(name: "guowenye/qishui-api", url: "https://github.com/guowenye/qishui-api", license: "MIT"),
             Entry(name: "sodahub-org/sodam", url: "https://github.com/sodahub-org/sodam", license: nil),
             Entry(name: "Mintcolour/bodian-music-api", url: "https://github.com/Mintcolour/bodian-music-api", license: "AGPL-3.0"),
@@ -6851,11 +6851,11 @@ struct AlohaLicensesView: View {
             Entry(name: "jsososo/QQMusicApi", url: "https://github.com/jsososo/QQMusicApi", license: "GPL-3.0"),
             Entry(name: "NeteaseCloudMusicApiEnhanced/api-enhanced", url: "https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced", license: "MIT"),
         ]),
-        Group(titleKey: "about.licenses.dependencies", entries: [
+        LicenseGroup(titleKey: "about.licenses.dependencies", entries: [
             Entry(name: "amll-dev/amll-ttml-db", url: "https://github.com/amll-dev/amll-ttml-db", license: "CC0-1.0"),
             Entry(name: "sparkle-project/Sparkle", url: "https://github.com/sparkle-project/Sparkle", license: "MIT"),
         ]),
-        Group(titleKey: "about.licenses.referenceOnly", entries: [
+        LicenseGroup(titleKey: "about.licenses.referenceOnly", entries: [
             Entry(name: "MakcRe/KuGouMusicApi", url: "https://github.com/MakcRe/KuGouMusicApi", license: nil),
             Entry(name: "moli-lihuashi/Mineradio-Vision", url: "https://github.com/moli-lihuashi/Mineradio-Vision", license: nil),
             Entry(name: "1970905901/kgka_Music_hl", url: "https://github.com/1970905901/kgka_Music_hl", license: nil),
