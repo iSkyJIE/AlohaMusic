@@ -830,19 +830,6 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                 }
                 return
             }
-            // 经典 (and immersive portrait once the bar is
-            // back): the system liquid-glass bar/sidebar is
-            // Yingxia's plain TabView bar (App/RootView.swift:
-            // 393-409 sidebarAdaptable) and lays itself out
-            // inside Duo's safe area. This probe must not
-            // touch it at all then — apply() runs on every
-            // SwiftUI update and trait change, and the old
-            // unconditional setNeedsLayout below kept the
-            // classic bar relayouting past the safe area
-            // (Jack 2026-12-16). Only a bar we hid is ours
-            // to restore, once.
-            let restoring = !hidesBar && (didHideBar || tabs.isTabBarHidden)
-            guard hidesBar || restoring else { return }
             if #available(iOS 18.0, *) {
                 // Hiding the bar alone does not reclaim the
                 // sidebar's space: in sidebar form the
@@ -904,10 +891,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
             } else {
                 stopLink()
                 clearCache()
-                // Restore transition only: one relayout so
-                // the returning sidebar/tab bar takes its
-                // safe-area place again after the reclaim.
-                if restoring { tabs.view.setNeedsLayout() }
+                tabs.view.setNeedsLayout()
             }
         }
 
