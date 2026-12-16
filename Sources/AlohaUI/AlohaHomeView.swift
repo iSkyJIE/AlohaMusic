@@ -982,6 +982,9 @@ struct AlohaRootView: View {
     /// and the playback with it.
     @ObservedObject var viewModel: AlohaViewModel
     var homePath: Binding<NavigationPath>? = nil
+    /// Pushed inside another stack (音乐 folded into 更多）:
+    /// no stack of its own (see AlohaHomeView.embedded).
+    var embedded = false
     @StateObject private var language = LanguageRefresh()
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     @ObservedObject private var orientation = AlohaLandscapeState.shared
@@ -1011,7 +1014,7 @@ struct AlohaRootView: View {
         // question, not a fix in this version.
         Group {
             #if ALOHA_APP
-            AlohaHomeView(viewModel: viewModel, externalPath: homePath)
+            AlohaHomeView(viewModel: viewModel, externalPath: homePath, embedded: embedded)
             #else
             AlohaHomeView(viewModel: viewModel)
             #endif
@@ -1551,6 +1554,16 @@ struct AlohaHomeView: View {
     /// 首页 pops to root. The plugin passes nil and the stack
     /// keeps its own internal path — plugin behavior unchanged.
     var externalPath: Binding<NavigationPath>? = nil
+    /// 音乐 folded into 更多 is pushed in More's stack, so
+    /// the page must not wrap itself in a NavigationStack:
+    /// Yingxia's MusicView has none — the tab/More stack
+    /// wraps it (App/RootView.swift:447-452,573), and a
+    /// stack inside a pushed page drew a warning and the
+    /// tab's stack pushed blank pages that bounced back
+    /// (RootView.swift:805-806) — 音乐 in 更多 would not
+    /// open. Embedded, the content rides More's stack and
+    /// `externalPath` is More's path.
+    var embedded = false
     /// Plugin stack path lives in a shared store, not page
     /// @State: the host rebuilds the root view on rotation,
     /// and a page-owned path took every pushed subpage
@@ -1670,9 +1683,10 @@ struct AlohaHomeView: View {
         )
     }
 
-    init(viewModel: AlohaViewModel, externalPath: Binding<NavigationPath>? = nil) {
+    init(viewModel: AlohaViewModel, externalPath: Binding<NavigationPath>? = nil, embedded: Bool = false) {
         self.viewModel = viewModel
         self.externalPath = externalPath
+        self.embedded = embedded
         _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
 
@@ -1753,7 +1767,14 @@ struct AlohaHomeView: View {
     }
 
     var body: some View {
-        NavigationStack(path: pathBinding) {
+        if embedded {
+            stackContent
+        } else {
+            NavigationStack(path: pathBinding) { stackContent }
+        }
+    }
+
+    private var stackContent: some View {
             // Yingxia has no search page: the Music page IS the
             // search page (`MusicView.swift:83` —
             // `.catalogSearchable` on the page itself; typing
@@ -2040,7 +2061,6 @@ struct AlohaHomeView: View {
                     MusicArtistView(name: name, viewModel: viewModel)
                 }
             }
-        }
     }
 
     /// The bottom padding after one home section (Yingxia
@@ -2904,66 +2924,49 @@ private struct PlaylistShelfCard: View {
     }
 }
 
-// MARK: - My playlists (vertical list page)
+// MARK: - My playlists (grid page)
 
-/// The "我的歌单" list page: one row per saved playlist. The old
-/// vertical list was replaced by a horizontal shelf in 1.0.3; the
-/// 1.0.9 home entry point needs a list page again, so this is a
-/// plain list (cover thumb, title, count, date) opening the same
-/// TrackListView the shelf cards open.
+/// The "我的歌单" page: a cover-card grid, not a list
+/// (Jack 2026-12-16, screenshot of the music-library
+/// playlist grid). Layout is Coda's `CardGrid`
+/// (`DesignSystem/Cards.swift:138-165`): compact two
+/// flexible columns, otherwise adaptive at exactly the
+/// 178pt card size, column spacing 16, row spacing 24;
+/// cards are Coda `PlaylistCoverCard` (`Cards.swift:61-76`)
+/// over `CoverCardBody` (`Features/Home/HomeView.swift:299-368`):
+/// square cover radius 22 with the song-count capsule
+/// top-leading, title body medium over two reserved lines
+/// under it. The New Playlist / import row and the empty
+/// state stay Yingxia's (`MusicPlaylistViews.swift:94-120`,
+/// `StateViews.swift:48-105`); tap and long-press behaviour
+/// are unchanged from the list page.
 struct MyPlaylistsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     /// The hosting stack's path, when the caller owns one
-    /// (home / plugin More): a row tap appends the playlist
+    /// (home / plugin More): a card tap appends the playlist
     /// as a value route (Coda Navigation.swift:195-203),
     /// so rotation / background return restore it. Callers
     /// without a path (app More stack) keep the
     /// `selectedPlaylist` presentation below.
     var path: Binding<NavigationPath>? = nil
-    /// The playlist whose track list is open (1.0.47): a Button +
-    /// `.navigationDestination`, NOT a NavigationLink — a List draws
-    /// its own disclosure chevron beside every NavigationLink row,
-    /// which stacked on Yingxia's single hand-drawn chevron
-    /// (`MusicPlaylistViews.swift:189`) as a double `>>` on device
-    /// (Jack 2026-12-08). Same pattern as `LikedCollectionsView`.
     @State private var selectedPlaylist: SavedPlaylist?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    /// Coda `CardGrid` compact rule (`Cards.swift:146-159`).
+    private var isCompact: Bool { horizontalSizeClass == .compact }
+    private var gridCardWidth: CGFloat? { isCompact ? nil : 178 }
 
     var body: some View {
-        List {
-            // Yingxia `MusicPlaylistsView` (App/MusicPlaylistViews.swift:94-120):
-            // a "New Playlist" button leads the page, then the
-            // empty state or the rows.
-            Section {
-                // (1.0.97) Yingxia `MusicPlaylistsView`
-                // (`App/MusicPlaylistViews.swift:161-175`, c7e2eba
-                // and HEAD 1e1ac37 — identical; HEAD 903fe33
-                // `:156-175`): a VStack (spacing 14) holds an
-                // HStack (spacing 12) with the New Playlist
-                // button and the import link side by side, the
-                // HStack `.fixedSize()`, the VStack
-                // `.padding(.bottom, 20)`. The 1.0.93 port put the
-                // two in separate List rows (stacked); Jack's
-                // screenshot caught it — they belong in one row.
-                // (1.0.110) Jack's 1.0.109 screenshot: both buttons
-                // lost their text — an oversized "+" capsule and
-                // a bare import icon with the List's chevron.
-                // Yingxia's page is a ScrollView + LazyVStack;
-                // this page is a List (1.0.39/1.0.47), and inside
-                // a List row a raw `Label` misrenders in this
-                // plugin (see `ControlButtonLabel`,
-                // GlassKit.swift) while a NavigationLink gets
-                // disclosure-row treatment. Both labels are
-                // spelled out with `ControlButtonLabel`, like
-                // every other glass button here, and the import
-                // link is a Button + destination (see
-                // `MusicImportPlaylistLink`).
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Yingxia `MusicPlaylistsView`
+                // (`App/MusicPlaylistViews.swift:161-175`): the
+                // New Playlist button and the import link side
+                // by side, spacing 12.
                 HStack(spacing: 12) {
                     Button {
-                        // (1.0.99, G5) The name is asked for at the
-                        // root (`MusicPlaylistPrompt`), not by an
-                        // alert on this page: Yingxia asks for names
-                        // on these pages only, at the root of the
-                        // window (`MusicPlaylistViews.swift:78-80`).
+                        // The name is asked for at the root
+                        // (`MusicPlaylistPrompt`), as before.
                         viewModel.playlistPrompt = MusicPlaylistPrompt(.create([], moveFrom: nil))
                     } label: {
                         ControlButtonLabel(title: L.string("search.newPlaylist"), systemImage: "plus")
@@ -2972,21 +2975,14 @@ struct MyPlaylistsView: View {
                     MusicImportPlaylistLink(viewModel: viewModel)
                 }
                 .fixedSize()
-                // (1.0.47) The button row's own insets are 0
-                // vertical (they must not add to the 20) and 16
-                // horizontal, so it lines up with the 16-inset
-                // rows below it.
-                .padding(.bottom, 20)
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-            if viewModel.playlists.isEmpty {
-                // Yingxia `EmptyResults` (App/StateViews.swift:48-105,
-                // 172-198) at section scale: the 76pt glass disc, the
-                // 20pt semibold title, the 15pt message, 40pt of
-                // vertical room.
-                Section {
+                .padding(.horizontal, 20)
+
+                if viewModel.playlists.isEmpty {
+                    // Yingxia `EmptyResults`
+                    // (App/StateViews.swift:48-105, 172-198):
+                    // the 76pt glass disc, the 20pt semibold
+                    // title, the 15pt message, 40pt of
+                    // vertical room.
                     VStack(spacing: 16) {
                         StateArtDisc(
                             symbol: "music.note.list",
@@ -3007,151 +3003,70 @@ struct MyPlaylistsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 40)
                     .padding(.horizontal, 16)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
-            } else {
-                ForEach(viewModel.playlists) { playlist in
-                    Button {
-                        if let path {
-                            path.wrappedValue.append(AlohaHomeRoute.playlist(playlist))
-                        } else {
-                            selectedPlaylist = playlist
-                        }
-                    } label: {
-                        // Yingxia `MusicPlaylistsView` row
-                        // (App/MusicPlaylistViews.swift:180-191):
-                        // the cover, the name, and "%lld songs" —
-                        // nothing else in the subtitle — plus the
-                        // single hand-drawn chevron at :189
-                        // (`.subheadline` semibold tertiary). The
-                        // row is a Button, not a NavigationLink, so
-                        // the List draws no second chevron (1.0.47).
-                        HStack(spacing: 14) {
-                            // (1.0.99) Yingxia `PlaylistArtwork` (G1): the photo the list was given,
-                            // else the first song's cover, as before.
-                            PlaylistArtwork(playlistId: playlist.playlistId, directory: viewModel.context.dataDirectory, size: 48, revision: viewModel.artworkRevision) {
-                                if let cover = playlist.tracks.first?.coverURL {
-                                    CachedCoverImage(url: cover) { image in
-                                        image.resizable().scaledToFill()
-                                    } placeholder: {
-                                        Color.secondary.opacity(0.2)
-                                    }
-                                    .frame(width: 48, height: 48)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                } else {
+                    // Coda `CardGrid` (`Cards.swift:151-165`)
+                    // inside the library section page's
+                    // content inset (`CollectionsView.swift:345-359`:
+                    // grid padded by `Theme.Layout.contentInset`,
+                    // 20 on phone).
+                    LazyVGrid(columns: isCompact
+                                ? [GridItem(.flexible(), spacing: 16, alignment: .top),
+                                   GridItem(.flexible(), spacing: 16, alignment: .top)]
+                                : [GridItem(.adaptive(minimum: 178, maximum: 178), spacing: 16, alignment: .top)],
+                              alignment: .leading, spacing: 24) {
+                        ForEach(viewModel.playlists) { playlist in
+                            Button {
+                                if let path {
+                                    path.wrappedValue.append(AlohaHomeRoute.playlist(playlist))
                                 } else {
-                                    Image(systemName: "music.note")
-                                        .frame(width: 48, height: 48)
-                                        .background(Color.secondary.opacity(0.2))
-                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    selectedPlaylist = playlist
+                                }
+                            } label: {
+                                MyPlaylistGridCard(
+                                    playlist: playlist,
+                                    directory: viewModel.context.dataDirectory,
+                                    revision: viewModel.artworkRevision,
+                                    refreshing: viewModel.refreshingPlaylistId == playlist.playlistId,
+                                    width: gridCardWidth)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button {
+                                    viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
+                                } label: {
+                                    Label(L.string("collection.play"), menuIcon: "play.fill")
+                                }
+                                .disabled(playlist.tracks.isEmpty)
+                                Button {
+                                    viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
+                                } label: {
+                                    Label(L.string("home.rename"), menuIcon: "pencil")
+                                }
+                                Button {
+                                    Task { await viewModel.refresh(playlist) }
+                                } label: {
+                                    Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    viewModel.delete(playlist)
+                                } label: {
+                                    Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
                                 }
                             }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(AlohaContentText.display(playlist.displayTitle))
-                                    .font(.headline)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
-                                    .font(.subheadline)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 8)
-                            if viewModel.refreshingPlaylistId == playlist.playlistId {
-                                ProgressView()
-                            }
-                            Image(systemName: "chevron.right")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.vertical, 6)
-                        // (1.0.116) Yingxia's row label carries
-                        // `.contentShape(Rectangle())`
-                        // (`App/MusicPlaylistViews.swift:194`, HEAD
-                        // c54e6c7), so the whole row — including the
-                        // Spacer gap — opens the playlist. Without
-                        // it only the cover, name and chevron
-                        // responded (Jack 2026-12-11 01:34 HST:
-                        // tapping the blank area did nothing).
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button {
-                            viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
-                        } label: {
-                            Label(L.string("collection.play"), menuIcon: "play.fill")
-                        }
-                        .disabled(playlist.tracks.isEmpty)
-                        Button {
-                            // (1.0.99, G5) The new name is asked for
-                            // at the root (`MusicPlaylistPrompt`),
-                            // not by an alert on this page.
-                            viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
-                        } label: {
-                            Label(L.string("home.rename"), menuIcon: "pencil")
-                        }
-                        Button {
-                            Task { await viewModel.refresh(playlist) }
-                        } label: {
-                            Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
-                        }
-                        Divider()
-                        // (1.0.116) Yingxia's row menu says "Delete
-                        // Playlist" (`App/MusicPlaylistViews.swift:205`),
-                        // not a bare "Delete".
-                        Button(role: .destructive) {
-                            viewModel.delete(playlist)
-                        } label: {
-                            Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
                         }
                     }
+                    .padding(.horizontal, 20)
                 }
-                // (1.0.39) Rows sit on the theme canvas: this
-                // ForEach clears its rows and hides their
-                // separators. Yingxia's equivalent list page is
-                // a ScrollView + LazyVStack on the canvas
-                // (`MusicRecentlyPlayedView`,
-                // MusicView.swift:1188), rows with no separators.
-                // (1.0.47) Yingxia's collection-row rhythm
-                // (`MusicView.swift:387,801-830`): 2pt between rows,
-                // 6pt above and below, so cover to cover is
-                // 6 + 2 + 6 = 14pt. A List stacks its rows at 0, so
-                // each row takes 1pt of inset top and bottom
-                // (6 + 1 + 1 + 6 = 14pt). Leading/trailing 16 is
-                // `Layout.gutter`.
-                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
+            .padding(.top, 16)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
-        // a plain List, so its rows stay transparent and the
-        // canvas shows — the default grouped List drew opaque
-        // section cards over it, and this page showed no theme
-        // on device (Jack 2026-12-08 15:17 HST). The frame is
-        // Yingxia's `screenBackdrop` itself, which sizes the
-        // canvas to the whole page. (1.0.39) The 1.0.37 round
-        // put `.listRowBackground(Color.clear)` on the List
-        // itself; that never reaches the rows — the modifier
-        // belongs on the row, here the ForEach — so on device
-        // the playlist rows still rendered as one white box
-        // with hairline separators (Jack 2026-12-08 15:39 HST).
-        .listStyle(.plain)
-        // (1.0.47) Yingxia's sections sit 2pt apart
-        // (`MusicLayout.rowSpacing`, `MusicView.swift:387`).
-        // With the button's 20pt bottom padding, the 2pt section
-        // spacing and the first row's 1pt top inset, button to
-        // first row is 20 + 2 + 1 + 6 = 29pt
-        // (Yingxia: 20 + 2 + 6 = 28pt).
-        .listSectionSpacing(2)
-        .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("home.myPlaylists"))
         .navigationBarTitleDisplayMode(.inline)
-        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
         .navigationDestination(isPresented: Binding(
             get: { selectedPlaylist != nil },
@@ -3162,6 +3077,90 @@ struct MyPlaylistsView: View {
             }
         }
         .alohaHomeDestinations(viewModel: viewModel, path: path)
+    }
+}
+
+/// One saved-playlist card in the grid: Coda
+/// `PlaylistCoverCard` / `CoverCardBody` metrics
+/// (`Cards.swift:61-76`, `HomeView.swift:322-368`) — cover
+/// radius 22, hairline primary 0.08, count capsule
+/// top-leading padded 8 (`CoverInfoBadge`,
+/// `Components.swift:170-181`: icon + caption2 semibold,
+/// white on black 0.45 capsule, here the screenshot's
+/// play-circle), title body medium, two lines reserved.
+/// The cover itself stays Yingxia's rule: the photo the
+/// list was given, else the first song's cover
+/// (`PlaylistArtwork`, `MusicPlaylistViews.swift:11-33`).
+private struct MyPlaylistGridCard: View {
+    let playlist: SavedPlaylist
+    let directory: URL
+    var revision = 0
+    var refreshing = false
+    /// nil fills the grid column (Coda compact `CardGrid`).
+    var width: CGFloat?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    GeometryReader { proxy in
+                        PlaylistArtwork(playlistId: playlist.playlistId, directory: directory,
+                                        size: proxy.size.width, revision: revision) {
+                            if let cover = playlist.tracks.first?.coverURL {
+                                CachedCoverImage(url: cover) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Color.secondary.opacity(0.2)
+                                }
+                                .frame(width: proxy.size.width, height: proxy.size.width)
+                                .clipped()
+                            } else {
+                                Image(systemName: "music.note.list")
+                                    .font(.title)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: proxy.size.width, height: proxy.size.width)
+                                    .background(Color.secondary.opacity(0.2))
+                            }
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                )
+                .overlay(alignment: .topLeading) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.circle")
+                        Text(String(format: L.string("coda.library.trackBadge"),
+                                    playlist.tracks.count))
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.45), in: Capsule())
+                    .padding(8)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if refreshing {
+                        ProgressView()
+                            .padding(8)
+                    }
+                }
+            Text(AlohaContentText.display(playlist.displayTitle))
+                .font(.body.weight(.medium))
+                .lineLimit(2, reservesSpace: true)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: width ?? .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: width ?? .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
