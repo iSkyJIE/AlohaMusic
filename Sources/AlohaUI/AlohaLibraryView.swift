@@ -2018,7 +2018,7 @@ private struct AlohaCollectionsPage: View {
     /// "itemID|provider" of the version to open, held by
     /// the page so rotation never pops the subpage.
     private enum OpenTarget: Hashable {
-        case album(String), artist(String)
+        case album(String), artist(String), likedSongs, likedCollections
     }
     @State private var openTarget: OpenTarget?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -2049,6 +2049,7 @@ private struct AlohaCollectionsPage: View {
         ScrollViewReader { scroll in
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                likedCards
                 controls
                 content
                 failures
@@ -2114,6 +2115,10 @@ private struct AlohaCollectionsPage: View {
                     AlohaPluginArtistView(artist: hit.artist, platform: hit.platform,
                                           viewModel: viewModel)
                 }
+            case .likedSongs:
+                LikedSongsView(viewModel: viewModel)
+            case .likedCollections:
+                LikedCollectionsView(viewModel: viewModel)
             }
         }
     }
@@ -2157,6 +2162,61 @@ private struct AlohaCollectionsPage: View {
               let item = model.artists.first(where: { $0.id == parts[0] })
         else { return nil }
         return item.hits.first { $0.platform.provider == parts[1] }
+    }
+
+    /// Jack 2026-12-16: the 收藏 page in More also carries
+    /// the two Yingxia liked cards — 我喜欢的歌曲 and
+    /// 喜欢的专辑和歌单 — above the Coda collections wall.
+    /// Titles, counts and glyphs are the music page's own
+    /// (AlohaHomeView likedSongs/likedCollections rows);
+    /// always shown, empty counts included, so both pages
+    /// stay reachable from here.
+    private var likedCards: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 16, alignment: .top),
+                            GridItem(.flexible(), spacing: 16, alignment: .top)],
+                  alignment: .leading, spacing: 16) {
+            likedCard(icon: "heart.fill",
+                      title: L.string("home.likedSongs"),
+                      subtitle: String(format: L.string("home.likedSongsCount"),
+                                       viewModel.favorites.tracks.count)) {
+                openTarget = .likedSongs
+            }
+            likedCard(icon: "square.stack.fill",
+                      title: L.string("home.likedCollections"),
+                      subtitle: String(format: L.string("home.likedCollectionsCount"),
+                                       viewModel.favorites.collections.count)) {
+                openTarget = .likedCollections
+            }
+        }
+        .padding(.horizontal, contentInset)
+        .task { await viewModel.reloadFavorites() }
+    }
+
+    private func likedCard(icon: String, title: String, subtitle: String,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 48 * 0.42, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(accent.gradient,
+                                in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline).foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+            .glassSurface(.regular.interactive(),
+                          in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(AlohaLibraryPressStyle.interactiveCard)
     }
 
     /// controls (:132-146): segmented tabs capped at 220,
