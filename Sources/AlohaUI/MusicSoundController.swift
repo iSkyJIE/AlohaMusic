@@ -69,7 +69,7 @@ import Observation
     func playing(_ item: AVPlayerItem, track: PlaylistTrack, duration: Double?, url: URL) -> MusicAudioTap? {
         current = Current(item: item, track: track, duration: duration, url: url)
         unreachable = false
-        guard settings.processes else { return nil }
+        guard settings.processes || AlohaAutoMixPreferences.shared.enabled else { return nil }
         return makeTap(for: item, track: track, duration: duration)
     }
 
@@ -87,7 +87,9 @@ import Observation
     func makeTap(for item: AVPlayerItem, track: PlaylistTrack?, duration: Double?, startsNeutral: Bool = false) -> MusicAudioTap? {
         prune()
         if let existing = entries[ObjectIdentifier(item)] { return existing.tap }
-        guard let processor = MusicSoundProcessor(settings: settings, startsNeutral: startsNeutral) else { return nil }
+        var effective = settings
+        if AlohaAutoMixPreferences.shared.enabled { effective.crossfade = true }
+        guard let processor = MusicSoundProcessor(settings: effective, startsNeutral: startsNeutral) else { return nil }
         let tap = MusicAudioTap(processor: processor, measuresLoudness: settings.levelling)
         // Yingxia keeps no measure for a source's episode
         // (`track.source == nil ? track.id : nil`); Aloha has no

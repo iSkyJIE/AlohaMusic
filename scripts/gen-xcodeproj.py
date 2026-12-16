@@ -99,6 +99,7 @@ PLUGIN_FILES = [
     "PluginSettingsStore.swift",
     "CloudMusicSubscription.swift",
     "SettingsView.swift",
+    "AlohaAutoMix.swift",
     "MusicSearchView.swift",
     "LXHostAPI.swift",
     "JSCSourceRuntime.swift",
@@ -229,6 +230,11 @@ RESOURCE_FILES = [
     ("VinylNoise.png", "image.png"),
     ("turntable.glb", "file"),
     ("turntable-walnut.glb", "file"),
+    # Bundled legal texts (Jack 2026-12-16, Coda AboutView
+    # OpenSourceLicensesView): LICENSE/COPYING ship in both
+    # products and open in the in-app document sheet, not links.
+    ("LICENSE", "text"),
+    ("COPYING", "text"),
 ]
 RESOURCE_IDS = ["300000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]
 RESOURCE_BUILDS = ["200000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]

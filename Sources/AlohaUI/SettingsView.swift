@@ -1067,6 +1067,7 @@ struct SettingsView: View {
         Form {
             Group {
                 controlsStyleSection
+                AlohaAutoMixSettingsSection()
                 lyricsAppearanceSection
                 lyricsInNowPlayingSection
                 ttmlSection
@@ -1896,11 +1897,11 @@ struct AlohaStorageCard: View {
 // log; 下载索引 = downloads index/collections/pending + Artwork;
 // 应用本体 = the Aloha bundle (app bundle / plugin framework);
 // 设置与其他 = the rest of the data directory (playlists,
-// favorites, history, LX/ext scripts, lyrics). Gaps, not invented:
-// Coda's 歌曲缓存 + cache toggle/limit (StorageSpaceView.swift:
-// 80-104) — Aloha has no streaming song cache; 账号资料
-// (StorageUsage.swift:9) — Aloha keeps server credentials in the
-// Keychain, no account files to measure. Frame/theme stay Jack's:
+// favorites, history, LX/ext scripts, lyrics). 歌曲缓存 row + toggle/limit (StorageSpaceView.swift:80-104)
+// and 账号资料 row (StorageUsage.swift:9) ported 2026-12-16;
+// song cache measures/enforces dataDirectory/AudioCache,
+// account measures plugin cookies.json files (credentials
+// themselves stay in the Keychain). Frame/theme stay Jack's:
 // glass rows + glow, bar/legend take the theme accent where Coda
 // uses red (StorageCapacityBar.swift:24,42).
 
@@ -1915,30 +1916,32 @@ final class AlohaStorageModel: ObservableObject {
         /// Card's three small items, summing to appBytes:
         /// 缓存 = clearable caches, 已下载 = downloads,
         /// 其他 = index + application + settings/other.
-        var cacheBytes: Int64 { [.imageCache, .temporary, .library, .networkCache, .diagnostics].reduce(0) { $0 + (items[$1] ?? 0) } }
+        var cacheBytes: Int64 { [.musicCache, .imageCache, .temporary, .library, .networkCache, .diagnostics].reduce(0) { $0 + (items[$1] ?? 0) } }
         var otherBytes: Int64 { max(0, appBytes - downloads - cacheBytes) }
         var deviceUsed: Int64 { max(0, deviceTotal - max(0, min(deviceTotal, deviceAvailable))) }
     }
 
     enum Item: String, CaseIterable, Identifiable {
-        case imageCache, temporary, library, networkCache, diagnostics, offlineIndex, application, other
+        case musicCache, imageCache, temporary, library, networkCache, diagnostics, offlineIndex, account, application, other
         var id: String { rawValue }
         var isDeletable: Bool {
             switch self {
-            case .imageCache, .temporary, .library, .networkCache, .diagnostics: true
-            case .offlineIndex, .application, .other: false
+            case .musicCache, .imageCache, .temporary, .library, .networkCache, .diagnostics: true
+            case .offlineIndex, .account, .application, .other: false
             }
         }
         var titleKey: String { "storage.item.\(rawValue)" }
         var detailKey: String { "storage.item.\(rawValue).detail" }
         var icon: String {
             switch self {
+            case .musicCache: "music.note"
             case .imageCache: "photo.on.rectangle"
             case .temporary: "clock.arrow.circlepath"
             case .library: "music.note.list"
             case .networkCache: "network"
             case .diagnostics: "stethoscope"
             case .offlineIndex: "list.bullet.rectangle"
+            case .account: "person.crop.circle"
             case .application: "app"
             case .other: "gearshape"
             }
@@ -1955,6 +1958,20 @@ final class AlohaStorageModel: ObservableObject {
 
     private var downloadsDirectory: URL? {
         dataDirectory?.appendingPathComponent("Downloads", isDirectory: true)
+    }
+    /// Coda 歌曲缓存 (`StorageSpaceModel.musicCacheDirectories`,
+    /// StorageSpaceModel.swift:25-28): Aloha's song-cache folder.
+    var musicCacheDirectory: URL? {
+        dataDirectory?.appendingPathComponent("AudioCache", isDirectory: true)
+    }
+    /// Coda 账号资料 (StorageSpaceModel.swift:49): plugin cookie
+    /// jars under ApplicationSupport/Aloha (AlohaPluginStores.swift:191).
+    private var accountFiles: [URL] {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        guard let base else { return [] }
+        let root = base.appendingPathComponent("Aloha", isDirectory: true)
+        let children = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return children.map { $0.appendingPathComponent("cookies.json") }
     }
     private var libraryFiles: [URL] {
         guard let dataDirectory else { return [] }
@@ -1991,6 +2008,8 @@ final class AlohaStorageModel: ObservableObject {
         let libraryFiles = libraryFiles
         let diagnosticsFiles = diagnosticsFiles
         let offlineIndexURLs = offlineIndexURLs
+        let musicCacheDirectory = musicCacheDirectory
+        let accountFiles = accountFiles
         let bundleURL = bundleURL
         let imageDirectory = CoverImageCache.shared.directory
         let networkBytes = Int64(URLCache.shared.currentDiskUsage)
@@ -2004,6 +2023,8 @@ final class AlohaStorageModel: ObservableObject {
             let offlineIndex = offlineIndexURLs.reduce(Int64(0)) { $0 + Self.size(of: $1) }
             snap.downloads = max(0, downloadsTotal - offlineIndex)
             snap.items[.offlineIndex] = offlineIndex
+            snap.items[.musicCache] = musicCacheDirectory.map { AlohaStorageCard.size(of: $0) } ?? 0
+            snap.items[.account] = accountFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
             snap.items[.imageCache] = AlohaStorageCard.size(of: imageDirectory)
             snap.items[.temporary] = AlohaStorageCard.size(of: FileManager.default.temporaryDirectory)
             snap.items[.library] = libraryFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
@@ -2011,7 +2032,7 @@ final class AlohaStorageModel: ObservableObject {
             snap.items[.diagnostics] = diagnosticsFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
             snap.items[.application] = AlohaStorageCard.size(of: bundleURL)
             let dataTotal = dataDirectory.map { AlohaStorageCard.size(of: $0) } ?? 0
-            snap.items[.other] = max(0, dataTotal - downloadsTotal - (snap.items[.library] ?? 0))
+            snap.items[.other] = max(0, dataTotal - downloadsTotal - (snap.items[.library] ?? 0) - (snap.items[.musicCache] ?? 0))
             return snap
         }.value
     }
@@ -2023,6 +2044,10 @@ final class AlohaStorageModel: ObservableObject {
         defer { clearing = nil }
         var failed = false
         switch item {
+        case .musicCache:
+            if let dir = musicCacheDirectory {
+                failed = await Task.detached(priority: .userInitiated) { Self.remove([dir]) }.value
+            }
         case .imageCache:
             await CoverImageCache.shared.clear()
         case .temporary:
@@ -2039,12 +2064,33 @@ final class AlohaStorageModel: ObservableObject {
             AlohaDiagnostics.shared.clear()
             let files = diagnosticsFiles
             failed = await Task.detached(priority: .userInitiated) { Self.remove(files) }.value
-        case .offlineIndex, .application, .other:
+        case .offlineIndex, .account, .application, .other:
             return
         }
         message = failed ? L.string("storage.clearPartial")
             : String(format: L.string("storage.cleared"), L.string(item.titleKey))
         await reload(clearMessage: false)
+    }
+
+    /// Coda `AudioCache.enforce` via host task
+    /// (StorageSpaceView.swift:196-202): trim oldest song-cache
+    /// files until under the limit.
+    func enforceMusicCacheLimit(megabytes: Int) async {
+        guard let dir = musicCacheDirectory else { return }
+        await Task.detached(priority: .utility) {
+            let limit = Int64(megabytes) * 1_000_000
+            let keys: [URLResourceKey] = [.contentModificationDateKey, .totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey]
+            var files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? [])
+                .filter { (try? $0.resourceValues(forKeys: Set(keys)))?.isRegularFile == true }
+            func bytes(_ u: URL) -> Int64 { let v = try? u.resourceValues(forKeys: Set(keys)); return Int64(v?.totalFileAllocatedSize ?? v?.fileSize ?? 0) }
+            var total = files.reduce(Int64(0)) { $0 + bytes($1) }
+            files.sort { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
+                < ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
+            for file in files where total > limit {
+                let size = bytes(file)
+                if (try? FileManager.default.removeItem(at: file)) != nil { total -= size }
+            }
+        }.value
     }
 
     nonisolated static func size(of url: URL) -> Int64 {
@@ -2096,6 +2142,10 @@ struct AlohaStorageDetailView: View {
     let viewModel: AlohaViewModel?
     @ObservedObject private var subrouteStore = AlohaSettingsSubrouteStore.shared
     @State private var pendingDeletion: AlohaStorageModel.Item?
+    @State private var automaticLimitMB: Int?
+    @AppStorage("aloha.enableAudioCache") private var enableAudioCache = true
+    @AppStorage("aloha.audioCacheAutomatic") private var audioCacheAutomatic = true
+    @AppStorage("aloha.audioCacheSizeMB") private var audioCacheSizeMB = 500
     @Environment(\.scenePhase) private var scenePhase
 
     init(settingsStore: PluginSettingsStore, dataDirectory: URL?, viewModel: AlohaViewModel? = nil) {
@@ -2138,6 +2188,25 @@ struct AlohaStorageDetailView: View {
                 ForEach(AlohaStorageModel.Item.allCases) { item in
                     itemRow(item)
                 }
+                // Coda 歌曲缓存开关 + 上限 (StorageSpaceView.swift:80-104).
+                Toggle(isOn: $enableAudioCache) {
+                    Label(L.string("storage.songCache"), systemImage: "slider.horizontal.3")
+                }
+                if enableAudioCache {
+                    Picker(selection: cacheLimitSelection) {
+                        if let automaticLimitMB {
+                            Text(String(format: L.string("storage.cacheLimit.autoValue"),
+                                        format(Int64(automaticLimitMB) * 1_000_000))).tag(0)
+                        } else {
+                            Text(L.string("storage.cacheLimit.auto")).tag(0)
+                        }
+                        ForEach(manualCacheLimitsMB, id: \.self) { megabytes in
+                            Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
+                        }
+                    } label: {
+                        Label(L.string("storage.cacheLimit"), systemImage: "arrow.up.to.line")
+                    }
+                }
                 if let message = model.message {
                     Text(message).font(.caption).foregroundStyle(.secondary)
                 }
@@ -2178,6 +2247,43 @@ struct AlohaStorageDetailView: View {
                 await model.reload()
             }
         }
+        // Coda host task (StorageSpaceView.swift:196-202).
+        .task(id: [enableAudioCache ? (audioCacheAutomatic ? -1 : audioCacheSizeMB) : 0]) {
+            guard enableAudioCache else { return }
+            let limit = await effectiveAudioCacheSizeMB()
+            automaticLimitMB = audioCacheAutomatic ? limit : nil
+            await model.enforceMusicCacheLimit(megabytes: limit)
+            await model.reload()
+        }
+    }
+
+    private var cacheLimitSelection: Binding<Int> {
+        Binding(get: { audioCacheAutomatic ? 0 : audioCacheSizeMB },
+                set: { value in
+                    if value == 0 { audioCacheAutomatic = true }
+                    else { audioCacheAutomatic = false; audioCacheSizeMB = value }
+                })
+    }
+    private var manualCacheLimitsMB: [Int] {
+        var sizes = [500, 1_000, 2_000, 5_000, 10_000]
+        if !audioCacheAutomatic, !sizes.contains(audioCacheSizeMB) {
+            sizes.append(audioCacheSizeMB); sizes.sort()
+        }
+        return sizes
+    }
+    /// Coda `AutomaticCacheLimit` (AutomaticCacheLimit.swift:6-26,35-47).
+    private func effectiveAudioCacheSizeMB() async -> Int {
+        guard audioCacheAutomatic else { return audioCacheSizeMB }
+        let used = model.snapshot?.items[.musicCache] ?? 0
+        let free = await Task.detached(priority: .utility) { () -> Int64 in
+            let volume = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            let values = try? volume.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+            return values?.volumeAvailableCapacityForImportantUsage ?? Int64(values?.volumeAvailableCapacity ?? 0)
+        }.value
+        let recoverable = max(0, free) + max(0, used)
+        let allowance = max(0, recoverable - 1_000_000_000) / 1_000_000
+        let wanted = min(Int64(30_000), max(Int64(2_000), recoverable / 10 / 1_000_000))
+        return Int(min(wanted, allowance))
     }
 
     @ViewBuilder
@@ -6812,13 +6918,38 @@ struct AlohaAboutView: View {
     }
 }
 
+/// Coda `BundledLegalDocument` (AppAboutInfo.swift:60-73):
+/// legal texts bundled with the product, opened in-app.
+/// Aloha keeps the two rows Jack kept (2026-12-16); the
+/// third-party notices row was removed at his direction.
+private enum AlohaLegalDocument: String, CaseIterable, Identifiable {
+    case license = "LICENSE"
+    case copying = "COPYING"
+
+    var id: String { rawValue }
+
+    var bundleURL: URL? {
+        #if ALOHA_APP
+        let bundle = Bundle.main
+        #else
+        let bundle = Bundle(for: AlohaModule.self)
+        #endif
+        guard let url = bundle.url(forResource: rawValue, withExtension: nil) else { return nil }
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    var text: String? { bundleURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } }
+}
+
 /// Coda `OpenSourceLicensesView` (AboutView.swift:167-260):
 /// groups follow Coda `ThirdPartyNotices/README.md` tables,
 /// with 映匣 + Coda at the head of the integrated group
-/// (Jack 2026-12-15). No bundled legal texts in Aloha, so
-/// rows link to the repository copies (Coda's fallback).
+/// (Jack 2026-12-15). The LICENSE/COPYING rows open the
+/// bundled texts in-app like Coda (Jack 2026-12-16), not links.
 struct AlohaLicensesView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
+    @State private var document: AlohaLegalDocument?
+    @Environment(\.openURL) private var openURL
 
     private struct Entry { let name: String; let url: String; let license: String? }
     private struct LicenseGroup { let titleKey: String; let entries: [Entry] }
@@ -6828,8 +6959,8 @@ struct AlohaLicensesView: View {
             Entry(name: "missuo/kumone", url: "https://github.com/missuo/kumone", license: "LGPL-3.0"),
         ]),
         LicenseGroup(titleKey: "about.licenses.integrated", entries: [
-            Entry(name: "映匣 jo32/tvbox-silicon", url: "https://github.com/jo32/tvbox-silicon", license: "GPL-3.0"),
-            Entry(name: "Coda Wow-CaiCai/Coda", url: "https://github.com/Wow-CaiCai/Coda", license: "AGPL-3.0-or-later"),
+            Entry(name: "jo32/tvbox-silicon", url: "https://github.com/jo32/tvbox-silicon", license: "GPL-3.0"),
+            Entry(name: "Wow-CaiCai/Coda", url: "https://github.com/Wow-CaiCai/Coda", license: "AGPL-3.0-or-later"),
             Entry(name: "dimitris-c/AudioStreaming", url: "https://github.com/dimitris-c/AudioStreaming", license: "MIT"),
             Entry(name: "youshen2/MeloX", url: "https://github.com/youshen2/MeloX", license: "GPL-3.0-only"),
             Entry(name: "mjhydri/BeatNet", url: "https://github.com/mjhydri/BeatNet", license: "CC BY 4.0"),
@@ -6840,16 +6971,6 @@ struct AlohaLicensesView: View {
             Entry(name: "Mintcolour/bodian-music-api", url: "https://github.com/Mintcolour/bodian-music-api", license: "AGPL-3.0"),
             Entry(name: "sodahub-org/sodam", url: "https://github.com/sodahub-org/sodam", license: nil),
             Entry(name: "lucide-icons/lucide", url: "https://github.com/lucide-icons/lucide", license: "ISC"),
-        ]),
-        LicenseGroup(titleKey: "about.licenses.movedToPlugins", entries: [
-            Entry(name: "guowenye/qishui-api", url: "https://github.com/guowenye/qishui-api", license: "MIT"),
-            Entry(name: "sodahub-org/sodam", url: "https://github.com/sodahub-org/sodam", license: nil),
-            Entry(name: "Mintcolour/bodian-music-api", url: "https://github.com/Mintcolour/bodian-music-api", license: "AGPL-3.0"),
-            Entry(name: "ldm0715/bowen_music", url: "https://github.com/ldm0715/bowen_music", license: "GPL-3.0"),
-            Entry(name: "XIaodou0416/Beans-Music", url: "https://github.com/XIaodou0416/Beans-Music", license: "MIT"),
-            Entry(name: "yakult-green-tea/qq-music-api", url: "https://github.com/yakult-green-tea/qq-music-api", license: "MIT"),
-            Entry(name: "jsososo/QQMusicApi", url: "https://github.com/jsososo/QQMusicApi", license: "GPL-3.0"),
-            Entry(name: "NeteaseCloudMusicApiEnhanced/api-enhanced", url: "https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced", license: "MIT"),
         ]),
         LicenseGroup(titleKey: "about.licenses.dependencies", entries: [
             Entry(name: "amll-dev/amll-ttml-db", url: "https://github.com/amll-dev/amll-ttml-db", license: "CC0-1.0"),
@@ -6878,13 +6999,8 @@ struct AlohaLicensesView: View {
         Form {
             Group {
                 Section {
-                    documentRow(title: "Aloha", license: "GNU AGPL v3.0",
-                                url: "https://github.com/iSkyJIE/AlohaMusic/blob/main/LICENSE")
-                    documentRow(title: "GNU GPL v3.0", license: L.string("about.licenses.gplNote"),
-                                url: "https://github.com/Wow-CaiCai/Coda/blob/main/COPYING")
-                    documentRow(title: L.string("about.licenses.thirdParty"),
-                                license: L.string("about.licenses.thirdPartyNote"),
-                                url: "https://github.com/Wow-CaiCai/Coda/blob/main/ThirdPartyNotices/README.md")
+                    documentRow(.license, title: "Aloha", license: "GNU AGPL v3.0")
+                    documentRow(.copying, title: "GNU GPL v3.0", license: L.string("about.licenses.gplNote"))
                 } header: {
                     Text(L.string("about.licenses.licenses"))
                 }
@@ -6905,10 +7021,20 @@ struct AlohaLicensesView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("about.licenses"))
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $document) { AlohaLegalDocumentSheet(document: $0) }
     }
 
-    private func documentRow(title: String, license: String, url: String) -> some View {
-        Link(destination: URL(string: url)!) {
+    /// Coda `documentRow` (AboutView.swift:226-247): bundled
+    /// text opens in-app; the repository copy is only Coda's
+    /// fallback when the bundle has no text.
+    private func documentRow(_ doc: AlohaLegalDocument, title: String, license: String) -> some View {
+        Button {
+            if doc.bundleURL != nil {
+                document = doc
+            } else if let url = URL(string: "https://github.com/iSkyJIE/AlohaMusic/blob/main/\(doc.rawValue)") {
+                openURL(url)
+            }
+        } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
@@ -6940,6 +7066,31 @@ struct AlohaLicensesView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Coda `LegalDocumentSheet` (AboutView.swift:285-311).
+private struct AlohaLegalDocumentSheet: View {
+    let document: AlohaLegalDocument
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(verbatim: document.text ?? "")
+                    .font(.system(.footnote, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle(Text(verbatim: document.rawValue))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("coda.done")) { dismiss() }
+                }
+            }
+        }
     }
 }
 

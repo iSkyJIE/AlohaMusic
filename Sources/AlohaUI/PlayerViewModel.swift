@@ -3810,7 +3810,9 @@ public final class PlayerViewModel {
     /// status and the video flag guard instead (stated gap).
     private func crossfadeIfDue() {
         let settings = sound.settings
-        guard settings.crossfade, isPlaying, !isResolving, !videoPresented,
+        // AutoMix (Coda) drives the same engine when on.
+        let autoMixSeconds = AlohaAutoMixPreferences.shared.transitionSeconds
+        guard settings.crossfade || autoMixSeconds != nil, isPlaying, !isResolving, !videoPresented,
               player.timeControlStatus == .playing, !sleepEndsWithItem,
               detachedTrack == nil,
               let track = currentTrack, let queue,
@@ -3823,12 +3825,13 @@ public final class PlayerViewModel {
               MusicCrossfade.applies(current: track, next: next, queue: queue,
                                      shuffled: queue.isShuffling,
                                      repeatOne: queue.repeatMode == .one,
-                                     duration: duration, seconds: settings.crossfadeSeconds)
+                                     duration: duration, seconds: autoMixSeconds ?? settings.crossfadeSeconds)
         else { return }
-        let seconds = settings.crossfadeSeconds
+        let seconds = autoMixSeconds ?? settings.crossfadeSeconds
         // Made once an early start could come: silence counts
         // from `quietWindow` before the planned fade.
         let makeFrom = duration - seconds - MusicCrossfade.quietWindow - MusicCrossfade.preroll
+            - (autoMixSeconds != nil ? max(0, AlohaAutoMixPreferences.shared.preloadLeadTime - 90) : 0)
         if currentTime < makeFrom - 10 { dropIncoming(); return }
         if incoming?.trackID != next.videoId, currentTime >= makeFrom {
             makeIncoming(next, seconds: seconds)
