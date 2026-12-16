@@ -738,7 +738,7 @@ private struct AlohaMainNavigation: View {
         case .playlists: MyPlaylistsView(viewModel: viewModel, path: path)
         case .search: AppSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
-        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .favorites: AlohaCollectionsRootView(viewModel: viewModel)
         case .cache:
             MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
                                player: viewModel.player, viewModel: viewModel)
@@ -975,7 +975,7 @@ private struct AppMorePage: View {
         switch entry {
         case .search: AppSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
-        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .favorites: AlohaCollectionsRootView(viewModel: viewModel)
         case .cache: MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
                                          player: viewModel.player, viewModel: viewModel)
         // Overflow sections keep their real pages (Jack

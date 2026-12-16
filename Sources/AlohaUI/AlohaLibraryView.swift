@@ -1987,6 +1987,47 @@ private struct AlohaLibrarySkeleton: View {
 /// theme is Aloha's.
 /// CollectionsPage.shared (CollectionsView:4-18): tab,
 /// platform filter and the focused album live outside the
+/// The collections page as its own destination (Jack
+/// 2026-12-16: More's 收藏 tile opens this page — the
+/// two liked cards over the Coda collections wall —
+/// not 我喜欢的歌曲）. Same model/platforms/settings
+/// wiring as `AlohaLibraryView`, which pushes the same
+/// page on its own stack (`collectionsPage`).
+struct AlohaCollectionsRootView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var accounts = AlohaAccountStore.shared
+    @StateObject private var model = AlohaLibraryModel()
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+            || horizontalSizeClass == .compact
+    }
+    private var signedIn: [AlohaScriptPlatform] {
+        manager.browsingPlatforms.filter(\.isSignedIn)
+    }
+
+    var body: some View {
+        AlohaCollectionsPage(viewModel: viewModel, model: model, platforms: signedIn,
+                             accent: settingsStore.settings.themeAccent,
+                             panel: settingsStore.settings.themePanel,
+                             settings: settingsStore.settings,
+                             contentInset: isPhone ? 20 : 24, isPhone: isPhone)
+        .task(id: signedIn.map {
+            "\($0.provider):\($0.activeUserID):\($0.has("library@1", "getUserPlaylists") ? 1 : 0)"
+        }.joined(separator: "|")) {
+            await model.load(platforms: signedIn)
+        }
+    }
+}
+
 /// view, so turning the phone / leaving and returning
 /// keeps the place.
 @MainActor

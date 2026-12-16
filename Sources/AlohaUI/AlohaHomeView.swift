@@ -1484,7 +1484,7 @@ private struct AlohaPluginNavigationPage: View {
                 set: { AlohaPluginNavPathStore.shared.path = $0 }))
         case .search: AlohaPluginSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
-        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .favorites: AlohaCollectionsRootView(viewModel: viewModel)
         case .cache:
             MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
                                player: viewModel.player, viewModel: viewModel)
