@@ -414,7 +414,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // player reads the live settings); no restart is needed.
 
 enum SettingsRoute: Hashable {
-    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins
+    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins, about
 }
 
 /// The settings tab's pushed route, held outside the view:
@@ -630,6 +630,7 @@ struct SettingsView: View {
                 case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory, viewModel: viewModel)
                 case .accounts: AlohaAccountsView(settingsStore: settingsStore)
                 case .plugins: AlohaPluginsView(settingsStore: settingsStore)
+                case .about: AlohaAboutView(settingsStore: settingsStore)
                 }
             }
             .navigationTitle(L.string("settings.title"))
@@ -814,6 +815,15 @@ struct SettingsView: View {
                 settingsRow(symbol: "doc.text.magnifyingglass", tint: .gray,
                             title: L.string("settings.diagnostics.title"),
                             value: "\(AlohaDiagnostics.shared.entries.count)")
+            }
+            .settingsFormRowButton()
+            // Coda SettingsView.swift:64-67: 运行日志 then
+            // 关于 (info.circle) in the same section
+            // (Jack 2026-12-15).
+            Button { setRoute(.about) } label: {
+                settingsRow(symbol: "info.circle", tint: .gray,
+                            title: L.string("about.title"),
+                            value: AlohaAboutInfo.version)
             }
             .settingsFormRowButton()
         } header: {
@@ -6287,3 +6297,649 @@ struct AlohaLoadingAnimationView: View {
         .contentShape(Rectangle())
     }
 }
+
+
+// MARK: - About + update prompt (Coda port, Jack 2026-12-15)
+//
+// Coda `AboutView.swift:1-260` (Wow-CaiCai/Coda 0.1.7):
+// AboutSections header/version/build/developer, update rows
+// (:63-89), link rows, licenses page (:166-260) and the
+// disclaimer row; `AppAboutInfo.swift:1-58` for the facts,
+// `IOSUpdater.swift:1-290` + `ReleaseChecker.swift:1-55` for
+// the new-version sheet, mounted at the root with a launch
+// auto-check (`IOSMainWindow.swift:810,896-905`), the toggle
+// defaulting on (`SettingsManager.swift:419-424,546`).
+// Aloha adaptations: repository iSkyJIE/AlohaMusic (the
+// manifest updateURL already points at its releases/latest),
+// theme accent instead of Coda Theme.accent (colour-theme
+// premise), glass settings rows, five-language strings, and
+// 映匣 + Coda added at the head of 本仓库中集成或改编的代码
+// 与资源 (Jack 2026-12-15). Coda's Telegram community row is
+// dropped — that group is Coda's, not Aloha's (gap stated).
+
+enum AlohaAboutInfo {
+    static let repository = "iSkyJIE/AlohaMusic"
+    static var version: String {
+        #if ALOHA_APP
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        #else
+        // Keep in sync with AlohaModule's manifest version.
+        "1.0.141"
+        #endif
+    }
+    static var build: String {
+        #if ALOHA_APP
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
+        #else
+        Bundle(for: AlohaModule.self).infoDictionary?["CFBundleVersion"] as? String ?? "—"
+        #endif
+    }
+    static var repositoryURL: URL? { URL(string: "https://github.com/\(repository)") }
+    static var issuesURL: URL? { repositoryURL?.appendingPathComponent("issues") }
+    static var releasesURL: URL? { repositoryURL?.appendingPathComponent("releases") }
+    static var websiteURL: URL? { URL(string: "https://iskyJIE.github.io/AlohaMusic/".lowercased()) }
+    static func displayAddress(_ url: URL) -> String {
+        var text = (url.host ?? "") + url.path
+        while text.hasSuffix("/") { text.removeLast() }
+        return text
+    }
+}
+
+/// Coda `ReleaseChecker` (ReleaseChecker.swift:5-55), Aloha repo.
+enum AlohaReleaseChecker {
+    struct Release {
+        let version: String
+        let url: URL
+        let ipaURL: URL?
+    }
+    static var currentVersion: String { AlohaAboutInfo.version }
+    static func latest() async throws -> Release {
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(AlohaAboutInfo.repository)/releases/latest")!)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 15
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 404 { throw AlohaUpdateError.noRelease }
+        guard (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tag = obj["tag_name"] as? String,
+              let html = obj["html_url"] as? String, let url = URL(string: html)
+        else { throw URLError(.cannotParseResponse) }
+        let assets = obj["assets"] as? [[String: Any]] ?? []
+        let ipa = assets.first { ($0["name"] as? String)?.lowercased().hasSuffix(".ipa") == true }
+        let ipaURL = (ipa?["browser_download_url"] as? String).flatMap(URL.init)
+        return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag,
+                       url: url, ipaURL: ipaURL)
+    }
+    static func isNewer(_ remote: String, than local: String) -> Bool {
+        let a = remote.split(separator: ".").map { Int($0) ?? 0 }
+        let b = local.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0
+            let y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
+}
+
+enum AlohaUpdateError: LocalizedError {
+    case noRelease, installLink, trollStore
+    var errorDescription: String? {
+        switch self {
+        case .noRelease: return L.string("about.update.noRelease")
+        case .installLink: return L.string("about.update.installLinkFailed")
+        case .trollStore: return L.string("about.update.trollStoreFailed")
+        }
+    }
+}
+
+/// Coda `IOSUpdater` (IOSUpdater.swift:14-175): launch/manual
+/// check, new-version sheet, TrollStore hand-off, IPA download
+/// with progress ring, share to a signing tool.
+@MainActor
+final class AlohaUpdater: NSObject, ObservableObject {
+    static let shared = AlohaUpdater()
+    enum Phase {
+        case idle, checking, upToDate
+        case available(AlohaReleaseChecker.Release)
+        case downloading(Double)
+        case readyToInstall(URL)
+        case handedOff
+        case failed(String)
+    }
+    @Published var phase: Phase = .idle
+    @Published var showSheet = false
+    private var downloadTask: URLSessionDownloadTask?
+    private var progressContinuation: CheckedContinuation<URL, Error>?
+    nonisolated(unsafe) private var pendingDownloadFilename = "Aloha.ipa"
+    private var didAutoCheck = false
+
+    /// Launch auto-check (Coda IOSMainWindow.swift:896-898),
+    /// once per launch even if the plugin root reappears.
+    func autoCheckIfEnabled() {
+        guard !didAutoCheck else { return }
+        didAutoCheck = true
+        let enabled = UserDefaults.standard.object(forKey: "aloha.autoCheckUpdates") as? Bool ?? true
+        if enabled { check(interactive: false) }
+    }
+
+    func check(interactive: Bool) {
+        phase = .checking
+        if interactive { showSheet = true }
+        Task {
+            do {
+                let latest = try await AlohaReleaseChecker.latest()
+                if AlohaReleaseChecker.isNewer(latest.version, than: AlohaReleaseChecker.currentVersion) {
+                    phase = .available(latest)
+                    showSheet = true
+                } else {
+                    phase = .upToDate
+                    if !interactive { showSheet = false }
+                }
+            } catch {
+                phase = .failed(error.localizedDescription)
+                if !interactive { showSheet = false }
+            }
+        }
+    }
+
+    func installViaTrollStore(_ release: AlohaReleaseChecker.Release) {
+        guard let ipaURL = release.ipaURL else { openReleasePage(release); return }
+        let encoded = ipaURL.absoluteString
+            .addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ipaURL.absoluteString
+        guard let url = URL(string: "apple-magnifier://install?url=\(encoded)") else {
+            phase = .failed(AlohaUpdateError.installLink.localizedDescription)
+            return
+        }
+        UIApplication.shared.open(url) { [weak self] success in
+            Task { @MainActor in
+                self?.phase = success ? .handedOff
+                    : .failed(AlohaUpdateError.trollStore.localizedDescription)
+            }
+        }
+    }
+
+    func download(_ release: AlohaReleaseChecker.Release) {
+        guard let ipaURL = release.ipaURL else { openReleasePage(release); return }
+        pendingDownloadFilename = "Aloha-\(release.version).ipa"
+        phase = .downloading(0)
+        Task {
+            do {
+                let localURL = try await downloadIPA(from: ipaURL)
+                phase = .readyToInstall(localURL)
+                share(localURL)
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func openReleasePage(_ release: AlohaReleaseChecker.Release) {
+        UIApplication.shared.open(release.url)
+    }
+
+    private func downloadIPA(from url: URL) async throws -> URL {
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+        return try await withCheckedThrowingContinuation { continuation in
+            progressContinuation = continuation
+            let task = session.downloadTask(with: url)
+            downloadTask = task
+            task.resume()
+        }
+    }
+
+    func share(_ url: URL) {
+        guard let scene = UIApplication.shared.connectedScenes
+            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+              let root = scene.keyWindow?.rootViewController else { return }
+        var presenter = root
+        while let next = presenter.presentedViewController { presenter = next }
+        let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let pop = activity.popoverPresentationController {
+            pop.sourceView = presenter.view
+            pop.sourceRect = CGRect(x: presenter.view.bounds.midX,
+                                    y: presenter.view.bounds.midY, width: 0, height: 0)
+            pop.permittedArrowDirections = []
+        }
+        presenter.present(activity, animated: true)
+    }
+}
+
+extension AlohaUpdater: URLSessionDownloadDelegate {
+    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                                didWriteData bytesWritten: Int64,
+                                totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let fraction = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        Task { @MainActor in
+            if case .downloading = self.phase { self.phase = .downloading(fraction) }
+        }
+    }
+    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                                didFinishDownloadingTo location: URL) {
+        let dir = (try? FileManager.default.url(for: .documentDirectory,
+                                                in: .userDomainMask,
+                                                appropriateFor: nil,
+                                                create: true))
+            ?? FileManager.default.temporaryDirectory
+        let dest = dir.appendingPathComponent(pendingDownloadFilename)
+        try? FileManager.default.removeItem(at: dest)
+        let moved = (try? { try FileManager.default.moveItem(at: location, to: dest); return true }()) ?? false
+        let result = moved ? dest : location
+        Task { @MainActor in
+            self.progressContinuation?.resume(returning: result)
+            self.progressContinuation = nil
+        }
+    }
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
+                                didCompleteWithError error: Error?) {
+        guard let error else { return }
+        Task { @MainActor in
+            self.progressContinuation?.resume(throwing: error)
+            self.progressContinuation = nil
+        }
+    }
+}
+
+/// Root mount (Coda IOSMainWindow.swift:896-905): launch
+/// auto-check + the update sheet.
+struct AlohaUpdatePromptModifier: ViewModifier {
+    let accent: Color
+    @ObservedObject private var updater = AlohaUpdater.shared
+    func body(content: Content) -> some View {
+        content
+            .task { AlohaUpdater.shared.autoCheckIfEnabled() }
+            .sheet(isPresented: $updater.showSheet) {
+                AlohaUpdaterSheet(accent: accent)
+            }
+    }
+}
+
+extension View {
+    func alohaUpdatePrompt(accent: Color) -> some View {
+        modifier(AlohaUpdatePromptModifier(accent: accent))
+    }
+}
+
+/// Coda `IOSUpdaterSheet` (IOSUpdater.swift:181-290).
+struct AlohaUpdaterSheet: View {
+    let accent: Color
+    @StateObject private var updater = AlohaUpdater.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 22) {
+            switch updater.phase {
+            case .checking:
+                ProgressView()
+                Text(L.string("about.update.checking")).foregroundStyle(.secondary)
+            case .upToDate:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 44)).foregroundStyle(.green)
+                Text(L.string("about.update.upToDate")).font(.headline)
+                doneButton
+            case .available(let release):
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 44)).foregroundStyle(accent)
+                VStack(spacing: 4) {
+                    Text(String(format: L.string("about.update.available"), release.version))
+                        .font(.headline)
+                    Text(String(format: L.string("about.update.current"),
+                                AlohaReleaseChecker.currentVersion))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(L.string("about.update.installHint"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                primaryButton(L.string("about.update.autoInstall")) {
+                    updater.installViaTrollStore(release)
+                }
+                Button(L.string("about.update.downloadIPA")) { updater.download(release) }
+                    .buttonStyle(.plain)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(accent)
+                laterButton
+            case .downloading(let progress):
+                AlohaProgressRing(progress: progress, accent: accent)
+                Text(String(format: L.string("about.update.downloading"), Int(progress * 100)))
+                    .font(.headline).monospacedDigit()
+            case .readyToInstall(let url):
+                Image(systemName: "square.and.arrow.down.fill")
+                    .font(.system(size: 40)).foregroundStyle(accent)
+                Text(L.string("about.update.downloaded")).font(.headline)
+                Text(L.string("about.update.downloadedHint"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                primaryButton(L.string("about.update.importSigning")) { updater.share(url) }
+                doneButton
+            case .handedOff:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 44)).foregroundStyle(.green)
+                Text(L.string("about.update.handedOff")).font(.headline)
+                Text(L.string("about.update.handedOffHint"))
+                    .font(.caption).foregroundStyle(.secondary)
+                doneButton
+            case .failed(let message):
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 40)).foregroundStyle(.orange)
+                Text(message).font(.subheadline)
+                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                doneButton
+            case .idle:
+                EmptyView()
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .presentationDetents([.height(360)])
+    }
+
+    private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.body.weight(.semibold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity).padding(.vertical, 12)
+                .background(accent, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var laterButton: some View {
+        Button(L.string("about.update.later")) {
+            AlohaUpdater.shared.showSheet = false
+            dismiss()
+        }
+        .buttonStyle(.plain).font(.subheadline).foregroundStyle(.secondary)
+    }
+
+    private var doneButton: some View {
+        Button(L.string("about.update.done")) { dismiss() }.buttonStyle(.plain)
+    }
+}
+
+/// Coda `ProgressRing` (IOSUpdater.swift:263-290).
+struct AlohaProgressRing: View {
+    let progress: Double
+    let accent: Color
+    var body: some View {
+        ZStack {
+            Circle().stroke(.primary.opacity(0.12), lineWidth: 8)
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(accent, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.easeInOut(duration: 0.2), value: progress)
+            Text("\(Int(progress * 100))")
+                .font(.title3.bold()).monospacedDigit()
+        }
+        .frame(width: 96, height: 96)
+    }
+}
+
+/// Coda `AboutSections` (AboutView.swift:5-61) on Aloha's
+/// glass settings page; the disclaimer sheet is hosted here
+/// (Coda SettingsView.swift:311-317).
+struct AlohaAboutView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @State private var showsDisclaimer = false
+    @AppStorage("aloha.autoCheckUpdates") private var autoCheckUpdates = true
+
+    var body: some View {
+        Form {
+            Section {
+                header
+                Group {
+                    LabeledContent { Text(AlohaAboutInfo.version) }
+                        label: { Label(L.string("about.version"), systemImage: "number") }
+                    LabeledContent { Text(AlohaAboutInfo.build) }
+                        label: { Label(L.string("about.build"), systemImage: "hammer") }
+                    LabeledContent { Text("iSkyJIE") }
+                        label: { Label(L.string("about.developer"), systemImage: "person") }
+                }
+                .textSelection(.enabled)
+
+                Toggle(isOn: $autoCheckUpdates) {
+                    Label(L.string("about.autoCheck"), systemImage: "clock.arrow.circlepath")
+                }
+                Button { AlohaUpdater.shared.check(interactive: true) } label: {
+                    Label(L.string("about.checkUpdate"), systemImage: "arrow.triangle.2.circlepath")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if let url = AlohaAboutInfo.websiteURL {
+                    linkRow(title: L.string("about.website"), systemImage: "globe",
+                            detail: AlohaAboutInfo.displayAddress(url), url: url)
+                }
+                if let url = AlohaAboutInfo.repositoryURL {
+                    linkRow(title: L.string("about.repository"),
+                            systemImage: "chevron.left.forwardslash.chevron.right",
+                            detail: AlohaAboutInfo.repository, url: url)
+                }
+                if let url = AlohaAboutInfo.issuesURL {
+                    linkRow(title: L.string("about.issues"),
+                            systemImage: "exclamationmark.bubble", detail: nil, url: url)
+                }
+                if let url = AlohaAboutInfo.releasesURL {
+                    linkRow(title: L.string("about.releases"),
+                            systemImage: "shippingbox", detail: nil, url: url)
+                }
+
+                AlohaPreservedSettingsLink(id: "about.licenses") {
+                    AlohaLicensesView(settingsStore: settingsStore)
+                } label: {
+                    Label(L.string("about.licenses"), systemImage: "doc.text")
+                }
+
+                Button { showsDisclaimer = true } label: {
+                    Label(L.string("about.disclaimer"), systemImage: "exclamationmark.shield")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } header: {
+                Text(L.string("about.title"))
+            } footer: {
+                Text(L.string("about.footer"))
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("about.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showsDisclaimer) {
+            AlohaDisclaimerView(accent: settingsStore.settings.themeAccent)
+        }
+    }
+
+    /// Coda `AboutHeader` (AboutView.swift:91-110).
+    private var header: some View {
+        VStack(spacing: 10) {
+            appIcon
+                .frame(width: 72, height: 72)
+                .accessibilityHidden(true)
+            Text("Aloha").font(.title2.bold())
+            Text(L.string("about.subtitle"))
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Coda `AppIconImage` (AboutView.swift:112-141).
+    @ViewBuilder private var appIcon: some View {
+        if let icon = Self.primaryIcon {
+            Image(uiImage: icon).resizable().scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+            Image(systemName: "music.note")
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(settingsStore.settings.themeAccent)
+        }
+    }
+
+    private static let primaryIcon: UIImage? = {
+        for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+            guard let icons = Bundle.main.object(forInfoDictionaryKey: key) as? [String: Any],
+                  let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+                  let name = (primary["CFBundleIconFiles"] as? [String])?.last,
+                  let image = UIImage(named: name) else { continue }
+            return image
+        }
+        return nil
+    }()
+
+    /// Coda `AboutLinkRow` (AboutView.swift:143-165).
+    private func linkRow(title: String, systemImage: String, detail: String?, url: URL) -> some View {
+        Link(destination: url) {
+            HStack(spacing: 12) {
+                Label(title, systemImage: systemImage)
+                Spacer(minLength: 8)
+                if let detail {
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Image(systemName: "arrow.up.right")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(Text(url.absoluteString))
+    }
+}
+
+/// Coda `OpenSourceLicensesView` (AboutView.swift:167-260):
+/// groups follow Coda `ThirdPartyNotices/README.md` tables,
+/// with 映匣 + Coda at the head of the integrated group
+/// (Jack 2026-12-15). No bundled legal texts in Aloha, so
+/// rows link to the repository copies (Coda's fallback).
+struct AlohaLicensesView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+
+    private struct Entry { let name: String; let url: String; let license: String? }
+    private struct Group { let titleKey: String; let entries: [Entry] }
+
+    private static let groups: [Group] = [
+        Group(titleKey: "about.licenses.derived", entries: [
+            Entry(name: "missuo/kumone", url: "https://github.com/missuo/kumone", license: "LGPL-3.0"),
+        ]),
+        Group(titleKey: "about.licenses.integrated", entries: [
+            Entry(name: "映匣 jo32/tvbox-silicon", url: "https://github.com/jo32/tvbox-silicon", license: "GPL-3.0"),
+            Entry(name: "Coda Wow-CaiCai/Coda", url: "https://github.com/Wow-CaiCai/Coda", license: "AGPL-3.0-or-later"),
+            Entry(name: "dimitris-c/AudioStreaming", url: "https://github.com/dimitris-c/AudioStreaming", license: "MIT"),
+            Entry(name: "youshen2/MeloX", url: "https://github.com/youshen2/MeloX", license: "GPL-3.0-only"),
+            Entry(name: "mjhydri/BeatNet", url: "https://github.com/mjhydri/BeatNet", license: "CC BY 4.0"),
+            Entry(name: "XIaodou0416/Beans-Music", url: "https://github.com/XIaodou0416/Beans-Music", license: "MIT"),
+            Entry(name: "WXRIW/Lyricify-Lyrics-Helper", url: "https://github.com/WXRIW/Lyricify-Lyrics-Helper", license: "Apache-2.0"),
+            Entry(name: "sodahub-org/libresoda", url: "https://github.com/sodahub-org/libresoda", license: "AGPL-3.0-or-later"),
+            Entry(name: "guohuiyuan/music-lib", url: "https://github.com/guohuiyuan/music-lib", license: nil),
+            Entry(name: "Mintcolour/bodian-music-api", url: "https://github.com/Mintcolour/bodian-music-api", license: "AGPL-3.0"),
+            Entry(name: "sodahub-org/sodam", url: "https://github.com/sodahub-org/sodam", license: nil),
+            Entry(name: "lucide-icons/lucide", url: "https://github.com/lucide-icons/lucide", license: "ISC"),
+        ]),
+        Group(titleKey: "about.licenses.movedToPlugins", entries: [
+            Entry(name: "guowenye/qishui-api", url: "https://github.com/guowenye/qishui-api", license: "MIT"),
+            Entry(name: "sodahub-org/sodam", url: "https://github.com/sodahub-org/sodam", license: nil),
+            Entry(name: "Mintcolour/bodian-music-api", url: "https://github.com/Mintcolour/bodian-music-api", license: "AGPL-3.0"),
+            Entry(name: "ldm0715/bowen_music", url: "https://github.com/ldm0715/bowen_music", license: "GPL-3.0"),
+            Entry(name: "XIaodou0416/Beans-Music", url: "https://github.com/XIaodou0416/Beans-Music", license: "MIT"),
+            Entry(name: "yakult-green-tea/qq-music-api", url: "https://github.com/yakult-green-tea/qq-music-api", license: "MIT"),
+            Entry(name: "jsososo/QQMusicApi", url: "https://github.com/jsososo/QQMusicApi", license: "GPL-3.0"),
+            Entry(name: "NeteaseCloudMusicApiEnhanced/api-enhanced", url: "https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced", license: "MIT"),
+        ]),
+        Group(titleKey: "about.licenses.dependencies", entries: [
+            Entry(name: "amll-dev/amll-ttml-db", url: "https://github.com/amll-dev/amll-ttml-db", license: "CC0-1.0"),
+            Entry(name: "sparkle-project/Sparkle", url: "https://github.com/sparkle-project/Sparkle", license: "MIT"),
+        ]),
+        Group(titleKey: "about.licenses.referenceOnly", entries: [
+            Entry(name: "MakcRe/KuGouMusicApi", url: "https://github.com/MakcRe/KuGouMusicApi", license: nil),
+            Entry(name: "moli-lihuashi/Mineradio-Vision", url: "https://github.com/moli-lihuashi/Mineradio-Vision", license: nil),
+            Entry(name: "1970905901/kgka_Music_hl", url: "https://github.com/1970905901/kgka_Music_hl", license: nil),
+            Entry(name: "jsososo/QQMusicApi", url: "https://github.com/jsososo/QQMusicApi", license: "GPL-3.0"),
+            Entry(name: "Yyyangshenghao/simple-music", url: "https://github.com/Yyyangshenghao/simple-music", license: "GPL-3.0"),
+            Entry(name: "GitHub-ZC/wp_MusicApi", url: "https://github.com/GitHub-ZC/wp_MusicApi", license: nil),
+            Entry(name: "MeoProject/lx-music-api-server", url: "https://github.com/MeoProject/lx-music-api-server", license: nil),
+            Entry(name: "lyswhut/lx-music-mobile", url: "https://github.com/lyswhut/lx-music-mobile", license: "Apache-2.0"),
+            Entry(name: "jiajia2222/Moumusic", url: "https://github.com/jiajia2222/Moumusic", license: "LGPL-3.0"),
+            Entry(name: "chongya369/qqmusic-api-py", url: "https://github.com/chongya369/qqmusic-api-py", license: nil),
+            Entry(name: "XxHuberrr/Mineradio-paused", url: "https://github.com/XxHuberrr/Mineradio-paused", license: "GPL-3.0"),
+            Entry(name: "zihe114514/qishui-reverse-report", url: "https://github.com/zihe114514/qishui-reverse-report", license: nil),
+            Entry(name: "Px-asen/Twilight-Echo-plugins", url: "https://github.com/Px-asen/Twilight-Echo-plugins", license: nil),
+            Entry(name: "jayfunc/BetterLyrics", url: "https://github.com/jayfunc/BetterLyrics", license: nil),
+            Entry(name: "FFmpeg/FFmpeg", url: "https://github.com/FFmpeg/FFmpeg", license: "LGPL-2.1+"),
+        ]),
+    ]
+
+    var body: some View {
+        Form {
+            Group {
+                Section {
+                    documentRow(title: "Aloha", license: "GNU AGPL v3.0",
+                                url: "https://github.com/iSkyJIE/AlohaMusic/blob/main/LICENSE")
+                    documentRow(title: "GNU GPL v3.0", license: L.string("about.licenses.gplNote"),
+                                url: "https://github.com/Wow-CaiCai/Coda/blob/main/COPYING")
+                    documentRow(title: L.string("about.licenses.thirdParty"),
+                                license: L.string("about.licenses.thirdPartyNote"),
+                                url: "https://github.com/Wow-CaiCai/Coda/blob/main/ThirdPartyNotices/README.md")
+                } header: {
+                    Text(L.string("about.licenses.licenses"))
+                }
+                ForEach(Array(Self.groups.enumerated()), id: \.offset) { _, group in
+                    Section(L.string(group.titleKey)) {
+                        ForEach(Array(group.entries.enumerated()), id: \.offset) { _, entry in
+                            projectRow(entry)
+                        }
+                    }
+                }
+                Section {
+                    Text(L.string("about.licenses.footer"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("about.licenses"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func documentRow(title: String, license: String, url: String) -> some View {
+        Link(destination: URL(string: url)!) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                    Text(license).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Coda `ProjectRow` (AboutView.swift:225-260).
+    private func projectRow(_ entry: Entry) -> some View {
+        Link(destination: URL(string: entry.url)!) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: entry.name)
+                    if let license = entry.license {
+                        Text(verbatim: license).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+

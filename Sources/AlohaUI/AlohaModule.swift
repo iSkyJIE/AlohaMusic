@@ -370,7 +370,8 @@ public final class AlohaModule: GnoixModule, ObservableObject {
                 // window's white; restored on leave
                 // (AlohaWindowGround).
                 .modifier(AlohaWindowGround(settingsStore: settingsStore))
-                .alohaDisclaimerGate(accent: settingsStore.settings.themeAccent))
+                .alohaDisclaimerGate(accent: settingsStore.settings.themeAccent)
+                .alohaUpdatePrompt(accent: settingsStore.settings.themeAccent))
     }
 
     /// Settings page: audio quality, player style, auto-sync
@@ -380,7 +381,8 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     /// turntable skins (1.0.8).
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
         let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = sharedStores(context: context)
-        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel(context: context).player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory, viewModel: sharedViewModel(context: context)))
+        return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel(context: context).player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory, viewModel: sharedViewModel(context: context))
+            .alohaUpdatePrompt(accent: settingsStore.settings.themeAccent))
     }
 
     public func moduleDidActivate() {
