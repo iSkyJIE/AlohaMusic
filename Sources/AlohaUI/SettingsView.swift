@@ -819,9 +819,12 @@ struct SettingsView: View {
             .settingsFormRowButton()
             // Coda SettingsView.swift:64-67: 运行日志 then
             // 关于 (info.circle) in the same section
-            // (Jack 2026-12-15).
+            // (Jack 2026-12-15). Icon follows both icon
+            // styles: Kubai k-info-blue / system info.circle
+            // (Yingxia SettingsView.swift:669,1339 tint .blue;
+            // Jack 2026-12-16).
             Button { setRoute(.about) } label: {
-                settingsRow(symbol: "info.circle", tint: .gray,
+                settingsRow(symbol: "info.circle", tint: .blue,
                             title: L.string("about.title"),
                             value: AlohaAboutInfo.version)
             }

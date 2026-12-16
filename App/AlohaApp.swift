@@ -131,10 +131,9 @@ private struct AlohaMainNavigation: View {
         switch selection {
         case .recommend: .recommend
         case .explore: .explore
-        case .library: chromeShortcut == .cloud ? .cloud : .library
+        case .library: chromeShortcut == .cloud || chromeShortcut == .collections ? chromeShortcut : .library
         case .history: .recents
         case .cache: .downloaded
-        case .favorites: .collections
         case .more: chromeShortcut
         default: nil
         }
@@ -466,7 +465,13 @@ private struct AlohaMainNavigation: View {
     /// Destination.cloud on the library stack, it does
     /// not land on the library root. Aloha sections
     /// folded into More are pushed there, as the launch
-    /// page is; 收藏 is Aloha's favorites section.
+    /// page is; 收藏 is Coda's collections destination
+    /// inside the library (GlassTabBar.swift:380
+    /// `.library(.collections)`, applyShortcut
+    /// IOSMainWindow.swift:1293-1303: library tab,
+    /// path = [.collections]) — not Aloha's favorites
+    /// section （喜欢的歌曲）, which the star wrongly
+    /// opened (Jack 2026-12-16).
     private func applyCoverFlowShortcut(_ shortcut: AlohaCoverFlowShortcut) {
         // Chrome-bar / Cover Flow taps only exist in
         // 沉浸; a pending request left over from a set
@@ -484,10 +489,9 @@ private struct AlohaMainNavigation: View {
         let target: MainTab = switch shortcut {
         case .recommend: .recommend
         case .explore: .explore
-        case .library, .cloud: .library
+        case .library, .cloud, .collections: .library
         case .recents: .history
         case .downloaded: .cache
-        case .collections: .favorites
         }
         // Already on that shortcut: pop to root only,
         // no page push (Coda `slide` guard,
@@ -517,15 +521,15 @@ private struct AlohaMainNavigation: View {
         let foldedShowing = selection == .more
             && !barTabs.contains(target)
             && moreShortcutTarget == target
-            && paths[.more]?.count == (shortcut == .cloud ? 2 : 1)
+            && paths[.more]?.count == (shortcut == .cloud || shortcut == .collections ? 2 : 1)
         if shortcut == landscapeShortcut, target == selection || foldedShowing {
             chromeShortcut = shortcut
             // Folded page already up: a true no-op —
             // resetting More's path is the reload.
             if foldedShowing { return }
-            if shortcut == .cloud {
-                // Already on 云盘: a true no-op, never a
-                // pop back to the library root.
+            if shortcut == .cloud || shortcut == .collections {
+                // Already on 云盘/收藏： a true no-op, never
+                // a pop back to the library root.
                 return
             } else if shortcut == .library {
                 paths[.library] = NavigationPath()
@@ -602,7 +606,7 @@ private struct AlohaMainNavigation: View {
             if shortcut == .library {
                 paths[.library] = NavigationPath()
             }
-            openSection(target, cloud: shortcut == .cloud)
+            openSection(target, libraryRoute: shortcut == .cloud ? .cloud : shortcut == .collections ? .collections : nil)
         }
         if let prepared, let index = barTabs.firstIndex(of: visible) {
             prepared.run(forward: forward, tab: index,
@@ -616,13 +620,14 @@ private struct AlohaMainNavigation: View {
         }
     }
 
-    private func openSection(_ tab: MainTab, cloud: Bool = false) {
+    private func openSection(_ tab: MainTab, libraryRoute: AlohaLibraryRoute? = nil) {
         if barTabs.contains(tab) {
-            // 云盘: library path = [.cloud] (Coda
-            // IOSMainWindow.swift:1302); other sections
-            // pop to root when already selected.
-            if cloud {
-                paths[tab] = NavigationPath([AlohaLibraryRoute.cloud])
+            // 云盘/收藏： library path = [.cloud] /
+            // [.collections] (Coda applyShortcut,
+            // IOSMainWindow.swift:1293-1303); other
+            // sections pop to root when already selected.
+            if let libraryRoute {
+                paths[tab] = NavigationPath([libraryRoute])
             } else if selection == tab {
                 paths[tab] = NavigationPath()
             }
@@ -630,10 +635,10 @@ private struct AlohaMainNavigation: View {
         } else {
             selection = .more
             moreShortcutTarget = tab
-            if cloud {
+            if let libraryRoute {
                 var path = NavigationPath()
                 path.append(tab)
-                path.append(AlohaLibraryRoute.cloud)
+                path.append(libraryRoute)
                 paths[.more] = path
             } else {
                 paths[.more] = NavigationPath([tab])
@@ -659,7 +664,10 @@ private struct AlohaMainNavigation: View {
         Group {
         switch tab {
         case .home:
-            AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
+            // Embedded in More's stack, riding its path —
+            // a stack of its own here would not open
+            // (Yingxia RootView.swift:447-452,805-806).
+            AlohaRootView(viewModel: viewModel, homePath: path, embedded: true)
         // The hosting stack's path, so a playlist row
         // appends its value route (`AlohaHomeRoute`,
         // Coda DestinationsModifier, Navigation.swift:
@@ -691,10 +699,11 @@ private struct AlohaMainNavigation: View {
             // over the folded page, and the next capsule
             // tap pushed the wrong way.
             guard selection == .more else { return }
-            // 云盘 folded: the library page under the
-            // cloud page must not overwrite the cloud
-            // mark (path [library, cloud]).
-            if tab == .library, chromeShortcut == .cloud,
+            // 云盘/收藏 folded: the library page under
+            // the pushed page must not overwrite the
+            // mark (path [library, cloud/collections]).
+            if tab == .library,
+               chromeShortcut == .cloud || chromeShortcut == .collections,
                (paths[.more]?.count ?? 0) >= 2 { return }
             moreShortcutTarget = tab
             chromeShortcut = switch tab {
@@ -703,7 +712,6 @@ private struct AlohaMainNavigation: View {
             case .library: .library
             case .history: .recents
             case .cache: .downloaded
-            case .favorites: .collections
             default: nil
             }
         }
@@ -915,7 +923,7 @@ private struct AppMorePage: View {
         // blank page — this switch returned EmptyView for
         // home/playlists). Yingxia More pushes the
         // section's own page (App/MoreView.swift:183-248).
-        case .home: AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
+        case .home: AlohaRootView(viewModel: viewModel, homePath: path, embedded: true)
         case .playlists: MyPlaylistsView(viewModel: viewModel, path: path)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)

@@ -2208,7 +2208,6 @@ struct AlohaRecommendView: View {
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
         _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
-        _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
@@ -5460,6 +5459,7 @@ private struct AlohaPluginSongListPage: View {
         self.similarArtists = similarArtists
         self.reload = reload
         _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+        _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
 
     private var displayed: [AlohaPluginSong] {

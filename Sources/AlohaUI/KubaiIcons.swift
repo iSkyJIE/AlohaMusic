@@ -55,6 +55,7 @@ enum IconStyle: String, CaseIterable, Identifiable {
         "file-search": "doc.text.magnifyingglass", "file-text": "doc.text.fill", "folder": "folder.fill",
         "globe": "globe", "grid": "square.grid.2x2.fill", "hard-drive": "externaldrive.fill",
         "heart": "heart.fill", "history": "clock.arrow.circlepath", "home": "house.fill",
+        "info": "info.circle.fill",
         "link": "link", "minimize": "arrow.down.right.and.arrow.up.left", "moon": "circle.lefthalf.filled",
         "music": "music.note", "paintbrush": "paintbrush.fill", "palette": "paintpalette.fill",
         "panel-bottom": "dock.rectangle", "playlist": "music.note.list", "playlist-plus": "text.badge.plus",
@@ -125,6 +126,9 @@ enum KubaiSymbols {
         "folder.badge.plus": "k-folder-blue",
         "globe": "k-globe-mint",
         "icloud.fill": "k-cloud-blue",
+        // Yingxia SettingsView.swift:669-670
+        "info.circle": "k-info-blue",
+        "info.circle.fill": "k-info-blue",
         "link": "k-link-blue",
         "list.bullet.rectangle.fill": "k-scroll-blue",
         "music.note": "k-music-pink",

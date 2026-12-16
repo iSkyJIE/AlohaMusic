@@ -489,13 +489,15 @@ private struct AlohaLibraryPressStyle: PrimitiveButtonStyle {
     }
 }
 
-/// Coda `Destination.cloud` (Navigation.swift:167,291-292):
-/// the landscape bar's 云盘 shortcut pushes this on the
-/// library stack (IOSMainWindow.swift:1293-1303
-/// `applyShortcut`: library tab, path = [.cloud]) — it
-/// does not land on the library root.
+/// Coda `Destination` library pushes (Navigation.swift:
+/// 143,165,287-292): the landscape bar's 云盘/收藏
+/// shortcuts push these on the library stack
+/// (IOSMainWindow.swift:1293-1303 `applyShortcut`:
+/// library tab, path = [.cloud] / [.collections]) —
+/// neither lands on the library root, and 收藏 is the
+/// collections page （收藏的专辑/歌手）, not 喜欢的歌曲.
 enum AlohaLibraryRoute: Hashable {
-    case cloud
+    case cloud, collections
 }
 
 private enum AlohaLibraryDestination: Hashable {
@@ -676,6 +678,8 @@ struct AlohaLibraryView: View {
             switch route {
             case .cloud:
                 AlohaCloudSongsView(viewModel: viewModel)
+            case .collections:
+                collectionsPage
             }
         }
         .navigationDestination(item: $destination) { destination in
