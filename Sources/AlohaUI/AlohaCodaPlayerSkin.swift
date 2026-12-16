@@ -311,8 +311,16 @@ struct CodaPlayerSkinView: View {
             // on the live window width (LiveScene.swift
             // appWindowScene); the layout itself stays inside
             // geo, so controls still clear the sidebar strip.
-            let windowWidth = UIApplication.shared.appWindowScene?
-                .keyWindow?.bounds.width ?? geo.size.width
+            // keyWindow.bounds can still report the portrait
+            // size on Duo outer landscape (Jack 2026-12-15
+            // screenshot: portrait column sideways, cover
+            // overlapping controls, empty sides), so a
+            // landscape geo decides on the window's long edge.
+            let windowSize = UIApplication.shared.appWindowScene?
+                .keyWindow?.bounds.size ?? geo.size
+            let windowWidth = geo.size.width > geo.size.height
+                ? max(windowSize.width, windowSize.height)
+                : windowSize.width
             let decisionWidth = max(geo.size.width, windowWidth)
             let portraitLayout = decisionWidth < 600
                 || geo.size.height > decisionWidth
