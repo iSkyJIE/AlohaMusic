@@ -1807,7 +1807,12 @@ private struct AlohaCoverFlowScreen: View {
     }
 
     /// IOSMainWindow.swift:1174-1193: 44 glass circle,
-    /// chevron 18 semibold, leading sideInset, top 6.
+    /// chevron 18 semibold, top 6. Leading aligns with
+    /// the bottom chrome bar's 16pt margin (the centre
+    /// player was lengthened from the side margins,
+    /// Jack 2026-12-15; Coda's sideInset 52 on both
+    /// left the back button floating inboard of the
+    /// bar on every landscape page, Jack 2026-12-15).
     private func backButton(sideInset: CGFloat) -> some View {
         Button(action: onBack) {
             Image(systemName: "chevron.backward")
@@ -1819,7 +1824,7 @@ private struct AlohaCoverFlowScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L.string("coda.back"))
-        .padding(.leading, sideInset)
+        .padding(.leading, 16)
         .padding(.top, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
