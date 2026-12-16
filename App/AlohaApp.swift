@@ -693,15 +693,36 @@ private struct AlohaMainNavigation: View {
             }
             selection = tab
         } else {
+            var path = NavigationPath()
+            path.append(tab)
+            if let libraryRoute { path.append(libraryRoute) }
+            // The page is already More's top, left there
+            // when back switched to the library (Coda's
+            // back pops `libraryPath`, IOSMainWindow
+            // .swift:1015,1298-1304, so its destination
+            // is gone and the next tap pushes it afresh).
+            // Re-assigning the same path here pushes
+            // nothing: the page never re-appears, its
+            // Cover Flow publisher (deactivated when it
+            // disappeared) never returns, and the root
+            // overlay's opaque cover sat over a blank
+            // page (Jack 2026-12-16: 收藏→返回→下载
+            // 空页，右三键都一样）. Clear, then push
+            // afresh next turn under that cover.
+            let alreadyTop = selection != .more
+                && moreShortcutTarget == tab
+                && paths[.more]?.count == path.count
             selection = .more
             moreShortcutTarget = tab
-            if let libraryRoute {
-                var path = NavigationPath()
-                path.append(tab)
-                path.append(libraryRoute)
-                paths[.more] = path
+            if alreadyTop {
+                paths[.more] = NavigationPath()
+                DispatchQueue.main.async {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { paths[.more] = path }
+                }
             } else {
-                paths[.more] = NavigationPath([tab])
+                paths[.more] = path
             }
         }
     }

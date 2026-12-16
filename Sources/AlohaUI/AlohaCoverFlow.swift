@@ -1339,6 +1339,17 @@ struct AlohaCoverFlowRootOverlay: View {
     /// Where the leaving row is heading, so a resumed
     /// leave/settle finishes the same push.
     @State private var leavingTarget: CGFloat = 0
+    /// The opaque cover below is Coda's hidesNew
+    /// (IOSMainWindow.swift:1270-1283): it holds the
+    /// incoming page only while the one 0.38s push
+    /// runs. It must never sit forever over a page
+    /// whose publisher did not land — that was the
+    /// blank trailing page after back + re-tap
+    /// (Jack 2026-12-16). Past the push, the page
+    /// under it shows; a late publisher still
+    /// pushes its row in over it.
+    @State private var coverExpired = false
+    @State private var coverToken = 0
 
     private var entry: AlohaCoverFlowCenter.Entry? {
         // A detail row is unconditional: empty/loading
@@ -1347,17 +1358,35 @@ struct AlohaCoverFlowRootOverlay: View {
         // PlaylistDetailView.swift:142 publish always),
         // so a loading album/playlist never shows its
         // portrait page in landscape first.
-        guard miniBarStyle == .coda, orientation.isLandscape, let top = center.top,
-              top.isDetail || top.allowsEmpty || !top.items.isEmpty else { return nil }
-        if gated, !top.isDetail {
+        guard miniBarStyle == .coda, orientation.isLandscape,
+              let top = center.top else { return nil }
+        if top.isDetail {
+            return top.allowsEmpty || !top.items.isEmpty ? top : nil
+        }
+        if gated {
             // Each shortcut's row marks itself — 云盘's
             // cloud-songs row marks .cloud, not .library
             // (Coda coverFlowShortcut, IOSMainWindow.swift:
             // 1185-1191: the library destination in the
-            // path is the mark).
-            guard let expected, top.current == expected else { return nil }
+            // path is the mark). Coda derives its row
+            // from tab+path (IOSMainWindow.swift:
+            // 1008-1026), so no stale publisher can sit
+            // over the showing page; Aloha's publishers
+            // stack by appearance, and a leaving page
+            // re-activating late (library root on the
+            // back pop) left its entry on top of the
+            // trailing page just opened — gate failed,
+            // opaque cover, blank page (Jack
+            // 2026-12-16). Take the newest entry marked
+            // for the expected shortcut, wherever a
+            // stale one sits above it.
+            guard let expected else { return nil }
+            return center.stack.last {
+                !$0.isDetail && $0.current == expected
+                    && ($0.allowsEmpty || !$0.items.isEmpty)
+            }
         }
-        return top
+        return top.allowsEmpty || !top.items.isEmpty ? top : nil
     }
 
     private var expectsRow: Bool {
@@ -1391,6 +1420,7 @@ struct AlohaCoverFlowRootOverlay: View {
         GeometryReader { proxy in
             ZStack {
                 if miniBarStyle == .coda, displayed == nil, leaving == nil,
+                   !coverExpired,
                    orientation.isLandscape,
                    entry != nil || (gated && expectsRow),
                    let settings {
@@ -1429,13 +1459,30 @@ struct AlohaCoverFlowRootOverlay: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(displayed != nil && offset == 0 && leaving == nil)
-        .onAppear { sync() }
+        .onAppear { sync(); armCoverTimeout() }
         .onChange(of: entry?.owner) { _, _ in sync() }
-        .onChange(of: expected) { _, _ in sync() }
+        .onChange(of: expected) { _, _ in sync(); armCoverTimeout() }
         .onChange(of: orientation.isLandscape) { _, _ in sync() }
         .onChange(of: miniBarStyle) { _, _ in sync() }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
+        }
+    }
+
+    /// Arm the opaque cover's expiry for this
+    /// expected shortcut (see `coverExpired`): the
+    /// push is 0.38s, the row hold 0.35s, so a
+    /// publisher still missing after 0.8s is not
+    /// landing under this cover.
+    private func armCoverTimeout() {
+        coverExpired = false
+        coverToken += 1
+        let token = coverToken
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard token == coverToken, entry == nil,
+                  displayed == nil, leaving == nil else { return }
+            coverExpired = true
         }
     }
 
