@@ -120,6 +120,10 @@ private struct AlohaMainNavigation: View {
     /// Cleared when More's stack empties or a bar tab
     /// is tapped, so a More-tile page never matches it.
     @State private var moreShortcutTarget: MainTab?
+    /// 云盘 login gate sheet (Coda showLogin,
+    /// IOSMainWindow.swift:906,1299-1301).
+    @State private var showCloudLogin = false
+    @StateObject private var cloudLoginSession = AlohaPlatformLoginSession()
 
     private var landscapeShortcut: AlohaCoverFlowShortcut? {
         switch selection {
@@ -298,24 +302,28 @@ private struct AlohaMainNavigation: View {
             AlohaCoverFlowRootOverlay(expected: landscapeShortcut, gated: true,
                                       settings: viewModel.settingsStore.settings)
         }
-        .overlay(alignment: .bottom) {
+        .overlay {
             if showsChromeBar {
-                GeometryReader { proxy in
-                    // LandscapeChromeBar.sideInset
-                    // (GlassTabBar.swift:416-426): 52 with
-                    // a home indicator, else 16.
-                    let sideInset: CGFloat =
-                        (proxy.safeAreaInsets.bottom > 0
-                         || proxy.safeAreaInsets.leading > 0) ? 52 : 16
+                // LandscapeChromeBar.sideInset verbatim
+                // (GlassTabBar.swift:416-426): 52 with a
+                // home indicator, else 16 — bottom inset
+                // only; the invented `|| leading` widened
+                // the bar's margins on Duo.
+                // Coda IOSMainWindow.swift:1028-1042: the
+                // ZStack ignores the safe area, the bar
+                // frames to its bottom. ignoresSafeArea on
+                // the bar itself expanded its maxHeight
+                // frame past the screen bottom, clipping
+                // the row half off on Duo inner landscape
+                // (Jack 2026-12-14).
+                ZStack {
+                    Color.clear
                     AlohaLandscapeChromeBar(
                         player: viewModel.player,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         current: landscapeShortcut,
                         onSelect: applyCoverFlowShortcut)
-                        .padding(.horizontal, sideInset)
-                        .padding(.bottom, 12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity,
-                               alignment: .bottom)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 .ignoresSafeArea()
             }
@@ -394,6 +402,12 @@ private struct AlohaMainNavigation: View {
         .onChange(of: paths[.more]?.count) { _, count in
             if count == 0 { moreShortcutTarget = nil }
         }
+        .sheet(isPresented: $showCloudLogin, onDismiss: { cloudLoginSession.end() }) {
+            AlohaLoginSheet(settingsStore: viewModel.settingsStore,
+                            initialSource: AlohaPluginManager.shared.enabledSources.first?.source.id ?? "",
+                            addsAccount: false, session: cloudLoginSession)
+        }
+        .onChange(of: cloudLoginSession.isFinished) { if $0 { showCloudLogin = false } }
         .tint(viewModel.settingsStore.settings.themeAccent)
         // Yingxia ColorThemes.swift:425-428: custom scheme wins.
         .preferredColorScheme(resolvedScheme)
@@ -456,6 +470,15 @@ private struct AlohaMainNavigation: View {
         // 沉浸; a pending request left over from a set
         // switch must not drive 经典 navigation.
         guard miniBarStyle == .coda else { return }
+        // 云盘 asks for a login first and opens nothing
+        // (Coda applyShortcut, IOSMainWindow.swift:
+        // 1299-1301; PhoneCoverFlow.select :382-383) —
+        // switching to a cloud page that only shows a
+        // login button was the wrong landing.
+        if shortcut == .cloud, !AlohaCoverFlowChrome.hasCloudPlatform {
+            showCloudLogin = true
+            return
+        }
         let target: MainTab = switch shortcut {
         case .recommend: .recommend
         case .explore: .explore
@@ -543,19 +566,26 @@ private struct AlohaMainNavigation: View {
         let rowBefore = landscape && coverFlowCenter.top != nil
             && coverFlowCenter.top?.current == landscapeShortcut
         let rowAfter: Bool = switch shortcut {
-        case .library, .cloud, .recents, .collections: true
-        case .recommend, .explore, .downloaded: false
+        // 已下载/缓存 is a row page too (Coda
+        // PhoneCoverFlow.swift:165-167 .downloaded ->
+        // .songs; DownloadedMusicView.swift:76-77):
+        // hidesNew like the other trailing rows, or
+        // the portrait cache page shows under the
+        // push and the leaving row covers it.
+        case .library, .cloud, .recents, .downloaded, .collections: true
+        case .recommend, .explore: false
         }
         let rowInvolved = rowBefore || rowAfter
-        // One layer moves (Coda `slide`,
-        // IOSMainWindow.swift:1261-1303 + PhoneCoverFlow
-        // slide :395-420): a row before or after means
-        // the single Cover Flow screen is that layer —
-        // no snapshot, no container push, no hide
-        // animation under it. Only ordinary-to-ordinary
-        // takes Coda's snapshot+container push.
-        let prepared = (reduceMotion || rowInvolved) ? nil
-            : AlohaPageSlide.prepare()
+        // Coda `slide` whole set (IOSMainWindow.swift:
+        // 1252-1291): prepare the snapshot BEFORE the
+        // change in every case (not tapped, not reduce
+        // motion, :1260); hidesOld/hidesNew (:1270-1283)
+        // keep a page under a row from ever showing,
+        // while picture/container/row all push on the
+        // one PageSlide timing. Skipping prepare when a
+        // row was involved left the swapped-in portrait
+        // page bare in the strip the row had not reached.
+        let prepared = reduceMotion ? nil : AlohaPageSlide.prepare()
         // The push supplies the motion, so the switch
         // itself (selection, More path, pop-to-root)
         // must not also animate under it: a still
@@ -572,12 +602,9 @@ private struct AlohaMainNavigation: View {
             }
             openSection(target, cloud: shortcut == .cloud)
         }
-        if rowInvolved {
-            // Still page under the moving row; only the
-            // tab view's cross-fade is dropped.
-            if !reduceMotion { AlohaPageSlide.dropTabFade() }
-        } else if let prepared, let index = barTabs.firstIndex(of: visible) {
-            prepared.run(forward: forward, tab: index)
+        if let prepared, let index = barTabs.firstIndex(of: visible) {
+            prepared.run(forward: forward, tab: index,
+                         hidesOld: rowBefore, hidesNew: rowAfter)
         } else {
             prepared?.cancel()
             // No picture could be prepared: Coda's
@@ -627,6 +654,7 @@ private struct AlohaMainNavigation: View {
     /// tiles push (`AppMorePage.destination`).
     @ViewBuilder
     private func moreDestination(_ tab: MainTab, path: Binding<NavigationPath>) -> some View {
+        Group {
         switch tab {
         case .home:
             AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
@@ -650,6 +678,32 @@ private struct AlohaMainNavigation: View {
         case .library: AlohaLibraryView(viewModel: viewModel)
         case .settings: settingsPage
         case .more: EmptyView()
+        }
+        }
+        .onAppear {
+            // A folded section entered by More tile marks
+            // its capsule shortcut, as Coda's bar keeps
+            // the tab marked on pages below it
+            // (IOSMainWindow.swift:1033-1034) — without
+            // this the lens sat on the previous shortcut
+            // over the folded page, and the next capsule
+            // tap pushed the wrong way.
+            guard selection == .more else { return }
+            // 云盘 folded: the library page under the
+            // cloud page must not overwrite the cloud
+            // mark (path [library, cloud]).
+            if tab == .library, chromeShortcut == .cloud,
+               (paths[.more]?.count ?? 0) >= 2 { return }
+            moreShortcutTarget = tab
+            chromeShortcut = switch tab {
+            case .recommend: .recommend
+            case .explore: .explore
+            case .library: .library
+            case .history: .recents
+            case .cache: .downloaded
+            case .favorites: .collections
+            default: nil
+            }
         }
     }
 

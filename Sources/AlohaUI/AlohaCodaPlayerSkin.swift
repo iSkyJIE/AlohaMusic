@@ -301,7 +301,21 @@ struct CodaPlayerSkinView: View {
         // publishes; it is not observed through the player.
         let _ = lyricsRevision
         return GeometryReader { geo in
-            let portraitLayout = geo.size.width < 600 || geo.size.height > geo.size.width
+            // Coda's portrait rule (NowPlayingView.swift:350-356)
+            // reads its GeometryReader, which in Coda's own app
+            // spans the window. Aloha's reader sits inside the
+            // host safe area: on Duo outer landscape the system
+            // sidebar strip shrinks it under 600pt (window
+            // 678pt wide), so the rule fell into the portrait
+            // layout sideways and the cover collapsed. Decide
+            // on the live window width (LiveScene.swift
+            // appWindowScene); the layout itself stays inside
+            // geo, so controls still clear the sidebar strip.
+            let windowWidth = UIApplication.shared.appWindowScene?
+                .keyWindow?.bounds.width ?? geo.size.width
+            let decisionWidth = max(geo.size.width, windowWidth)
+            let portraitLayout = decisionWidth < 600
+                || geo.size.height > decisionWidth
             // Idiom split (NowPlayingView.swift:292-300): phone
             // landscape and pad split are different layouts.
             let splitLayout = !portraitLayout
