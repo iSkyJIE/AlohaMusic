@@ -148,6 +148,44 @@ private struct AlohaMainNavigation: View {
     private var barTabs: [MainTab] { MainTab.barTabs(slots: slots) }
     private var moreTabs: [MainTab] { MainTab.moreTabs(slots: slots) }
 
+    /// The one landscape back action, Coda's path rule
+    /// (IOSMainWindow.swift:1015,1163-1180: empty path
+    /// no back button, otherwise pop one level). Aloha's
+    /// trailing shortcuts are sections of their own, not
+    /// destinations in the library path, so their base
+    /// page sits at the depth `openSection` left it
+    /// (cloud/collections one into the library stack,
+    /// two folded in More; recents/downloaded at their
+    /// tab root, one folded) and back from there lands
+    /// on the library root, as Coda's pop from
+    /// `libraryPath = [destination]` does
+    /// (IOSMainWindow.swift:1298-1304). Deeper than the
+    /// base — a detail over any of these, or over
+    /// recommend/explore/home — pops exactly one level
+    /// of the showing stack, never switches section.
+    private var landscapeBackAction: (() -> Void)? {
+        let visible = barTabs.contains(selection) ? selection : .more
+        let depth = paths[visible]?.count ?? 0
+        let shortcut = landscapeShortcut
+        let trailing = shortcut == .cloud || shortcut == .recents
+            || shortcut == .downloaded || shortcut == .collections
+        let inLibrary = shortcut == .cloud || shortcut == .collections
+        let base = trailing
+            ? (selection == .more ? (inLibrary ? 2 : 1) : (inLibrary ? 1 : 0))
+            : 0
+        if depth > base {
+            return {
+                var path = paths[visible] ?? NavigationPath()
+                if !path.isEmpty { path.removeLast() }
+                paths[visible] = path
+            }
+        }
+        if trailing {
+            return { applyCoverFlowShortcut(.library) }
+        }
+        return nil
+    }
+
     private func pathBinding(_ tab: MainTab) -> Binding<NavigationPath> {
         Binding(get: { paths[tab] ?? NavigationPath() },
                 set: { paths[tab] = $0 })
@@ -246,7 +284,27 @@ private struct AlohaMainNavigation: View {
                     .tag(tab)
             }
         }
-        .modifier(TabBarCollapseModifier(enabled: miniBarStyle == .coda ? false : collapsesTabBar))
+        // 滚动时收起标签栏 (Yingxia RootView.swift:299,
+        // GlassKit.swift:307-310): the setting governs
+        // both mini-bar sets — it was hard-off in 沉浸
+        // (Coda IOSMainWindow.swift:1098 `.never`, but
+        // Coda has no such setting; a shown switch
+        // must work), so only the landscape chrome
+        // bar, which replaces the hidden system bar,
+        // suspends it. Scrolling back up expands it
+        // again (Yingxia RootView.swift:302-306);
+        // classic's sidebar form has no bar to
+        // minimize, so the watcher follows the
+        // accessory's phone-form gate below.
+        .modifier(TabBarCollapseModifier(enabled: collapsesTabBar && !showsChromeBar))
+        .background {
+            if #available(iOS 26, *), collapsesTabBar, !showsChromeBar,
+               miniBarStyle == .coda
+                   || horizontalSizeClass == .compact
+                   || UIDevice.current.userInterfaceIdiom == .phone {
+                AlohaTabBarScrollUpWatcher()
+            }
+        }
         // The tab form is fixed by the mini-bar set,
         // never by the turn. Coda has no form switch at
         // all — one TabView, fixed tabs, turning only
@@ -301,6 +359,8 @@ private struct AlohaMainNavigation: View {
         // so shortcut switches stay in landscape.
         .overlay {
             AlohaCoverFlowRootOverlay(expected: landscapeShortcut, gated: true,
+                                      usesRootBack: true,
+                                      rootBack: landscapeBackAction,
                                       settings: viewModel.settingsStore.settings)
         }
         .overlay {
@@ -1170,6 +1230,240 @@ private struct TabBarCollapseModifier: ViewModifier {
             content.tabBarMinimizeBehavior(enabled ? .onScrollDown : .never)
         } else {
             content
+        }
+    }
+}
+
+
+/// Yingxia `TabBarScrollUpWatcher` (App/TabBarScrollUp.swift:
+/// 5-24, RootView.swift:299-306): iOS 26 minimizing brings
+/// the bar back only at the very top or by tapping the
+/// small button, so a downward drag (scrolling back up)
+/// expands it again — minimizing off for a moment on the
+/// tab bar controller itself, then back on for the next
+/// scroll down. Not while it is still minimizing: switched
+/// within ~0.8s of the mini player going inline, UIKit
+/// left the accessory expanded over the tabs (Yingxia
+/// :11-14), so a scroll up that soon waits until the
+/// accessory has been inline a second, and is dropped if
+/// the page scrolls down again meanwhile. The drag is
+/// watched on the window beside every scroll view's pan,
+/// so no page reports its scrolling.
+private struct AlohaTabBarScrollUpWatcher: UIViewRepresentable {
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        view.coordinator = context.coordinator
+        return view
+    }
+    func updateUIView(_ view: Anchor, context: Context) {}
+    static func dismantleUIView(_ view: Anchor, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Anchor: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            coordinator?.attach(self)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private weak var anchor: UIView?
+        private var pan: UIPanGestureRecognizer?
+        private var fired = false
+        private var link: CADisplayLink?
+        private var step = Step.idle
+        private var since: CFTimeInterval = 0
+        private var behavior = 0
+        private weak var tabs: UITabBarController?
+        private weak var accessory: UIView?
+        private var registration: (any UITraitChangeRegistration)?
+        private var inlineSince: CFTimeInterval = 0
+
+        private enum Step {
+            case idle
+            case waiting
+            case expanding(tries: Int)
+            case checking(tries: Int)
+        }
+
+        func attach(_ anchor: UIView) {
+            guard anchor.window !== pan?.view else { return }
+            detach()
+            guard let window = anchor.window else { return }
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesEnded = false
+            pan.delegate = self
+            pan.name = "aloha.tabBar.scrollUp"
+            window.addGestureRecognizer(pan)
+            self.pan = pan
+            self.anchor = anchor
+        }
+
+        func detach() {
+            if let pan { pan.view?.removeGestureRecognizer(pan) }
+            pan = nil
+            stop()
+        }
+
+        private func scrolledUp() {
+            guard #available(iOS 26, *), case .idle = step,
+                  let tabs = Self.tabBarController(in: anchor?.window?.rootViewController)
+            else { return }
+            follow(tabs)
+            let behavior = tabs.tabBarMinimizeBehavior
+            guard behavior != .never else { return }
+            self.tabs = tabs
+            self.behavior = behavior.rawValue
+            since = CACurrentMediaTime()
+            if settled { expand(tabs) } else { go(.waiting) }
+        }
+
+        private func scrolledDown() {
+            guard case .waiting = step else { return }
+            stop()
+        }
+
+        @available(iOS 26, *)
+        private func expand(_ tabs: UITabBarController) {
+            tabs.tabBarMinimizeBehavior = .never
+            go(.expanding(tries: 0))
+        }
+
+        private func go(_ next: Step) {
+            step = next
+            since = CACurrentMediaTime()
+            guard link == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        private func stop() {
+            link?.invalidate()
+            link = nil
+            step = .idle
+        }
+
+        @objc private func tick() {
+            guard #available(iOS 26, *), let tabs else { return stop() }
+            advance(tabs)
+        }
+
+        @available(iOS 26, *)
+        private func advance(_ tabs: UITabBarController) {
+            let waited = CACurrentMediaTime() - since
+            switch step {
+            case .idle:
+                stop()
+            case .waiting:
+                if settled || waited > 1.5 { expand(tabs) }
+            case .expanding(let tries):
+                guard waited > 0.4 else { return }
+                if tabs.tabBarMinimizeBehavior == .never {
+                    tabs.tabBarMinimizeBehavior =
+                        .init(rawValue: behavior) ?? .automatic
+                }
+                go(.checking(tries: tries))
+            case .checking(let tries):
+                guard waited > 0.7 else { return }
+                if Self.accessoryInBarRow(tabs), tries < 2 {
+                    tabs.tabBarMinimizeBehavior = .never
+                    go(.expanding(tries: tries + 1))
+                } else {
+                    stop()
+                }
+            }
+        }
+
+        private var settled: Bool {
+            inlineSince == 0 || CACurrentMediaTime() - inlineSince >= 1
+        }
+
+        @available(iOS 26, *)
+        private func follow(_ tabs: UITabBarController) {
+            let content = tabs.bottomAccessory?.contentView
+            guard content !== accessory else { return }
+            if let registration, let accessory {
+                accessory.unregisterForTraitChanges(registration)
+            }
+            registration = nil
+            accessory = content
+            guard let content else { return inlineSince = 0 }
+            inlineSince = content.traitCollection.tabAccessoryEnvironment == .inline
+                ? CACurrentMediaTime() : 0
+            registration = content.registerForTraitChanges(
+                [UITraitTabAccessoryEnvironment.self]
+            ) { [weak self] (view: UIView, _: UITraitCollection) in
+                let inline = view.traitCollection.tabAccessoryEnvironment == .inline
+                MainActor.assumeIsolated {
+                    self?.inlineSince = inline ? CACurrentMediaTime() : 0
+                }
+            }
+        }
+
+        @available(iOS 26, *)
+        private static func accessoryInBarRow(_ tabs: UITabBarController) -> Bool {
+            guard let content = tabs.bottomAccessory?.contentView,
+                  content.window != nil,
+                  content.traitCollection.tabAccessoryEnvironment == .regular
+            else { return false }
+            let accessory = content.convert(content.bounds, to: nil)
+            let bar = tabs.tabBar.convert(tabs.tabBar.bounds, to: nil)
+            return accessory.midY > bar.minY
+        }
+
+        private static func tabBarController(
+            in controller: UIViewController?
+        ) -> UITabBarController? {
+            guard let controller else { return nil }
+            if let tabs = controller as? UITabBarController { return tabs }
+            for child in controller.children {
+                if let tabs = tabBarController(in: child) { return tabs }
+            }
+            return nil
+        }
+
+        func gestureRecognizer(
+            _ gesture: UIGestureRecognizer, shouldReceive touch: UITouch
+        ) -> Bool {
+            guard let anchor, let window = anchor.window else { return false }
+            var top = window.rootViewController
+            while let next = top?.presentedViewController, !next.isBeingDismissed {
+                top = next
+            }
+            return top.map { anchor.isDescendant(of: $0.view) } ?? false
+        }
+
+        func gestureRecognizer(
+            _ gesture: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
+
+        @objc private func handle(_ pan: UIPanGestureRecognizer) {
+            switch pan.state {
+            case .began:
+                fired = false
+                if #available(iOS 26, *),
+                   let tabs = Self.tabBarController(
+                       in: anchor?.window?.rootViewController) {
+                    follow(tabs)
+                }
+            case .changed:
+                guard !fired, let view = pan.view else { return }
+                let moved = pan.translation(in: view)
+                guard abs(moved.y) > 30,
+                      abs(moved.y) > abs(moved.x) * 1.5 else { return }
+                if moved.y < 0 { return scrolledDown() }
+                fired = true
+                scrolledUp()
+            default:
+                break
+            }
         }
     }
 }

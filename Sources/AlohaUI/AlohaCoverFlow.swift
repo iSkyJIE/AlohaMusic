@@ -830,6 +830,19 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                 }
                 return
             }
+            // 经典 (and immersive portrait once the bar is
+            // back): the system liquid-glass bar/sidebar is
+            // Yingxia's plain TabView bar (App/RootView.swift:
+            // 393-409 sidebarAdaptable) and lays itself out
+            // inside Duo's safe area. This probe must not
+            // touch it at all then — apply() runs on every
+            // SwiftUI update and trait change, and the old
+            // unconditional setNeedsLayout below kept the
+            // classic bar relayouting past the safe area
+            // (Jack 2026-12-16). Only a bar we hid is ours
+            // to restore, once.
+            let restoring = !hidesBar && (didHideBar || tabs.isTabBarHidden)
+            guard hidesBar || restoring else { return }
             if #available(iOS 18.0, *) {
                 // Hiding the bar alone does not reclaim the
                 // sidebar's space: in sidebar form the
@@ -891,7 +904,10 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
             } else {
                 stopLink()
                 clearCache()
-                tabs.view.setNeedsLayout()
+                // Restore transition only: one relayout so
+                // the returning sidebar/tab bar takes its
+                // safe-area place again after the reclaim.
+                if restoring { tabs.view.setNeedsLayout() }
             }
         }
 
@@ -1268,6 +1284,19 @@ final class AlohaCoverFlowCenter: ObservableObject {
 struct AlohaCoverFlowRootOverlay: View {
     var expected: AlohaCoverFlowShortcut? = nil
     var gated = false
+    /// Coda draws ONE back button at the window root,
+    /// above Cover Flow, so it stays put while rows push
+    /// in and out (IOSMainWindow.swift:1028-1042,
+    /// landscapeBackButton :1163-1180: shown while the
+    /// selected tab's path is non-empty, pops one level).
+    /// The app passes that action here; each row drawing
+    /// its own back (leaving row and incoming row both,
+    /// each acting on its own page) is what put the
+    /// landscape back button out of order on every page
+    /// (Jack 2026-12-16). The plugin has no root stack
+    /// to pop, so it keeps the per-page back.
+    var usesRootBack = false
+    var rootBack: (() -> Void)? = nil
     /// Theme for the opaque cover drawn while a row
     /// page is expected but its publisher has not
     /// landed yet (below).
@@ -1405,6 +1434,11 @@ struct AlohaCoverFlowRootOverlay: View {
                         .offset(x: offset * proxy.size.width)
                     screen(shown)
                         .offset(x: offset * proxy.size.width)
+                }
+                if usesRootBack, displayed != nil,
+                   let back = rootBack
+                       ?? (shown?.isDetail == true ? shown?.onBack : nil) {
+                    rootBackButton(back)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -1575,6 +1609,33 @@ struct AlohaCoverFlowRootOverlay: View {
         }
     }
 
+    /// The root back button (IOSMainWindow.swift:
+    /// 1163-1180): 44 glass circle, chevron 18
+    /// semibold, top 6; leading 16 aligns with the
+    /// bottom chrome bar's margin (Jack 2026-12-15,
+    /// as the row's own button did). A detail pushed
+    /// outside the path (album/artist destinations)
+    /// falls back to its page's dismiss, the same
+    /// one-level pop.
+    private func rootBackButton(_ back: @escaping () -> Void) -> some View {
+        Button {
+            AlohaPageSlideDirection.set(false)
+            back()
+        } label: {
+            Image(systemName: "chevron.backward")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .glassSurface(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string("coda.back"))
+        .padding(.leading, 16)
+        .padding(.top, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
     @ViewBuilder
     private func screen(_ entry: AlohaCoverFlowCenter.Entry) -> some View {
         AlohaCoverFlowScreen(
@@ -1608,7 +1669,10 @@ struct AlohaCoverFlowRootOverlay: View {
                 if let onOpen = entry.onOpen { onOpen(index) }
                 else { entry.onPlay(index) }
             },
-            onBack: entry.onBack.map { back in
+            // Root mode: the one root back button above
+            // is the only back drawn (IOSMainWindow
+            // .swift:1163-1180); rows draw none.
+            onBack: usesRootBack ? nil : entry.onBack.map { back in
                 {
                     AlohaPageSlideDirection.set(false)
                     back()
