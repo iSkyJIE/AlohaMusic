@@ -265,16 +265,32 @@ extension AlohaScriptPlatform {
     func playlistDetail(_ playlist: AlohaPluginPlaylist) async throws
         -> (playlist: AlohaPluginPlaylist?, songs: [AlohaPluginSong]) {
         let value = try await call("catalog@1", "getPlaylistDetail", AlohaPluginModels.json(playlist))
-        var detail = value["playlist"].flatMap { AlohaPluginModels.playlist($0, provider: provider) }
-        if var merged = detail {
-            // Keep the entry's identity/data; detail fills gaps.
-            merged.data = playlist.data.merging(merged.data) { _, new in new }
-            if merged.description == nil { merged.description = playlist.description }
-            if merged.isOwned == nil { merged.isOwned = value["isOwned"]?.bool ?? playlist.isOwned }
-            if merged.isSubscribed == nil { merged.isSubscribed = value["isSubscribed"]?.bool ?? playlist.isSubscribed }
-            detail = merged
+        var merged = value["playlist"].flatMap { AlohaPluginModels.playlist($0, provider: provider) } ?? playlist
+        // Keep the entry's identity/data; detail fills gaps
+        // (loadPlaylist, ScriptPlatform+Capabilities.swift:
+        // 185-208): the top-level isLiked / isOwned /
+        // isSubscribed decide the star and … menu even when
+        // no playlist object comes back. Someone else's
+        // 「我喜欢」 is flagged liked too, so a known owner
+        // decides ownership; an entry owned under another
+        // account loses both flags on an account switch.
+        merged.data = playlist.data.merging(merged.data) { _, new in new }
+        if merged.title.isEmpty { merged.title = playlist.title }
+        if merged.coverURL == nil { merged.coverURL = playlist.coverURL }
+        if merged.description == nil { merged.description = playlist.description }
+        let liked = value["isLiked"]?.bool
+            ?? (merged.data[AlohaPluginModels.likedKey]?.bool == true)
+        if liked { merged.data[AlohaPluginModels.likedKey] = true }
+        let owner = merged.ownerID.flatMap { $0.isEmpty ? nil : $0 }
+        if value["isOwned"]?.bool == nil, merged.isOwned == true,
+           let owner, owner != activeUserID {
+            merged.isOwned = nil
+            merged.isSubscribed = nil
         }
-        return (detail, AlohaPluginModels.songs(value["songs"] ?? value, provider: provider))
+        merged.isOwned = value["isOwned"]?.bool ?? merged.isOwned
+            ?? (hasSession && (owner.map { $0 == activeUserID } ?? liked))
+        merged.isSubscribed = value["isSubscribed"]?.bool ?? merged.isSubscribed
+        return (merged, AlohaPluginModels.songs(value["songs"] ?? value, provider: provider))
     }
 
     func albumSongs(_ album: AlohaPluginAlbum) async throws -> [AlohaPluginSong] {
@@ -2192,6 +2208,7 @@ struct AlohaRecommendView: View {
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
         _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+        _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
@@ -5321,22 +5338,42 @@ struct AlohaPluginArtistView: View {
 /// shape exact (Jack 2026-12-13: 专辑页也不是按 Coda 的):
 /// PlaylistHeader search capsule + PlaylistDetailHero
 /// (PlaylistDetailHero.swift:29-68,253-388), primary
-/// actions (:445-527), SongCollectionSplitPage phone
+/// actions (:437-517), SongCollectionSplitPage phone
 /// scroll (SongCollectionSplitPage.swift:55-65), track
 /// panel rows 64 / cover 48 (Theme.swift:108-115,
 /// TrackListScrollView.swift:161-217). Only colour is
 /// Aloha's canvas/theme; the play capsule is Coda's
 /// black/white. Action row is Coda's full
-/// PlaylistPrimaryActions (:436-517): star save (plugin
-/// subscribe when supported+signed in, else Aloha local
-/// collection favourite where the platform maps), play
-/// capsule, … menu (PlaylistMoreLabel :520-540) with
-/// Coda's items as data allows — 查看歌手 / 简介 / 心动 /
-/// 重命名 / 删除 / 排序方式 / 下载 — plus Aloha's
-/// 随机播放 / 添加到待播 / 分享. 沉浸: Coda artwork
-/// backdrop + primary elements; 经典: theme canvas +
-/// accent. Gaps: no 切换平台 (no cross-platform page
-/// matching in Aloha), no offline downloaded-
+/// PlaylistPrimaryActions (:437-517) with its dynamic
+/// detection, not a fixed pair of buttons: the star is
+/// checkmark for own/subscribed/followed, tappable only
+/// where Coda allows saving (playlist: supports +
+/// signed in + not own + canSubscribe — no _kind chart/
+/// radio/generated, no _fixed, not 「我喜欢」, owner is
+/// not the account, PlaylistDetailView.swift:336-338,
+/// 421-424 + ScriptPlatform+Capabilities.swift:
+/// 548-553; album: collectionAlbums + signed in +
+/// loaded, saved state from isAlbumSubscribed else the
+/// saved-album list, AlbumDetailView.swift:163-196,
+/// 224-232; artist: collectionArtists + signed in +
+/// follow state loaded, from isArtistFollowed else the
+/// followed list, ArtistDetailView.swift:145-176,
+/// 235-243; plain lists show no star,
+/// AggregateHomeView.swift:619-641), play capsule, …
+/// menu (PlaylistMoreLabel :520-540) whose items appear
+/// per page kind and state — 查看歌手 (album with a
+/// credited artist) / 简介 (non-empty) / 心动 (liked +
+/// intelligenceList) / 重命名·删除 (own, not liked,
+/// plugin supports) / 排序方式 (playlist + plain list)
+/// / 下载 (dynamic: 缓存 / 正在缓存 / 继续下载 /
+/// 移除缓存, playlist gated on the complete list,
+/// PlaylistContent.swift:42-45,
+/// DownloadedMusicView.swift:438-530; Aloha keeps its
+/// 缓存 wording). 沉浸: Coda artwork backdrop +
+/// primary elements; 经典: theme canvas + accent.
+/// Gaps: no 切换平台 (album/artist PlatformPageMenu —
+/// no cross-platform page matching in Aloha), no
+/// download quality choice, no offline downloaded-
 /// collection fallback.
 private struct AlohaPluginSongListPage: View {
     let title: String
@@ -5377,7 +5414,12 @@ private struct AlohaPluginSongListPage: View {
     @State private var sortOrder: AlohaDetailSort = .addedNewestFirst
     @State private var showDescription = false
     @State private var subscribed: Bool?
+    @State private var loadingSavedState = false
     @State private var saving = false
+    @State private var renaming = false
+    @State private var deleting = false
+    @State private var confirmRemoveCache = false
+    @ObservedObject private var downloadsStore: DownloadsStore
     @State private var caching = false
     @State private var actionError: String?
     @State private var showRename = false
@@ -5452,8 +5494,13 @@ private struct AlohaPluginSongListPage: View {
         }
         if let playCount = playlist?.data[AlohaPluginModels.playCountKey]?.int,
            playCount > 0 {
+            // Formatters.playCount text (Models.swift:
+            // 576-597), never the raw count through %d —
+            // a chart past 2^31 plays overflowed to a
+            // negative number (Jack 2026-12-16 screenshot).
             return count + " · " + String(
-                format: L.string("coda.playCount"), playCount)
+                format: L.string("coda.playCount"),
+                AlohaPluginPlaylistCard.playCountText(playCount))
         }
         return count
     }
@@ -5477,6 +5524,12 @@ private struct AlohaPluginSongListPage: View {
             Button(L.string("coda.save")) { renamePlaylist() }
             Button(L.string("coda.cancel"), role: .cancel) {}
         }
+        .confirmationDialog(L.string("downloads.removeFromCache"),
+                            isPresented: $confirmRemoveCache, titleVisibility: .visible) {
+            Button(L.string("downloads.removeFromCache"), role: .destructive) { removeCache() }
+            Button(L.string("coda.cancel"), role: .cancel) {}
+        }
+        .task(id: saveStateIdentity) { await loadSavedState() }
         .confirmationDialog(L.string("coda.deletePlaylistConfirm"),
                             isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(L.string("coda.deletePlaylist"), role: .destructive) { deletePlaylist() }
@@ -5662,46 +5715,99 @@ private struct AlohaPluginSongListPage: View {
         playlist?.description ?? album?.description ?? artist?.description
     }
 
-    private var isOwnPlaylist: Bool { playlist?.isOwned == true }
+    private var isOwnPlaylist: Bool {
+        if playlist?.isOwned == true { return true }
+        guard let platform, platform.isSignedIn,
+              let owner = playlist?.ownerID, !owner.isEmpty else { return false }
+        return owner == platform.activeUserID
+    }
     private var isLikedPlaylist: Bool { playlist?.data[AlohaPluginModels.likedKey]?.bool == true }
 
-    /// Local collection identity for Aloha's own favourite
-    /// star, where the plugin platform maps to a channel.
-    private var localCollection: MusicCollection? {
-        guard let provider = platform?.provider else { return nil }
-        let channel = provider.hasPrefix("aloha-") ? String(provider.dropFirst(6)) : provider
-        guard let musicPlatform = MusicPlatform(rawValue: channel),
-              musicPlatform != .ext, musicPlatform != .server, musicPlatform != .local else { return nil }
-        if let playlist {
-            return MusicCollection(kind: .playlist, platform: musicPlatform,
-                                   collectionID: playlist.id, title: title, subtitle: subtitle,
-                                   artworkURLString: coverURL?.absoluteString,
-                                   trackCount: songs.count)
-        }
-        if let album {
-            return MusicCollection(kind: .album, platform: musicPlatform,
-                                   collectionID: album.id, title: title, subtitle: subtitle,
-                                   artworkURLString: coverURL?.absoluteString,
-                                   trackCount: songs.count)
-        }
-        return nil
+    /// Coda canSubscribe (PlaylistDetailView.swift:421-424,
+    /// ScriptPlatform+Capabilities.swift:548-553): charts,
+    /// radios and generated lists (_kind), fixed lists
+    /// (_fixed / subscribable:false), 「我喜欢」 and the
+    /// account's own lists cannot be saved — the star
+    /// stays visible but disabled there.
+    private var canSubscribePlaylist: Bool {
+        guard let platform, let playlist, platform.isSignedIn, !isOwnPlaylist,
+              platform.descriptor.supports("playlistSubscriptions") else { return false }
+        if playlist.data[AlohaPluginModels.kindKey] != nil { return false }
+        if playlist.data[AlohaPluginModels.fixedKey]?.bool == true { return false }
+        if isLikedPlaylist { return false }
+        if let owner = playlist.ownerID, !owner.isEmpty,
+           owner == platform.activeUserID { return false }
+        return true
     }
 
     private var canPluginSave: Bool {
-        guard let platform, platform.isSignedIn, !isOwnPlaylist else { return false }
-        if playlist != nil { return platform.descriptor.supports("playlistSubscriptions") }
-        if album != nil { return platform.has("mutations@1", "subscribeAlbum") }
+        guard let platform, platform.isSignedIn else { return false }
+        if playlist != nil { return canSubscribePlaylist }
+        if album != nil {
+            return platform.descriptor.supports("collectionAlbums")
+                && platform.has("mutations@1", "subscribeAlbum") && !isLoading
+        }
+        if artist != nil {
+            return platform.descriptor.supports("collectionArtists")
+                && platform.has("mutations@1", "followArtist") && !loadingSavedState
+        }
         return false
     }
 
+    /// isSaved per kind: playlist subscribed or own
+    /// (PlaylistDetailView.swift:337 — own shows the
+    /// checkmark), album/artist the loaded saved/followed
+    /// state (AlbumDetailView.swift:225,
+    /// ArtistDetailView.swift:236).
     private var isSaved: Bool {
-        if canPluginSave { return subscribed ?? playlist?.isSubscribed ?? false }
-        if let localCollection { return viewModel.isLikedSync(collection: localCollection) }
-        return subscribed ?? playlist?.isSubscribed ?? false
+        if playlist != nil {
+            return (subscribed ?? playlist?.isSubscribed ?? false) || isOwnPlaylist
+        }
+        return subscribed ?? false
     }
 
     private var canSave: Bool {
-        (playlist != nil || album != nil) && (canPluginSave || localCollection != nil) && !isLoading
+        canPluginSave && (artist != nil || !isLoading)
+    }
+
+    private var saveStateIdentity: String {
+        let kind = playlist != nil ? "playlist" : album != nil ? "album" : artist != nil ? "artist" : "list"
+        let id = playlist?.id ?? album?.id ?? artist?.id ?? title
+        return "\(platform?.provider ?? ""):\(kind):\(id):\(platform?.isSignedIn == true):\(isLoading)"
+    }
+
+    /// Dynamic saved/followed detection. Playlist state
+    /// rides the detail answer, so it just resets to it;
+    /// album/artist ask the plugin (isAlbumSubscribed /
+    /// isArtistFollowed where offered, else the saved /
+    /// followed list), signed in only
+    /// (AlbumDetailView.swift:182-196,
+    /// ArtistDetailView.swift:163-176).
+    private func loadSavedState() async {
+        guard let platform, platform.isSignedIn else { subscribed = nil; return }
+        if playlist != nil { subscribed = nil; return }
+        loadingSavedState = true
+        defer { loadingSavedState = false }
+        if let album, platform.descriptor.supports("collectionAlbums") {
+            if let saved = try? await platform.userAlbums() {
+                subscribed = saved.contains { $0.id == album.id }
+            }
+            if platform.has("mutations@1", "isAlbumSubscribed"),
+               let value = try? await platform.call(
+                   "mutations@1", "isAlbumSubscribed", AlohaPluginModels.json(album)),
+               let dynamic = value.bool {
+                subscribed = dynamic
+            }
+        } else if let artist, platform.descriptor.supports("collectionArtists") {
+            if platform.has("mutations@1", "isArtistFollowed"),
+               let value = try? await platform.call(
+                   "mutations@1", "isArtistFollowed", AlohaPluginModels.json(artist)),
+               let dynamic = value.bool {
+                subscribed = dynamic
+            } else if let followed = try? await platform.userArtists() {
+                subscribed = followed.contains { $0.id == artist.id }
+            }
+        }
     }
 
     /// PlaylistPrimaryActions (PlaylistDetailHero.swift:
@@ -5740,7 +5846,9 @@ private struct AlohaPluginSongListPage: View {
                 .disabled(!canSave || saving)
                 .opacity(canSave ? 1 : 0.4)
                 .accessibilityLabel(L.string(
-                    album != nil
+                    artist != nil
+                        ? (isSaved ? "coda.unfollowArtist" : "coda.followArtist")
+                        : album != nil
                         ? (isSaved ? "coda.unfavoriteAlbum" : "coda.favoriteAlbum")
                         : (isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist")))
             }
@@ -5778,7 +5886,7 @@ private struct AlohaPluginSongListPage: View {
     /// behind them are omitted, never dead.
     private var moreMenu: some View {
         Menu {
-            if let album, let artistID = album.artistID, let platform {
+            if let album, let artistID = album.artistID, !artistID.isEmpty, let platform {
                 NavigationLink(value: AlohaBrowseRoute.artist(
                     AlohaPluginArtist(id: artistID, name: album.artistName,
                                       coverURL: album.artistAvatarURL,
@@ -5787,7 +5895,9 @@ private struct AlohaPluginSongListPage: View {
                     Label(L.string("coda.viewArtist"), menuIcon: "person.fill")
                 }
             }
-            if descriptionText != nil, artist == nil {
+            if let descriptionText,
+               !descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               artist == nil {
                 Button { showDescription = true } label: {
                     Label(L.string(album != nil ? "coda.albumDescription"
                                    : "coda.playlistDescription"),
@@ -5807,12 +5917,14 @@ private struct AlohaPluginSongListPage: View {
                     renameText = title
                     showRename = true
                 }
+                .disabled(renaming || deleting)
             }
             if isOwnPlaylist, !isLikedPlaylist, let platform,
                platform.descriptor.supports("playlistDeletion") {
                 Button(L.string("coda.deletePlaylist"), role: .destructive) {
                     confirmDelete = true
                 }
+                .disabled(deleting)
             }
             if album == nil, artist == nil {
                 Menu {
@@ -5827,11 +5939,10 @@ private struct AlohaPluginSongListPage: View {
                     Label(L.string("coda.sort"), menuIcon: "arrow.up.arrow.down")
                 }
             }
-            Button { cacheAll() } label: {
-                Label(L.string(caching ? "downloads.caching" : "collection.download"),
-                      menuIcon: caching ? "arrow.down.circle.dotted" : "arrow.down.circle")
+            Button { downloadAction() } label: {
+                Label(L.string(downloadItem.labelKey), menuIcon: downloadItem.icon)
             }
-            .disabled(displayed.isEmpty || caching)
+            .disabled(downloadItem.disabled)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.title2.weight(.semibold))
@@ -5844,41 +5955,94 @@ private struct AlohaPluginSongListPage: View {
     }
 
     private func toggleSaved() {
-        guard canSave, !saving else { return }
-        if canPluginSave, let platform {
-            saving = true
-            let target = !isSaved
-            Task {
-                defer { saving = false }
-                do {
-                    if let playlist {
-                        _ = try await platform.call(
-                            "mutations@1", "subscribePlaylist",
-                            AlohaPluginModels.json(playlist), .bool(target))
-                    } else if let album {
-                        _ = try await platform.call(
-                            "mutations@1", "subscribeAlbum",
-                            AlohaPluginModels.json(album), .bool(target))
-                    }
-                    subscribed = target
-                } catch { actionError = error.localizedDescription }
-            }
-        } else if let localCollection {
-            Task { await viewModel.toggleLike(collection: localCollection) }
+        guard canSave, !saving, let platform else { return }
+        saving = true
+        let target = !isSaved
+        Task {
+            defer { saving = false }
+            do {
+                if let playlist {
+                    _ = try await platform.call(
+                        "mutations@1", "subscribePlaylist",
+                        AlohaPluginModels.json(playlist), .bool(target))
+                } else if let album {
+                    _ = try await platform.call(
+                        "mutations@1", "subscribeAlbum",
+                        AlohaPluginModels.json(album), .bool(target))
+                } else if let artist {
+                    _ = try await platform.call(
+                        "mutations@1", "followArtist",
+                        AlohaPluginModels.json(artist), .bool(target))
+                }
+                subscribed = target
+            } catch { actionError = error.localizedDescription }
         }
     }
 
-    /// DownloadCollectionButton menu item
-    /// (DownloadedMusicView.swift:438-530): cache every
-    /// shown song, skipping none — the queue dedupes.
+    /// DownloadCollectionButton dynamic state
+    /// (DownloadedMusicView.swift:438-530): complete →
+    /// 移除缓存 (confirm), on its way → 正在缓存,
+    /// paused/failed → 继续下载, else 缓存. A playlist
+    /// only downloads whole when the loaded list is the
+    /// complete list (PlaylistContent.swift:42-45
+    /// canDownloadAll); album/artist/plain lists need
+    /// songs only. Aloha has no quality choice (gap).
+    private var downloadItem: (labelKey: String, icon: String, disabled: Bool, complete: Bool) {
+        let tracks = songs.map(\.playlistTrack)
+        let savedIDs = Set(downloadsStore.tracks.map(\.id))
+        let complete = !tracks.isEmpty
+            && tracks.allSatisfy { savedIDs.contains($0.videoId) }
+        let pending = tracks.compactMap { viewModel.player.downloadQueue?.item(id: $0.videoId) }
+        let active = caching || pending.contains {
+            $0.status == .queued || $0.isActive
+        }
+        let resumable = pending.contains { $0.status == .paused || $0.status == .failed }
+        let canDownloadAll = playlist == nil
+            || (!isLoading && playlist?.trackCount == songs.count)
+        if complete {
+            return ("downloads.removeFromCache", "checkmark.circle",
+                    !canDownloadAll, true)
+        }
+        if active {
+            return ("downloads.caching", "arrow.down.circle.dotted", true, false)
+        }
+        if resumable {
+            return ("coda.menu.resumeDownload", "arrow.down.circle",
+                    tracks.isEmpty, false)
+        }
+        return ("collection.download", "arrow.down.circle",
+                tracks.isEmpty || !canDownloadAll, false)
+    }
+
+    private func downloadAction() {
+        if downloadItem.complete { confirmRemoveCache = true } else { cacheAll() }
+    }
+
+    /// Cache every song of the page (not just the
+    /// filtered rows), skipping saved ones — the queue
+    /// dedupes and retries paused/failed items.
     private func cacheAll() {
-        guard !caching, !displayed.isEmpty else { return }
+        guard !caching, !songs.isEmpty else { return }
         caching = true
-        AlohaPluginSongRegistry.shared.remember(displayed)
-        let tracks = displayed.map(\.playlistTrack)
+        AlohaPluginSongRegistry.shared.remember(songs)
+        let savedIDs = Set(downloadsStore.tracks.map(\.id))
+        let tracks = songs.map(\.playlistTrack).filter { !savedIDs.contains($0.videoId) }
         Task {
             for track in tracks { await viewModel.player.download(track: track) }
             caching = false
+        }
+    }
+
+    /// Remove this page's cached songs (Coda removal:
+    /// other lists' same songs go too,
+    /// DownloadedMusicView.swift:506-515).
+    private func removeCache() {
+        let ids = songs.map(\.playlistTrack.videoId)
+        viewModel.player.downloadQueue?.remove(ids)
+        for id in ids {
+            if let saved = downloadsStore.tracks.first(where: { $0.id == id }) {
+                try? downloadsStore.delete(saved)
+            }
         }
     }
 
@@ -5902,10 +6066,12 @@ private struct AlohaPluginSongListPage: View {
     }
 
     private func renamePlaylist() {
-        guard let platform, let playlist else { return }
+        guard let platform, let playlist, !renaming, !deleting else { return }
         let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != title else { return }
+        renaming = true
         Task {
+            defer { renaming = false }
             do {
                 _ = try await platform.call(
                     "mutations@1", "renamePlaylist",
@@ -5916,8 +6082,10 @@ private struct AlohaPluginSongListPage: View {
     }
 
     private func deletePlaylist() {
-        guard let platform, let playlist else { return }
+        guard let platform, let playlist, !deleting else { return }
+        deleting = true
         Task {
+            defer { deleting = false }
             do {
                 _ = try await platform.call(
                     "mutations@1", "deletePlaylist", AlohaPluginModels.json(playlist))

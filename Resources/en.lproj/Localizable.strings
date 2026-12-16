@@ -1432,6 +1432,8 @@
 "coda.unfavoritePlaylist" = "Remove from saved playlists";
 "coda.favoriteAlbum" = "Save album";
 "coda.unfavoriteAlbum" = "Remove from saved albums";
+"coda.followArtist" = "Follow artist";
+"coda.unfollowArtist" = "Unfollow artist";
 "coda.heartbeat" = "Heartbeat";
 "coda.renamePlaylist" = "Rename playlist";
 "coda.deletePlaylist" = "Delete playlist";
@@ -1440,7 +1442,7 @@
 "coda.playlistName" = "Playlist name";
 "coda.matchedSongs" = "%d matching songs";
 "coda.clearSearchAction" = "Clear search";
-"coda.playCount" = "%d plays";
+"coda.playCount" = "%@ plays";
 "coda.actionFailed" = "Action failed";
 "search.globalIdle" = "Search all added sources.";
 "search.globalResults" = "%lld results";

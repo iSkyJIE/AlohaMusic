@@ -1405,6 +1405,8 @@
 "coda.unfavoritePlaylist" = "저장 취소";
 "coda.favoriteAlbum" = "앨범 저장";
 "coda.unfavoriteAlbum" = "저장 취소";
+"coda.followArtist" = "아티스트 팔로우";
+"coda.unfollowArtist" = "팔로우 취소";
 "coda.heartbeat" = "하트비트";
 "coda.renamePlaylist" = "플레이리스트 이름 변경";
 "coda.deletePlaylist" = "플레이리스트 삭제";
@@ -1413,7 +1415,7 @@
 "coda.playlistName" = "플레이리스트 이름";
 "coda.matchedSongs" = "%d곡 일치";
 "coda.clearSearchAction" = "검색 지우기";
-"coda.playCount" = "%d회 재생";
+"coda.playCount" = "%@회 재생";
 "coda.actionFailed" = "작업에 실패했습니다";
 "search.globalIdle" = "추가된 모든 음원을 검색합니다.";
 "search.globalResults" = "결과 %lld개";

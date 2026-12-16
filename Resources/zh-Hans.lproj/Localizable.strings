@@ -1432,6 +1432,8 @@
 "coda.unfavoritePlaylist" = "取消收藏歌单";
 "coda.favoriteAlbum" = "收藏专辑";
 "coda.unfavoriteAlbum" = "取消收藏专辑";
+"coda.followArtist" = "关注歌手";
+"coda.unfollowArtist" = "取消关注歌手";
 "coda.heartbeat" = "心动";
 "coda.renamePlaylist" = "重命名歌单";
 "coda.deletePlaylist" = "删除歌单";
@@ -1440,7 +1442,7 @@
 "coda.playlistName" = "歌单名称";
 "coda.matchedSongs" = "找到 %d 首匹配歌曲";
 "coda.clearSearchAction" = "清空搜索";
-"coda.playCount" = "%d 次播放";
+"coda.playCount" = "%@ 次播放";
 "coda.actionFailed" = "操作失败";
 "search.globalIdle" = "搜索所有已添加的音源。";
 "search.globalResults" = "%lld 个结果";

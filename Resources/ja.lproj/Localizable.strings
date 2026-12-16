@@ -1405,6 +1405,8 @@
 "coda.unfavoritePlaylist" = "保存を解除";
 "coda.favoriteAlbum" = "アルバムを保存";
 "coda.unfavoriteAlbum" = "保存を解除";
+"coda.followArtist" = "アーティストをフォロー";
+"coda.unfollowArtist" = "フォローを解除";
 "coda.heartbeat" = "ハートビート";
 "coda.renamePlaylist" = "プレイリスト名を変更";
 "coda.deletePlaylist" = "プレイリストを削除";
@@ -1413,7 +1415,7 @@
 "coda.playlistName" = "プレイリスト名";
 "coda.matchedSongs" = "%d 曲が一致";
 "coda.clearSearchAction" = "検索をクリア";
-"coda.playCount" = "%d 回再生";
+"coda.playCount" = "%@ 回再生";
 "coda.actionFailed" = "操作に失敗しました";
 "search.globalIdle" = "追加済みのすべての音源を検索。";
 "search.globalResults" = "%lld 件の結果";
