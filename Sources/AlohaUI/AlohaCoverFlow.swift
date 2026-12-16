@@ -1158,6 +1158,7 @@ extension View {
                              isDetail: Bool = false,
                              allowsEmpty: Bool = false,
                              hasRow: Bool = true,
+                             emptyMessageKey: String? = nil,
                              onPlay: @escaping (Int) -> Void,
                              onOpen: ((Int) -> Void)? = nil) -> some View {
         modifier(AlohaCoverFlowModifier(title: title, items: items,
@@ -1166,6 +1167,7 @@ extension View {
                                         isDetail: isDetail,
                                         allowsEmpty: allowsEmpty,
                                         hasRow: hasRow,
+                                        emptyMessageKey: emptyMessageKey,
                                         onPlay: onPlay, onOpen: onOpen))
     }
 }
@@ -1202,6 +1204,10 @@ final class AlohaCoverFlowCenter: ObservableObject {
         /// (library albums marked .collections).
         var isDetail: Bool = false
         var allowsEmpty: Bool
+        /// Page-specific empty text (PhoneCoverFlow.swift:
+        /// 536-547: albums 暂无收藏的专辑); nil keeps the
+        /// playlists/songs default in `screen`.
+        var emptyMessageKey: String? = nil
         var onPlay: (Int) -> Void
         var onOpen: ((Int) -> Void)?
         /// Coda `PhoneCoverFlow.onBack` is optional
@@ -1268,6 +1274,7 @@ struct AlohaCoverFlowRootOverlay: View {
     var settings: PluginSettings? = nil
     @ObservedObject private var center = AlohaCoverFlowCenter.shared
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @ObservedObject private var collectionsPage = AlohaCollectionsPageState.shared
     @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
@@ -1342,7 +1349,11 @@ struct AlohaCoverFlowRootOverlay: View {
 
     private var expectsRow: Bool {
         switch expected {
-        case .library, .cloud, .recents, .downloaded, .collections: true
+        case .library, .cloud, .recents, .downloaded: true
+        // Collections only on the albums tab
+        // (PhoneCoverFlow.swift:182-184 isAvailable);
+        // artists shows the ordinary page, no cover.
+        case .collections: collectionsPage.tab == .albums
         default: false
         }
     }
@@ -1573,8 +1584,9 @@ struct AlohaCoverFlowRootOverlay: View {
             allowsEmpty: entry.allowsEmpty,
             // PhoneCoverFlow.swift:536-543 emptyMessage:
             // playlists 暂无歌单, song rows 暂无歌曲.
-            emptyMessageKey: entry.current == .library && !entry.isDetail
-                ? "coda.noPlaylists" : "coda.noSongs",
+            emptyMessageKey: entry.emptyMessageKey
+                ?? (entry.current == .library && !entry.isDetail
+                    ? "coda.noPlaylists" : "coda.noSongs"),
             initialFocusID: center.focus[entry.owner],
             onFocus: { center.recordFocus($0, for: entry.owner) },
             // One bar only (Coda IOSMainWindow.swift:
@@ -1624,6 +1636,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     var isDetail: Bool = false
     let allowsEmpty: Bool
     var hasRow: Bool = true
+    var emptyMessageKey: String? = nil
     let onPlay: (Int) -> Void
     let onOpen: ((Int) -> Void)?
 
@@ -1638,6 +1651,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             player: player, current: current,
             isDetail: isDetail,
             allowsEmpty: allowsEmpty,
+            emptyMessageKey: emptyMessageKey,
             onPlay: onPlay, onOpen: onOpen,
             onBack: backAction)
     }

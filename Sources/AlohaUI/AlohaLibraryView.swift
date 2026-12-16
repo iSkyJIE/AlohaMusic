@@ -1990,7 +1990,7 @@ private struct AlohaLibrarySkeleton: View {
 /// view, so turning the phone / leaving and returning
 /// keeps the place.
 @MainActor
-private final class AlohaCollectionsPageState: ObservableObject {
+final class AlohaCollectionsPageState: ObservableObject {
     static let shared = AlohaCollectionsPageState()
     enum Tab: String, CaseIterable, Identifiable {
         case albums, artists
@@ -2062,6 +2062,39 @@ private struct AlohaCollectionsPage: View {
         }
         .background { ThemeBackdrop(settings: settings) }
         .tint(accent)
+        // Landscape albums row (PhoneCoverFlow.swift:
+        // 164 .collections -> .albums, :370 title 我的收藏,
+        // :708 flowItems; CollectionsView.swift:30-39
+        // filtered albums, cover/title/artist · count).
+        // Without a publisher the root overlay held its
+        // opaque cover over this page forever — the
+        // blank landscape 收藏 page (Jack 2026-12-16).
+        // Artists tab has no row (PhoneCoverFlow.swift:
+        // 182-184 isAvailable), so hasRow follows the tab.
+        .alohaPhoneCoverFlow(
+            title: L.string("coda.library.collections"),
+            items: albums.map { item in
+                let version = albumVersion(item)
+                let count = (version.album.trackCount ?? 0) > 0
+                    ? String(format: L.string("coda.songCount"),
+                             version.album.trackCount ?? 0) : nil
+                return AlohaCoverFlowItem(
+                    id: item.id,
+                    coverURL: version.album.coverURL
+                        ?? item.hits.compactMap(\.album.coverURL).first,
+                    title: version.album.title,
+                    subtitle: [version.album.artistName, count]
+                        .compactMap { $0 }.filter { !$0.isEmpty }
+                        .joined(separator: " · "))
+            },
+            isLoading: model.isLoadingCollections,
+            settings: settings,
+            player: viewModel.player, current: .collections,
+            allowsEmpty: true,
+            hasRow: tab == .albums,
+            emptyMessageKey: "coda.library.noSavedAlbums",
+            onPlay: { openAlbum(at: $0) },
+            onOpen: { openAlbum(at: $0) })
         .navigationTitle(L.string("coda.library.collections"))
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -2096,6 +2129,15 @@ private struct AlohaCollectionsPage: View {
     private func reveal(_ scroll: ScrollViewProxy) {
         guard page.tab == .albums, let id = page.focusedAlbum else { return }
         DispatchQueue.main.async { scroll.scrollTo(id, anchor: .center) }
+    }
+
+    /// Centred-cover tap opens the album
+    /// (PhoneCoverFlow.swift:763-765 target .album).
+    private func openAlbum(at index: Int) {
+        guard albums.indices.contains(index) else { return }
+        let item = albums[index]
+        page.focusedAlbum = item.id
+        openTarget = .album(item.id + "|" + albumVersion(item).platform.provider)
     }
 
     private func albumHit(_ key: String)
