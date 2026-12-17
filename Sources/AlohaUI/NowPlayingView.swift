@@ -2328,24 +2328,22 @@ struct NowPlayingMoreMenu: View, Equatable {
         // Coda's 音源优选 (PlaybackSourcePicker.swift:12-147),
         // which only the 简约 skin could open, from its quality
         // badge (NowPlayingQualityControl.swift:69-78). Jack
-        // 2026-12-17: the other four skins get it here in the
-        // "…" menu instead of a badge, so their layouts stay
-        // Yingxia's. Same sheet, same guard (a current track,
-        // no switch in flight), the served tier as the second
-        // line like the quality row above. 简约 keeps its badge
-        // alone — no duplicate entry there.
-        if !coda, player.currentTrack != nil {
-            Button {
-                menuSheet = .sourcePicker
-            } label: {
-                Label(L.string("coda.sourcePicker.title"),
-                      menuIcon: player.changingQuality ? "hourglass" : "waveform")
-                Text(player.currentQualityLevel?.title
-                     ?? L.string("play.quality.title"))
-            }
-            .disabled(player.changingQuality)
-            .accessibilityIdentifier("music.sourcePicker")
+        // 2026-12-17: every skin gets it here in the "…" menu
+        // too (简约 keeps its badge as well), so no skin's
+        // layout changes. Shown unconditionally — the sheet
+        // itself handles a missing current track — with the
+        // served tier as the second line like the quality row
+        // above.
+        Button {
+            menuSheet = .sourcePicker
+        } label: {
+            Label(L.string("coda.sourcePicker.title"),
+                  menuIcon: player.changingQuality ? "hourglass" : "waveform")
+            Text(player.currentQualityLevel?.title
+                 ?? L.string("play.quality.title"))
         }
+        .disabled(player.changingQuality)
+        .accessibilityIdentifier("music.sourcePicker")
         // (1.0.106) Sound, after Quality and before download
         // (Yingxia `MusicSoundMenuButton`,
         // `App/MusicSoundView.swift:501-510`): shown for every
