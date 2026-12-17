@@ -1367,10 +1367,12 @@ private struct AlohaPluginNavigationPage: View {
             // none).
             AlohaCoverFlowChrome.shared.setCurrent(nil)
         }
-        // Value destinations (Coda Navigation.swift:203):
-        // anonymous pushes are not in the path and rotation
-        // dropped recommend/explore back to this page.
-        .navigationDestination(for: AlohaMainTab.self) { destination($0) }
+        // Section destinations register at the stack root
+        // (stackContent), not here: a registration inside
+        // this pushed page does not resolve a path set
+        // wholesale from the chrome bar, and a stale one
+        // left cards landing on the previous section
+        // (Jack 2026-12-16, plugin aux bar + More cards).
     }
 
     /// Yingxia `MoreRow` (App/MoreView.swift:248-289) as
@@ -1444,25 +1446,16 @@ private struct AlohaPluginNavigationPage: View {
         }
     }
 
-    /// 项目设置 (project settings), not 音乐设置.
-    private var projectSettingsPage: some View {
-        SettingsView(
-            settingsStore: viewModel.settingsStore,
-            subscription: viewModel.subscription,
-            lxSources: viewModel.lxSources,
-            extSources: viewModel.extSources,
-            healthStore: viewModel.healthStore,
-            player: viewModel.player,
-            ownModel: MusicOwnModel.shared,
-            dataDirectory: viewModel.context.dataDirectory,
-            viewModel: viewModel,
-            startsAtMusicSettings: false, embedded: true)
-    }
+}
 
-    /// The landscape shortcut a section page marks
-    /// (GlassTabBar.swift:376-408 leading/trailing);
-    /// sections the bar has no shortcut for mark none.
-    private func shortcut(for tab: AlohaMainTab) -> AlohaCoverFlowShortcut? {
+/// One section page in the plugin stack, registered at
+/// the stack root (see stackContent). Same pages the app
+/// More stack pushes (App/AlohaApp.swift moreDestination).
+private struct AlohaPluginSectionDestination: View {
+    let tab: AlohaMainTab
+    @ObservedObject var viewModel: AlohaViewModel
+
+    private var shortcut: AlohaCoverFlowShortcut? {
         switch tab {
         case .recommend: .recommend
         case .explore: .explore
@@ -1474,8 +1467,7 @@ private struct AlohaPluginNavigationPage: View {
         }
     }
 
-    @ViewBuilder
-    private func destination(_ tab: AlohaMainTab) -> some View {
+    var body: some View {
         Group {
         switch tab {
         case .home, .more: EmptyView()
@@ -1492,15 +1484,20 @@ private struct AlohaPluginNavigationPage: View {
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)
         case .library: AlohaLibraryView(viewModel: viewModel)
-        case .settings: projectSettingsPage
+        case .settings: SettingsView(
+            settingsStore: viewModel.settingsStore,
+            subscription: viewModel.subscription,
+            lxSources: viewModel.lxSources,
+            extSources: viewModel.extSources,
+            healthStore: viewModel.healthStore,
+            player: viewModel.player,
+            ownModel: MusicOwnModel.shared,
+            dataDirectory: viewModel.context.dataDirectory,
+            viewModel: viewModel,
+            startsAtMusicSettings: false, embedded: true)
         }
         }
-        // The showing section records its shortcut, as
-        // Coda derives it from tab+path
-        // (IOSMainWindow.swift:1186-1191,1034) — entered
-        // by tile or by capsule alike, so the lens
-        // slides to the page actually showing.
-        .onAppear { AlohaCoverFlowChrome.shared.setCurrent(shortcut(for: tab)) }
+        .onAppear { AlohaCoverFlowChrome.shared.setCurrent(shortcut) }
     }
 }
 
@@ -1539,6 +1536,13 @@ final class AlohaPluginNavPathStore: ObservableObject {
     @Published var searchSubmitToken = 0
     @Published var showSettings = false
     @Published var settingsRoute: SettingsRoute?
+    /// Rebuilt when the chrome bar replaces a non-empty
+    /// path wholesale: replacing the showing top does
+    /// not take and the stale page resurfaces (same
+    /// mechanism as the app More stack, Jack
+    /// 2026-12-16 cross-page). A fresh stack identity
+    /// carrying the target path has no stale top.
+    @Published var stackID = 0
 }
 
 struct AlohaHomeView: View {
@@ -1771,6 +1775,7 @@ struct AlohaHomeView: View {
             stackContent
         } else {
             NavigationStack(path: pathBinding) { stackContent }
+                .id(navPathStore.stackID)
         }
     }
 
@@ -1866,6 +1871,15 @@ struct AlohaHomeView: View {
             .alohaBrowseDestinationsInPlugin(viewModel: viewModel)
             .alohaHomeDestinations(viewModel: viewModel, path: pathBinding)
             #if !ALOHA_APP
+            // Section destinations at the stack root, as
+            // the app registers MainTab on every tab stack
+            // (App/AlohaApp.swift tabStack) and Coda
+            // registers all destinations on the stack
+            // (Navigation.swift:195-203).
+            .navigationDestination(for: AlohaMainTab.self) {
+                AlohaPluginSectionDestination(tab: $0, viewModel: viewModel)
+            }
+            
             // Landscape chrome shortcuts act in the plugin
             // too, Coda's whole switch: `selectLandscape
             // Shortcut`/`openShortcut` direction by capsule
@@ -1901,6 +1915,9 @@ struct AlohaHomeView: View {
                             var path = NavigationPath()
                             path.append(AlohaHomeRoute.more)
                             path.append(tab)
+                            if !AlohaPluginNavPathStore.shared.path.isEmpty {
+                                AlohaPluginNavPathStore.shared.stackID += 1
+                            }
                             AlohaPluginNavPathStore.shared.path = path
                         }
                         return
@@ -1922,6 +1939,9 @@ struct AlohaHomeView: View {
                     // has no snapshot push of its own).
                     var still = Transaction()
                     still.disablesAnimations = true
+                    if !AlohaPluginNavPathStore.shared.path.isEmpty {
+                        AlohaPluginNavPathStore.shared.stackID += 1
+                    }
                     withTransaction(still) {
                         AlohaPluginNavPathStore.shared.path = path
                     }
