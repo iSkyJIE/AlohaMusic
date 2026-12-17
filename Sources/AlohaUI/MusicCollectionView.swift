@@ -456,7 +456,7 @@ struct MusicCollectionView: View {
             isLoading: isLoading && !loadFailed,
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: nil,
-            isDetail: true,
+            isDetail: true, allowsEmpty: true,
             onPlay: { playTracks(from: $0) })
         // (G1) The edit mode's bar while the picker is active —
         // Yingxia `.musicPickerBar(picker, tracks: tracks)`

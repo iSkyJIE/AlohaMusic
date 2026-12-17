@@ -414,6 +414,25 @@ struct LikedCollectionsView: View {
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .alohaPhoneCoverFlow(
+            title: L.string("home.likedCollections"),
+            items: viewModel.favorites.collections.map { collection in
+                AlohaCoverFlowItem(id: collection.id, coverURL: collection.artworkURL,
+                                   title: collection.title,
+                                   subtitle: detailsText(collection))
+            },
+            isLoading: false,
+            settings: viewModel.settingsStore.settings,
+            player: viewModel.player, current: .collections,
+            isDetail: true, allowsEmpty: true,
+            onPlay: { index in
+                guard viewModel.favorites.collections.indices.contains(index) else { return }
+                selectedCollection = viewModel.favorites.collections[index]
+            },
+            onOpen: { index in
+                guard viewModel.favorites.collections.indices.contains(index) else { return }
+                selectedCollection = viewModel.favorites.collections[index]
+            })
         .navigationTitle(L.string("home.likedCollections"))
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.

@@ -1492,7 +1492,7 @@ struct AlohaCoverFlowRootOverlay: View {
         .ignoresSafeArea()
         .allowsHitTesting(displayed != nil && offset == 0 && leaving == nil)
         .onAppear { sync(); armCoverTimeout() }
-        .onChange(of: entry?.owner) { _, _ in sync() }
+        .onChange(of: entry?.owner) { _, _ in sync(); armCoverTimeout() }
         .onChange(of: expected) { _, _ in sync(); armCoverTimeout() }
         // A turn re-arms the cover's expiry too: armed
         // only on `expected`, a cover raised by

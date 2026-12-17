@@ -3093,6 +3093,35 @@ struct MyPlaylistsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .alohaPhoneCoverFlow(
+            title: L.string("home.myPlaylists"),
+            items: viewModel.playlists.map { playlist in
+                AlohaCoverFlowItem(
+                    id: playlist.playlistId,
+                    coverURL: playlist.tracks.first?.coverURL,
+                    title: playlist.displayTitle,
+                    subtitle: String(format: L.string("home.tracksCount"),
+                                     playlist.tracks.count))
+            },
+            isLoading: false,
+            settings: viewModel.settingsStore.settings,
+            player: viewModel.player, current: .collections,
+            isDetail: true, allowsEmpty: true,
+            onPlay: { index in
+                guard viewModel.playlists.indices.contains(index) else { return }
+                let playlist = viewModel.playlists[index]
+                viewModel.player.play(playlist: playlist, at: 0,
+                                      savedPlaylist: playlist)
+            },
+            onOpen: { index in
+                guard viewModel.playlists.indices.contains(index) else { return }
+                let playlist = viewModel.playlists[index]
+                if let path {
+                    path.wrappedValue.append(AlohaHomeRoute.playlist(playlist))
+                } else {
+                    selectedPlaylist = playlist
+                }
+            })
         .navigationTitle(L.string("home.myPlaylists"))
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
@@ -3852,7 +3881,7 @@ struct TrackListView: View {
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: nil,
-            isDetail: true,
+            isDetail: true, allowsEmpty: true,
             onPlay: { shownIndex in
                 guard shownTracks.indices.contains(shownIndex) else { return }
                 let track = shownTracks[shownIndex]
