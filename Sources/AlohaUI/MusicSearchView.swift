@@ -2260,6 +2260,17 @@ struct MusicTrackRow: View {
     /// picking the menu stays shut, as Yingxia's iOS picking
     /// branch is empty (`:638-642`).
     var menuContent: AnyView? = nil
+    /// 沉浸 album/playlist detail row (Jack 2026-12-16:
+    /// 沉浸都用 Coda 元素): Coda TrackList detail panel
+    /// row (TrackList.swift:184-274) — cover 48 r6 (never
+    /// a number), spacing control=12, title body medium,
+    /// subtitle subheadline "artist - album", duration
+    /// footnote tertiary in a 36pt column, row height 64,
+    /// padding h control=12 / v small=8, hairline divider
+    /// leading 72; no version pills, no side heart (the
+    /// row menu carries like, as Coda's does).
+    var codaDetail = false
+    var codaDivider = true
     /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
     /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
     private let player: PlayerViewModel
@@ -2268,6 +2279,7 @@ struct MusicTrackRow: View {
          downloadedMark: Bool = false, localCoverURL: URL? = nil,
          picker: MusicSongPicker? = nil, pickable: [PlaylistTrack] = [],
          menuContent: AnyView? = nil,
+         codaDetail: Bool = false, codaDivider: Bool = true,
          action: (() -> Void)? = nil) {
         self.track = track
         self.viewModel = viewModel
@@ -2278,6 +2290,8 @@ struct MusicTrackRow: View {
         self.picker = picker
         self.pickable = pickable
         self.menuContent = menuContent
+        self.codaDetail = codaDetail
+        self.codaDivider = codaDivider
         self.action = action
         self.player = viewModel.player
     }
@@ -2296,12 +2310,12 @@ struct MusicTrackRow: View {
     /// artist and no album read as no subtitle instead of an empty line. (1.0.40: the old comment
     /// claimed Yingxia never shows the album — the source says the opposite.)
     private var subtitleText: String? {
-        let parts = [track.displayArtist, index == nil ? track.album : nil]
+        let parts = [track.displayArtist, (index == nil || codaDetail) ? track.album : nil]
             .compactMap { $0 }.filter { !$0.isEmpty }
         guard !parts.isEmpty else { return nil }
         // Display only (Yingxia `ContentText.display`): the raw
         // artist/album stay what search and matching keep.
-        return AlohaContentText.display(parts.joined(separator: " · "))
+        return AlohaContentText.display(parts.joined(separator: codaDetail ? " - " : " · "))
     }
 
     /// Version pills (Yingxia `MusicTrackRow`,
@@ -2406,24 +2420,24 @@ struct MusicTrackRow: View {
             // this row gets it, as in Yingxia HEAD ("in charts, search results and every
             // list", `MusicRowHeart` doc, `:671-672`); only the liked page passes
             // `showsFavoriteMark: false` and keeps no heart.
-            if showsFavoriteMark, !picking {
+            if showsFavoriteMark, !picking, !codaDetail {
                 MusicRowHeart(track: track, viewModel: viewModel)
             }
         }
-        .padding(.vertical, index == nil ? 6 : 10)
+        .padding(.vertical, codaDetail ? 0 : index == nil ? 6 : 10)
     }
 
     /// The row's content (cover/number, title, subtitle, pills, activity mark,
     /// download slot, duration), shared by the Button and plain forms above.
     private var rowContent: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: codaDetail ? 12 : 14) {
             // (1.0.93) The round check in front of the row in edit mode — Yingxia
             // `MusicTrackRow.row` (`App/MusicView.swift:596`, HEAD 1e1ac37): `if picking {
             // MusicPickMark(on: picker?.contains(track) == true) }`.
             if picking {
                 MusicPickMark(on: picker?.contains(track) == true, accent: player.themeAccent)
             }
-            if let index {
+            if let index, !codaDetail {
                 Text("\(index + 1)")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -2445,9 +2459,9 @@ struct MusicTrackRow: View {
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: codaDetail ? 4 : 3) {
                 Text(AlohaContentText.display(track.title))
-                    .font(.headline)
+                    .font(codaDetail ? .body.weight(.medium) : .headline)
                     // Yingxia `MusicTrackRow`: the current track's
                     // title takes the theme accent.
                     .foregroundStyle(isCurrent ? player.themeAccent : .primary)
@@ -2462,7 +2476,7 @@ struct MusicTrackRow: View {
             Spacer(minLength: 8)
             // Yingxia `Pill` (`GlassKit.swift:994`): `.caption` semibold, secondary tint, padding
             // 10/5, glass capsule tinted 0.15.
-            ForEach(versionTags, id: \.self) { tag in
+            ForEach(codaDetail ? [] : versionTags, id: \.self) { tag in
                 Text(tag)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -2470,7 +2484,7 @@ struct MusicTrackRow: View {
                     .padding(.vertical, 5)
                     .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
             }
-            if isCurrent {
+            if isCurrent, !codaDetail {
                 // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, failure →
                 // exclamationmark.circle in amber (`errorKey` is this player's failure), playing →
                 // waveform in the theme accent with the iterative variable-color effect, paused →
@@ -2508,14 +2522,38 @@ struct MusicTrackRow: View {
                     DownloadState(status: .completed, fraction: 1, accent: player.themeAccent, amber: player.themeAmber)
                 }
             }
-            .frame(width: DownloadState.size * 1.2)
-            if let duration = track.durationSeconds {
+            .frame(width: codaDetail ? 0 : DownloadState.size * 1.2)
+            if codaDetail {
+                if isCurrent {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(player.themeAccent)
+                        .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                        .frame(width: 36, alignment: .trailing)
+                } else {
+                    Text(track.durationSeconds.map { formatTrackDuration($0) } ?? "")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 36, alignment: .trailing)
+                }
+            } else if let duration = track.durationSeconds {
                 ZStack(alignment: .trailing) {
                     Text("00:00").hidden()
                     Text(formatTrackDuration(duration))
                 }
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, codaDetail ? 12 : 0)
+        .padding(.vertical, codaDetail ? 8 : 0)
+        .frame(height: codaDetail ? 64 : nil)
+        .overlay(alignment: .bottom) {
+            if codaDetail, codaDivider {
+                Rectangle().fill(Color.primary.opacity(0.06))
+                    .frame(height: 0.5)
+                    .padding(.leading, 72)
+                    .padding(.trailing, 12)
+                    .allowsHitTesting(false)
             }
         }
     }

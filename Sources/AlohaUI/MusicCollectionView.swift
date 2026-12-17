@@ -26,6 +26,9 @@ struct MusicCollectionView: View {
     let collection: MusicCollection
     @ObservedObject var viewModel: AlohaViewModel
     @State private var tracks: [PlaylistTrack] = []
+    /// 沉浸 Coda header search (PlaylistDetailHero.swift:
+    /// 44-62); classic keeps Yingxia's header, no field.
+    @State private var filter = ""
     @State private var isLoading = false
     @State private var loadFailed = false
     /// The load's error, for the ErrorState's message/details
@@ -89,6 +92,68 @@ struct MusicCollectionView: View {
         }
         parts.append(L.platformName(collection.platform))
         return parts.joined(separator: " · ")
+    }
+
+    /// Coda displayedTracks (AlbumDetailView.swift:36-44):
+    /// the header search narrows title/artist/album.
+    private var displayedTracks: [PlaylistTrack] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard immersive, !query.isEmpty else { return tracks }
+        return tracks.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+                || ($0.displayArtist ?? "").localizedCaseInsensitiveContains(query)
+                || ($0.album ?? "").localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    /// Coda metadata (AlbumDetailView.swift:139 /
+    /// PlaylistDetailView.swift:330-334): count · year ·
+    /// platform; the subtitle line carries the artist /
+    /// creator, so it leaves the metadata here.
+    private var codaMetadata: String {
+        var parts: [String] = []
+        if let count = collection.trackCount ?? (tracks.isEmpty ? nil : tracks.count) {
+            parts.append(String(format: L.string("coda.songCount"), count))
+        }
+        if let year = collection.year ?? apple?.year { parts.append(year) }
+        parts.append(L.platformName(collection.platform))
+        return parts.joined(separator: " · ")
+    }
+
+    /// 沉浸 header: Coda PlaylistHeader + primary actions;
+    /// shuffle / cache / select move into the … menu so
+    /// no Yingxia function is lost.
+    private var codaHeader: some View {
+        AlohaCodaCollectionHeader(
+            coverURL: apple?.artworkURL ?? collection.artworkURL,
+            title: collection.title,
+            subtitle: collection.subtitle ?? L.string(collection.kind == .album ? "collection.album" : "collection.playlist"),
+            metadata: codaMetadata,
+            filter: $filter,
+            searchPlaceholderKey: collection.kind == .album ? "coda.searchInAlbum" : "coda.searchInPlaylist",
+            searchDisabled: isLoading,
+            isSaved: viewModel.isLikedSync(collection: collection),
+            canSave: true,
+            onToggleSaved: { Task { await viewModel.toggleLike(collection: collection) } },
+            canPlay: !displayedTracks.isEmpty,
+            onPlay: { playTracks(from: 0, in: displayedTracks) },
+            accent: viewModel.settingsStore.settings.themeAccent
+        ) {
+            Button { playShuffled(displayedTracks) } label: {
+                Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+            }
+            .disabled(displayedTracks.isEmpty)
+            if collection.platform != .local {
+                Button { downloadAll() } label: {
+                    Label(downloadButton.label, menuIcon: downloadButton.systemImage)
+                }
+                .disabled(downloadButton.disabled || tracks.isEmpty)
+            }
+            if !picker.active, !tracks.isEmpty {
+                MusicSelectButton(picker: picker)
+            }
+        }
+        .padding(.bottom, 12)
     }
 
     var body: some View {
@@ -167,6 +232,9 @@ struct MusicCollectionView: View {
                 // cover's corner radius is `MusicArtwork`'s
                 // default (`MusicMiniPlayer.swift:36`):
                 // max(4, 150 * 0.12) = 18.
+                if immersive {
+                    codaHeader
+                } else {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .center, spacing: 19.6) {
                         // (G5) Yingxia `MusicLargeArtwork`
@@ -309,6 +377,7 @@ struct MusicCollectionView: View {
                 // 37pt (its 1pt row insets stood in for the 2pt
                 // stack spacing).
                 .padding(.bottom, 24)
+                }
                 // NO "+ 保存到收藏歌单" row (1.0.44): Yingxia's
                 // `MusicCollectionView` body (`MusicView.swift:871-895`)
                 // has header, loading spinner, error state, tracks and
@@ -324,7 +393,32 @@ struct MusicCollectionView: View {
             // as in Yingxia's ScrollView page
             // (`MusicCollectionView`, MusicView.swift:854).
 
-            if isLoading, tracks.isEmpty {
+            if immersive, isLoading, tracks.isEmpty {
+                // Coda MusicLibraryLoadingView skeleton rows
+                // (AlbumDetailView.swift:124-130).
+                VStack(spacing: 0) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(elementAccent.opacity(0.16))
+                                .frame(width: 48, height: 48)
+                            VStack(alignment: .leading, spacing: 6) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(elementAccent.opacity(0.16))
+                                    .frame(width: 160, height: 14)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(elementAccent.opacity(0.10))
+                                    .frame(width: 100, height: 12)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 64)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .accessibilityHidden(true)
+            } else if isLoading, tracks.isEmpty {
                 // Yingxia `MusicCollectionView`
                 // (`MusicView.swift:881`): a bare spinner,
                 // full width, 60 above and below — no label.
@@ -341,8 +435,20 @@ struct MusicCollectionView: View {
                 // disc, title, message, Retry, and the details on
                 // demand.
                 collectionErrorState()
-            } else if !tracks.isEmpty {
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            } else if immersive, !tracks.isEmpty, displayedTracks.isEmpty {
+                // Coda empty filter state
+                // (AlbumDetailView.swift:98-102).
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 40, weight: .regular))
+                        .foregroundStyle(.tertiary)
+                    Text(L.string("coda.noMatchingSongs")).font(.headline)
+                    Text(L.string("coda.noMatchingSongsHint"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 180)
+            } else if !displayedTracks.isEmpty {
+                ForEach(Array(displayedTracks.enumerated()), id: \.element.id) { index, track in
                         // (G1) Yingxia `MusicTrackRow`
                         // (`App/MusicView.swift:1070`): the row
                         // takes the picker, so a tap picks while the
@@ -354,18 +460,21 @@ struct MusicCollectionView: View {
                         // context menu is empty
                         // (`App/MusicView.swift:636-645`, as the
                         // search page does).
-                        MusicTrackRow(track: track, viewModel: viewModel, index: index, picker: picker, pickable: tracks,
+                        MusicTrackRow(track: track, viewModel: viewModel, index: index, picker: picker, pickable: displayedTracks,
                                       menuContent: AnyView(MusicDownloadTrackMenu(
                                           track: track,
                                           viewModel: viewModel,
                                           player: player,
                                           downloadsStore: downloadsStore,
-                                          play: { playTracks(from: index) },
+                                          play: { playTracks(from: index, in: displayedTracks) },
                                           remove: { removeDownload(track) },
                                           share: { share(track) }
-                                      ))) {
-                            playTracks(from: index)
+                                      )),
+                                      codaDetail: immersive,
+                                      codaDivider: index + 1 < displayedTracks.count) {
+                            playTracks(from: index, in: displayedTracks)
                         }
+                        .padding(.horizontal, immersive ? 8 : 0)
                     }
                     // (1.0.52) Yingxia's row rhythm
                     // (`MusicView.swift:387,521`): the LazyVStack
@@ -406,12 +515,13 @@ struct MusicCollectionView: View {
                     }
                 }
                 .padding(.top, 28)
+                .padding(.horizontal, immersive ? 20 : 0)
             }
         }
         // Yingxia `pageContainer` (`GlassKit.swift:735-740`): 16pt
         // on all sides, content capped at 1240pt wide — same as
         // the liked page since 1.0.47.
-        .padding(16)
+        .padding(immersive ? 0 : 16)
         .frame(maxWidth: 1240)
         .frame(maxWidth: .infinity)
         }
@@ -447,7 +557,7 @@ struct MusicCollectionView: View {
         // `isLoading && errorMessage == nil`).
         .alohaPhoneCoverFlow(
             title: collection.title,
-            items: tracks.enumerated().map { index, track in
+            items: displayedTracks.enumerated().map { index, track in
                 AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
                                    coverURL: track.coverURLString.flatMap(URL.init(string:))
                                        ?? apple?.artworkURL ?? collection.artworkURL,
@@ -457,14 +567,14 @@ struct MusicCollectionView: View {
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: nil,
             isDetail: true, allowsEmpty: true,
-            onPlay: { playTracks(from: $0) })
+            onPlay: { playTracks(from: $0, in: displayedTracks) })
         // (G1) The edit mode's bar while the picker is active —
         // Yingxia `.musicPickerBar(picker, tracks: tracks)`
         // (`App/MusicView.swift:1083`): pinned to the bottom of
         // the page. Applied after the player inset, so the strip
         // sits at the very bottom with the picker bar above it —
         // the search page's order (1.0.98).
-        .musicPickerBar(picker, tracks: tracks, viewModel: viewModel, player: player)
+        .musicPickerBar(picker, tracks: displayedTracks, viewModel: viewModel, player: player)
         .task {
             await loadTracks()
             await loadAppleEnrichment()
@@ -721,7 +831,8 @@ struct MusicCollectionView: View {
     /// track random — Yingxia `MusicQueue.shuffled(tracks)`
     /// (`MusicQueue.swift:22-26`). (The old version played track
     /// 0 first and only shuffled the rest.)
-    private func playShuffled() {
+    private func playShuffled(_ list: [PlaylistTrack]? = nil) {
+        let tracks = list ?? tracks
         guard !tracks.isEmpty else { return }
         let playlist = SavedPlaylist(
             playlistId: "collection-\(collection.id)",
@@ -734,8 +845,9 @@ struct MusicCollectionView: View {
         viewModel.player.playShuffled(playlist: playlist, collection: collection)
     }
 
-    private func playTracks(from index: Int) {
-        guard !tracks.isEmpty else { return }
+    private func playTracks(from index: Int, in list: [PlaylistTrack]? = nil) {
+        let tracks = list ?? tracks
+        guard !tracks.isEmpty, tracks.indices.contains(index) else { return }
         let playlist = SavedPlaylist(
             playlistId: "collection-\(collection.id)",
             title: collection.title,

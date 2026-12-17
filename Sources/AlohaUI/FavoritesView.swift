@@ -28,6 +28,10 @@ import SwiftUI
 struct LikedSongsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @State private var filter = ""
+    /// 沉浸: Coda liked-playlist interface (Jack
+    /// 2026-12-16); 经典 keeps Yingxia's liked page.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
     /// The track offered to "Add to playlist" from a row's menu.
     @State private var addToPlaylistTrack: PlaylistTrack?
 
@@ -75,6 +79,30 @@ struct LikedSongsView: View {
             // spacing 14, count `.subheadline` monospacedDigit
             // secondary, then the buttons in an HStack spacing 10,
             // all disabled while the shown list is empty.
+                if immersive {
+                    AlohaCodaCollectionHeader(
+                        coverURL: viewModel.favorites.tracks.first?.coverURL,
+                        title: L.string("home.likedSongs"),
+                        subtitle: "",
+                        metadata: String(format: L.string("coda.songCount"), filteredTracks.count),
+                        filter: $filter,
+                        searchPlaceholderKey: "coda.searchInPlaylist",
+                        isSaved: true, canSave: false,
+                        canPlay: !filteredTracks.isEmpty,
+                        onPlay: { playFiltered(from: 0) },
+                        accent: viewModel.settingsStore.settings.themeAccent
+                    ) {
+                        Button { playShuffledFiltered() } label: {
+                            Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+                        }
+                        .disabled(filteredTracks.isEmpty)
+                        Button { viewModel.player.enqueue(tracks: filteredTracks) } label: {
+                            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
+                        }
+                        .disabled(filteredTracks.isEmpty)
+                    }
+                    .padding(.bottom, 12)
+                } else {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(String(format: L.string("home.likedSongsCount"), filteredTracks.count))
                         .font(.subheadline)
@@ -122,6 +150,7 @@ struct LikedSongsView: View {
                 // Yingxia's header carries `.padding(.bottom, 20)`
                 // before the first row.
                 .padding(.bottom, 20)
+                }
 
             if viewModel.favorites.tracks.isEmpty {
                     emptyState(symbol: "heart", title: L.string("favorites.noSongs"), message: L.string("favorites.noSongsMessage"), settings: viewModel.settingsStore.settings)
@@ -133,7 +162,9 @@ struct LikedSongsView: View {
                         // the row (with no favorite mark of its own) and
                         // the heart beside it, in an HStack spacing 10.
                         HStack(spacing: 10) {
-                            MusicTrackRow(track: track, viewModel: viewModel, showsFavoriteMark: false)
+                            MusicTrackRow(track: track, viewModel: viewModel, showsFavoriteMark: false,
+                                          codaDetail: immersive,
+                                          codaDivider: track.id != filteredTracks.last?.id)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -193,6 +224,7 @@ struct LikedSongsView: View {
                             // Yingxia `FavoriteHeartButton`
                             // (`FavoriteControls.swift:4-25`): `.title3`,
                             // rose when liked, secondary when not.
+                            if !immersive {
                             Button {
                                 Task { await viewModel.toggleLike(track: track) }
                             } label: {
@@ -203,7 +235,9 @@ struct LikedSongsView: View {
                             .buttonStyle(.plain)
                             .fixedSize()
                             .accessibilityLabel(L.string(viewModel.isLikedSync(track: track) ? "favorites.unlike" : "favorites.like"))
+                            }
                         }
+                        .padding(.horizontal, immersive ? 8 : 0)
                     }
                     // (1.0.47) No `.onDelete` here any more:
                     // swipe-to-delete is a List feature, and
@@ -218,7 +252,7 @@ struct LikedSongsView: View {
             }
             // Yingxia `pageContainer` (`GlassKit.swift:735-740`): 16pt
             // on all sides, content capped at 1240pt wide.
-            .padding(16)
+            .padding(immersive ? 0 : 16)
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity)
         }
@@ -226,8 +260,12 @@ struct LikedSongsView: View {
         // ScrollView sits on it directly — no List, so no opaque
         // section cards and no separators to clear.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .modifier(PushedSearchField(query: $filter, prompt: L.string("favorites.searchPlaceholder")))
+        .background {
+            if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        }
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: viewModel.favorites.tracks.first?.coverURL, enabled: immersive))
+        .modifier(LikedSearchGate(active: !immersive, query: $filter))
         .alohaPhoneCoverFlow(
             title: L.string("home.likedSongs"),
             items: filteredTracks.enumerated().map { index, track in
@@ -238,7 +276,11 @@ struct LikedSongsView: View {
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: .collections,
-            allowsEmpty: true,
+            // Always a pushed page (collections card /
+            // home route), never a tab root: detail, so
+            // back pops to 我的收藏 instead of jumping
+            // to the library root (Jack 2026-12-16).
+            isDetail: true, allowsEmpty: true,
             onPlay: { playFiltered(from: $0) })
         .navigationTitle(L.string("home.likedSongs"))
         .navigationBarTitleDisplayMode(.inline)
@@ -284,16 +326,35 @@ struct LikedSongsView: View {
     }
 }
 
+/// Classic pinned search only; 沉浸 search is in the
+/// Coda header capsule.
+private struct LikedSearchGate: ViewModifier {
+    let active: Bool
+    @Binding var query: String
+    func body(content: Content) -> some View {
+        if active {
+            content.modifier(PushedSearchField(query: $query, prompt: L.string("favorites.searchPlaceholder")))
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: Liked Albums & Playlists
 
 /// Liked albums and playlists only — Yingxia's
 /// `MusicLikedCollectionsView` (`MusicView.swift:731`): the liked
-/// collections, newest first, as `MusicCollectionRow`s (tap opens
+/// collections, newest first, as a cover grid (tap opens
 /// the collection page; unlike from the row's menu or on its page).
 /// No search field and no Play/Shuffle: Yingxia's collections page
 /// has neither.
 struct LikedCollectionsView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// Coda `CardGrid` compact rule (`Cards.swift:146-159`),
+    /// same grid as My Playlists (Jack 2026-12-16: 专辑和歌单
+    /// 改网格).
+    private var isCompact: Bool { horizontalSizeClass == .compact }
     /// The collection whose page is open (1.0.47): a Button +
     /// `.navigationDestination`, NOT a NavigationLink. A List draws
     /// its own disclosure chevron beside every NavigationLink row,
@@ -323,65 +384,81 @@ struct LikedCollectionsView: View {
     }
 
     var body: some View {
-        List {
+        ScrollView {
             if viewModel.favorites.collections.isEmpty {
-                Section {
-                    emptyState(symbol: "heart", title: L.string("favorites.noCollections"), message: L.string("favorites.noCollectionsMessage"), settings: viewModel.settingsStore.settings)
-                }
+                emptyState(symbol: "heart", title: L.string("favorites.noCollections"), message: L.string("favorites.noCollectionsMessage"), settings: viewModel.settingsStore.settings)
+                    .padding(.top, 40)
             } else {
-                Section {
+                // Grid, same Coda `CardGrid` as My Playlists
+                // (`Cards.swift:151-165`, content inset 20):
+                // two flexible columns compact, adaptive 178
+                // otherwise; square cover radius 22, count
+                // capsule top-leading, title below.
+                LazyVGrid(columns: isCompact
+                            ? [GridItem(.flexible(), spacing: 16, alignment: .top),
+                               GridItem(.flexible(), spacing: 16, alignment: .top)]
+                            : [GridItem(.adaptive(minimum: 178, maximum: 178), spacing: 16, alignment: .top)],
+                          alignment: .leading, spacing: 24) {
                     ForEach(viewModel.favorites.collections) { collection in
                         Button {
                             selectedCollection = collection
                         } label: {
-                            // Yingxia `MusicCollectionRow`
-                            // (`MusicView.swift:801-830`): HStack gap 14,
-                            // 48pt art, VStack spacing 3, title
-                            // `.headline`, subtitle `.subheadline`
-                            // secondary, chevron `.subheadline`
-                            // semibold tertiary at :817, row
-                            // `.padding(.vertical, 6)`.
-                            HStack(spacing: 14) {
-                                if let cover = collection.artworkURL {
-                                    AsyncImage(url: cover) { image in
-                                        image.resizable().scaledToFill()
-                                    } placeholder: {
-                                        Color.secondary.opacity(0.2)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Color.clear
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay {
+                                        GeometryReader { proxy in
+                                            if let cover = collection.artworkURL {
+                                                CachedCoverImage(url: cover) { image in
+                                                    image.resizable().scaledToFill()
+                                                } placeholder: {
+                                                    Color.secondary.opacity(0.2)
+                                                }
+                                                .frame(width: proxy.size.width, height: proxy.size.width)
+                                                .clipped()
+                                            } else {
+                                                Image(systemName: collection.kind == .album ? "square.stack" : "music.note.list")
+                                                    .font(.title)
+                                                    .foregroundStyle(.secondary)
+                                                    .frame(width: proxy.size.width, height: proxy.size.width)
+                                                    .background(Color.secondary.opacity(0.2))
+                                            }
+                                        }
                                     }
-                                    .frame(width: 48, height: 48)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                                } else {
-                                    // Yingxia `MusicCollectionRow`
-                                    // (`MusicView.swift:677`): the artwork
-                                    // placeholder is "square.stack" for an
-                                    // album, "music.note.list" for a playlist.
-                                    Image(systemName: collection.kind == .album ? "square.stack" : "music.note.list")
-                                        .frame(width: 48, height: 48)
-                                        .background(Color.secondary.opacity(0.2))
-                                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                                }
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(collection.title)
-                                        .font(.headline)
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text(detailsText(collection))
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 8)
-                                Image(systemName: "chevron.right")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                            .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                                    )
+                                    .overlay(alignment: .topLeading) {
+                                        if let count = collection.trackCount {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "play.circle")
+                                                Text(String(format: L.string("coda.library.trackBadge"), count))
+                                                    .font(.caption2.weight(.semibold))
+                                                    .monospacedDigit()
+                                                    .lineLimit(1)
+                                            }
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(.black.opacity(0.45), in: Capsule())
+                                            .padding(8)
+                                        }
+                                    }
+                                Text(AlohaContentText.display(collection.title))
+                                    .font(.body.weight(.medium))
+                                    .lineLimit(2, reservesSpace: true)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .multilineTextAlignment(.leading)
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(detailsText(collection))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .padding(.vertical, 6)
-                            // (1.0.116) Same class as the My
-                            // Playlists row: Yingxia's collection
-                            // row label carries
-                            // `.contentShape(Rectangle())`
-                            // (`App/MusicView.swift:857`, MusicCollectionRow),
-                            // so the Spacer gap opens the page too.
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -393,25 +470,12 @@ struct LikedCollectionsView: View {
                             }
                         }
                     }
-                    // Row modifiers on the ForEach, never on the
-                    // Section — see the note on `LikedSongsView`.
-                    // (1.0.47) Yingxia's collection-row rhythm
-                    // (`MusicView.swift:387,801-830`): 2pt between
-                    // rows, 6pt above and below, so cover to cover
-                    // is 6 + 2 + 6 = 14pt. A List stacks its rows at
-                    // 0, so each row takes 1pt of inset top and
-                    // bottom (6 + 1 + 1 + 6 = 14pt).
-                    // Leading/trailing 16 is `Layout.gutter`.
-                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
                 }
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+                .padding(.bottom, 8)
             }
         }
-        // Same plain transparent List + theme canvas as the songs
-        // page (1.0.35/1.0.37/1.0.39, Yingxia `screenBackdrop`).
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .alohaPhoneCoverFlow(

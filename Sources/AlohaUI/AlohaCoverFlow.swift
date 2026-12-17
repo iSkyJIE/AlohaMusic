@@ -1481,9 +1481,19 @@ struct AlohaCoverFlowRootOverlay: View {
                     screen(shown)
                         .offset(x: offset * proxy.size.width)
                 }
+                // A detail's own back wins over the root
+                // path back: details pushed by item
+                // destinations (collections cards/albums)
+                // are not in the tab's NavigationPath, so
+                // the root back read the collections base
+                // page and jumped to the library root
+                // instead of popping the detail back to
+                // 我的收藏 (Jack 2026-12-16). Dismiss pops
+                // exactly that one level, value-routed
+                // details included.
                 if usesRootBack, displayed != nil,
-                   let back = rootBack
-                       ?? (shown?.isDetail == true ? shown?.onBack : nil) {
+                   let back = (shown?.isDetail == true ? shown?.onBack : nil)
+                       ?? rootBack {
                     rootBackButton(back)
                 }
             }

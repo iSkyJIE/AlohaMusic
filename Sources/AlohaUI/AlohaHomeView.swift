@@ -3781,6 +3781,10 @@ struct TrackListView: View {
     /// #5795), as Liked Songs does.
     @State private var filter = ""
     @Environment(\.dismiss) private var dismiss
+    /// 沉浸: Coda playlist interface (Jack 2026-12-16);
+    /// 经典 keeps Yingxia's playlist page.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
 
     init(playlist: SavedPlaylist, viewModel: AlohaViewModel) {
         self.playlist = playlist
@@ -3824,8 +3828,12 @@ struct TrackListView: View {
         // one giant List expression is the shape that made the
         // compiler give up type-checking `homeSections`).
         List {
-            artworkSection
-            playlistHeaderSection
+            if immersive {
+                codaHeaderSection
+            } else {
+                artworkSection
+                playlistHeaderSection
+            }
             noteSections
             emptyStateSection
             tracksSection
@@ -3856,7 +3864,11 @@ struct TrackListView: View {
         .listSectionSpacing(2)
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background {
+            if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        }
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: currentPlaylist.tracks.first?.coverURL, enabled: immersive))
         .navigationTitle(AlohaContentText.display(currentPlaylist.displayTitle))
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
@@ -3892,7 +3904,7 @@ struct TrackListView: View {
         // `.musicOwnSearch(text:prompt:)`,
         // `App/MusicPlaylistViews.swift:288-291`): the same
         // pinned glass field the library pages use.
-        .musicOwnSearch(text: $filter, prompt: L.string("tracklist.searchSongs"))
+        .modifier(TrackListSearchGate(active: !immersive, text: $filter))
         // (1.0.99) The picker bar (G3, Yingxia `.musicPickerBar`, `MusicSongPicker.swift:234-268`):
         // pinned to the bottom while the list is in edit mode, above the mini player strip.
         .musicPickerBar(picker, tracks: shownTracks, viewModel: viewModel, player: player)
@@ -4277,7 +4289,9 @@ struct TrackListView: View {
                 // other list. The hand-rolled row copy is deleted.
                 MusicTrackRow(track: track, viewModel: viewModel,
                               downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
-                              picker: picker, pickable: shownTracks) {
+                              picker: picker, pickable: shownTracks,
+                              codaDetail: immersive,
+                              codaDivider: track.id != shownTracks.last?.id) {
                     player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
                 }
                     .contentShape(Rectangle())
@@ -4299,9 +4313,96 @@ struct TrackListView: View {
             // each row takes 1pt of inset top and bottom
             // (6 + 1 + 1 + 6 = 14pt). Leading/trailing 16 is
             // `Layout.gutter`.
-            .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+            .listRowInsets(EdgeInsets(top: immersive ? 0 : 1, leading: immersive ? 8 : 16,
+                                      bottom: immersive ? 0 : 1, trailing: immersive ? 8 : 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
+        }
+    }
+
+    /// 沉浸 header (Coda PlaylistDetailView.swift:321-346
+    /// PlaylistHeader + PlaylistPrimaryActions; own list
+    /// star is the checkmark, disabled :337). Shuffle /
+    /// enqueue / cache / rename / photo / delete / select
+    /// live in the … menu; nothing Yingxia's header had
+    /// is lost.
+    private var codaHeaderSection: some View {
+        Section {
+            AlohaCodaCollectionHeader(
+                coverURL: currentPlaylist.tracks.first?.coverURL,
+                artwork: hasCustomPhoto ? AnyView(
+                    PlaylistArtwork(playlistId: currentPlaylist.playlistId,
+                                    directory: viewModel.context.dataDirectory,
+                                    size: 300,
+                                    revision: artworkRevision + viewModel.artworkRevision) {
+                        Color.secondary.opacity(0.2)
+                    }) : nil,
+                title: currentPlaylist.displayTitle,
+                subtitle: "",
+                metadata: String(format: L.string("coda.songCount"), currentPlaylist.tracks.count),
+                filter: $filter,
+                searchPlaceholderKey: "coda.searchInPlaylist",
+                isSaved: true, canSave: false,
+                canPlay: !shownTracks.isEmpty,
+                onPlay: {
+                    guard let first = shownTracks.first else { return }
+                    let index = currentPlaylist.tracks.firstIndex(where: { $0.id == first.id }) ?? 0
+                    player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
+                },
+                accent: viewModel.settingsStore.settings.themeAccent
+            ) {
+                Button {
+                    player.playShuffled(playlist: currentPlaylist, savedPlaylist: currentPlaylist)
+                } label: { Label(L.string("collection.shuffle"), menuIcon: "shuffle") }
+                .disabled(currentPlaylist.tracks.isEmpty)
+                Button {
+                    player.enqueue(tracks: currentPlaylist.tracks)
+                } label: { Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward") }
+                .disabled(currentPlaylist.tracks.isEmpty)
+                Button { downloadAll() } label: {
+                    Label(downloadButton.label, menuIcon: downloadButton.systemImage)
+                }
+                .disabled(downloadButton.disabled)
+                if !currentPlaylist.tracks.isEmpty, !picker.active {
+                    MusicSelectButton(picker: picker)
+                }
+                Divider()
+                Button {
+                    viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))
+                } label: { Label(L.string("home.rename"), menuIcon: "pencil") }
+                Button { choosingPhoto = true } label: {
+                    Label(L.string(hasCustomPhoto ? "playlist.changeImage" : "playlist.chooseImage"), menuIcon: "photo")
+                }
+                if hasCustomPhoto {
+                    Button(role: .destructive) {
+                        MusicPlaylistArtwork.remove(id: currentPlaylist.playlistId, directory: viewModel.context.dataDirectory)
+                        artworkRevision += 1
+                        viewModel.artworkRevision += 1
+                    } label: { Label(L.string("playlist.removeImage"), menuIcon: "trash") }
+                }
+                Divider()
+                Button(role: .destructive) { deleting = true } label: {
+                    Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
+                }
+            }
+            .padding(.bottom, 12)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+}
+
+/// Classic pinned search only; 沉浸 search sits in the
+/// Coda header capsule.
+private struct TrackListSearchGate: ViewModifier {
+    let active: Bool
+    @Binding var text: String
+    func body(content: Content) -> some View {
+        if active {
+            content.musicOwnSearch(text: $text, prompt: L.string("tracklist.searchSongs"))
+        } else {
+            content
         }
     }
 }

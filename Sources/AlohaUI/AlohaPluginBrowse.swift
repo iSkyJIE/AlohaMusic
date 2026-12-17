@@ -5374,6 +5374,226 @@ struct AlohaPluginArtistView: View {
 /// no cross-platform page matching in Aloha), no
 /// download quality choice, no offline downloaded-
 /// collection fallback.
+
+/// Coda collection header shared by the host album/playlist
+/// pages in 沉浸 (Jack 2026-12-16: 沉浸风格应该都用 Coda
+/// 的元素专辑界面、歌单界面): PlaylistHeader phone form
+/// (PlaylistDetailHero.swift:44-62 search capsule inset 20 /
+/// top small=8; phoneHero :287-388 artwork
+/// min(width*0.68, 300) r12 shadow black 0.18/r18/y10,
+/// title detailTitle centred 2 lines at top page=24,
+/// avatar 24 + subtitle subheadline at top small=8,
+/// metadata subheadline medium secondary at top small=8,
+/// actions at top component=16) + PlaylistPrimaryActions
+/// (:436-517 star 56 glass circle, play capsule
+/// minWidth 116 / height 56 black-white, … 56 glass
+/// circle, spacing control=12, row maxWidth 328).
+/// The plugin detail page keeps its own copy of the same
+/// elements; this is the host pages' one.
+struct AlohaCodaCollectionHeader<More: View>: View {
+    var coverURL: URL? = nil
+    /// Custom artwork (own playlist photo) instead of coverURL.
+    var artwork: AnyView? = nil
+    let title: String
+    let subtitle: String
+    let metadata: String
+    var avatarURL: URL? = nil
+    var filter: Binding<String>? = nil
+    var searchPlaceholderKey = "coda.searchInPlaylist"
+    var searchDisabled = false
+    /// nil hides the star (plain lists, Coda
+    /// AggregateHomeView.swift:619-641).
+    var isSaved: Bool? = nil
+    var canSave = false
+    var onToggleSaved: () -> Void = {}
+    var canPlay = true
+    var onPlay: () -> Void = {}
+    var showsActions = true
+    let accent: Color
+    @ViewBuilder var more: () -> More
+    @State private var pageWidth: CGFloat = 393
+    @FocusState private var searchFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let filter {
+                searchBar(filter)
+                    .disabled(searchDisabled)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
+            hero
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+    }
+
+    /// PlaylistSearchBar (PlaylistDetailHero.swift:208-239).
+    private func searchBar(_ filter: Binding<String>) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+            TextField(L.string(searchPlaceholderKey), text: filter)
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+            if !filter.wrappedValue.isEmpty {
+                Button { filter.wrappedValue = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("coda.clearSearch"))
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .glassSurface(.regular.interactive(), in: Capsule())
+    }
+
+    private var hero: some View {
+        let size = min(pageWidth * 0.68, 300)
+        return VStack(spacing: 0) {
+            Group {
+                if let artwork {
+                    artwork
+                } else if let coverURL {
+                    CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
+                        placeholder: { artworkPlaceholder }
+                } else {
+                    artworkPlaceholder
+                }
+            }
+            .frame(width: size, height: size)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
+            .accessibilityHidden(true)
+
+            Text(AlohaContentText.display(title))
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 24)
+                .padding(.horizontal, 20)
+
+            if !subtitle.isEmpty {
+                HStack(spacing: 8) {
+                    Group {
+                        if let avatarURL {
+                            CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
+                                placeholder: { avatarPlaceholder }
+                        } else {
+                            avatarPlaceholder
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+                    Text(AlohaContentText.display(subtitle))
+                        .font(.subheadline)
+                        .lineLimit(1)
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 20)
+            }
+
+            if !metadata.isEmpty {
+                Text(metadata)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.top, 8)
+                    .padding(.horizontal, 20)
+            }
+
+            if showsActions {
+                actionRow
+                    .padding(.top, 16)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 20)
+    }
+
+    private var artworkPlaceholder: some View {
+        ZStack {
+            Color.secondary.opacity(0.2)
+            Image(systemName: "music.note.list").font(.title).foregroundStyle(.secondary)
+        }
+    }
+
+    private var avatarPlaceholder: some View {
+        Image(systemName: "person.crop.circle.fill")
+            .resizable()
+            .foregroundStyle(.secondary)
+    }
+
+    private var actionRow: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            if let isSaved {
+                Button { onToggleSaved() } label: {
+                    Group {
+                        if isSaved {
+                            Image(systemName: "checkmark")
+                        } else {
+                            IconStyle.image("CollectionStar")
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 24, height: 24)
+                        }
+                    }
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(isSaved ? accent : Color.primary)
+                    .frame(width: 56, height: 56)
+                    .glassSurface(.regular.interactive(), in: Circle())
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSave)
+                .opacity(canSave ? 1 : 0.4)
+                .accessibilityLabel(L.string(isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist"))
+            }
+
+            Button { onPlay() } label: {
+                Label(L.string("player.play"), systemImage: "play.fill")
+                    .font(.headline)
+                    .frame(minWidth: 116, maxWidth: .infinity)
+                    .frame(height: 56)
+                    .foregroundStyle(colorScheme == .dark ? .black : .white)
+                    .background(colorScheme == .dark ? Color.white : Color.black, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canPlay)
+            .opacity(canPlay ? 1 : 0.4)
+
+            Menu {
+                more()
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.title2.weight(.semibold))
+                    .frame(width: 56, height: 56)
+                    .glassSurface(.regular.interactive(), in: Circle())
+                    .clipShape(Circle())
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel(L.string("coda.moreActions"))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .frame(maxWidth: 328)
+        .padding(.horizontal, 20)
+    }
+}
+
 private struct AlohaPluginSongListPage: View {
     let title: String
     let subtitle: String

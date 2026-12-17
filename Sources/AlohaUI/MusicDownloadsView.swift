@@ -792,6 +792,11 @@ private struct MusicDownloadedCollectionView: View {
     @Environment(\.dismiss) private var dismiss
     /// Remove Download asks first — Yingxia `:238-243`.
     @State private var confirmsRemove = false
+    @State private var filter = ""
+    /// 沉浸: Coda downloaded-collection interface (Jack
+    /// 2026-12-16); 经典 keeps Yingxia's page.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
     /// The prepared export copy the share sheet reads (the
     /// downloads page's presenter shape).
     @State private var preparedExport: PreparedExport?
@@ -814,6 +819,16 @@ private struct MusicDownloadedCollectionView: View {
         }.map { playlistTrack(for: $0) }
     }
 
+    private var displayedTracks: [PlaylistTrack] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard immersive, !query.isEmpty else { return savedTracks }
+        return savedTracks.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+                || ($0.displayArtist ?? "").localizedCaseInsensitiveContains(query)
+                || ($0.album ?? "").localizedCaseInsensitiveContains(query)
+        }
+    }
+
     /// The songs still on their way — Yingxia `:195`:
     /// `items.filter(\.isPending)`.
     private var pendingItems: [PendingDownload] {
@@ -825,8 +840,32 @@ private struct MusicDownloadedCollectionView: View {
         if let collection = entry?.collection {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    header(collection, savedTracks)
-                        .padding(.bottom, 24)
+                    if immersive {
+                        AlohaCodaCollectionHeader(
+                            coverURL: collection.artworkURL,
+                            title: collection.title,
+                            subtitle: collection.subtitle ?? L.string(collection.kind == .album ? "collection.album" : "collection.playlist"),
+                            metadata: downloadsSongsCount(savedTracks.count),
+                            filter: $filter,
+                            searchPlaceholderKey: collection.kind == .album ? "coda.searchInAlbum" : "coda.searchInPlaylist",
+                            isSaved: true, canSave: false,
+                            canPlay: !displayedTracks.isEmpty,
+                            onPlay: { player.playLocalTracks(displayedTracks, at: 0) },
+                            accent: player.themeAccent
+                        ) {
+                            Button { player.playLocalTracksShuffled(displayedTracks) } label: {
+                                Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+                            }
+                            .disabled(displayedTracks.isEmpty)
+                            Button(role: .destructive) { confirmsRemove = true } label: {
+                                Label(L.string("downloads.removeFromCache"), menuIcon: "trash")
+                            }
+                        }
+                        .padding(.bottom, 12)
+                    } else {
+                        header(collection, savedTracks)
+                            .padding(.bottom, 24)
+                    }
                     if !pendingItems.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(pendingItems) { item in
@@ -837,8 +876,18 @@ private struct MusicDownloadedCollectionView: View {
                         }
                         .padding(.bottom, 12)
                     }
-                    if !savedTracks.isEmpty {
-                        ForEach(Array(savedTracks.enumerated()), id: \.element.id) { index, track in
+                    if immersive, !savedTracks.isEmpty, displayedTracks.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 40, weight: .regular))
+                                .foregroundStyle(.tertiary)
+                            Text(L.string("coda.noMatchingSongs")).font(.headline)
+                            Text(L.string("coda.noMatchingSongsHint"))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 180)
+                    } else if !displayedTracks.isEmpty {
+                        ForEach(Array(displayedTracks.enumerated()), id: \.element.id) { index, track in
                             // Yingxia `MusicDownloadedCollectionView`
                             // (`App/MusicDownloadsView.swift:217-218`):
                             // the shared `MusicTrackRow`, with its
@@ -854,12 +903,15 @@ private struct MusicDownloadedCollectionView: View {
                                               viewModel: viewModel,
                                               player: player,
                                               downloadsStore: downloadsStore,
-                                              play: { player.playLocalTracks(savedTracks, at: index) },
+                                              play: { player.playLocalTracks(displayedTracks, at: index) },
                                               remove: { removeDownload(track) },
                                               share: { share(track) }
-                                          ))) {
-                                player.playLocalTracks(savedTracks, at: index)
+                                          )),
+                                          codaDetail: immersive,
+                                          codaDivider: index + 1 < displayedTracks.count) {
+                                player.playLocalTracks(displayedTracks, at: index)
                             }
+                            .padding(.horizontal, immersive ? 8 : 0)
                         }
                     }
                 }
@@ -867,11 +919,14 @@ private struct MusicDownloadedCollectionView: View {
             // Yingxia `pageContainer` (`GlassKit.swift:735-740`):
             // 16pt on all sides, content capped at 1240pt wide —
             // the collection page's shape (1.0.52).
-            .padding(16)
+            .padding(immersive ? 0 : 16)
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { ThemeBackdrop(settings: player.themeSettings) }
+            .background {
+                if !immersive { ThemeBackdrop(settings: player.themeSettings) }
+            }
+            .modifier(AlohaDetailArtworkBackground(artworkURL: collection.artworkURL, enabled: immersive))
             .navigationTitle(collection.title)
             .navigationBarTitleDisplayMode(.inline)
             // Same Coda page with a collection
