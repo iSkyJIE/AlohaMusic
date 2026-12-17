@@ -32,11 +32,6 @@ struct AlohaPlayOrderEntry: Identifiable {
     /// The kind tag (Yingxia `MusicAudioSources.kind`,
     /// MusicSearchOrderView.swift:72).
     var kindTag: String
-    /// GlyphTile artwork for the 32pt tile column
-    /// (Yingxia :153,241: a fixed 32pt tile; Aloha has no
-    /// MonogramIcon, so the kind's Kubai artwork stands in
-    /// under the two-icon-style rule).
-    var artwork: String
     /// The catalogs it plays (Yingxia :63-73).
     var platforms: [MusicPlatform]
     /// A channel that stays silent until its key is entered
@@ -81,7 +76,6 @@ final class AlohaPlayOrderModel: ObservableObject {
                 provider: "lx:" + source.id,
                 name: source.info.name,
                 kindTag: L.string("sources.playOrder.kind.lx"),
-                artwork: "k-music-pink",
                 platforms: [MusicPlatform.qq, .netease, .kuwo, .migu]
                     .filter(source.platforms.contains)))
         }
@@ -98,7 +92,6 @@ final class AlohaPlayOrderModel: ObservableObject {
                 provider: "plugin:" + platform.provider,
                 name: platform.descriptor.name,
                 kindTag: L.string("sources.playOrder.kind.plugin"),
-                artwork: "k-puzzle-purple",
                 platforms: [.qq, .netease, .kuwo, .migu]))
         }
         for entry in manager.foreignStreamSources {
@@ -112,7 +105,6 @@ final class AlohaPlayOrderModel: ObservableObject {
                 kindTag: official
                     ? L.string("sources.playOrder.kind.official")
                     : L.string("sources.playOrder.kind.plugin"),
-                artwork: official ? "k-music-pink" : "k-puzzle-purple",
                 platforms: official
                     ? MusicPlatform.allCases.filter { played.contains($0) }
                     : [.qq, .netease, .kuwo, .migu],
@@ -246,7 +238,6 @@ struct AlohaPlayOrderSection: View {
             lxSources: lxSources))
     }
 
-    private var accent: Color { settingsStore.settings.themeAccent }
 
     var body: some View {
         Group {
@@ -257,7 +248,7 @@ struct AlohaPlayOrderSection: View {
                 // (MusicSourcePages.swift:199-224).
                 Section {
                     AlohaMusicSourceEmptyState(
-                        artwork: "arrow.up.arrow.down",
+                        artwork: "k-sort-indigo",
                         tint: .indigo,
                         title: L.string("sources.playOrder.emptyTitle"),
                         message: L.string("sources.playOrder.emptyNote"))
@@ -271,7 +262,8 @@ struct AlohaPlayOrderSection: View {
                             entry: entry,
                             tags: model.tags(entry),
                             isOn: model.isOn(entry),
-                            tint: accent)
+                            indigo: settingsStore.settings.themeIndigo,
+                            amber: settingsStore.settings.themeAmber)
                             .accessibilityIdentifier(
                                 "music.searchOrder." + entry.provider)
                             .contextMenu {
@@ -337,12 +329,19 @@ struct AlohaPlayOrderRow: View {
     let entry: AlohaPlayOrderEntry
     let tags: [String]
     let isOn: Binding<Bool>
-    let tint: Color
+    /// Yingxia `Brand.indigo` / `Brand.amber` for the
+    /// monogram tile's tints (App/SitesView.swift:1442-1446).
+    let indigo: Color
+    let amber: Color
 
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 12) {
-                GlyphTile(symbol: entry.artwork, tint: tint, size: 32)
+                // Yingxia MusicSearchOrderView.swift:241.
+                AlohaMonogramIcon(seed: entry.name,
+                                  label: AlohaSourceLabel(entry.name),
+                                  size: 32, indigo: indigo, amber: amber)
+                    .saturation(0.78)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(entry.name)
                         .font(.body.weight(.semibold))
@@ -433,5 +432,75 @@ struct AlohaPlayOrderMoves: View {
 
     private func move(_ destination: Int) {
         withAnimation(.smooth(duration: 0.3)) { model.move([index], destination) }
+    }
+}
+
+/// Yingxia `SourceLabel` (App/DiscoveryView.swift:2506-2527):
+/// source names often pack a leading emoji and box-drawing
+/// separators; split them into a symbol and readable parts.
+struct AlohaSourceLabel {
+    var symbol: String?
+    var title: String
+    /// The name's segments; the first is the source's own
+    /// name, the rest are taglines.
+    var parts: [String]
+    var text: String { [symbol, title].compactMap { $0 }.joined(separator: " ") }
+    init(_ name: String) {
+        var text = Substring(name.trimmingCharacters(in: .whitespaces))
+        if let first = text.first, first.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation || $0.value == 0xFE0F }) {
+            symbol = String(first)
+            text = text.dropFirst()
+        }
+        let parts = text.split(whereSeparator: { character in
+            "|｜丨¦·・".contains(character)
+                || character.unicodeScalars.allSatisfy { (0x2500...0x257F).contains($0.value) } // box drawing
+        })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        self.parts = parts.isEmpty ? [name] : parts
+        title = self.parts.joined(separator: " · ")
+    }
+}
+
+/// Yingxia `MonogramIcon` (App/SitesView.swift:1436-1471):
+/// the emoji a name starts with (or its first character) on
+/// a tile whose colour is derived from the name, so
+/// neighbours differ. `Brand.indigo`/`Brand.amber` arrive
+/// as the theme's decor colours; `Brand.rose` is fixed
+/// (App/GlassKit.swift:632-646).
+struct AlohaMonogramIcon: View {
+    let seed: String
+    let label: AlohaSourceLabel
+    var size: CGFloat
+    let indigo: Color
+    let amber: Color
+    private var tints: [Color] {
+        [
+            indigo, amber, Color(red: 0.95, green: 0.38, blue: 0.42),
+            Color(red: 0.30, green: 0.66, blue: 0.60), Color(red: 0.42, green: 0.56, blue: 0.92),
+            Color(red: 0.62, green: 0.48, blue: 0.88), Color(red: 0.52, green: 0.72, blue: 0.38),
+        ]
+    }
+    /// The tile's colour for `seed`.
+    private var tint: Color {
+        // A stable hash: `hashValue` changes every launch.
+        tints[seed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % tints.count]
+    }
+    var body: some View {
+        let tint = tint
+        let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+        Group {
+            if let symbol = label.symbol {
+                Text(symbol).font(.system(size: size * 0.5))
+            } else {
+                Text(String(label.parts[0].prefix(1)).uppercased()).font(.system(size: size * 0.44, weight: .bold, design: .rounded)).foregroundStyle(.white)
+            }
+        }
+        .frame(width: size, height: size, alignment: .center)
+        .background(LinearGradient(colors: [tint, tint.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing), in: shape)
+        // A soft gloss on the top half, as on an app icon.
+        .overlay { shape.fill(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0)], startPoint: .top, endPoint: .center)) }
+        .overlay { shape.strokeBorder(.white.opacity(0.14), lineWidth: 1) }
+        .accessibilityHidden(true)
     }
 }

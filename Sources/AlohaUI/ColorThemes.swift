@@ -441,6 +441,18 @@ extension PluginSettings {
         let dark = regions?.decorDark[0] ?? ThemeRegions.standardDecor[0]
         return Color(light: light, dark: dark)
     }
+    /// The second decor colour (Yingxia `Brand.indigo`): a
+    /// mixed theme's second decor colour, otherwise the
+    /// standard indigo (0.42/0.50/1.0), light and dark —
+    /// the same pattern as `themeAmber` / `themeTeal`.
+    /// Used by the Play Order rows' monogram tiles
+    /// (Yingxia `MonogramIcon`, App/SitesView.swift:1436).
+    var themeIndigo: Color {
+        let regions = themePalette.regions
+        let light = regions?.decorLight[1] ?? ThemeRegions.standardDecor[1]
+        let dark = regions?.decorDark[1] ?? ThemeRegions.standardDecor[1]
+        return Color(light: light, dark: dark)
+    }
     /// Settings rows on the theme canvas (Yingxia
     /// `SettingsStyle.rowFill`): white on light pages, the
     /// theme's panel in dark mode.

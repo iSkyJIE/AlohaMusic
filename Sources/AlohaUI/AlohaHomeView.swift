@@ -1732,6 +1732,14 @@ struct AlohaHomeView: View {
     /// (Jack 2026-12-12 23:05 HST).
     private var hasActiveSource: Bool {
         let own = MusicOwnModel.shared
+        // Typed like the counts above: inline boolean
+        // expressions in this call are what made the
+        // compiler give up in Build #313.
+        let browseLoaded: Bool = hasChannelBrowse || hasPluginHomeShelves
+        let browseHasShelves: Bool = (hasChannelBrowse && !viewModel.browseModel.sections.isEmpty)
+            || hasPluginHomeShelves
+        let browseLoading: Bool = hasChannelBrowse && viewModel.browseModel.loading
+        let hasDownloads: Bool = !viewModel.downloadsStore.tracks.isEmpty
         return viewModel.subscription.hasOfficialSource
             || !pluginManager.browsingPlatforms.isEmpty
             || !own.servers.isEmpty
@@ -1770,7 +1778,7 @@ struct AlohaHomeView: View {
             likedArtistCount: likedArtistCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
-            browseLoaded: hasChannelBrowse || hasPluginHomeShelves,
+            browseLoaded: browseLoaded,
             hasOwnServers: !own.servers.isEmpty,
             showsLocal: own.showsLocal,
             // (1.0.98 G5) The empty decision's real browse and
@@ -1779,10 +1787,9 @@ struct AlohaHomeView: View {
             // settled state, not the always-rendered sections.
             // Without a channel plugin (or a plugin home)
             // there is no `.browse` section at all.
-            hasDownloads: !viewModel.downloadsStore.tracks.isEmpty,
-            browseHasShelves: (hasChannelBrowse && !viewModel.browseModel.sections.isEmpty)
-                || hasPluginHomeShelves,
-            browseLoading: hasChannelBrowse && viewModel.browseModel.loading
+            hasDownloads: hasDownloads,
+            browseHasShelves: browseHasShelves,
+            browseLoading: browseLoading
         )
     }
 

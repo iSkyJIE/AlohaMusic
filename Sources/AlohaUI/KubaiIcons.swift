@@ -59,18 +59,24 @@ enum IconStyle: String, CaseIterable, Identifiable {
         "link": "link", "minimize": "arrow.down.right.and.arrow.up.left", "moon": "circle.lefthalf.filled",
         "music": "music.note", "paintbrush": "paintbrush.fill", "palette": "paintpalette.fill",
         "panel-bottom": "dock.rectangle", "playlist": "music.note.list", "playlist-plus": "text.badge.plus",
-        "puzzle": "puzzlepiece.extension.fill", "repeat": "repeat", "rotate-cw": "arrow.clockwise", "scroll": "scroll.fill",
-        "search": "magnifyingglass", "server": "server.rack", "settings": "gearshape.fill",
+        "puzzle": "puzzlepiece.extension.fill", "radio-tower": "dot.radiowaves.left.and.right",
+        "repeat": "repeat", "rotate-cw": "arrow.clockwise", "scroll": "scroll.fill",
+        "search": "magnifyingglass", "server": "server.rack", "settings": "gearshape.fill", "sort": "arrow.up.arrow.down",
         "share": "square.and.arrow.up", "sliders": "slider.horizontal.3", "trash": "trash.fill",
         "type": "textformat", "user-round": "person.crop.circle.fill",
     ]
 
-    /// Motion strips shipped in Kubai.xcassets; pressed state
-    /// only animates these (others would draw a missing image).
+    /// Motion strips shipped in Kubai.xcassets: every Kubai
+    /// artwork Aloha draws that Yingxia ships a `-motion`
+    /// strip for (Jack 2026-12-17, whole project animated
+    /// like Yingxia). Pressed state only animates these
+    /// (others would draw a missing image); artwork Yingxia
+    /// itself ships static-only stays static.
     static let motionArtwork: Set<String> = [
         "k-music-pink", "k-compass-violet", "k-search-blue", "k-history-amber", "k-heart-rose",
         "k-download-teal", "k-settings-gray", "k-cloud-blue", "k-palette-purple", "k-puzzle-purple",
-        "k-folder-blue",
+        "k-folder-blue", "k-sort-indigo", "k-grid-indigo", "k-rotate-cw-green", "k-sliders-indigo",
+        "k-trash-red", "k-radio-tower-coral",
     ]
 
     static var bundle: Bundle {
@@ -173,7 +179,8 @@ struct GlyphTile: View {
             symbolImage(plain, tint: tint == .primary ? IconStyle.color(of: symbol) ?? tint : tint)
         } else if symbol.hasPrefix("k-") {
             KubaiGlyph(name: symbol, side: size * (bold ? 1.12 : 1),
-                       active: active && tint != .secondary && IconStyle.motionArtwork.contains(symbol))
+                       active: active && tint != .secondary,
+                       enabled: tint != .secondary)
                 .grayscale(tint == .secondary ? 1 : 0).opacity(tint == .secondary ? 0.6 : 1)
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
@@ -191,17 +198,30 @@ struct GlyphTile: View {
     }
 }
 
-/// Yingxia `KubaiGlyph` (App/SourcesLibraryView.swift:1880-1929),
-/// iOS form (no macOS hover hold).
-private struct KubaiGlyph: View {
+/// Yingxia `KubaiGlyph` (App/SourcesLibraryView.swift:2287-2336),
+/// iOS form (no macOS hover hold). `active` is the pressed
+/// state Yingxia's button styles publish (`iconActive`);
+/// a touch landing on the artwork itself also plays it, so
+/// icons in plain rows/chips/stats — where no button style
+/// publishes the press — move whole-project like Yingxia's
+/// tiles do (Jack 2026-12-17). The gesture is simultaneous:
+/// it never blocks the row's tap or the list's scroll.
+struct KubaiGlyph: View {
     let name: String
     let side: CGFloat
     let active: Bool
+    /// Off/dimmed rows stay still (Yingxia GlyphTile: a
+    /// `.secondary` tint never moves).
+    var enabled = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var frame: Int?
     @State private var holding = false
     @State private var playing = false
+    @State private var touching = false
     private static let frames = 31
+    private var moving: Bool {
+        enabled && (active || touching) && IconStyle.motionArtwork.contains(name)
+    }
     var body: some View {
         Group {
             if let frame {
@@ -215,12 +235,18 @@ private struct KubaiGlyph: View {
                     .frame(width: side, height: side)
             }
         }
-        .onChange(of: active) { _, on in
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in touching = true }
+                .onEnded { _ in touching = false }
+        )
+        .onChange(of: moving) { _, on in
             holding = on
             if on { play() }
         }
         .onAppear {
-            if active { holding = true; play() }
+            if moving { holding = true; play() }
         }
     }
     private func play() {
@@ -236,6 +262,18 @@ private struct KubaiGlyph: View {
             frame = nil
             playing = false
         }
+    }
+}
+
+/// Plain row button that also publishes the press as
+/// `iconActive`, the way Yingxia's Lift/SettingsCard styles
+/// do (GlassKit.swift:997, SettingsDashboard.swift:109), so
+/// a row's Kubai artwork plays while the whole row is
+/// pressed, not only on a touch landing on the artwork.
+struct KubaiRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .environment(\.iconActive, configuration.isPressed)
     }
 }
 

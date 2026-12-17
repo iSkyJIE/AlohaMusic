@@ -3708,7 +3708,14 @@ public final class PlayerViewModel {
         let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes(
             disabledChannels: settings.disabledChannels,
             channelKeys: settings.channelKeys)
-        let fingerprint = [
+        // Typed array + precomputed pieces: the untyped
+        // 14-element literal is a type-checker timeout
+        // candidate (Build #313).
+        let channelKeysPart: String = settings.channelKeys
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }
+            .joined(separator: ",")
+        let fingerprintParts: [String] = [
             // No host channels from the added listing (Jack
             // 2026-12-14); the companion catalogs below are
             // the channel/global plugins, so their presence
@@ -3728,12 +3735,13 @@ public final class PlayerViewModel {
             // platform the listener had switched off.
             AlohaAggregateMode.shared.disabledProviders.sorted().joined(separator: ","),
             AlohaAggregateMode.shared.guestProviders.sorted().joined(separator: ","),
-            settings.channelKeys.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
+            channelKeysPart,
             settings.disabledChannels.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key",
             settings.audioQuality.rawValue,
             MusicPlayOrder.fingerprintComponent()
-        ].joined(separator: "|")
+        ]
+        let fingerprint = fingerprintParts.joined(separator: "|")
         if cachedResolver == nil || cachedResolverFingerprint != fingerprint {
             cachedResolver = subscription.makeResolver(
                 settings: settings, extraProviders: lx.0 + ext.0 + plugin.0,

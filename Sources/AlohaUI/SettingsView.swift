@@ -197,21 +197,27 @@ extension View {
     /// selected values only) does not paint normal row text
     /// accent — Jack 2026-12-14 plugin settings screenshot:
     /// account / library titles and values all pink.
-    func settingsFormRowButton() -> some View { buttonStyle(.plain) }
+    func settingsFormRowButton() -> some View { buttonStyle(KubaiRowButtonStyle()) }
 }
 
-/// Yingxia `SettingsIcon` (App/SettingsView.swift:823-854) +
-/// `FormMetrics` (:540-546): kubai artwork 30*1.12=33.6 in a
+/// Yingxia `SettingsIcon` (App/SettingsView.swift:838-869) +
+/// `FormMetrics`: kubai artwork 30*1.12=33.6 in a
 /// 30 frame, no plate, grey-tint rows desaturate coloured
 /// art; system symbol 14 semibold on tertiarySystemFill
-/// 30x30 radius 7.8.
+/// 30x30 radius 7.8. The artwork draws through
+/// `KubaiGlyph` so row icons play their Yingxia motion on
+/// press whole-project (Jack 2026-12-17); size, grey rule
+/// and layout unchanged.
 struct SettingsIconTile: View {
     let symbol: String
     var tint: Color = .gray
+    @Environment(\.iconActive) private var active
     @AppStorage(IconStyle.key) private var style = IconStyle.kubai
     var body: some View {
         if style == .kubai, let artwork = KubaiSymbols.artwork(symbol, tint: tint) {
-            IconStyle.image(artwork).resizable().interpolation(.high).scaledToFit()
+            KubaiGlyph(name: artwork, side: 30 * 1.12,
+                       active: active,
+                       enabled: !(tint == .gray && !artwork.hasSuffix("-gray")))
                 .frame(width: 30 * 1.12, height: 30 * 1.12)
                 .grayscale(tint == .gray && !artwork.hasSuffix("-gray") ? 1 : 0)
                 .frame(width: 30, height: 30)
@@ -5331,6 +5337,23 @@ struct AlohaSourcesAccountsView: View {
             origin: subscription.spiderOrigin,
             marks: MusicSpiderMarks.all()).marked.count
     }
+    /// 推荐音源 row search match + value, precomputed
+    /// outside the grid ViewBuilder: inline in the row
+    /// they made the whole musicSection expression a
+    /// type-checker timeout candidate (Build #313).
+    private var recommendedRowMatches: Bool {
+        if matches(L.string("sources.recommended.title")) { return true }
+        if matches(L.string("sources.official")) { return true }
+        return subscription.displayListing.channels.contains {
+            matches($0.displayName(languageCode: languageCode))
+        }
+    }
+    private var recommendedRowValue: String? {
+        let channels = subscription.displayListing.channels
+        if channels.isEmpty { return nil }
+        let onCount = channels.filter { settingsStore.isChannelEnabled($0.id) }.count
+        return String(format: L.string("sources.kind.on"), onCount)
+    }
     private var musicCount: Int {
         // 推荐音源 counts its channels (Yingxia
         // SourcesLibraryView.swift:911).
@@ -5529,7 +5552,7 @@ struct AlohaSourcesAccountsView: View {
                                 : .regular.interactive(), in: Capsule())
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityAddTraits(filter == kind ? [.isSelected] : [])
                     .accessibilityIdentifier("sources.filter." + kind.rawValue)
                 }
@@ -5625,11 +5648,10 @@ struct AlohaSourcesAccountsView: View {
     // 2026-12-17: 音乐类里的官方源删除，安装映匣插件后
     // 推荐音源对应上映匣的渠道）, then LX / extensions /
     // Spider Sources / servers / local.
-    // Play Order's Kubai artwork (k-sort-indigo) is not in
-    // Aloha's Assets, so its row draws the kind's symbol
-    // (arrow.up.arrow.down, MusicOwnSettings.swift:326)
-    // through GlyphTile in the kind's indigo; Spider
-    // Sources' k-playlist-indigo is present.
+    // Play Order's row draws its Kubai artwork
+    // (k-sort-indigo, MusicOwnSettings.swift:291) like
+    // Yingxia's kind rows; the system icon style draws
+    // the kind's symbol (arrow.up.arrow.down, :326).
     private var musicSection: some View {
         section(title: L.string("sources.filter.music"), count: musicCount) {
             LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
@@ -5651,36 +5673,29 @@ struct AlohaSourcesAccountsView: View {
                     } label: {
                         // musicValue .order is nil
                         // (SourcesLibraryView.swift:930).
-                        row(artwork: "arrow.up.arrow.down", tint: .indigo,
+                        row(artwork: "k-sort-indigo", tint: .indigo,
                             title: L.string("sources.playOrder.title"))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityIdentifier("sources.music.order")
                 }
-                if matches(L.string("sources.recommended.title"))
-                    || matches(L.string("sources.official"))
-                    || subscription.displayListing.channels.contains(where: {
-                        matches($0.displayName(languageCode: languageCode))
-                    }) {
+                if recommendedRowMatches {
                     AlohaPreservedSettingsLink(id: "official-channels", showsChevron: false) { channelsPage } label: {
                         // Yingxia channels kind: symbol
                         // antenna.radiowaves.left.and.right,
                         // tint orange (MusicOwnSettings.swift:
-                        // 283,294,326); its k-radio-tower-coral
-                        // artwork is not in Aloha's Assets, so
-                        // the symbol draws through GlyphTile
-                        // like Play Order's. Value: "%lld on"
-                        // over the channels not switched off
+                        // 283,294,326), artwork
+                        // k-radio-tower-coral with its motion
+                        // strip, shipped 2026-12-17. Value:
+                        // "%lld on" over the channels not
+                        // switched off
                         // (SourcesLibraryView.swift:928-931),
                         // nil while there are none.
-                        row(artwork: "antenna.radiowaves.left.and.right", tint: .orange,
+                        row(artwork: "k-radio-tower-coral", tint: .orange,
                             title: L.string("sources.recommended.title"),
-                            value: subscription.displayListing.channels.isEmpty ? nil
-                                : String(format: L.string("sources.kind.on"),
-                                         subscription.displayListing.channels
-                                            .filter { settingsStore.isChannelEnabled($0.id) }.count))
+                            value: recommendedRowValue)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KubaiRowButtonStyle())
                     // Long-press remove like the LX rows
                     // (Jack 2026-12-12); confirm like the
                     // LX page. Only while there is something
@@ -5713,7 +5728,7 @@ struct AlohaSourcesAccountsView: View {
                                 : String(format: L.string("sources.kind.on"),
                                          lxSources.sources.filter(\.enabled).count))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityIdentifier("sources.music.lx")
                 }
                 if let extSources,
@@ -5732,7 +5747,7 @@ struct AlohaSourcesAccountsView: View {
                                 : String(format: L.string("sources.kind.on"),
                                          extSources.extensions.filter(\.enabled).count))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityIdentifier("sources.music.extensions")
                 }
                 if matches(L.string("sources.spiders.title"))
@@ -5756,7 +5771,7 @@ struct AlohaSourcesAccountsView: View {
                                 : String(format: L.string("sources.kind.on"),
                                          markedSpiderCount))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityIdentifier("sources.music.spiders")
                 }
                 if let ownModel,
@@ -5774,7 +5789,7 @@ struct AlohaSourcesAccountsView: View {
                                 : String(format: L.string("sources.kind.servers"),
                                          ownModel.servers.count))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityIdentifier("sources.music.servers")
                 }
                 if let ownModel,
@@ -5794,7 +5809,7 @@ struct AlohaSourcesAccountsView: View {
                                          ownModel.localSongs)
                                 : nil)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityIdentifier("sources.music.local")
                 }
             }
