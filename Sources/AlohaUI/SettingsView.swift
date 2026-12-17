@@ -1860,11 +1860,15 @@ struct AlohaStorageCard: View {
                 .clipShape(Capsule())
             }
             .frame(height: 12)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) { legends }
-                VStack(alignment: .leading, spacing: 6) { legends }
-            }
-            .font(.footnote)
+            // Legend always one horizontal row (Jack
+            // 2026-12-16): Yingxia FlowLayout legend
+            // (SettingsDashboard.swift:260-268) never
+            // stacks vertically; shrink to fit narrow
+            // widths instead of falling to a VStack.
+            HStack(spacing: 10) { legends }
+                .font(.footnote)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
         }
         .padding(.horizontal, 24).padding(.vertical, 16)
         .contentPanel(cornerRadius: 24)
