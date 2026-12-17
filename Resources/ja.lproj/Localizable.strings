@@ -313,7 +313,7 @@
 "home.stoppedAt" = "%@ で停止";
 "home.likedSongs" = "お気に入りの曲";
 "home.likedSongsCount" = "%lld 曲";
-"home.likedCollections" = "お気に入りのアルバムとプレイリスト";
+"home.likedCollections" = "アルバムとプレイリスト";
 "home.likedCollectionsCount" = "%lld 件のアルバムとプレイリスト";
 "home.likedArtists" = "好きなアーティスト";
 "home.likedArtistsCount" = "%lld 組のアーティスト";

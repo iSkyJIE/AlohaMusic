@@ -333,7 +333,7 @@
 "home.stoppedAt" = "Stopped at %@";
 "home.likedSongs" = "Liked Songs";
 "home.likedSongsCount" = "%lld songs";
-"home.likedCollections" = "Liked Albums & Playlists";
+"home.likedCollections" = "Albums & Playlists";
 "home.likedCollectionsCount" = "%lld albums and playlists";
 "home.likedArtists" = "Liked Artists";
 "home.likedArtistsCount" = "%lld artists";

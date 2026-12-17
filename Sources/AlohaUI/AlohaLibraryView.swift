@@ -2075,7 +2075,7 @@ private struct AlohaCollectionsPage: View {
     /// "itemID|provider" of the version to open, held by
     /// the page so rotation never pops the subpage.
     private enum OpenTarget: Hashable {
-        case album(String), artist(String), likedSongs, likedCollections
+        case album(String), artist(String), likedSongs, likedCollections, myPlaylists
     }
     @State private var openTarget: OpenTarget?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -2131,28 +2131,15 @@ private struct AlohaCollectionsPage: View {
         // 182-184 isAvailable), so hasRow follows the tab.
         .alohaPhoneCoverFlow(
             title: L.string("coda.library.collections"),
-            items: albums.map { item in
-                let version = albumVersion(item)
-                let count = (version.album.trackCount ?? 0) > 0
-                    ? String(format: L.string("coda.songCount"),
-                             version.album.trackCount ?? 0) : nil
-                return AlohaCoverFlowItem(
-                    id: item.id,
-                    coverURL: version.album.coverURL
-                        ?? item.hits.compactMap(\.album.coverURL).first,
-                    title: version.album.title,
-                    subtitle: [version.album.artistName, count]
-                        .compactMap { $0 }.filter { !$0.isEmpty }
-                        .joined(separator: " · "))
-            },
+            items: coverFlowItems,
             isLoading: model.isLoadingCollections,
             settings: settings,
             player: viewModel.player, current: .collections,
             allowsEmpty: true,
             hasRow: tab == .albums,
             emptyMessageKey: "coda.library.noSavedAlbums",
-            onPlay: { openAlbum(at: $0) },
-            onOpen: { openAlbum(at: $0) })
+            onPlay: { openCoverFlow(at: $0) },
+            onOpen: { openCoverFlow(at: $0) })
         .navigationTitle(L.string("coda.library.collections"))
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -2176,6 +2163,8 @@ private struct AlohaCollectionsPage: View {
                 LikedSongsView(viewModel: viewModel)
             case .likedCollections:
                 LikedCollectionsView(viewModel: viewModel)
+            case .myPlaylists:
+                MyPlaylistsView(viewModel: viewModel)
             }
         }
     }
@@ -2191,6 +2180,60 @@ private struct AlohaCollectionsPage: View {
     private func reveal(_ scroll: ScrollViewProxy) {
         guard page.tab == .albums, let id = page.focusedAlbum else { return }
         DispatchQueue.main.async { scroll.scrollTo(id, anchor: .center) }
+    }
+
+    /// The three liked cards lead the immersive row
+    /// (Jack 2026-12-16: 沉浸 Cover Flow 我的收藏里也能
+    /// 显示这两个卡片， plus 我的歌单卡进收藏）: the
+    /// ordinary page's cards as the row's first covers,
+    /// then the collected albums. Covers are each
+    /// list's first entry; an empty list keeps the
+    /// placeholder, title and count still read.
+    private var coverFlowItems: [AlohaCoverFlowItem] {
+        [
+            AlohaCoverFlowItem(
+                id: "aloha-liked-songs",
+                coverURL: viewModel.favorites.tracks.first?.coverURL,
+                title: L.string("home.likedSongs"),
+                subtitle: String(format: L.string("home.likedSongsCount"),
+                                 viewModel.favorites.tracks.count)),
+            AlohaCoverFlowItem(
+                id: "aloha-liked-collections",
+                coverURL: viewModel.favorites.collections.first?.artworkURL,
+                title: L.string("home.likedCollections"),
+                subtitle: String(format: L.string("home.likedCollectionsCount"),
+                                 viewModel.favorites.collections.count)),
+            AlohaCoverFlowItem(
+                id: "aloha-my-playlists",
+                coverURL: viewModel.playlists.first?.tracks.first?.coverURL,
+                title: L.string("home.myPlaylists"),
+                subtitle: String(format: L.string("home.playlistsCount"),
+                                 viewModel.playlists.count)),
+        ] + albums.map { item in
+            let version = albumVersion(item)
+            let count = (version.album.trackCount ?? 0) > 0
+                ? String(format: L.string("coda.songCount"),
+                         version.album.trackCount ?? 0) : nil
+            return AlohaCoverFlowItem(
+                id: item.id,
+                coverURL: version.album.coverURL
+                    ?? item.hits.compactMap(\.album.coverURL).first,
+                title: version.album.title,
+                subtitle: [version.album.artistName, count]
+                    .compactMap { $0 }.filter { !$0.isEmpty }
+                    .joined(separator: " · "))
+        }
+    }
+
+    /// A card cover opens its page; an album cover
+    /// opens the album (the three cards lead the row).
+    private func openCoverFlow(at index: Int) {
+        switch index {
+        case 0: openTarget = .likedSongs
+        case 1: openTarget = .likedCollections
+        case 2: openTarget = .myPlaylists
+        default: openAlbum(at: index - 3)
+        }
     }
 
     /// Centred-cover tap opens the album
@@ -2221,9 +2264,9 @@ private struct AlohaCollectionsPage: View {
         return item.hits.first { $0.platform.provider == parts[1] }
     }
 
-    /// Jack 2026-12-16: the 收藏 page in More also carries
-    /// the two Yingxia liked cards — 我喜欢的歌曲 and
-    /// 喜欢的专辑和歌单 — above the Coda collections wall.
+    /// Jack 2026-12-16: the 收藏 page also carries
+    /// 我喜欢的歌曲， 专辑和歌单 and 我的歌单 cards
+    /// above the Coda collections wall.
     /// Titles, counts and glyphs are the music page's own
     /// (AlohaHomeView likedSongs/likedCollections rows);
     /// always shown, empty counts included, so both pages
@@ -2243,6 +2286,12 @@ private struct AlohaCollectionsPage: View {
                       subtitle: String(format: L.string("home.likedCollectionsCount"),
                                        viewModel.favorites.collections.count)) {
                 openTarget = .likedCollections
+            }
+            likedCard(icon: "music.note.list",
+                      title: L.string("home.myPlaylists"),
+                      subtitle: String(format: L.string("home.playlistsCount"),
+                                       viewModel.playlists.count)) {
+                openTarget = .myPlaylists
             }
         }
         .padding(.horizontal, contentInset)

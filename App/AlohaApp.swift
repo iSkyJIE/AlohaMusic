@@ -855,7 +855,13 @@ private struct AlohaMainNavigation: View {
         case .history:
             tabStack(path: pathBinding(.history)) { HistoryAllView(viewModel: viewModel) }
         case .favorites:
-            tabStack(path: pathBinding(.favorites)) { LikedSongsView(viewModel: viewModel) }
+            // In the bar or folded into More, 收藏 is the
+            // same collections page (Jack 2026-12-16:
+            // 标签栏收藏同步） — liked songs live on its
+            // first card, not as the tab's own page.
+            tabStack(path: pathBinding(.favorites)) {
+                AlohaCollectionsRootView(viewModel: viewModel)
+            }
         case .cache:
             tabStack(path: pathBinding(.cache)) {
                 MusicDownloadsView(downloadsStore: viewModel.downloadsStore,

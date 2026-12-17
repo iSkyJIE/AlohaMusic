@@ -333,7 +333,7 @@
 "home.stoppedAt" = "停在 %@";
 "home.likedSongs" = "我喜欢的歌曲";
 "home.likedSongsCount" = "%lld 首";
-"home.likedCollections" = "喜欢的专辑和歌单";
+"home.likedCollections" = "专辑和歌单";
 "home.likedCollectionsCount" = "%lld 个专辑和歌单";
 "home.likedArtists" = "喜欢的艺人";
 "home.likedArtistsCount" = "%lld 位艺人";

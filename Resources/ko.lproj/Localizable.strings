@@ -313,7 +313,7 @@
 "home.stoppedAt" = "%@에서 멈춤";
 "home.likedSongs" = "좋아하는 노래";
 "home.likedSongsCount" = "%lld곡";
-"home.likedCollections" = "좋아하는 앨범 및 플레이리스트";
+"home.likedCollections" = "앨범 및 플레이리스트";
 "home.likedCollectionsCount" = "앨범 및 플레이리스트 %lld개";
 "home.likedArtists" = "좋아하는 아티스트";
 "home.likedArtistsCount" = "아티스트 %lld명";
