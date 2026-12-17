@@ -2197,67 +2197,20 @@ public final class PlayerViewModel {
         if offset > 0 {
             request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
         }
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw PlaylistError.httpStatus(0) }
-        switch DownloadRangeDecision.decide(statusCode: http.statusCode, requestedRange: offset > 0) {
-        case .proceed:
-            if offset > 0 {
-                let total = DownloadRangeDecision.total(fromContentRange: http.value(forHTTPHeaderField: "Content-Range"))
-                let start = DownloadRangeDecision.start(fromContentRange: http.value(forHTTPHeaderField: "Content-Range"))
-                guard start == offset, expectedLength == nil || total == expectedLength else {
-                    // Not the same file the part came from: start
-                    // over (Yingxia `renew` — media differs).
-                    try? FileManager.default.removeItem(at: partURL)
-                    return try await downloadFile(track: track, url: url, headers: headers, expectedLength: expectedLength, report: report)
-                }
-                // The meter starts where the part ends, so the row
-                // does not drop back to zero on a resume.
-                report(offset, total ?? expectedLength)
-                return try await streamFileBytes(bytes, into: partURL, from: offset, expected: total ?? expectedLength, mimeType: http.mimeType, report: report)
-            }
-            let expected: Int64? = http.expectedContentLength > 0 ? http.expectedContentLength : nil
-            return try await streamFileBytes(bytes, into: partURL, from: 0, expected: expected, mimeType: http.mimeType, report: report)
+        // Chunked delegate transfer on a background queue
+        // (`ChunkedDownload`): the old `URLSession.bytes` loop
+        // iterated one byte at a time on the main actor — millions
+        // of iterations per song, which capped the speed and kept
+        // the CPU hot for the whole download.
+        switch try await ChunkedDownload.file(request: request, partURL: partURL, offset: offset, expectedLength: expectedLength, report: report) {
+        case .finished(let mimeType):
+            return DownloadTransferResult(fileURL: partURL, mimeType: mimeType)
         case .restart:
             try? FileManager.default.removeItem(at: partURL)
             return try await downloadFile(track: track, url: url, headers: headers, expectedLength: expectedLength, report: report)
-        case .expired(let status):
-            throw PlaylistError.httpStatus(status)
-        case .http(let status):
+        case .expired(let status), .http(let status):
             throw PlaylistError.httpStatus(status)
         }
-    }
-
-    /// Streams `bytes` into `partURL`, appending at `offset` when
-    /// resuming — the streaming half of `downloadFile`, split out so
-    /// the response decision above stays readable. The 64 KB
-    /// buffering is the 1.0.76 transfer, unchanged.
-    private func streamFileBytes(_ bytes: URLSession.AsyncBytes, into partURL: URL, from offset: Int64, expected: Int64?, mimeType: String?, report: @escaping (Int64, Int64?) -> Void) async throws -> DownloadTransferResult {
-        if !FileManager.default.fileExists(atPath: partURL.path) {
-            _ = FileManager.default.createFile(atPath: partURL.path, contents: nil)
-        }
-        guard let handle = FileHandle(forWritingAtPath: partURL.path) else {
-            throw URLError(.cannotWriteToFile)
-        }
-        defer { try? handle.close() }
-        if offset > 0 { try handle.seekToEnd() }
-        var buffer = Data()
-        buffer.reserveCapacity(64 * 1024)
-        var received = offset
-        for try await byte in bytes {
-            buffer.append(byte)
-            if buffer.count >= 64 * 1024 {
-                try handle.write(contentsOf: buffer)
-                received += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
-                report(received, expected)
-            }
-        }
-        if !buffer.isEmpty {
-            try handle.write(contentsOf: buffer)
-            received += Int64(buffer.count)
-            report(received, expected)
-        }
-        return DownloadTransferResult(fileURL: partURL, mimeType: mimeType)
     }
 
     /// Cache an HLS song (1.0.79) — Yingxia `Transfer.prepareHLS`
@@ -2554,7 +2507,7 @@ public final class PlayerViewModel {
     /// `.m3u8` in the URL, so a signed QQ/NetEase/LX address
     /// whose content is a playlist was saved as a `.m4a` file
     /// of playlist text). The head fetch reads at most 64 KB
-    /// and stops (`URLSession.bytes`, as `downloadFile` does):
+    /// and stops (chunked delegate fetch, as `downloadFile` does):
     /// a 200 answer without range support is read only to the
     /// cap, never to the end of the file. A refused link
     /// (401/403/404/410) throws `PlaylistError.httpStatus`, so
@@ -2574,16 +2527,11 @@ public final class PlayerViewModel {
         var request = URLRequest(url: url)
         for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
         request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw PlaylistError.httpStatus(0) }
-        guard (200..<300).contains(http.statusCode) else { throw PlaylistError.httpStatus(http.statusCode) }
-        var head = Data()
-        head.reserveCapacity(65536)
-        for try await byte in bytes {
-            head.append(byte)
-            if head.count >= 65536 { break }
-        }
-        switch MusicProber.classifyDownloadHead(head, mimeType: http.mimeType) {
+        // Chunked delegate fetch (`ChunkedDownload`), capped at
+        // the head size — not a byte-at-a-time loop on the main
+        // actor (see `downloadFile`).
+        let (head, mimeType) = try await ChunkedDownload.head(request: request, limit: 65536)
+        switch MusicProber.classifyDownloadHead(head, mimeType: mimeType) {
         case .file: return .file(url: url, headers: headers)
         case .hls: return .hls(url: url, headers: headers)
         case .notMedia: throw DownloadFailure.hlsNotMedia
@@ -4911,6 +4859,248 @@ private final class HLSByteCounter: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return value
+    }
+}
+
+/// Chunked file/head fetch on a background delegate queue — the
+/// transfer half of `downloadFile` / `sniffDownloadSource`.
+///
+/// Why not `URLSession.bytes`: that sequence yields one byte at a
+/// time, and from the `@MainActor` player every byte was an async
+/// iteration on the main actor — millions per song. That capped
+/// download speed at main-actor scheduling pace and kept a core
+/// busy (and the phone hot) for the whole transfer, two songs at
+/// a time. A data-task delegate instead receives network-sized
+/// `Data` chunks on its own serial queue and writes them straight
+/// to the `.part` file; the main actor only hears progress, at
+/// most every 256 KB (the queue ticks once a second anyway).
+///
+/// Semantics are the old ones, unchanged: the response decision
+/// (`DownloadRangeDecision`) runs before any byte is written —
+/// 206 resumes at the part file's end only when the range start
+/// and total match the part's file, a 200 to a range request or a
+/// 416 restarts, 401/403/404/410 report expired so the caller
+/// re-resolves. Cancelling the awaiting task cancels the data
+/// task and throws `CancellationError`, keeping the partial file
+/// for resume (pause/cancel in `DownloadQueue`).
+private final class ChunkedDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    enum FileOutcome {
+        case finished(mimeType: String?)
+        case restart
+        case expired(Int)
+        case http(Int)
+    }
+
+    private enum Sink {
+        case file(partURL: URL, offset: Int64, expectedLength: Int64?)
+        case head(limit: Int)
+    }
+
+    private let sink: Sink
+    private let report: (@MainActor @Sendable (Int64, Int64?) -> Void)?
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Any, Error>?
+    private var task: URLSessionDataTask?
+    private var session: URLSession?
+    private var cancelled = false
+    // Delegate-queue state (serial queue, so no lock needed).
+    private var handle: FileHandle?
+    private var headData = Data()
+    private var mimeType: String?
+    private var received: Int64 = 0
+    private var expected: Int64?
+    private var lastReported: Int64 = 0
+    private var preset: Result<Any, Error>?
+
+    private init(sink: Sink, report: (@MainActor @Sendable (Int64, Int64?) -> Void)?) {
+        self.sink = sink
+        self.report = report
+    }
+
+    static func file(request: URLRequest, partURL: URL, offset: Int64, expectedLength: Int64?,
+                     report: @escaping (Int64, Int64?) -> Void) async throws -> FileOutcome {
+        let download = ChunkedDownload(sink: .file(partURL: partURL, offset: offset, expectedLength: expectedLength),
+                                       report: { received, expected in report(received, expected) })
+        return try await download.run(request: request) as! FileOutcome
+    }
+
+    /// First `limit` bytes plus the response MIME type; a non-2xx
+    /// answer throws `PlaylistError.httpStatus` before its body is
+    /// read, as the old sniff did.
+    static func head(request: URLRequest, limit: Int) async throws -> (Data, String?) {
+        let download = ChunkedDownload(sink: .head(limit: limit), report: nil)
+        return try await download.run(request: request) as! (Data, String?)
+    }
+
+    private func run(request: URLRequest) async throws -> Any {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.lock()
+                self.continuation = continuation
+                let alreadyCancelled = cancelled
+                lock.unlock()
+                if alreadyCancelled {
+                    finish(.failure(CancellationError()))
+                    return
+                }
+                let queue = OperationQueue()
+                queue.maxConcurrentOperationCount = 1
+                queue.qualityOfService = .utility
+                let session = URLSession(configuration: .default, delegate: self, delegateQueue: queue)
+                let task = session.dataTask(with: request)
+                lock.lock()
+                self.session = session
+                self.task = task
+                let cancelNow = cancelled
+                lock.unlock()
+                task.resume()
+                if cancelNow { task.cancel() }
+            }
+        } onCancel: {
+            lock.lock()
+            cancelled = true
+            let task = self.task
+            lock.unlock()
+            task?.cancel()
+        }
+    }
+
+    private func finish(_ result: Result<Any, Error>) {
+        lock.lock()
+        let continuation = self.continuation
+        self.continuation = nil
+        let session = self.session
+        self.session = nil
+        self.task = nil
+        lock.unlock()
+        try? handle?.close()
+        handle = nil
+        session?.finishTasksAndInvalidate()
+        continuation?.resume(with: result)
+    }
+
+    private func sendReport(_ received: Int64, _ expected: Int64?) {
+        guard let report else { return }
+        // FIFO on the main queue, so the meter never goes backwards.
+        DispatchQueue.main.async { MainActor.assumeIsolated { report(received, expected) } }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse else {
+            preset = .failure(PlaylistError.httpStatus(0))
+            completionHandler(.cancel)
+            return
+        }
+        mimeType = http.mimeType
+        switch sink {
+        case .head:
+            guard (200..<300).contains(http.statusCode) else {
+                preset = .failure(PlaylistError.httpStatus(http.statusCode))
+                completionHandler(.cancel)
+                return
+            }
+            completionHandler(.allow)
+        case .file(let partURL, let offset, let expectedLength):
+            switch DownloadRangeDecision.decide(statusCode: http.statusCode, requestedRange: offset > 0) {
+            case .proceed:
+                if offset > 0 {
+                    let total = DownloadRangeDecision.total(fromContentRange: http.value(forHTTPHeaderField: "Content-Range"))
+                    let start = DownloadRangeDecision.start(fromContentRange: http.value(forHTTPHeaderField: "Content-Range"))
+                    guard start == offset, expectedLength == nil || total == expectedLength else {
+                        // Not the same file the part came from.
+                        preset = .success(FileOutcome.restart)
+                        completionHandler(.cancel)
+                        return
+                    }
+                    expected = total ?? expectedLength
+                } else {
+                    expected = http.expectedContentLength > 0 ? http.expectedContentLength : nil
+                }
+                if !FileManager.default.fileExists(atPath: partURL.path) {
+                    _ = FileManager.default.createFile(atPath: partURL.path, contents: nil)
+                }
+                guard let handle = FileHandle(forWritingAtPath: partURL.path) else {
+                    preset = .failure(URLError(.cannotWriteToFile))
+                    completionHandler(.cancel)
+                    return
+                }
+                self.handle = handle
+                do {
+                    if offset > 0 { try handle.seekToEnd() } else { try handle.truncate(atOffset: 0) }
+                } catch {
+                    preset = .failure(error)
+                    completionHandler(.cancel)
+                    return
+                }
+                received = offset
+                lastReported = offset
+                // The meter starts where the part ends, so the row
+                // does not drop back to zero on a resume.
+                if offset > 0 { sendReport(offset, expected) }
+                completionHandler(.allow)
+            case .restart:
+                preset = .success(FileOutcome.restart)
+                completionHandler(.cancel)
+            case .expired(let status):
+                preset = .success(FileOutcome.expired(status))
+                completionHandler(.cancel)
+            case .http(let status):
+                preset = .success(FileOutcome.http(status))
+                completionHandler(.cancel)
+            }
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        switch sink {
+        case .head(let limit):
+            headData.append(data.prefix(limit - headData.count))
+            if headData.count >= limit { dataTask.cancel() }
+        case .file:
+            do {
+                try handle?.write(contentsOf: data)
+            } catch {
+                preset = .failure(error)
+                dataTask.cancel()
+                return
+            }
+            received += Int64(data.count)
+            if received - lastReported >= 256 * 1024 {
+                lastReported = received
+                sendReport(received, expected)
+            }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let preset {
+            finish(preset)
+            return
+        }
+        lock.lock()
+        let wasCancelled = cancelled
+        lock.unlock()
+        if let error {
+            // Head mode cancels itself once it has enough bytes;
+            // that cancel is success, not failure.
+            if case .head(let limit) = sink, headData.count >= limit {
+                finish(.success((headData, mimeType)))
+            } else if wasCancelled || (error as? URLError)?.code == .cancelled {
+                finish(.failure(CancellationError()))
+            } else {
+                finish(.failure(error))
+            }
+            return
+        }
+        switch sink {
+        case .head:
+            finish(.success((headData, mimeType)))
+        case .file:
+            sendReport(received, expected)
+            finish(.success(FileOutcome.finished(mimeType: mimeType)))
+        }
     }
 }
 
