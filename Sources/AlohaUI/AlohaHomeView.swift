@@ -1494,7 +1494,9 @@ private struct AlohaPluginSectionDestination: View {
             ownModel: MusicOwnModel.shared,
             dataDirectory: viewModel.context.dataDirectory,
             viewModel: viewModel,
-            startsAtMusicSettings: false, embedded: true)
+            startsAtMusicSettings: false, embedded: true,
+            navPath: Binding(get: { AlohaPluginNavPathStore.shared.path },
+                             set: { AlohaPluginNavPathStore.shared.path = $0 }))
         }
         }
         .onAppear { AlohaCoverFlowChrome.shared.setCurrent(shortcut) }

@@ -671,17 +671,20 @@ private struct AlohaMainNavigation: View {
         // the container, against the page push.
         var transaction = Transaction()
         transaction.disablesAnimations = true
+        // A switch expression cannot be a function
+        // argument (Build #296 red); bind it first.
+        let libraryRoute: AlohaLibraryRoute? = switch shortcut {
+        case .cloud: .cloud
+        case .recents: .recents
+        case .downloaded: .downloaded
+        case .collections: .collections
+        case .recommend, .explore, .library: nil
+        }
         withTransaction(transaction) {
             if shortcut == .library {
                 paths[.library] = NavigationPath()
             }
-            openSection(target, libraryRoute: switch shortcut {
-                case .cloud: .cloud
-                case .recents: .recents
-                case .downloaded: .downloaded
-                case .collections: .collections
-                case .recommend, .explore, .library: nil
-                })
+            openSection(target, libraryRoute: libraryRoute)
         }
         if let prepared, let index = barTabs.firstIndex(of: visible) {
             prepared.run(forward: forward, tab: index,
@@ -806,7 +809,7 @@ private struct AlohaMainNavigation: View {
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)
         case .library: AlohaLibraryView(viewModel: viewModel)
-        case .settings: settingsPage
+        case .settings: settingsPage(path: path)
         case .more: EmptyView()
         }
         }
@@ -867,7 +870,7 @@ private struct AlohaMainNavigation: View {
         case .library:
             tabStack(path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
         case .settings:
-            tabStack(path: pathBinding(.settings)) { settingsPage }
+            tabStack(path: pathBinding(.settings)) { settingsPage(path: pathBinding(.settings)) }
         case .more:
             // `moreStackID` rebuilds this stack when a
             // stale folded top must not resurface
@@ -881,7 +884,7 @@ private struct AlohaMainNavigation: View {
         }
     }
 
-    private var settingsPage: some View {
+    private func settingsPage(path: Binding<NavigationPath>) -> some View {
         SettingsView(
             settingsStore: model.settingsStore,
             subscription: model.subscription,
@@ -892,7 +895,7 @@ private struct AlohaMainNavigation: View {
             ownModel: MusicOwnModel.shared,
             dataDirectory: model.environment.dataDirectory,
             viewModel: viewModel,
-            preservesRoute: true)
+            preservesRoute: true, navPath: path)
         // Settings carries no `alohaPlayerInset` (Yingxia
         // settings has no mini bar); in landscape with the
         // Coda set picked it still keeps the chrome bar's
@@ -1065,7 +1068,7 @@ private struct AppMorePage: View {
             player: viewModel.player,
             ownModel: MusicOwnModel.shared,
             dataDirectory: model.environment.dataDirectory,
-            viewModel: viewModel)
+            viewModel: viewModel, navPath: path)
         }
     }
 

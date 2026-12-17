@@ -532,6 +532,20 @@ struct SettingsView: View {
     /// Home empty state deep links (Jack 2026-12-12): open
     /// straight at 来源与账号 / 插件.
     let startsAtRoute: SettingsRoute?
+    /// Hosting stack's path, when the caller has one:
+    /// the four tiles that share a Form row two-by-two
+    /// (iCloud/外观, 播放/外观) push by appending their
+    /// route value here. Two `NavigationLink(value:)`
+    /// in one List/Form row both fire on a tap anywhere
+    /// in the row — the stack went two pages deep and
+    /// Back landed on the sibling card's page instead
+    /// of Settings (Jack 2026-12-16, plugin). Buttons
+    /// with the card style scope the tap to the tile.
+    /// Nil in a sheet: the plugin sheet pushes on its
+    /// own stack path below; other sheet hosts fall
+    /// back to the item push.
+    let navPath: Binding<NavigationPath>?
+    @State private var ownPath = NavigationPath()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     /// Platform accounts (Coda 0.1.6 MusicAccountsSection):
@@ -549,7 +563,7 @@ struct SettingsView: View {
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = true) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = true, navPath: Binding<NavigationPath>? = nil) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -563,6 +577,7 @@ struct SettingsView: View {
         self.embedded = embedded
         self.preservesRoute = preservesRoute
         self.startsAtRoute = startsAtRoute
+        self.navPath = navPath
         _route = State(initialValue: startsAtRoute)
     }
 
@@ -582,7 +597,7 @@ struct SettingsView: View {
         } else {
         // Plugin sheet/host: keep its own stack
         // (subpages push inside) and Done.
-        NavigationStack {
+        NavigationStack(path: $ownPath) {
             settingsContent
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -592,6 +607,18 @@ struct SettingsView: View {
         }
         .tint(settingsStore.settings.themePalette.accent)
         }
+        #endif
+    }
+
+    private func pushRoute(_ route: SettingsRoute) {
+        if let navPath {
+            navPath.wrappedValue.append(route)
+            return
+        }
+        #if ALOHA_APP
+        self.route = route
+        #else
+        if embedded { self.route = route } else { ownPath.append(route) }
         #endif
     }
 
@@ -735,14 +762,14 @@ struct SettingsView: View {
         // no chevron. 外观 takes Trakt's slot (Jack).
         Section {
             HStack(spacing: 12) {
-                NavigationLink(value: SettingsRoute.iCloud) {
+                Button { pushRoute(.iCloud) } label: {
                     AlohaStatusTile(artwork: "k-cloud-blue",
                                     title: L.string("settings.iCloud.title"),
                                     status: AlohaCloudSync.statusText,
                                     dotColor: AlohaCloudSync.statusText == L.string("settings.iCloud.on")
                                         ? settingsStore.settings.themeAccent : nil)
                 }
-                NavigationLink(value: SettingsRoute.appearance) {
+                Button { pushRoute(.appearance) } label: {
                     AlohaStatusTile(artwork: "k-palette-purple",
                                     title: L.string("settings.appearance.card"),
                                     status: settingsStore.settings.theme.title,
@@ -762,12 +789,12 @@ struct SettingsView: View {
     private var generalSection: some View {
         Section {
             HStack(spacing: 10) {
-                NavigationLink(value: SettingsRoute.playback) {
+                Button { pushRoute(.playback) } label: {
                     AlohaShortcutTile(artwork: "k-sliders-indigo",
                                       title: L.string("settings.playback.title"))
                 }
                 .accessibilityIdentifier("settings.playback")
-                NavigationLink(value: SettingsRoute.appearance) {
+                Button { pushRoute(.appearance) } label: {
                     AlohaShortcutTile(artwork: "k-palette-purple",
                                       title: L.string("settings.appearance.card"))
                 }
