@@ -1177,6 +1177,7 @@ enum AlohaHomeRoute: Hashable {
     case historyAll
     case playlist(SavedPlaylist)
     case collection(MusicCollection)
+    case browseGrid(MusicBrowseSection)
 }
 
 extension View {
@@ -1232,6 +1233,8 @@ private struct AlohaHomeRouteDestination: View {
             TrackListView(playlist: playlist, viewModel: viewModel)
         case .collection(let collection):
             MusicCollectionView(collection: collection, viewModel: viewModel)
+        case .browseGrid(let section):
+            MusicCollectionsPage(section: section, viewModel: viewModel)
         }
     }
 

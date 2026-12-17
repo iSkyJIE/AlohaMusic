@@ -38,8 +38,7 @@ private func browseGroupIndex(_ id: String) -> Int {
 /// The data lives in the shared `MusicBrowseModel` (Yingxia
 /// `MusicBrowseModel`, `Sources/TVCore/MusicBrowse.swift:72`);
 /// this view receives its values (1.0.117, see the stored
-/// properties). `gridSection` stays view-local: it is
-/// transient navigation state, not shelf data.
+/// properties).
 struct MusicBrowseShelves: View, Equatable {
     // (1.0.117) Values in, Yingxia's form: its shelves take
     // `let sections` (`App/MusicMacBrowse.swift:146-147` at
@@ -64,7 +63,6 @@ struct MusicBrowseShelves: View, Equatable {
     let viewModel: AlohaViewModel
     let onRetry: () -> Void
     let onToggleLike: (MusicCollection) -> Void
-    @State private var gridSection: MusicBrowseSection?
 
     static func == (lhs: MusicBrowseShelves, rhs: MusicBrowseShelves) -> Bool {
         lhs.sections == rhs.sections
@@ -93,9 +91,18 @@ struct MusicBrowseShelves: View, Equatable {
                 VStack(alignment: .leading, spacing: 8) {
                     // Yingxia `MusicSectionLink` (`MusicMacBrowse.swift:80`): HStack spacing 5, title
                     // `.title3` bold, chevron `.subheadline` bold secondary, plain button, header trait.
-                    Button {
-                        gridSection = section
-                    } label: {
+                    // Value link, like the cards below and
+                    // Yingxia's `RouteLink` for its shelves:
+                    // the old Button +
+                    // `.navigationDestination(isPresented:)`
+                    // mixed with the stack's NavigationPath
+                    // re-presented the grid page over and
+                    // over — 排行榜/推荐歌单/新碟上架
+                    // stacked pages endlessly on back
+                    // (Jack 2026-12-17), the same
+                    // mixed-mechanism pattern fixed for
+                    // 我的歌单 in 1.0.53.
+                    NavigationLink(value: AlohaHomeRoute.browseGrid(section)) {
                         HStack(spacing: 5) {
                             Text(shelfTitle(section.id))
                                 .font(.title3.bold())
@@ -185,14 +192,6 @@ struct MusicBrowseShelves: View, Equatable {
             } else if sections.isEmpty, !loading {
                 Text(L.string("browse.empty"))
                     .foregroundStyle(.secondary)
-            }
-        }
-        .navigationDestination(isPresented: Binding(
-            get: { gridSection != nil },
-            set: { if !$0 { gridSection = nil } }
-        )) {
-            if let section = gridSection {
-                MusicCollectionsPage(section: section, viewModel: viewModel)
             }
         }
         // (1.0.87) No `.task` here any more: the load lives on the
