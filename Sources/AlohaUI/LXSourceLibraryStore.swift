@@ -298,6 +298,18 @@ final class LXSourceLibraryStore: ObservableObject {
 
     func moveToTop(_ source: LXSource) async {
         sources = (try? await library.moveToTop(id: source.id)) ?? sources
+        // The one order: the saved Play Order takes the LX
+        // library's new order (Yingxia
+        // `MusicSearchOrder.followLX`,
+        // MusicSearchOrder.swift:66-72).
+        MusicPlayOrder.followLX(sources.map(\.id))
+    }
+
+    /// Play Order moved rows: the LX library keeps the same
+    /// order of its sources, so its own page lists them so
+    /// (Yingxia MusicSearchOrderView.swift:48-49).
+    func arrange(_ ids: [String]) async {
+        sources = (try? await library.arrange(ids)) ?? sources
     }
 
     func remove(_ source: LXSource) async {

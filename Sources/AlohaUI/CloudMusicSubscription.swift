@@ -89,6 +89,23 @@ final class CloudMusicSubscription: ObservableObject {
         listing.channels.isEmpty ? pluginListing : listing
     }
 
+    /// The `sites` of the retained subscription document,
+    /// for 爬虫音乐源 (Yingxia `MusicSpiderRows` over
+    /// `store.subscription.sites`, MusicSourcePages.swift:
+    /// 65-78). Aloha retains exactly one document — the
+    /// official source the listener added (or the plugin's
+    /// last cached copy) — so these are its sites, parsed
+    /// from the same bytes as the channel listing. A
+    /// channels-only document has none; nothing is bundled
+    /// and no other subscription is kept (stated gap: a
+    /// tvbox address that is not the official source is not
+    /// retained anywhere in Aloha today).
+    @Published private(set) var spiderSites: [MusicSpiderSite] = []
+    /// The document `spiderSites` came from; nil with no
+    /// added address and no cached plugin copy. The origin
+    /// is half of a site's mark id.
+    @Published private(set) var spiderOrigin: URL?
+
     private let dataDirectory: URL
     private let network: any AlohaNetworkMonitoring
     private let session: URLSession
@@ -128,8 +145,10 @@ final class CloudMusicSubscription: ObservableObject {
               let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme == "https" || url.scheme == "http" else { return }
         officialSourceURL = url
-        guard let data = try? Data(contentsOf: cacheURL),
-              let listing = try? CloudMusicListing.parse(data) else { return }
+        guard let data = try? Data(contentsOf: cacheURL) else { return }
+        spiderSites = MusicSpiderSite.parse(data)
+        spiderOrigin = url
+        guard let listing = try? CloudMusicListing.parse(data) else { return }
         self.listing = listing
     }
 
@@ -150,6 +169,8 @@ final class CloudMusicSubscription: ObservableObject {
         try? data.write(to: cacheURL, options: .atomic)
         officialSourceURL = url
         self.listing = listing
+        spiderSites = MusicSpiderSite.parse(data)
+        spiderOrigin = url
         lastRefresh = Date()
     }
 
@@ -163,6 +184,8 @@ final class CloudMusicSubscription: ObservableObject {
         officialSourceURL = nil
         listing = .empty
         pluginListing = .empty
+        spiderSites = []
+        spiderOrigin = nil
         lastRefresh = nil
         try? FileManager.default.removeItem(at: sourceURLFile)
         try? FileManager.default.removeItem(at: cacheURL)
@@ -191,6 +214,16 @@ final class CloudMusicSubscription: ObservableObject {
            let data = try? Data(contentsOf: pluginCacheURL),
            let cached = try? CloudMusicListing.parse(data) {
             pluginListing = cached
+            // The same cached copy's sites, when the added
+            // address has none of its own.
+            if spiderOrigin == nil,
+               let address = AlohaPluginManager.shared
+                   .plugin("aloha-channels")?.manifest.sources
+                   .first(where: { $0.id == "aloha-original" })?.address,
+               let url = URL(string: address) {
+                spiderSites = MusicSpiderSite.parse(data)
+                spiderOrigin = url
+            }
         }
     }
 
@@ -212,6 +245,8 @@ final class CloudMusicSubscription: ObservableObject {
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let listing = try? CloudMusicListing.parse(data) else { return }
             self.listing = listing
+            self.spiderSites = MusicSpiderSite.parse(data)
+            self.spiderOrigin = officialSourceURL
             self.lastRefresh = Date()
             try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
             try? data.write(to: cacheURL, options: .atomic)

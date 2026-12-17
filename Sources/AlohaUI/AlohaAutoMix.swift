@@ -5,15 +5,15 @@
 // and every option, default and persistence key, on the project
 // settings Playback page (Jack 2026-12-16). Copy through
 // `L.string` in five languages; Coda's Chinese is the zh-Hans
-// text verbatim. Stated gap: Coda's smart analysis engine
-// (BeatNet beat/section analysis, tempo matching, quiet-opening
-// skip, `AutoMixAudioAnalyzer.swift` + deck controller) is not
-// ported yet — with AutoMix on, transitions run on Aloha's
-// crossfade engine using the fixed duration (fixed mode) or the
-// analysis-failure fallback duration (smart mode), exactly the
-// path Coda itself takes when analysis fails
+// text verbatim. The smart engine itself lives in
+// AlohaCore/AlohaAutoMixEngine.swift (planner/scorer/beat
+// tracking) + AlohaAutoMixPlanner.swift (decode/cache/API);
+// stated gaps there: no BeatNet model (onset autocorrelation
+// instead, for package size) and no equalizer bass-swap.
+// `transitionSeconds` below remains the no-plan fallback
+// duration (fixed mode, or smart before/without a plan),
+// exactly the path Coda itself takes when analysis fails
 // (`AutoMixFallbackBehavior`, AutoMixPreferences.swift:73-95).
-// The smart-only rows persist their values for that engine.
 
 import Combine
 import Foundation
@@ -150,7 +150,28 @@ final class AlohaAutoMixPreferences: ObservableObject {
         didSet { defaults.set(fallbackBehavior.rawValue, forKey: Key.fallbackBehavior) }
     }
 
-    /// The overlap the crossfade engine runs: fixed mode's
+    /// Value snapshot for the planner (Coda
+    /// `AutoMixConfiguration`, AutoMixPreferences.swift:
+    /// 98-111).
+    var configuration: AlohaAutoMixConfiguration {
+        AlohaAutoMixConfiguration(
+            mode: mode == .smart ? .smart : .fixed,
+            transitionBars: transitionBars.rawValue,
+            tailCutBars: tailCutBars.rawValue,
+            fixedDuration: fixedDuration,
+            preloadLeadTime: preloadLeadTime,
+            fadeCurve: AlohaAutoMixCurve(rawValue: fadeCurve.rawValue) ?? .equalPower,
+            tempoMatchingEnabled: tempoMatchingEnabled,
+            maximumTempoAdjustmentPercent: maximumTempoAdjustmentPercent,
+            skipsQuietOpening: skipsQuietOpening,
+            minimumAnalysisConfidence: minimumAnalysisConfidence,
+            analyzesStreamingTracks: analyzesStreamingTracks,
+            fallbackBehavior: AlohaAutoMixFallbackKind(rawValue: fallbackBehavior.rawValue)
+                ?? .crossfade)
+    }
+
+    /// The overlap the crossfade engine runs when no smart
+    /// plan is ready: fixed mode's
     /// duration, or smart mode's analysis-failure fallback
     /// (AutoMixPreferences.swift:73-95); nil = ordinary cut.
     var transitionSeconds: Double? {

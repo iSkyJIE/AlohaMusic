@@ -170,6 +170,28 @@ public actor LXSourceLibrary {
         return all
     }
 
+    /// Puts the sources in `ids`' order (Play Order); any
+    /// not in it stay after, in their order (Yingxia
+    /// `LXSourceLibrary.arrange`,
+    /// Sources/TVCore/MusicSearchOrder.swift:98-106).
+    /// Persisted like every other library write, so the LX
+    /// page lists them so.
+    @discardableResult
+    public func arrange(_ ids: [String]) throws -> [LXSource] {
+        var all = loadAll()
+        let rank = Dictionary(
+            ids.enumerated().map { ($1, $0) },
+            uniquingKeysWith: { first, _ in first })
+        all = all.enumerated()
+            .sorted {
+                (rank[$0.element.id] ?? .max, $0.offset)
+                    < (rank[$1.element.id] ?? .max, $1.offset)
+            }
+            .map(\.element)
+        try save(all)
+        return all
+    }
+
     /// Delete a source and its script file. Returns the new list.
     @discardableResult
     public func remove(id: String) throws -> [LXSource] {

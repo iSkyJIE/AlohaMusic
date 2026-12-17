@@ -85,6 +85,10 @@ CORE_FILES = [
     "LookupDatabase.swift",
     "MusicLikedLibrary.swift",
     "SettingsBackup.swift",
+    "MusicPlayOrder.swift",
+    "MusicSpiderSources.swift",
+    "AlohaAutoMixEngine.swift",
+    "SongCache.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
@@ -100,6 +104,9 @@ PLUGIN_FILES = [
     "CloudMusicSubscription.swift",
     "SettingsView.swift",
     "AlohaAutoMix.swift",
+    "AlohaAutoMixPlanner.swift",
+    "MusicPlayOrderView.swift",
+    "MusicSpiderSourcesView.swift",
     "MusicSearchView.swift",
     "LXHostAPI.swift",
     "JSCSourceRuntime.swift",

@@ -5320,11 +5320,22 @@ struct AlohaSourcesAccountsView: View {
         let needle = query.trimmingCharacters(in: .whitespaces)
         return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
     }
+    /// Spider sources marked music, for the kind row's
+    /// value and the section count (Yingxia musicValue
+    /// .spiders and the musicSection count,
+    /// SourcesLibraryView.swift:911,935-937).
+    private var markedSpiderCount: Int {
+        MusicSpiderRows(
+            sites: subscription.spiderSites,
+            origin: subscription.spiderOrigin,
+            marks: MusicSpiderMarks.all()).marked.count
+    }
     private var musicCount: Int {
         // Only the 官方源 row itself; its 6 channels are
         // not listed here (Jack 2026-12-12).
         (subscription.showsOfficialSourceRow ? 1 : 0)
             + (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
+            + markedSpiderCount
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
     }
     /// 账户 count: installed platform plugin accounts
@@ -5600,20 +5611,48 @@ struct AlohaSourcesAccountsView: View {
     }
 
     // Yingxia musicSection (SourcesLibraryView.swift:909-925,
-    // a37c6d765): one row per kind of music source, opening
+    // 1.8.55): one row per kind of music source, opening
     // that kind's own page — the kinds are the single entry
     // point, their contents are not spelled out again here
     // (listing every LX source made the section grow one row
-    // per source). Kinds/order/titles/values per
-    // MusicSourceKind (MusicOwnSettings.swift:262-340) and
-    // musicValue (SourcesLibraryView.swift:928-944), mapped
-    // to Aloha: channels = the one 官方源 row (only once
-    // added, Jack 2026-12-12), then LX / extensions /
-    // servers / local. Play Order and Spider Sources have
-    // no Aloha counterpart yet (stated gap, not invented).
+    // per source). Kinds/order/titles/icons/values per
+    // MusicSourceKind (MusicOwnSettings.swift:262-335) and
+    // musicValue (SourcesLibraryView.swift:926-941), mapped
+    // to Aloha: Play Order leads, channels = the one 官方源
+    // row (only once added, Jack 2026-12-12), then LX /
+    // extensions / Spider Sources / servers / local.
+    // Play Order's Kubai artwork (k-sort-indigo) is not in
+    // Aloha's Assets, so its row draws the kind's symbol
+    // (arrow.up.arrow.down, MusicOwnSettings.swift:326)
+    // through GlyphTile in the kind's indigo; Spider
+    // Sources' k-playlist-indigo is present.
     private var musicSection: some View {
         section(title: L.string("sources.filter.music"), count: musicCount) {
             LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
+                if matches(L.string("sources.playOrder.title")) {
+                    AlohaPreservedSettingsLink(id: "music-play-order", showsChevron: false) {
+                        Form {
+                            AlohaPlayOrderSection(
+                                settingsStore: settingsStore,
+                                subscription: subscription,
+                                lxSources: lxSources)
+                        }
+                        .settingsGlassPage(store: settingsStore)
+                        // A reorderable list: in edit mode its
+                        // rows show the grab handle (Yingxia
+                        // MusicOwnSettings.swift:343-346).
+                        .environment(\.editMode, .constant(.active))
+                        .navigationTitle(L.string("sources.playOrder.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        // musicValue .order is nil
+                        // (SourcesLibraryView.swift:930).
+                        row(artwork: "arrow.up.arrow.down", tint: .indigo,
+                            title: L.string("sources.playOrder.title"))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sources.music.order")
+                }
                 if subscription.showsOfficialSourceRow,
                    matches(L.string("sources.official"))
                     || matches(subscription.officialSourceURL?.host() ?? "")
@@ -5673,6 +5712,30 @@ struct AlohaSourcesAccountsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("sources.music.extensions")
+                }
+                if matches(L.string("sources.spiders.title"))
+                    || subscription.spiderSites.contains(where: { matches($0.name) }) {
+                    AlohaPreservedSettingsLink(id: "music-spiders", showsChevron: false) {
+                        Form {
+                            AlohaSpiderSourcesSection(
+                                settingsStore: settingsStore,
+                                subscription: subscription)
+                        }
+                        .settingsGlassPage(store: settingsStore)
+                        .navigationTitle(L.string("sources.spiders.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        // musicValue .spiders: "%lld on" over
+                        // the marked count, nil at zero
+                        // (SourcesLibraryView.swift:935-937).
+                        row(artwork: "k-playlist-indigo", tint: .indigo,
+                            title: L.string("sources.spiders.title"),
+                            value: markedSpiderCount == 0 ? nil
+                                : String(format: L.string("sources.kind.on"),
+                                         markedSpiderCount))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sources.music.spiders")
                 }
                 if let ownModel,
                    matches(L.string("own.serversTitle"))
