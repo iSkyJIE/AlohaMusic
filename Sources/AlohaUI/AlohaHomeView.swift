@@ -1732,14 +1732,6 @@ struct AlohaHomeView: View {
     /// (Jack 2026-12-12 23:05 HST).
     private var hasActiveSource: Bool {
         let own = MusicOwnModel.shared
-        // Typed like the counts above: inline boolean
-        // expressions in this call are what made the
-        // compiler give up in Build #313.
-        let browseLoaded: Bool = hasChannelBrowse || hasPluginHomeShelves
-        let browseHasShelves: Bool = (hasChannelBrowse && !viewModel.browseModel.sections.isEmpty)
-            || hasPluginHomeShelves
-        let browseLoading: Bool = hasChannelBrowse && viewModel.browseModel.loading
-        let hasDownloads: Bool = !viewModel.downloadsStore.tracks.isEmpty
         return viewModel.subscription.hasOfficialSource
             || !pluginManager.browsingPlatforms.isEmpty
             || !own.servers.isEmpty
@@ -1771,6 +1763,16 @@ struct AlohaHomeView: View {
         // home shows their rows only once set up in Settings
         // (Yingxia `MusicView.swift:451`, 65b207d).
         let own = MusicOwnModel.shared
+        // Typed like the counts above: inline boolean
+        // expressions in this call are what made the
+        // compiler give up in Build #313. They live here,
+        // in the property that uses them — Build #314
+        // failed because they sat in hasActiveSource.
+        let browseLoaded: Bool = hasChannelBrowse || hasPluginHomeShelves
+        let browseHasShelves: Bool = (hasChannelBrowse && !viewModel.browseModel.sections.isEmpty)
+            || hasPluginHomeShelves
+        let browseLoading: Bool = hasChannelBrowse && viewModel.browseModel.loading
+        let hasDownloads: Bool = !viewModel.downloadsStore.tracks.isEmpty
         return MusicHomeSections.sections(
             hasResume: hasResume,
             likedSongCount: likedSongCount,
