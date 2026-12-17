@@ -852,10 +852,13 @@
 "sources.turnOn" = "オンにする";
 "sources.turnOff" = "オフにする";
 "sources.add" = "ソースを追加";
-"sources.add.hint" = "公式ソース、LX Music、または拡張機能のリンクを貼り付けてください。Aloha が種類を判定します。";
-"sources.official" = "公式ソース";
-"sources.official.remove" = "公式ソースを削除";
+"sources.add.hint" = "Yingxia、LX Music、または拡張機能のリンクを貼り付けてください。Aloha が種類を判定します。";
+"sources.official" = "Yingxia";
+"sources.official.remove" = "Yingxiaを削除";
 "sources.official.footer" = "Yingxia ソースの全チャンネルです。QQ Music、NetEase Cloud Music、Kuwo、Migu の曲に使えます。Aloha には同梱されていません。信頼できるソースだけを追加してください。";
+"sources.recommended.title" = "おすすめソース";
+"sources.recommended.empty" = "おすすめソースはまだありません";
+"sources.recommended.empty.note" = "Yingxia プラグインをインストールすると、再生チャンネルがここに表示されます。";
 "sources.add.found" = "%lld 件のリンクが見つかりました";
 "sources.add.importing" = "読み込み中…";
 "sources.add.confirm" = "追加";

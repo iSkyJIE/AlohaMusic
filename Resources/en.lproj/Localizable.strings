@@ -876,10 +876,13 @@
 "sources.turnOn" = "Turn On";
 "sources.turnOff" = "Turn Off";
 "sources.add" = "Add a Source";
-"sources.add.hint" = "Paste an official source, LX Music, or extension link; Aloha works out what it is.";
-"sources.official" = "Official Source";
-"sources.official.remove" = "Remove Official Source";
+"sources.add.hint" = "Paste a Yingxia, LX Music, or extension link; Aloha works out what it is.";
+"sources.official" = "Yingxia";
+"sources.official.remove" = "Remove Yingxia";
 "sources.official.footer" = "All channels of the Yingxia source, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. Aloha includes no sources: add only sources you trust.";
+"sources.recommended.title" = "Recommended Sources";
+"sources.recommended.empty" = "No Recommended Sources Yet";
+"sources.recommended.empty.note" = "Install the Yingxia plugin and its playback channels will appear here.";
 "sources.add.found" = "Found %lld link(s)";
 "sources.add.importing" = "Importing…";
 "sources.add.confirm" = "Add";

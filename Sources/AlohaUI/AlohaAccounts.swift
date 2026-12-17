@@ -668,17 +668,20 @@ struct AlohaAccountCardsSection: View {
         withAnimation(.easeInOut(duration: 0.2)) { aggregate.setCardOrder(ids) }
     }
 
-    /// 原始 group card: plugin name （原始）, first source's
-    /// palette; on only while all five sources are used,
-    /// tap switches all five together. No login (the
-    /// sources carry no auth@1), so no login/remove menu.
+    /// 映匣 group card (Jack 2026-12-17: 账户类官方源改为
+    /// 映匣): the card name is 映匣 whatever the installed
+    /// plugin build still calls itself, first source's
+    /// palette; on only while all its sources are used,
+    /// tap switches them together. No login (the sources
+    /// carry no auth@1), so no login/remove menu.
     @ViewBuilder
     private func groupCard(_ entry: CardEntry) -> some View {
         let ids = entry.sources.map(\.id)
         let isOn = ids.allSatisfy { aggregate.isUsing($0, signedIn: false, noAuth: true) }
+        let yingxiaName = AlohaPluginManifest.Text(L.string("sources.official"))
         let display = AlohaPluginManifest.Source(
-            id: entry.plugin.id, name: entry.plugin.manifest.name,
-            shortName: entry.plugin.manifest.name,
+            id: entry.plugin.id, name: yingxiaName,
+            shortName: yingxiaName,
             mark: entry.sources.first?.mark, requires: [])
         Button {
             aggregate.setUsingGuest(ids, on: !isOn)
@@ -697,7 +700,7 @@ struct AlohaAccountCardsSection: View {
             moveButtons(entry.id)
         }
         .accessibilityIdentifier("accounts." + entry.plugin.id)
-        .accessibilityLabel(entry.plugin.manifest.name.localized)
+        .accessibilityLabel(L.string("sources.official"))
         .accessibilityValue(isOn ? L.string("accounts.enabled") : L.string("accounts.disabled"))
         .accessibilityHint(isOn ? L.string("accounts.hint.disable") : L.string("accounts.hint.enable"))
         .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : [.isButton])

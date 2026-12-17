@@ -852,10 +852,13 @@
 "sources.turnOn" = "開啟";
 "sources.turnOff" = "關閉";
 "sources.add" = "加入來源";
-"sources.add.hint" = "貼上官方來源、洛雪音源或音樂擴充連結，Aloha 會自動辨別。";
-"sources.official" = "官方來源";
-"sources.official.remove" = "移除官方來源";
+"sources.add.hint" = "貼上映匣、洛雪音源或音樂擴充連結，Aloha 會自動辨別。";
+"sources.official" = "映匣";
+"sources.official.remove" = "移除映匣";
 "sources.official.footer" = "映匣音源的全部渠道，適用於 QQ 音樂、網易雲音樂、酷我和咪咕的歌曲。Aloha 不自帶任何音源，請只加入你信任的音源。";
+"sources.recommended.title" = "推薦音源";
+"sources.recommended.empty" = "暫無推薦音源";
+"sources.recommended.empty.note" = "安裝映匣插件後，這裡顯示它的播放渠道。";
 "sources.add.found" = "不為安%lld安個連結";
 "sources.add.importing" = "正在匯入…";
 "sources.add.confirm" = "新增";

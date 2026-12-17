@@ -884,12 +884,13 @@ struct SettingsView: View {
 
     /// Right-side count on the 来源与账号 row: the same
     /// total the page hero shows (musicCount + accountCount
-    /// in AlohaSourcesAccountsView). 官方源 is ONE row, not
-    /// its 6 channels (Jack 2026-12-12); account cards
-    /// count once per card, aloha-channels grouped to one
+    /// in AlohaSourcesAccountsView). 推荐音源 counts its
+    /// channels (Yingxia musicSection count,
+    /// SourcesLibraryView.swift:911); account cards count
+    /// once per card, aloha-channels grouped to one
     /// (AlohaAccounts cardEntries).
     private var sourcesCountText: String {
-        let music = (subscription.showsOfficialSourceRow ? 1 : 0)
+        let music = subscription.displayListing.channels.count
             + (lxSources?.sources.count ?? 0)
             + (extSources?.extensions.count ?? 0)
             + (ownModel?.servers.count ?? 0)
@@ -5331,9 +5332,9 @@ struct AlohaSourcesAccountsView: View {
             marks: MusicSpiderMarks.all()).marked.count
     }
     private var musicCount: Int {
-        // Only the 官方源 row itself; its 6 channels are
-        // not listed here (Jack 2026-12-12).
-        (subscription.showsOfficialSourceRow ? 1 : 0)
+        // 推荐音源 counts its channels (Yingxia
+        // SourcesLibraryView.swift:911).
+        subscription.displayListing.channels.count
             + (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
             + markedSpiderCount
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
@@ -5410,6 +5411,7 @@ struct AlohaSourcesAccountsView: View {
                 .accessibilityIdentifier("sources.add")
             }
         }
+        .task { await subscription.loadPluginChannels() }
         .onAppear {
             AlohaSettingsSubrouteStore.shared.register(id: "import-playlist") { [viewModel] in
                 AnyView(Group {
@@ -5618,9 +5620,11 @@ struct AlohaSourcesAccountsView: View {
     // per source). Kinds/order/titles/icons/values per
     // MusicSourceKind (MusicOwnSettings.swift:262-335) and
     // musicValue (SourcesLibraryView.swift:926-941), mapped
-    // to Aloha: Play Order leads, channels = the one 官方源
-    // row (only once added, Jack 2026-12-12), then LX /
-    // extensions / Spider Sources / servers / local.
+    // to Aloha: Play Order leads, channels = 推荐音源
+    // (always shown like Yingxia's kinds; Jack
+    // 2026-12-17: 音乐类里的官方源删除，安装映匣插件后
+    // 推荐音源对应上映匣的渠道）, then LX / extensions /
+    // Spider Sources / servers / local.
     // Play Order's Kubai artwork (k-sort-indigo) is not in
     // Aloha's Assets, so its row draws the kind's symbol
     // (arrow.up.arrow.down, MusicOwnSettings.swift:326)
@@ -5653,25 +5657,43 @@ struct AlohaSourcesAccountsView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("sources.music.order")
                 }
-                if subscription.showsOfficialSourceRow,
-                   matches(L.string("sources.official"))
-                    || matches(subscription.officialSourceURL?.host() ?? "")
-                    || matches(subscription.officialSourceURL?.absoluteString ?? "") {
+                if matches(L.string("sources.recommended.title"))
+                    || matches(L.string("sources.official"))
+                    || subscription.displayListing.channels.contains(where: {
+                        matches($0.displayName(languageCode: languageCode))
+                    }) {
                     AlohaPreservedSettingsLink(id: "official-channels", showsChevron: false) { channelsPage } label: {
-                        row(artwork: "k-music-pink", tint: accent,
-                            title: L.string("sources.official"),
-                            value: subscription.officialSourceURL?.host()
-                                ?? subscription.officialSourceURL?.absoluteString)
+                        // Yingxia channels kind: symbol
+                        // antenna.radiowaves.left.and.right,
+                        // tint orange (MusicOwnSettings.swift:
+                        // 283,294,326); its k-radio-tower-coral
+                        // artwork is not in Aloha's Assets, so
+                        // the symbol draws through GlyphTile
+                        // like Play Order's. Value: "%lld on"
+                        // over the channels not switched off
+                        // (SourcesLibraryView.swift:928-931),
+                        // nil while there are none.
+                        row(artwork: "antenna.radiowaves.left.and.right", tint: .orange,
+                            title: L.string("sources.recommended.title"),
+                            value: subscription.displayListing.channels.isEmpty ? nil
+                                : String(format: L.string("sources.kind.on"),
+                                         subscription.displayListing.channels
+                                            .filter { settingsStore.isChannelEnabled($0.id) }.count))
                     }
                     .buttonStyle(.plain)
                     // Long-press remove like the LX rows
                     // (Jack 2026-12-12); confirm like the
-                    // LX page.
+                    // LX page. Only while there is something
+                    // to remove: an added address or the
+                    // installed 映匣 plugin.
                     .contextMenu {
-                        Button(role: .destructive) {
-                            confirmingOfficialRemove = true
-                        } label: {
-                            Label(L.string("sources.official.remove"), menuIcon: "trash")
+                        if subscription.officialSourceURL != nil
+                            || AlohaPluginManager.shared.officialSourcePluginInstalled {
+                            Button(role: .destructive) {
+                                confirmingOfficialRemove = true
+                            } label: {
+                                Label(L.string("sources.official.remove"), menuIcon: "trash")
+                            }
                         }
                     }
                     .accessibilityIdentifier("sources.music.channels")
@@ -6207,12 +6229,15 @@ private struct AlohaClipboardSources: ViewModifier {
     }
 }
 
-/// 官方源 detail, restyled exactly like the LX source
-/// page (`AlohaLXSourcePage`, Jack 2026-12-12 screenshot
-/// of 独家音源): 使用此音源 toggle pill + platform
-/// subtitle footer, 地址 card + 更新音源 row, 移除此源
-/// pill + footer, then the 6 channel toggles + HYW
-/// (`content`) below. Title is the source name, like LX.
+/// 推荐音源 detail (Jack 2026-12-17: 音乐类里的官方源
+/// 删除，安装映匣插件后推荐音源对应上映匣的渠道）:
+/// Yingxia's channels page (MusicChannelsPage.swift:
+/// 15-46) — empty state until the 映匣 plugin (or an
+/// added address) brings channels, then the channel
+/// toggles + HYW (`content`). The 使用此音源 toggle,
+/// 地址/更新 and 移除 rows stay from the LX-styled
+/// source page (Jack 2026-12-12) while a source exists,
+/// because the account card has no remove of its own.
 /// The toggle is the account-card use switch
 /// (`aloha-original` aggregate guest state), so this page
 /// and the card stay in sync. Removing clears only the
@@ -6268,8 +6293,31 @@ struct AlohaOfficialSourcePage<Content: View>: View {
             .joined(separator: ", ")
     }
 
+    /// Nothing to manage yet: no added address and no
+    /// installed 映匣 plugin (Yingxia empty state,
+    /// MusicChannelsPage.swift:26-38).
+    private var hasSource: Bool {
+        subscription.officialSourceURL != nil
+            || pluginManager.officialSourcePluginInstalled
+    }
+
     var body: some View {
         Form {
+            if !hasSource {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(L.string("sources.recommended.empty"))
+                            .font(.headline)
+                        Text(L.string("sources.recommended.empty.note"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 4)
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+            }
+            if hasSource {
             Section {
                 Toggle(isOn: Binding(
                     get: { isOn },
@@ -6333,12 +6381,15 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                 .settingsGlassRows(store: settingsStore, glow: true)
             }
 
-            content()
-                .settingsGlassRows(store: settingsStore, glow: true)
+            }
+            if hasSource {
+                content()
+                    .settingsGlassRows(store: settingsStore, glow: true)
+            }
         }
         .settingsGlassPage(store: settingsStore)
         .task { await subscription.loadPluginChannels() }
-        .navigationTitle(L.string("sources.official"))
+        .navigationTitle(L.string("sources.recommended.title"))
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
             String(format: L.string("lx.removeConfirm"),

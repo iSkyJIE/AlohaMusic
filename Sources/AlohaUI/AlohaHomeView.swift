@@ -1710,6 +1710,16 @@ struct AlohaHomeView: View {
         AlohaChannelPlugin.isAvailable("qq") || AlohaChannelPlugin.isAvailable("netease")
     }
 
+    /// Coda platform plugins with home blocks also show on
+    /// the music page (Jack 2026-12-17, reversing the
+    /// 2026-12-14 music-page-is-Yingxia-only rule): their
+    /// shelves render under the host shelves, and the
+    /// browse section exists for them even with no
+    /// QQ/NetEase channel.
+    private var hasPluginHomeShelves: Bool {
+        pluginManager.browsingPlatforms.contains { !$0.homeBlocks.isEmpty }
+    }
+
     /// Any source actually in use: the 官方源 plugin with its
     /// card on (an added address alone is not a source any
     /// more, Jack 2026-12-14), a platform plugin switched
@@ -1760,7 +1770,7 @@ struct AlohaHomeView: View {
             likedArtistCount: likedArtistCount,
             playlistCount: playlistCount,
             historyCount: historyCount,
-            browseLoaded: hasChannelBrowse,
+            browseLoaded: hasChannelBrowse || hasPluginHomeShelves,
             hasOwnServers: !own.servers.isEmpty,
             showsLocal: own.showsLocal,
             // (1.0.98 G5) The empty decision's real browse and
@@ -1770,7 +1780,8 @@ struct AlohaHomeView: View {
             // Without a channel plugin (or a plugin home)
             // there is no `.browse` section at all.
             hasDownloads: !viewModel.downloadsStore.tracks.isEmpty,
-            browseHasShelves: hasChannelBrowse && !viewModel.browseModel.sections.isEmpty,
+            browseHasShelves: (hasChannelBrowse && !viewModel.browseModel.sections.isEmpty)
+                || hasPluginHomeShelves,
             browseLoading: hasChannelBrowse && viewModel.browseModel.loading
         )
     }
@@ -2374,9 +2385,12 @@ struct AlohaHomeView: View {
                 onToggleLike: { collection in Task { await viewModel.toggleLike(collection: collection) } })
             .equatable()
             }
-            // Music page is Yingxia only (Jack 2026-12-14):
-            // platform-plugin home shelves belong to Coda's
-            // 推荐/探索, never here.
+            // Coda platform plugins also show on the music
+            // page (Jack 2026-12-17): enabled+used plugins'
+            // home shelves under the host shelves. The
+            // 映匣 plugin is playback-only and has no home
+            // blocks, so it never appears here.
+            AlohaPluginHomeShelves(viewModel: viewModel)
             }
         case .history:
             // `.history` never reaches here: its title row, rows

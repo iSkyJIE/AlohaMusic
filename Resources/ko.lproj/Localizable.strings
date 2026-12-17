@@ -852,10 +852,13 @@
 "sources.turnOn" = "켜기";
 "sources.turnOff" = "끄기";
 "sources.add" = "소스 추가";
-"sources.add.hint" = "공식 소스, LX Music 또는 확장 프로그램 링크를 붙여넣으세요. Aloha가 종류를 판별합니다.";
-"sources.official" = "공식 소스";
-"sources.official.remove" = "공식 소스 제거";
+"sources.add.hint" = "Yingxia, LX Music 또는 확장 프로그램 링크를 붙여넣으세요. Aloha가 종류를 판별합니다.";
+"sources.official" = "Yingxia";
+"sources.official.remove" = "Yingxia 제거";
 "sources.official.footer" = "Yingxia 소스의 모든 채널로, QQ Music, NetEase Cloud Music, Kuwo, Migu 곡에 사용됩니다. Aloha에는 포함되어 있지 않으니 신뢰할 수 있는 소스만 추가하세요.";
+"sources.recommended.title" = "추천 소스";
+"sources.recommended.empty" = "아직 추천 소스가 없습니다";
+"sources.recommended.empty.note" = "Yingxia 플러그인을 설치하면 재생 채널이 여기에 표시됩니다.";
 "sources.add.found" = "링크 %lld개 찾음";
 "sources.add.importing" = "가져오는 중…";
 "sources.add.confirm" = "추가";

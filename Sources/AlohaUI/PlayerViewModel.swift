@@ -3706,7 +3706,8 @@ public final class PlayerViewModel {
         // `playback.audio@1.getAudioSource` (Coda
         // ScriptAudioSource), on the `.ext` route after LX/ext.
         let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes(
-            disabledChannels: settings.disabledChannels)
+            disabledChannels: settings.disabledChannels,
+            channelKeys: settings.channelKeys)
         let fingerprint = [
             // No host channels from the added listing (Jack
             // 2026-12-14); the companion catalogs below are
@@ -3721,6 +3722,13 @@ public final class PlayerViewModel {
             ext.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             plugin.0.map(\.id).joined(separator: ","),
             AlohaAggregateMode.shared.guestOffProviders.sorted().joined(separator: ","),
+            // Signed-in card off / guest card on change the
+            // foreign routes streamProvidersAndRoutes builds;
+            // without them a cached resolver kept asking a
+            // platform the listener had switched off.
+            AlohaAggregateMode.shared.disabledProviders.sorted().joined(separator: ","),
+            AlohaAggregateMode.shared.guestProviders.sorted().joined(separator: ","),
+            settings.channelKeys.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
             settings.disabledChannels.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key",
             settings.audioQuality.rawValue,

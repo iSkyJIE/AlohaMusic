@@ -590,6 +590,11 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
     /// storage `disabledChannels` before the call, the
     /// plugin skips those channels in its order.
     var disabledChannels: Set<String> = []
+    /// Per-channel keys from 推荐音源 (settings
+    /// `channelKeys`); written to plugin storage
+    /// `channelKeys` before the call so every keyed
+    /// channel, not only HYW, receives its key.
+    var channelKeys: [String: String] = [:]
     var id: String { "plugin:\(sourceID)" }
     var platforms: Set<MusicPlatform> { [.qq, .netease, .kuwo, .migu] }
 
@@ -600,6 +605,10 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
             withJSONObject: disabledChannels.sorted()))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         try? runtime.storage.set("disabledChannels", .string(disabledJSON))
+        let keysJSON = (try? JSONSerialization.data(
+            withJSONObject: channelKeys))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        try? runtime.storage.set("channelKeys", .string(keysJSON))
         let level = switch quality {
         case .lossless: "lossless"
         case .high: "exhigh"
@@ -1396,7 +1405,8 @@ extension AlohaPluginManager {
     /// routes (appended after channels/LX/ext in PlayerViewModel).
     @MainActor
     func streamProvidersAndRoutes(
-        disabledChannels: Set<String> = []
+        disabledChannels: Set<String> = [],
+        channelKeys: [String: String] = [:]
     ) -> ([any MusicStreamProvider], [MusicRoutes.Route]) {
         var providers: [any MusicStreamProvider] = []
         var routes: [MusicRoutes.Route] = []
@@ -1425,7 +1435,8 @@ extension AlohaPluginManager {
         where AlohaAggregateMode.shared.isUsingGuest(entry.source.id, noAuth: true) {
             let provider = AlohaForeignStreamProvider(
                 sourceID: entry.source.id, runtime: entry.runtime,
-                disabledChannels: disabledChannels)
+                disabledChannels: disabledChannels,
+                channelKeys: channelKeys)
             providers.append(provider)
             for platform in [MusicPlatform.qq, .netease, .kuwo, .migu] {
                 routes.append(MusicRoutes.Route(platform, provider.id))

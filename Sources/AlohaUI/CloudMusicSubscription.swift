@@ -53,33 +53,14 @@ final class CloudMusicSubscription: ObservableObject {
     /// model to ask. Set by every init; app and plugin each
     /// build one over the same data directory.
     @MainActor static weak var shared: CloudMusicSubscription?
-    /// 音乐类 listing: the 官方源 row follows the same
-    /// gate as its content — added address, or plugin
-    /// installed+enabled with its account card switched
-    /// on (Jack 2026-12-12: 打开账户卡片才显示, stopped
-    /// the always-show change).
-    var showsOfficialSourceRow: Bool {
-        // An added address keeps its row while switched
-        // off, so 使用此音源 can be turned back on from
-        // the detail page; the plugin row follows its
-        // account card (Jack 2026-12-12).
-        officialSourceURL != nil
-            || AlohaPluginManager.shared.officialSourcePluginActive
-    }
-
-    /// Channel listing for the 官方源 detail page
-    /// (播放渠道) when the source came from the 官方源
-    /// plugin instead of an added address: the last good
-    /// cached copy only. The host no longer fetches the
-    /// plugin's source document itself — its address is
-    /// the plugin's own, never hardcoded here (Jack
-    /// 2026-12-14: nothing built in); a fresh plugin-only
-    /// install has no cached copy and this stays empty
-    /// until the plugin exposes its listing or the
-    /// listener adds the address. Display/toggles only:
-    /// playback still goes through the plugin, so this
-    /// never feeds `makeResolver` (no duplicate host
-    /// channels beside the plugin's).
+    /// Channel listing for the 推荐音源 page when the
+    /// source came from the 映匣 plugin instead of an
+    /// added address: loaded from the plugin's declared
+    /// document address (`loadPluginChannels`), cached
+    /// for offline. Display/toggles/count only: playback
+    /// still goes through the plugin, so this never
+    /// feeds `makeResolver` (no duplicate host channels
+    /// beside the plugin's).
     @Published private(set) var pluginListing: CloudMusicListing = .empty
     @Published private(set) var pluginChannelsLoading = false
 
@@ -195,36 +176,51 @@ final class CloudMusicSubscription: ObservableObject {
         }
     }
 
-    /// Load the 官方源 plugin's channel list for the
-    /// detail page toggles, from the last good cached
-    /// copy beside the added-source cache (so the page
-    /// is not empty offline, and an install from before
-    /// the host stopped fetching the plugin's document
-    /// keeps its toggles). No-op when an address was
-    /// added (its listing already has the channels) or
-    /// the plugin is not installed. Nothing is fetched:
-    /// the document address belongs to the plugin.
+    /// Load the 映匣 plugin's channel list so 推荐音源
+    /// corresponds to the plugin's channels once it is
+    /// installed (Jack 2026-12-17). The document address
+    /// is the plugin's own declaration (manifest
+    /// `sources[].address`), never hardcoded here; the
+    /// last good copy is cached beside the added-source
+    /// cache so the page is not empty offline. No-op
+    /// when an address was added (its listing already
+    /// has the channels) or the plugin is not installed.
+    /// Display/toggles/count only: playback resolution
+    /// still goes through the plugin itself, so this
+    /// never feeds `makeResolver`.
     func loadPluginChannels() async {
         guard officialSourceURL == nil,
               AlohaPluginManager.shared.officialSourcePluginInstalled,
               !pluginChannelsLoading else { return }
         pluginChannelsLoading = true
         defer { pluginChannelsLoading = false }
+        let declared = AlohaPluginManager.shared
+            .plugin("aloha-channels")?.manifest.sources
+            .first(where: { $0.id == "aloha-original" })?.address
+            .flatMap { $0.isEmpty ? nil : URL(string: $0) }
         if pluginListing.channels.isEmpty,
            let data = try? Data(contentsOf: pluginCacheURL),
            let cached = try? CloudMusicListing.parse(data) {
             pluginListing = cached
-            // The same cached copy's sites, when the added
-            // address has none of its own.
-            if spiderOrigin == nil,
-               let address = AlohaPluginManager.shared
-                   .plugin("aloha-channels")?.manifest.sources
-                   .first(where: { $0.id == "aloha-original" })?.address,
-               let url = URL(string: address) {
+            if spiderOrigin == nil, let declared {
                 spiderSites = MusicSpiderSite.parse(data)
-                spiderOrigin = url
+                spiderOrigin = declared
             }
         }
+        guard let declared else { return }
+        var request = URLRequest(url: declared)
+        request.timeoutInterval = 10
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let parsed = try? CloudMusicListing.parse(data),
+              !parsed.channels.isEmpty else { return }
+        pluginListing = parsed
+        spiderSites = MusicSpiderSite.parse(data)
+        spiderOrigin = declared
+        try? FileManager.default.createDirectory(
+            at: dataDirectory, withIntermediateDirectories: true)
+        try? data.write(to: pluginCacheURL, options: .atomic)
     }
 
     private var pluginCacheURL: URL {
