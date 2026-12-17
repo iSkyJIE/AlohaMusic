@@ -810,12 +810,36 @@ enum AlohaChannelPlugin {
     static func searchTracks(_ platform: MusicPlatform, query: String,
                              limit: Int = 30) async throws -> [PlaylistTrack] {
         if let plugin = self.platform(platform.rawValue) {
-            let songs = try await plugin.searchSongs(keyword: query, limit: limit)
-            AlohaPluginSongRegistry.shared.remember(songs)
-            return songs.map { track($0, id: platform.rawValue) }
+            do {
+                let songs = try await plugin.searchSongs(keyword: query, limit: limit)
+                if !songs.isEmpty {
+                    AlohaPluginSongRegistry.shared.remember(songs)
+                    return songs.map { track($0, id: platform.rawValue) }
+                }
+            } catch {
+                if Task.isCancelled { throw error }
+                // A platform plugin that does not answer (not
+                // signed in, its endpoint down) must not take
+                // the whole channel with it: the host Yingxia
+                // catalog answers instead, behind the same
+                // official-source gate (Jack 2026-12-17:
+                // global search showed Kuwo/Migu/NetEase as
+                // no-response while QQ answered; Yingxia's
+                // catalogs themselves are unchanged upstream
+                // since 016a5780 — MusicCatalog.swift /
+                // MusicMiguKuwo.swift / MusicSearchModel.swift
+                // identical at 725ba9a7 — and all three host
+                // endpoints answer live).
+                guard hostAvailable(platform.rawValue) else { throw error }
+            }
         }
-        // Host Yingxia catalog (Yingxia MusicCatalog.swift /
-        // MusicMiguKuwo.swift): pages of 20 until the limit.
+        return try await hostSearchTracks(platform, query: query, limit: limit)
+    }
+
+    /// Host Yingxia catalog search (Yingxia MusicCatalog.swift /
+    /// MusicMiguKuwo.swift): pages of 20 until the limit.
+    private static func hostSearchTracks(_ platform: MusicPlatform, query: String,
+                                         limit: Int) async throws -> [PlaylistTrack] {
         guard hostAvailable(platform.rawValue),
               let catalog = hostCatalog(platform) else { throw SourceError.noChannels }
         var tracks = try await catalog.search(query, page: 1)
@@ -861,32 +885,46 @@ enum AlohaChannelPlugin {
         guard let musicPlatform = MusicPlatform(rawValue: id) else {
             throw SourceError.noChannels
         }
-        guard let plugin = platform(id) else {
-            // Host catalog: QQ/NetEase collection search;
-            // Apple albums as collections (metadata only).
-            guard hostAvailable(id) else { throw SourceError.noChannels }
-            if id == "apple" {
-                guard kind == .album else { return [] }
-                return try await appleAlbums(query: query).map {
-                    MusicCollection(kind: .album, platform: musicPlatform,
-                                    collectionID: $0.collectionID ?? "",
-                                    title: $0.title, subtitle: $0.artist,
-                                    artworkURLString: $0.artworkURLString,
-                                    trackCount: $0.trackCount)
+        if let plugin = platform(id) {
+            do {
+                // Albums ask searchAlbums, playlists
+                // searchPlaylists (Coda
+                // ScriptPlatform+Capabilities.swift:93-106);
+                // asking searchPlaylists for albums returned
+                // playlists dressed as albums.
+                let member = kind == .album ? "searchAlbums" : "searchPlaylists"
+                let value = try await plugin.call("search@1", member,
+                                                  .string(query), .number(30), .number(0))
+                let found = AlohaPluginModels.playlists(value, provider: providerID(id)).map {
+                    MusicCollection(kind: kind, platform: musicPlatform, collectionID: $0.id,
+                                    title: $0.title,
+                                    subtitle: $0.data[AlohaPluginModels.creatorNameKey]?.string,
+                                    artworkURLString: $0.coverURL?.absoluteString,
+                                    trackCount: $0.trackCount > 0 ? $0.trackCount : nil)
                 }
+                if !found.isEmpty { return found }
+            } catch {
+                if Task.isCancelled { throw error }
+                // Same no-response fallback as searchTracks:
+                // the host Yingxia catalog answers instead.
+                guard hostAvailable(id) else { throw error }
             }
-            guard let source = hostCollectionSource(musicPlatform) else { return [] }
-            return try await source.searchCollections(query, kind: kind, page: 1)
         }
-        let value = try await plugin.call("search@1", "searchPlaylists",
-                                          .string(query), .number(30), .number(0))
-        return AlohaPluginModels.playlists(value, provider: providerID(id)).map {
-            MusicCollection(kind: kind, platform: musicPlatform, collectionID: $0.id,
-                            title: $0.title,
-                            subtitle: $0.data[AlohaPluginModels.creatorNameKey]?.string,
-                            artworkURLString: $0.coverURL?.absoluteString,
-                            trackCount: $0.trackCount > 0 ? $0.trackCount : nil)
+        // Host catalog: QQ/NetEase collection search;
+        // Apple albums as collections (metadata only).
+        guard hostAvailable(id) else { throw SourceError.noChannels }
+        if id == "apple" {
+            guard kind == .album else { return [] }
+            return try await hostApple.searchAlbums(query).map {
+                MusicCollection(kind: .album, platform: musicPlatform,
+                                collectionID: $0.collectionID ?? "",
+                                title: $0.title, subtitle: $0.artist,
+                                artworkURLString: $0.artworkURLString,
+                                trackCount: $0.trackCount)
+            }
         }
+        guard let source = hostCollectionSource(musicPlatform) else { return [] }
+        return try await source.searchCollections(query, kind: kind, page: 1)
     }
 
     /// catalog@1.getPlaylistDetail tracks for a channel playlist
