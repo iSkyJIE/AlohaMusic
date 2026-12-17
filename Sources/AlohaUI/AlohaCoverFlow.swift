@@ -395,6 +395,19 @@ enum AlohaPageSlide {
                 container.layer.add(hide, forKey: "aloha.tabHide")
             }
             CATransaction.setCompletionBlock { [picture] in picture?.removeFromSuperview() }
+            // A turn mid-push can strand the picture:
+            // its outgoing animation holds forwards
+            // and the completion above may never run,
+            // leaving the old-orientation picture over
+            // the page — rotation blank (Jack
+            // 2026-12-16). The push is 0.38s; past it
+            // the picture has no business on screen.
+            if let picture {
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + AlohaPageSlide.duration + 0.35) {
+                    picture.removeFromSuperview()
+                }
+            }
             let incoming = CABasicAnimation(keyPath: "transform.translation.x")
             incoming.fromValue = side * width
             incoming.toValue = 0
@@ -1462,10 +1475,26 @@ struct AlohaCoverFlowRootOverlay: View {
         .onAppear { sync(); armCoverTimeout() }
         .onChange(of: entry?.owner) { _, _ in sync() }
         .onChange(of: expected) { _, _ in sync(); armCoverTimeout() }
-        .onChange(of: orientation.isLandscape) { _, _ in sync() }
-        .onChange(of: miniBarStyle) { _, _ in sync() }
+        // A turn re-arms the cover's expiry too: armed
+        // only on `expected`, a cover raised by
+        // rotating into landscape (row expected,
+        // publisher not yet landed) had no expiry
+        // running and could sit over the page as a
+        // blank screen (Jack 2026-12-16: 旋转空白）.
+        .onChange(of: orientation.isLandscape) { _, _ in sync(); armCoverTimeout() }
+        .onChange(of: miniBarStyle) { _, _ in sync(); armCoverTimeout() }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
+            // Fold / 180° turn: geometry moved while
+            // landscape stayed, so no onChange above
+            // fired. A row that should be up but is
+            // not (its sync was superseded mid-turn)
+            // is driven up again instead of leaving
+            // the page under the cover blank.
+            if entry != nil, displayed == nil {
+                lastSyncKey = nil
+                sync()
+            }
         }
     }
 
@@ -1506,7 +1535,17 @@ struct AlohaCoverFlowRootOverlay: View {
             return
         }
         if let entry {
-            if turningTo == entry.owner, displayed?.owner != entry.owner { return }
+            // No early return for a turn already
+            // heading here: `displayed` is set to the
+            // entry in the same sync that starts the
+            // push, so `turningTo` matching while
+            // `displayed` does not means that push
+            // was superseded (a turn/rotation cut it)
+            // and nothing is driving the row up —
+            // returning left the cover over a blank
+            // page. Fall through and push it now;
+            // the already-displayed case below still
+            // resumes its settle instead of restarting.
             if displayed?.owner == entry.owner {
                 turningTo = entry.owner
                 // Model offset is already 0 while the push

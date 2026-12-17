@@ -122,9 +122,12 @@ private struct AlohaMainNavigation: View {
     /// Cleared when More's stack empties or a bar tab
     /// is tapped, so a More-tile page never matches it.
     @State private var moreShortcutTarget: MainTab?
-    /// Latest folded-shortcut push, so a deferred
-    /// re-push (below) never overwrites a newer tap.
-    @State private var moreShortcutPushToken = 0
+    /// Identity of More's navigation stack. Bumped
+    /// only when a stale folded page is still its top
+    /// on re-entry (`openSection`), so the stack is
+    /// rebuilt carrying the target path and the stale
+    /// top cannot resurface.
+    @State private var moreStackID = 0
     /// 云盘 login gate sheet (Coda showLogin,
     /// IOSMainWindow.swift:906,1299-1301).
     @State private var showCloudLogin = false
@@ -685,6 +688,26 @@ private struct AlohaMainNavigation: View {
 
     private func openSection(_ tab: MainTab, libraryRoute: AlohaLibraryRoute? = nil) {
         if barTabs.contains(tab) {
+            // Leaving a folded shortcut page for a bar
+            // section pops it out of More, as Coda's
+            // back pops `libraryPath`
+            // (IOSMainWindow.swift:1015,1293-1305: the
+            // destination is gone, the next tap pushes
+            // afresh). Left in More's stack, it stayed
+            // the top while another tab showed, and
+            // the next folded tap resurfaced it instead
+            // of its own page （下载→返回→最近去了已缓存
+            // 的歌曲页，反过来一样，Jack 2026-12-16,
+            // still so in 288). Only the base page
+            // itself (one deep): a detail the user
+            // pushed over it is their navigation and
+            // stays; 云盘/收藏 sit two deep and are
+            // handled by the stack reset below.
+            if selection == .more, moreShortcutTarget != nil,
+               paths[.more]?.count == 1 {
+                paths[.more] = NavigationPath()
+                moreShortcutTarget = nil
+            }
             // 云盘/收藏： library path = [.cloud] /
             // [.collections] (Coda applyShortcut,
             // IOSMainWindow.swift:1293-1303); other
@@ -700,42 +723,37 @@ private struct AlohaMainNavigation: View {
             path.append(tab)
             if let libraryRoute { path.append(libraryRoute) }
             // A folded page is still More's top, left
-            // there when back switched to the library
-            // (Coda's back pops `libraryPath`,
-            // IOSMainWindow.swift:1015,1298-1304, so its
-            // destination is gone and the next tap
-            // pushes afresh). Replacing that stale top
-            // while More is not the showing tab does
-            // not take: the same page never re-appears
-            // (its Cover Flow publisher deactivated
-            // when it disappeared, and the root
-            // overlay's opaque cover sat over a blank
-            // page — Jack 2026-12-16: 收藏→返回→下载
-            // 空页，右三键都一样）, and a different
-            // page is not pushed either, so the stale
-            // page itself resurfaces （下载→返回→最近
-            // 去了已缓存的歌曲页，Jack 2026-12-16).
-            // Clear, then push afresh next turn under
-            // that cover, as Coda's pop-then-push does.
+            // there when the showing tab switched away
+            // without the pop above (a native bar tap,
+            // or 云盘/收藏 two deep). Coda's back pops
+            // `libraryPath` (IOSMainWindow.swift:1015,
+            // 1298-1304), so its destination is gone
+            // and the next tap pushes afresh.
+            // Replacing that stale top while More is
+            // not the showing tab does not take: the
+            // same page never re-appears (its Cover
+            // Flow publisher deactivated when it
+            // disappeared, and the root overlay's
+            // opaque cover sat over a blank page —
+            // Jack 2026-12-16: 收藏→返回→下载空页，
+            // 右三键都一样）, and a different page is
+            // not pushed either, so the stale page
+            // itself resurfaces （下载→返回→最近去了
+            // 已缓存的歌曲页，反过来一样）. Clearing
+            // and re-pushing next turn (288) still
+            // crossed: the clear, the tab switch back
+            // to More and the re-push coalesced into
+            // one stack update, which the appearing
+            // stack read as the same top replacement.
+            // Rebuild More's stack instead — a fresh
+            // identity carrying the target path has
+            // no stale top to resurface.
             let staleTop = selection != .more
                 && (paths[.more]?.count ?? 0) > 0
-            moreShortcutPushToken += 1
-            let token = moreShortcutPushToken
+            if staleTop { moreStackID += 1 }
             selection = .more
             moreShortcutTarget = tab
-            if staleTop {
-                paths[.more] = NavigationPath()
-                DispatchQueue.main.async {
-                    guard token == moreShortcutPushToken,
-                          selection == .more else { return }
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { paths[.more] = path }
-                    moreShortcutTarget = tab
-                }
-            } else {
-                paths[.more] = path
-            }
+            paths[.more] = path
         }
     }
 
@@ -841,10 +859,15 @@ private struct AlohaMainNavigation: View {
         case .settings:
             tabStack(path: pathBinding(.settings)) { settingsPage }
         case .more:
+            // `moreStackID` rebuilds this stack when a
+            // stale folded top must not resurface
+            // (`openSection`); ordinary switches keep
+            // the same stack and its state.
             tabStack(path: pathBinding(.more)) {
                 AppMorePage(viewModel: viewModel, model: model, entries: moreTabs,
                             path: pathBinding(.more))
             }
+            .id(moreStackID)
         }
     }
 
