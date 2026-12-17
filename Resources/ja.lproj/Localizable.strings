@@ -844,6 +844,8 @@
 "sources.filter.all" = "すべて";
 "sources.filter.accounts" = "アカウント";
 "sources.filter.music" = "ミュージック";
+"sources.kind.on" = "%lld 件オン";
+"sources.kind.servers" = "%lld 台のサーバ";
 "sources.stat.sources" = "配信ソース";
 "sources.find" = "サブスクリプションでソースを探す";
 "sources.clear" = "クリア";

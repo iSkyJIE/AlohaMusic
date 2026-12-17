@@ -844,6 +844,8 @@
 "sources.filter.all" = "全部";
 "sources.filter.accounts" = "帳戶";
 "sources.filter.music" = "音樂";
+"sources.kind.on" = "已開 %lld 個";
+"sources.kind.servers" = "%lld 個伺服器";
 "sources.stat.sources" = "隨選來源";
 "sources.find" = "尋不訂閱取的來點";
 "sources.clear" = "清除";

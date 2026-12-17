@@ -844,6 +844,8 @@
 "sources.filter.all" = "전체";
 "sources.filter.accounts" = "계정";
 "sources.filter.music" = "음악";
+"sources.kind.on" = "%lld개 켬";
+"sources.kind.servers" = "서버 %lld개";
 "sources.stat.sources" = "소스";
 "sources.find" = "구독에서 소스 찾기";
 "sources.clear" = "지우기";

@@ -5311,7 +5311,6 @@ struct AlohaSourcesAccountsView: View {
     @State private var query = ""
     @State private var filter: AlohaSourceFilter = .all
     @State private var adding = false
-    @State private var editingServer: MusicServerDraft?
     @State private var confirmingOfficialRemove = false
 
     private var languageCode: String { AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans" }
@@ -5321,10 +5320,6 @@ struct AlohaSourcesAccountsView: View {
         let needle = query.trimmingCharacters(in: .whitespaces)
         return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
     }
-    private var lx: [LXSource] { (lxSources?.sources ?? []).filter { matches($0.info.name) } }
-    private var ext: [MusicExtension] { (extSources?.extensions ?? []).filter { matches($0.name) } }
-    private var servers: [MusicServer] { (ownModel?.servers ?? []).filter { matches($0.displayName) } }
-    private var folders: [MusicLocalFolder] { (ownModel?.folders ?? []).filter { matches($0.name) } }
     private var musicCount: Int {
         // Only the 官方源 row itself; its 6 channels are
         // not listed here (Jack 2026-12-12).
@@ -5420,7 +5415,6 @@ struct AlohaSourcesAccountsView: View {
             AlohaAddSourceSheet(settingsStore: settingsStore, subscription: subscription,
                                 lxSources: lxSources, extSources: extSources, ownModel: ownModel)
         }
-        .sheet(item: $editingServer) { MusicServerEditor(draft: $0, settingsStore: settingsStore) }
         // 官方源 row long-press remove, same confirm as the
         // LX source page (`AlohaLXSourcePage`).
         .confirmationDialog(
@@ -5605,13 +5599,21 @@ struct AlohaSourcesAccountsView: View {
         }
     }
 
+    // Yingxia musicSection (SourcesLibraryView.swift:909-925,
+    // a37c6d765): one row per kind of music source, opening
+    // that kind's own page — the kinds are the single entry
+    // point, their contents are not spelled out again here
+    // (listing every LX source made the section grow one row
+    // per source). Kinds/order/titles/values per
+    // MusicSourceKind (MusicOwnSettings.swift:262-340) and
+    // musicValue (SourcesLibraryView.swift:928-944), mapped
+    // to Aloha: channels = the one 官方源 row (only once
+    // added, Jack 2026-12-12), then LX / extensions /
+    // servers / local. Play Order and Spider Sources have
+    // no Aloha counterpart yet (stated gap, not invented).
     private var musicSection: some View {
         section(title: L.string("sources.filter.music"), count: musicCount) {
             LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
-                // 官方源 row retained in 音乐类 whether it came
-                // from the added address or the 官方源 plugin
-                // (Jack 2026-12-12); only the 6 channel rows
-                // are not listed.
                 if subscription.showsOfficialSourceRow,
                    matches(L.string("sources.official"))
                     || matches(subscription.officialSourceURL?.host() ?? "")
@@ -5623,10 +5625,9 @@ struct AlohaSourcesAccountsView: View {
                                 ?? subscription.officialSourceURL?.absoluteString)
                     }
                     .buttonStyle(.plain)
-                    // Long-press remove like the LX rows below,
-                    // whether the source came from the added
-                    // address or the 官方源 plugin (Jack
-                    // 2026-12-12); confirm like the LX page.
+                    // Long-press remove like the LX rows
+                    // (Jack 2026-12-12); confirm like the
+                    // LX page.
                     .contextMenu {
                         Button(role: .destructive) {
                             confirmingOfficialRemove = true
@@ -5634,98 +5635,82 @@ struct AlohaSourcesAccountsView: View {
                             Label(L.string("sources.official.remove"), menuIcon: "trash")
                         }
                     }
-                    .accessibilityIdentifier("sources.official")
+                    .accessibilityIdentifier("sources.music.channels")
                 }
-                if let lxSources {
-                    ForEach(lx) { source in
-                        AlohaPreservedSettingsLink(id: "lx-\(source.id)", showsChevron: false) {
-                            AlohaLXSourcePage(settingsStore: settingsStore, store: lxSources,
-                                              sourceID: source.id, fallback: source)
-                        } label: {
-                            row(artwork: "k-music-pink", tint: source.enabled ? settingsStore.settings.themeAccent : .gray, title: source.info.name,
-                                value: source.enabled ? nil : L.string("sources.off"), dimmed: !source.enabled)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                Task { await lxSources.setEnabled(source, enabled: !source.enabled) }
-                            } label: {
-                                Label(L.string(source.enabled ? "sources.turnOff" : "sources.turnOn"),
-                                      menuIcon: source.enabled ? "pause.circle" : "play.circle")
-                            }
-                            Button {
-                                UIPasteboard.general.string = "lx " + source.id
-                            } label: { Label(L.string("sources.copy"), menuIcon: "doc.on.doc") }
-                            Button(role: .destructive) {
-                                Task { await lxSources.remove(source) }
-                            } label: { Label(L.string("lx.delete"), menuIcon: "trash") }
-                        }
-                        .accessibilityIdentifier("sources.extra.lx." + source.id)
-                    }
-                }
-                if let extSources {
-                    ForEach(ext) { item in
-                        AlohaPreservedSettingsLink(id: "ext-\(item.id)", showsChevron: false) {
-                            Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
-                                .settingsGlassPage(store: settingsStore)
-                                .navigationTitle(L.string("ext.title"))
-                                .navigationBarTitleDisplayMode(.inline)
-                        } label: {
-                            row(artwork: "k-puzzle-purple",
-                                tint: settingsStore.settings.themeTeal, title: item.name,
-                                value: item.version, dimmed: !item.enabled)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                Task { await extSources.setEnabled(item, enabled: !item.enabled) }
-                            } label: {
-                                Label(L.string(item.enabled ? "sources.turnOff" : "sources.turnOn"),
-                                      menuIcon: item.enabled ? "pause.circle" : "play.circle")
-                            }
-                            Button(role: .destructive) {
-                                Task { await extSources.remove(item) }
-                            } label: { Label(L.string("ext.delete"), menuIcon: "trash") }
-                        }
-                        .accessibilityIdentifier("sources.extra.ext." + item.id)
-                    }
-                }
-                ForEach(servers) { server in
-                    Button { editingServer = MusicServerDraft(server) } label: {
-                        row(artwork: "k-server-blue", tint: accent, title: server.displayName,
-                            value: [server.summary, server.username]
-                                .filter { !$0.isEmpty }.joined(separator: " · "))
+                if let lxSources,
+                   matches(L.string("lx.title109"))
+                    || lxSources.sources.contains(where: { matches($0.info.name) }) {
+                    AlohaPreservedSettingsLink(id: "music-lx", showsChevron: false) {
+                        Form { LXSourcesSection(settingsStore: settingsStore, store: lxSources) }
+                            .settingsGlassPage(store: settingsStore)
+                            .navigationTitle(L.string("lx.title109"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row(artwork: "k-music-pink", tint: accent,
+                            title: L.string("lx.title109"),
+                            value: lxSources.sources.isEmpty ? nil
+                                : String(format: L.string("sources.kind.on"),
+                                         lxSources.sources.filter(\.enabled).count))
                     }
                     .buttonStyle(.plain)
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            MusicServerLibrary.shared.remove(server.id)
-                        } label: { Label(L.string("own.removeServer"), menuIcon: "trash") }
-                    }
-                    .accessibilityIdentifier("sources.extra.server." + server.id)
+                    .accessibilityIdentifier("sources.music.lx")
                 }
-                if let ownModel {
-                    ForEach(folders) { folder in
-                        AlohaPreservedSettingsLink(id: "folder-\(folder.id)", showsChevron: false) {
-                            Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
-                                .settingsGlassPage(store: settingsStore)
-                                .navigationTitle(L.string("music.platform.local"))
-                                .navigationBarTitleDisplayMode(.inline)
-                        } label: {
-                            row(artwork: "k-folder-blue", tint: settingsStore.settings.themeAmber,
-                                title: folder.name,
-                                value: String(format: L.string("home.tracksCount"), folder.songs))
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            if !folder.isDocuments {
-                                Button(role: .destructive) { ownModel.removeFolder(folder.id) } label: {
-                                    Label(L.string("lx.delete"), menuIcon: "trash")
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("sources.extra.folder." + folder.id)
+                if let extSources,
+                   matches(L.string("ext.title"))
+                    || extSources.extensions.contains(where: { matches($0.name) }) {
+                    AlohaPreservedSettingsLink(id: "music-extensions", showsChevron: false) {
+                        Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
+                            .settingsGlassPage(store: settingsStore)
+                            .navigationTitle(L.string("ext.title"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row(artwork: "k-puzzle-purple",
+                            tint: settingsStore.settings.themeTeal,
+                            title: L.string("ext.title"),
+                            value: extSources.extensions.isEmpty ? nil
+                                : String(format: L.string("sources.kind.on"),
+                                         extSources.extensions.filter(\.enabled).count))
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sources.music.extensions")
+                }
+                if let ownModel,
+                   matches(L.string("own.serversTitle"))
+                    || ownModel.servers.contains(where: { matches($0.displayName) }) {
+                    AlohaPreservedSettingsLink(id: "music-servers", showsChevron: false) {
+                        Form { MusicServersSection(own: ownModel, settingsStore: settingsStore) }
+                            .settingsGlassPage(store: settingsStore)
+                            .navigationTitle(L.string("own.serversTitle"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row(artwork: "k-server-blue", tint: accent,
+                            title: L.string("own.serversTitle"),
+                            value: ownModel.servers.isEmpty ? nil
+                                : String(format: L.string("sources.kind.servers"),
+                                         ownModel.servers.count))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sources.music.servers")
+                }
+                if let ownModel,
+                   matches(L.string("music.platform.local"))
+                    || ownModel.folders.contains(where: { matches($0.name) }) {
+                    AlohaPreservedSettingsLink(id: "music-local", showsChevron: false) {
+                        Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
+                            .settingsGlassPage(store: settingsStore)
+                            .navigationTitle(L.string("music.platform.local"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row(artwork: "k-folder-blue",
+                            tint: settingsStore.settings.themeAmber,
+                            title: L.string("music.platform.local"),
+                            value: ownModel.localSongs > 0
+                                ? String(format: L.string("home.tracksCount"),
+                                         ownModel.localSongs)
+                                : nil)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sources.music.local")
                 }
             }
         }

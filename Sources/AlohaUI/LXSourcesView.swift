@@ -112,22 +112,26 @@ struct LXSourcesSection: View {
             set: { enabled in Task { await store.setEnabled(source, enabled: enabled) } }
         )) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(source.info.name)
-                    Text(sourceDetail(source))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    // (1.0.103, G23) A source that loaded once
-                    // but now fails to load says so on its own
-                    // row, instead of silently never answering
-                    // (Yingxia `MusicLXSources.refresh`,
-                    // `MusicLXSources.swift:443-445` records the
-                    // failure in the source's health).
-                    if store.loadFailedIDs.contains(source.id) {
-                        Text(L.string("lx.loadFailed"))
+                // Yingxia card (MusicSourcePages.swift:405-427):
+                // the name area is a link to the source's own
+                // page (address/update live there), the switch
+                // stays on the row.
+                AlohaPreservedSettingsLink(id: "lx-\(source.id)", showsChevron: false) {
+                    AlohaLXSourcePage(settingsStore: settingsStore, store: store,
+                                      sourceID: source.id, fallback: source)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(source.info.name)
+                        Text(sourceDetail(source))
                             .font(.caption)
-                            .foregroundStyle(settingsStore.settings.themeAmber)
+                            .foregroundStyle(.secondary)
+                        if store.loadFailedIDs.contains(source.id) {
+                            Text(L.string("lx.loadFailed"))
+                                .font(.caption)
+                                .foregroundStyle(settingsStore.settings.themeAmber)
+                        }
                     }
+                    .contentShape(Rectangle())
                 }
                 Spacer(minLength: 8)
                 Button(role: .destructive) {

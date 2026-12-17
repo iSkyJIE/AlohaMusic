@@ -868,6 +868,8 @@
 "sources.filter.all" = "全部";
 "sources.filter.accounts" = "账户";
 "sources.filter.music" = "音乐";
+"sources.kind.on" = "已开 %lld 个";
+"sources.kind.servers" = "%lld 个服务器";
 "sources.stat.sources" = "来源";
 "sources.find" = "查找订阅中的站点";
 "sources.clear" = "清除";

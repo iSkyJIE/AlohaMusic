@@ -868,6 +868,8 @@
 "sources.filter.all" = "All";
 "sources.filter.accounts" = "Accounts";
 "sources.filter.music" = "Music";
+"sources.kind.on" = "%lld on";
+"sources.kind.servers" = "%lld servers";
 "sources.stat.sources" = "Sources";
 "sources.find" = "Find a source in subscriptions";
 "sources.clear" = "Clear";
