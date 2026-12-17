@@ -477,7 +477,11 @@ struct AlohaPluginApprovalView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if case .install = mode, !keepsApproval {
+                // No install-only for the 官方源: installed
+                // must mean parsing works, a fresh sandbox
+                // install that stays disabled reads as "no
+                // audio source" (Jack 2026-12-17).
+                if case .install = mode, !keepsApproval, manifest.id != "aloha-channels" {
                     Button(L.string("plugin.confirm.installOnly")) { decide(.install) }
                         .buttonStyle(.borderless)
                         .frame(maxWidth: .infinity)
