@@ -140,6 +140,14 @@ private struct AlohaMainNavigation: View {
         case .library: chromeShortcut == .cloud || chromeShortcut == .recents || chromeShortcut == .downloaded || chromeShortcut == .collections ? chromeShortcut : .library
         case .history: .recents
         case .cache: .downloaded
+        // 收藏 tab is the collections page itself (Jack
+        // 2026-12-16 标签栏收藏同步), so its landscape
+        // shortcut is .collections — without this the
+        // root overlay gate expected nil and rotating
+        // from portrait 收藏 never raised Cover Flow
+        // (Jack 2026-12-17), while the plugin section
+        // already maps .favorites to .collections.
+        case .favorites: .collections
         case .more: chromeShortcut
         default: nil
         }
@@ -836,6 +844,7 @@ private struct AlohaMainNavigation: View {
             case .library: .library
             case .history: .recents
             case .cache: .downloaded
+            case .favorites: .collections
             default: nil
             }
         }
