@@ -556,15 +556,216 @@ extension MusicPlaylistReader {
             owner: Self.asString(entity["subtitle"]), songs: songs,
             total: rawTracks.count >= spotifyEmbedLimit ? nil : songs.count)
     }
+    // MARK: YouTube Music
+
+    /// YouTube Music's web API, as its site asks it: no key or
+    /// account for a public playlist, 100 songs a request
+    /// (Yingxia `readYouTube`,
+    /// `MusicPlaylistReadersGlobal.swift:106-128`). Jack
+    /// 2026-12-17: the top import is Yingxia's and works
+    /// Yingxia's way — read the list, match by name, review,
+    /// save — so the host reader is back; a YouTube platform
+    /// plugin, when installed, still reads first.
+    func readYouTube(_ id: String) async throws -> MusicImportedPlaylist {
+        let endpoint = URL(string: "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")!
+        let headers = ["Origin": "https://music.youtube.com", "Referer": "https://music.youtube.com/"]
+        func ask(_ fields: [String: Any]) async throws -> [String: Any] {
+            var body = fields
+            body["context"] = ["client": ["clientName": "WEB_REMIX", "clientVersion": "1.20251201.01.00", "hl": "en"]]
+            return try await postJSON(
+                endpoint, body: try JSONSerialization.data(withJSONObject: body),
+                agent: Self.safariAgent, headers: headers)
+        }
+        let first = try await ask(["browseId": id.hasPrefix("VL") ? id : "VL" + id])
+        guard var playlist = Self.youTubePage(first) else {
+            throw MusicPlaylistImportError.notFound
+        }
+        var token = Self.youTubeContinuation(first)
+        var pages = 0
+        while let next = token, playlist.songs.count < limit, pages < 60 {
+            try Task.checkCancellation()
+            let json = try await ask(["continuation": next])
+            let more = Self.youTubeSongs(json)
+            if more.isEmpty { break }
+            playlist.songs += more
+            token = Self.youTubeContinuation(json)
+            pages += 1
+        }
+        return playlist
+    }
+
+    /// (Yingxia `youTubePage`, `MusicPlaylistReadersGlobal.swift:130-140`.)
+    static func youTubePage(_ json: [String: Any]) -> MusicImportedPlaylist? {
+        let header = asDict(firstValue("musicResponsiveHeaderRenderer", in: json))
+            ?? asDict(firstValue("musicDetailHeaderRenderer", in: json))
+        guard let header, let name = runs(header["title"]), !name.isEmpty else { return nil }
+        let counts = [header["secondSubtitle"], header["subtitle"]]
+            .compactMap { runs($0) }.joined(separator: " ")
+        let total = counts.range(
+            of: #"([\d,]+)\s*(?:tracks?|songs?|videos?)"#, options: .regularExpression
+        ).flatMap { Int(counts[$0].filter(\.isNumber)) }
+        let thumbnails = asDictArray(
+            nested(firstValue("musicThumbnailRenderer", in: header), "thumbnail", "thumbnails"))
+        return MusicImportedPlaylist(
+            service: .youtube, name: name,
+            cover: thumbnails.last.flatMap({ asString($0["url"]) }).flatMap(URL.init(string:)),
+            owner: runs(header["straplineTextOne"]),
+            songs: youTubeSongs(json), total: total)
+    }
+
+    /// (Yingxia `youTubeSongs`, `MusicPlaylistReadersGlobal.swift:142-168`.)
+    static func youTubeSongs(_ json: [String: Any]) -> [MusicImportSong] {
+        // A playlist's own songs are on its shelf; an owner's page adds a shelf of suggestions after it.
+        let shelf = firstValue("musicPlaylistShelfRenderer", in: json) ?? json
+        return allValues("musicResponsiveListItemRenderer", in: shelf).compactMap { value in
+            guard let item = asDict(value) else { return nil }
+            let columns = asDictArray(item["flexColumns"]).map {
+                nested($0, "musicResponsiveListItemFlexColumnRenderer", "text")
+            }
+            guard let raw = columns.first.flatMap({ runs($0) }), !raw.isEmpty else { return nil }
+            let byline = columns.count > 1 ? asDictArray(nested(columns[1], "runs")) : []
+            // The artists link to artist pages; a video's uploader links to a channel.
+            var artists = byline.filter {
+                nested($0, "navigationEndpoint", "browseEndpoint") != nil
+            }.compactMap { asString($0["text"]) }
+            if artists.isEmpty {
+                artists = byline.compactMap { asString($0["text"]) }
+                    .filter { ![" & ", ", ", " • ", " · "].contains($0) }
+            }
+            let album = columns.count > 2 ? columns[2].flatMap({ runs($0) }) : nil
+            let length = asDictArray(item["fixedColumns"]).first.flatMap {
+                runs(nested($0, "musicResponsiveListItemFixedColumnRenderer", "text"))
+            }
+            let type = asString(nested(
+                asDictArray(nested(columns.first ?? nil, "runs")).first,
+                "navigationEndpoint", "watchEndpoint", "watchEndpointMusicSupportedConfigs",
+                "watchEndpointMusicConfig", "musicVideoType"))
+            var title = raw
+            // Songs ("ATV") carry clean names; music videos and uploads carry the video's title.
+            if type != "MUSIC_VIDEO_TYPE_ATV" {
+                let cleaned = cleanVideoTitle(raw, channel: artists.first ?? "")
+                title = cleaned.title
+                if let artist = cleaned.artist { artists = MusicPlaylistText.split(artist) }
+            }
+            artists = artists.map { channelName($0) }.filter { !$0.isEmpty }
+            return MusicImportSong(
+                title: title, artists: artists,
+                album: album.flatMap { $0.isEmpty ? nil : $0 },
+                duration: seconds(length))
+        }
+    }
+
+    /// Words in a video title's brackets that describe the video, not the song
+    /// (Yingxia `videoWords`, `MusicPlaylistReadersGlobal.swift:171-172`).
+    static let videoWords = [
+        "official", "video", "audio", "lyric", "lyrics", "visualizer", "mv", "m/v", "hd", "4k",
+        "hq", "color coded", "官方", "歌词", "歌詞", "动态", "動態", "高音质", "高音質", "完整版", "公式",
+    ]
+
+    /// "Artist - Song (Official Music Video)" as the song and its artist
+    /// (Yingxia `cleanVideoTitle`, `MusicPlaylistReadersGlobal.swift:176-190`).
+    static func cleanVideoTitle(_ title: String, channel: String) -> (title: String, artist: String?) {
+        var text = title
+        let bracket = try! NSRegularExpression(pattern: #"\s*[\(\[（【「]([^\)\]）】」]*)[\)\]）】」]"#)
+        for match in bracket.matches(
+            in: text, range: NSRange(text.startIndex..., in: text)).reversed()
+        {
+            guard let inner = Range(match.range(at: 1), in: text),
+                let whole = Range(match.range, in: text)
+            else { continue }
+            let words = text[inner].lowercased()
+            if videoWords.contains(where: { words.range(of: $0, options: .caseInsensitive) != nil }) {
+                text.removeSubrange(whole)
+            }
+        }
+        text = text.trimmingCharacters(in: .whitespaces)
+        for separator in [" - ", " – ", " — ", " | "] {
+            guard let range = text.range(of: separator) else { continue }
+            let left = text[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+            let right = text[range.upperBound...].trimmingCharacters(in: .whitespaces)
+            guard !left.isEmpty, !right.isEmpty else { continue }
+            // "Song | Artist" when the channel's name is on the right.
+            if separator == " | "
+                || MusicMatching.normalize(right) == MusicMatching.normalize(channelName(channel))
+            {
+                return (left, right)
+            }
+            return (right, left)
+        }
+        return (text, nil)
+    }
+
+    /// "Artist - Topic", "ArtistVEVO", "Artist Official": the artist
+    /// (Yingxia `channelName`, `MusicPlaylistReadersGlobal.swift:193-199`).
+    static func channelName(_ name: String) -> String {
+        var text = name
+        for suffix in [" - Topic", "VEVO", " Official", " official", "官方頻道", "官方频道", "官方"]
+        where text.hasSuffix(suffix) {
+            text = String(text.dropLast(suffix.count))
+        }
+        return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// (Yingxia `youTubeContinuation`, `MusicPlaylistReadersGlobal.swift:201-203`.)
+    static func youTubeContinuation(_ json: [String: Any]) -> String? {
+        asString(nested(firstValue("continuationCommand", in: json), "token"))
+            ?? asString(nested(firstValue("nextContinuationData", in: json), "continuation"))
+    }
+
+    /// A text's runs joined (Yingxia `runs`,
+    /// `MusicPlaylistReadersGlobal.swift:206-209`).
+    static func runs(_ text: Any?) -> String? {
+        guard let dict = asDict(text) else { return nil }
+        guard let parts = dict["runs"] as? [Any] else { return asString(dict["simpleText"]) }
+        return parts.compactMap { asString(asDict($0)?["text"]) }.joined()
+    }
+
+    /// The first value under `key`, depth first (Yingxia
+    /// `first`, `MusicPlaylistReadersGlobal.swift:212-222`).
+    static func firstValue(_ key: String, in json: Any) -> Any? {
+        switch json {
+        case let dict as [String: Any]:
+            if let value = dict[key] { return value }
+            for value in dict.values {
+                if let found = firstValue(key, in: value) { return found }
+            }
+            return nil
+        case let values as [Any]:
+            for value in values {
+                if let found = firstValue(key, in: value) { return found }
+            }
+            return nil
+        default: return nil
+        }
+    }
+
+    /// Every value under `key`, in document order (Yingxia
+    /// `all`, `MusicPlaylistReadersGlobal.swift:225-239`).
+    static func allValues(_ key: String, in json: Any) -> [Any] {
+        var found: [Any] = []
+        func walk(_ value: Any) {
+            switch value {
+            case let dict as [String: Any]:
+                if let match = dict[key] { found.append(match); return }
+                // Dictionaries have no order, but the lists inside them do.
+                for key in dict.keys.sorted() { walk(dict[key]!) }
+            case let values as [Any]: values.forEach(walk)
+            default: break
+            }
+        }
+        walk(json)
+        return found
+    }
 }
 
 // MARK: - Service channel id
 
 extension MusicPlaylistService {
-    /// The channel id whose aloha- plugin source reads this
+    /// The channel id whose platform plugin reads this
     /// service's playlists (`catalog@1.getPlaylistDetail`), or
-    /// nil for YouTube (its own platform plugin, routed by the
-    /// UI) and pasted text (parsed by the host).
+    /// nil for pasted text (parsed by the host). YouTube's is
+    /// its platform plugin; without one the host Yingxia
+    /// reader reads it (Jack 2026-12-17).
     public var channelID: String? {
         switch self {
         case .netease: "netease"
@@ -575,7 +776,8 @@ extension MusicPlaylistService {
         case .qishui: "qishui"
         case .appleMusic: "apple"
         case .spotify: "spotify"
-        case .youtube, .text: nil
+        case .youtube: "youtube"
+        case .text: nil
         }
     }
 }

@@ -6189,13 +6189,25 @@ struct AlohaOfficialSourcePage<Content: View>: View {
     }
 
     /// The address the listener added; with none added, the
-    /// installed 官方源 plugin's name — its source document
-    /// address is the plugin's own, never hardcoded here
-    /// (Jack 2026-12-14: nothing built in).
+    /// installed 官方源 plugin's own declared source
+    /// document address (manifest `sources[].address`), so
+    /// the 地址 row shows the URL like an LX source page
+    /// (Jack 2026-12-17 screenshot: it showed only the name
+    /// 官方源）. The address is the plugin's own, never
+    /// hardcoded here (Jack 2026-12-14: nothing built in);
+    /// older plugin builds without the declaration fall
+    /// back to the plugin name until updated.
     private var address: String {
-        subscription.officialSourceURL?.absoluteString
-            ?? pluginManager.plugin("aloha-channels")?.manifest.name.localized
-            ?? L.string("sources.official")
+        if let added = subscription.officialSourceURL {
+            return added.absoluteString
+        }
+        let manifest = pluginManager.plugin("aloha-channels")?.manifest
+        if let declared = manifest?.sources
+            .first(where: { $0.id == "aloha-original" })?.address,
+           !declared.isEmpty {
+            return declared
+        }
+        return manifest?.name.localized ?? L.string("sources.official")
     }
 
     /// LX detail line (`AlohaLXSourcePage.detail`):

@@ -962,6 +962,12 @@ enum AlohaChannelPlugin {
             throw MusicPlaylistImportError.unrecognized
         }
         guard let plugin = platform(id) else {
+            // YouTube reads Yingxia's way with no gate (Jack
+            // 2026-12-17): the host reader needs no account and
+            // no source; matching is what needs sources.
+            if link.service == .youtube {
+                return try await MusicPlaylistReader().readHost(link)
+            }
             // Host Yingxia readers (MusicPlaylistReaders.swift)
             // behind the official-source gate.
             guard hostAvailable(id) else {

@@ -288,8 +288,16 @@ struct LXSourcesSection: View {
 
 /// Yingxia `LXSourcePage` (App/SettingsView.swift:420-509):
 /// one source's own page — use toggle + detail/cooldown
-/// footer, address + update (only with an origin), remove
-/// with confirmation + note footer. Title is the source name.
+/// footer, address + update, remove with confirmation +
+/// note footer. Title is the source name. The address is
+/// the source's update URL (its script's @updateUrl, else
+/// the URL it was imported from), so a file-imported
+/// source shows its 网址 too (Jack 2026-12-17: file imports
+/// showed no address — Yingxia `LXSourcePage`,
+/// SettingsView.swift:483-495, shows the section only
+/// with an origin, and a file import has none); with no
+/// update URL the script's @homepage stands in, and the
+/// update button only shows when an update URL exists.
 struct AlohaLXSourcePage: View {
     let settingsStore: PluginSettingsStore
     @ObservedObject var store: LXSourceLibraryStore
@@ -328,10 +336,10 @@ struct AlohaLXSourcePage: View {
             }
             .settingsGlassRows(store: settingsStore, glow: true)
 
-            if let origin = current.origin, !origin.isEmpty {
+            if !address.isEmpty {
                 Section {
                     LabeledContent {
-                        Text(origin)
+                        Text(address)
                             .lineLimit(3)
                             .multilineTextAlignment(.trailing)
                             .textSelection(.enabled)
@@ -340,15 +348,17 @@ struct AlohaLXSourcePage: View {
                                           title: L.string("lx.address"),
                                           titleColor: .primary)
                     }
-                    Button {
-                        Task { await update() }
-                    } label: {
-                        SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
-                                            title: L.string("lx.updateSource"),
-                                            busy: updating,
-                                            titleColor: .primary)
+                    if !current.updateURL.isEmpty {
+                        Button {
+                            Task { await update() }
+                        } label: {
+                            SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
+                                                title: L.string("lx.updateSource"),
+                                                busy: updating,
+                                                titleColor: .primary)
+                        }
+                        .disabled(updating)
                     }
-                    .disabled(updating)
                 } footer: {
                     if let updateMessage { Text(updateMessage) }
                 }
@@ -383,6 +393,15 @@ struct AlohaLXSourcePage: View {
         .task {
             coolingUntil = store.health?.coolingUntil(prefix: "lx:\(sourceID)|")
         }
+    }
+
+    /// The 网址 row's value: update URL (@updateUrl, else
+    /// import origin), else the script's @homepage. Empty
+    /// only when the script declares neither and was not
+    /// imported from a URL — then there is no address to
+    /// show.
+    private var address: String {
+        current.updateURL.isEmpty ? current.info.homepage : current.updateURL
     }
 
     /// Yingxia detail (MusicPlayerViews.swift:1001-1003):

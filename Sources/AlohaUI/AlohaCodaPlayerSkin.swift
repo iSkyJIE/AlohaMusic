@@ -8206,7 +8206,7 @@ private struct AlohaQualityWaveMark: Shape {
 /// also sets the active network's expected tier, as Coda's
 /// official row does (:292-294, :627-638). Membership badge
 /// has no Aloha data and is omitted from the header.
-private struct AlohaSourcePickerSheet: View {
+struct AlohaSourcePickerSheet: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var accounts = AlohaAccountStore.shared

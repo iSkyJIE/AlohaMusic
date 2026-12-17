@@ -170,6 +170,8 @@ struct NowPlayingView: View {
                 }
             case .channels:
                 ChannelsSheet(player: player)
+            case .sourcePicker:
+                AlohaSourcePickerSheet(player: player)
             case .sound:
                 NavigationStack {
                     MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber)
@@ -194,6 +196,9 @@ struct NowPlayingView: View {
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
             averageColor.load(url: player.currentCoverURL)
+            // PlaybackSourcePicker dismisses when the song
+            // moves on, as in the 简约 skin.
+            if menuSheet == .sourcePicker { menuSheet = nil }
         }
         .onChange(of: panel) { _, _ in showsTiming = false }
         .task(id: player.currentTrack?.videoId) {
@@ -1903,6 +1908,9 @@ enum MoreMenuSheet: Identifiable {
     case lyricsAppearance
     case channels
     case sound
+    /// Coda's 音源优选 picker, for the four Yingxia skins
+    /// (the 简约 skin opens it from its quality badge).
+    case sourcePicker
 
     var id: Self { self }
 }
@@ -2028,6 +2036,7 @@ struct NowPlayingMoreMenu: View, Equatable {
         var offersQuality: Bool
         var qualityFormat: MusicAudioFormat?
         var changingQuality: Bool
+        var qualityLevel: AlohaExpectedQualityLevel?
         var defaultQuality: AudioQualityPreference
         var soundSummary: String
         var downloadSaved: Bool
@@ -2088,6 +2097,7 @@ struct NowPlayingMoreMenu: View, Equatable {
             offersQuality: player.offersQuality,
             qualityFormat: player.currentQualityFormat,
             changingQuality: player.changingQuality,
+            qualityLevel: player.currentQualityLevel,
             defaultQuality: player.defaultAudioQuality,
             soundSummary: MusicSoundController.shared.summary,
             downloadSaved: saved != nil,
@@ -2314,6 +2324,27 @@ struct NowPlayingMoreMenu: View, Equatable {
         // { MusicQualityMenu() }` then Sound, then download).
         if player.offersQuality {
             MusicQualityMenu(player: player)
+        }
+        // Coda's 音源优选 (PlaybackSourcePicker.swift:12-147),
+        // which only the 简约 skin could open, from its quality
+        // badge (NowPlayingQualityControl.swift:69-78). Jack
+        // 2026-12-17: the other four skins get it here in the
+        // "…" menu instead of a badge, so their layouts stay
+        // Yingxia's. Same sheet, same guard (a current track,
+        // no switch in flight), the served tier as the second
+        // line like the quality row above. 简约 keeps its badge
+        // alone — no duplicate entry there.
+        if !coda, player.currentTrack != nil {
+            Button {
+                menuSheet = .sourcePicker
+            } label: {
+                Label(L.string("coda.sourcePicker.title"),
+                      menuIcon: player.changingQuality ? "hourglass" : "waveform")
+                Text(player.currentQualityLevel?.title
+                     ?? L.string("play.quality.title"))
+            }
+            .disabled(player.changingQuality)
+            .accessibilityIdentifier("music.sourcePicker")
         }
         // (1.0.106) Sound, after Quality and before download
         // (Yingxia `MusicSoundMenuButton`,
