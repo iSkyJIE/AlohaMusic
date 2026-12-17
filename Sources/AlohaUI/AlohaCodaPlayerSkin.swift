@@ -1230,7 +1230,7 @@ struct CodaPlayerSkinView: View {
                 }
                 .id(AlohaSongCommentsStore.key(for: track))
                 .accessibilityIdentifier("iPadAddToPlaylistButton")
-                menu.frame(width: 44, height: 44)
+                menu.equatable().frame(width: 44, height: 44)
             }
         }
     }
