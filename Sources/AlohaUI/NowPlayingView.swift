@@ -1915,7 +1915,7 @@ private struct LyricsScriptMenu: View {
 
     var body: some View {
         Menu {
-            Picker(L.string("nowplaying.convertScript"), selection: $store.script) {
+            Picker(L.string("nowplaying.convertScript"), selection: Binding(get: { store.script }, set: { store.script = $0 })) {
                 ForEach(LyricsScript.allCases, id: \.self) { script in
                     Text(script.label).tag(script)
                 }
