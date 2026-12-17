@@ -1444,6 +1444,25 @@ struct AlohaCoverFlowRootOverlay: View {
                     ThemeBackdrop(settings: settings)
                         .ignoresSafeArea()
                 }
+                // Stationary theme canvas under the push:
+                // Coda hides the page container outright
+                // while Cover Flow is up (hidesNew opacity
+                // 0, IOSMainWindow.swift:1425-1442), so the
+                // ordinary page under the row is never
+                // shown in landscape. Aloha's row backdrop
+                // travels with the row, so the strip it
+                // vacates exposed the white list page
+                // beneath mid-push — the white flash on
+                // every shortcut switch (Jack video
+                // 2026-12-16). This un-offset canvas is
+                // that hidden container: same theme, so
+                // the push reads as one surface.
+                if miniBarStyle == .coda, orientation.isLandscape,
+                   displayed != nil || leaving != nil,
+                   let canvas = shown?.settings ?? leaving?.settings ?? settings {
+                    ThemeBackdrop(settings: canvas)
+                        .ignoresSafeArea()
+                }
                 // Leaving row under incoming row, both
                 // opaque, one push (PhoneCoverFlow.swift:
                 // 395-420). Each carries its own backdrop
