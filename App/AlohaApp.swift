@@ -137,7 +137,7 @@ private struct AlohaMainNavigation: View {
         switch selection {
         case .recommend: .recommend
         case .explore: .explore
-        case .library: chromeShortcut == .cloud || chromeShortcut == .collections ? chromeShortcut : .library
+        case .library: chromeShortcut == .cloud || chromeShortcut == .recents || chromeShortcut == .downloaded || chromeShortcut == .collections ? chromeShortcut : .library
         case .history: .recents
         case .cache: .downloaded
         case .more: chromeShortcut
@@ -175,7 +175,7 @@ private struct AlohaMainNavigation: View {
         let shortcut = landscapeShortcut
         let trailing = shortcut == .cloud || shortcut == .recents
             || shortcut == .downloaded || shortcut == .collections
-        let inLibrary = shortcut == .cloud || shortcut == .collections
+        let inLibrary = trailing
         let base = trailing
             ? (selection == .more ? (inLibrary ? 2 : 1) : (inLibrary ? 1 : 0))
             : 0
@@ -555,9 +555,11 @@ private struct AlohaMainNavigation: View {
         let target: MainTab = switch shortcut {
         case .recommend: .recommend
         case .explore: .explore
-        case .library, .cloud, .collections: .library
-        case .recents: .history
-        case .downloaded: .cache
+        // All four trailing shortcuts are library
+        // destinations (Coda GlassTabBar.swift:380,
+        // IOSMainWindow.swift:1293-1305), never sections
+        // folded into More.
+        case .library, .cloud, .recents, .downloaded, .collections: .library
         }
         // Already on that shortcut: pop to root only,
         // no page push (Coda `slide` guard,
@@ -587,14 +589,15 @@ private struct AlohaMainNavigation: View {
         let foldedShowing = selection == .more
             && !barTabs.contains(target)
             && moreShortcutTarget == target
-            && paths[.more]?.count == (shortcut == .cloud || shortcut == .collections ? 2 : 1)
+            && paths[.more]?.count == (shortcut == .recommend || shortcut == .explore ? 1 : 2)
         if shortcut == landscapeShortcut, target == selection || foldedShowing {
             chromeShortcut = shortcut
             // Folded page already up: a true no-op —
             // resetting More's path is the reload.
             if foldedShowing { return }
-            if shortcut == .cloud || shortcut == .collections {
-                // Already on 云盘/收藏： a true no-op, never
+            if shortcut == .cloud || shortcut == .recents
+                || shortcut == .downloaded || shortcut == .collections {
+                // Already on a trailing page: a true no-op, never
                 // a pop back to the library root.
                 return
             } else if shortcut == .library {
@@ -672,7 +675,13 @@ private struct AlohaMainNavigation: View {
             if shortcut == .library {
                 paths[.library] = NavigationPath()
             }
-            openSection(target, libraryRoute: shortcut == .cloud ? .cloud : shortcut == .collections ? .collections : nil)
+            openSection(target, libraryRoute: switch shortcut {
+                case .cloud: .cloud
+                case .recents: .recents
+                case .downloaded: .downloaded
+                case .collections: .collections
+                case .recommend, .explore, .library: nil
+                })
         }
         if let prepared, let index = barTabs.firstIndex(of: visible) {
             prepared.run(forward: forward, tab: index,
@@ -814,7 +823,8 @@ private struct AlohaMainNavigation: View {
             // the pushed page must not overwrite the
             // mark (path [library, cloud/collections]).
             if tab == .library,
-               chromeShortcut == .cloud || chromeShortcut == .collections,
+               chromeShortcut == .cloud || chromeShortcut == .recents
+                   || chromeShortcut == .downloaded || chromeShortcut == .collections,
                (paths[.more]?.count ?? 0) >= 2 { return }
             moreShortcutTarget = tab
             chromeShortcut = switch tab {

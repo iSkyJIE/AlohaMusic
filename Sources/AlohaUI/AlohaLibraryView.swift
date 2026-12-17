@@ -496,8 +496,19 @@ private struct AlohaLibraryPressStyle: PrimitiveButtonStyle {
 /// library tab, path = [.cloud] / [.collections]) —
 /// neither lands on the library root, and 收藏 is the
 /// collections page （收藏的专辑/歌手）, not 喜欢的歌曲.
+/// Coda's trailing shortcuts are all destinations in
+/// the one library path (GlassTabBar.swift:375-380
+/// `LandscapeShortcut.library(Destination)`, trailing
+/// cloud/recents/downloaded/collections;
+/// IOSMainWindow.swift:1293-1305 `libraryPath =
+/// [destination]`, back pops it :1015). Aloha folded
+/// recents/downloaded into More as sections of their
+/// own, so a stale More top resurfaced instead of the
+/// tapped page and its row publisher never landed —
+/// mutual crossing + blank page (Jack 2026-12-16,
+/// still so in 295). All four are library routes now.
 enum AlohaLibraryRoute: Hashable {
-    case cloud, collections
+    case cloud, recents, downloaded, collections
 }
 
 private enum AlohaLibraryDestination: Hashable {
@@ -678,6 +689,11 @@ struct AlohaLibraryView: View {
             switch route {
             case .cloud:
                 AlohaCloudSongsView(viewModel: viewModel)
+            case .recents:
+                HistoryAllView(viewModel: viewModel)
+            case .downloaded:
+                MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                                   player: viewModel.player, viewModel: viewModel)
             case .collections:
                 collectionsPage
             }

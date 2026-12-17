@@ -1898,13 +1898,13 @@ struct AlohaHomeView: View {
                         chrome.requestLogin()
                         return
                     }
+                    // Coda: all four trailing shortcuts are
+                    // library destinations (GlassTabBar.swift:
+                    // 380, IOSMainWindow.swift:1293-1305).
                     let tab: AlohaMainTab = switch shortcut {
                     case .recommend: .recommend
                     case .explore: .explore
-                    case .library, .cloud: .library
-                    case .recents: .history
-                    case .downloaded: .cache
-                    case .collections: .favorites
+                    case .library, .cloud, .recents, .downloaded, .collections: .library
                     }
                     // Already there: 音乐库 pops its stack
                     // to root (applyShortcut :1295), every
@@ -1928,7 +1928,13 @@ struct AlohaHomeView: View {
                     var path = NavigationPath()
                     path.append(AlohaHomeRoute.more)
                     path.append(tab)
-                    if shortcut == .cloud { path.append(AlohaLibraryRoute.cloud) }
+                    switch shortcut {
+                    case .cloud: path.append(AlohaLibraryRoute.cloud)
+                    case .recents: path.append(AlohaLibraryRoute.recents)
+                    case .downloaded: path.append(AlohaLibraryRoute.downloaded)
+                    case .collections: path.append(AlohaLibraryRoute.collections)
+                    case .recommend, .explore, .library: break
+                    }
                     // Still transaction (PhoneCoverFlow.swift:
                     // 413-415 navigate behind the picture):
                     // the root row overlay is the one push;
