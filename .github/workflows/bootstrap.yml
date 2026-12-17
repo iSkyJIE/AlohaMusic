@@ -2,7 +2,7 @@ name: Bootstrap
 on:
   workflow_dispatch:
   push:
-    paths: [fouritems-bootstrap.zip]
+    paths: [globalsearchcoda-bootstrap.zip]
 permissions:
   contents: write
 jobs:
@@ -13,10 +13,10 @@ jobs:
         with:
           ref: dev
       - run: |
-          unzip -o fouritems-bootstrap.zip
-          rm -f fouritems-bootstrap.zip .github/workflows/bootstrap.yml
+          unzip -o globalsearchcoda-bootstrap.zip
+          rm -f globalsearchcoda-bootstrap.zip .github/workflows/bootstrap.yml
           git config user.name iSkyJIE
           git config user.email xpcity@msn.com
           git add -A
-          git commit -m "FourItems"
+          git commit -m "GlobalSearchCoda"
           git push origin dev
