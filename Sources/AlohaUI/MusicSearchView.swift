@@ -173,6 +173,17 @@ struct MusicSearchView: View {
     @State private var youtubeTracks: [PlaylistTrack] = []
     @State private var appleSongs: [AppleMusicMetadata] = []
     @State private var appleAlbums: [AppleMusicMetadata] = []
+    /// Coda explore search joined into global search (Jack
+    /// 2026-12-17): artists / albums / playlists from every
+    /// browsing platform plugin, as 探索 asks them (Coda
+    /// `SearchView.swift:18-21`, `AggregateSearch.swift:
+    /// 104-123`). Songs already came through
+    /// `AlohaGlobalPlugin.searchTracks`; these open on
+    /// their own platform through `AlohaBrowseRoute`, the
+    /// same destinations explore's cards use.
+    @State private var pluginArtists: [AlohaSearchArtistHit] = []
+    @State private var pluginAlbums: [AlohaSearchAlbumHit] = []
+    @State private var pluginPlaylists: [AlohaSearchPlaylistHit] = []
     @State private var failures: [MusicPlatform] = []
     /// The per-platform reason, by platform, for the all-failed error state (Yingxia
     /// `MusicView.failureDetails`, `MusicView.swift:352-354`): the search that failed
@@ -274,6 +285,31 @@ struct MusicSearchView: View {
         appleAlbums.filter { matchesDecade($0) && matchesApplePlatform() }
     }
 
+    /// Plugin hits carry no year/genre/language label, so a
+    /// filter that needs one hides them — the unlabelled
+    /// rule (`MusicSearchFilter.swift:9-10`). The platform
+    /// filter only names the four catalogs / YouTube /
+    /// Apple, so a plugin hit passes it only unfiltered or
+    /// as the YouTube pick.
+    private func matchesPluginPlatform(_ provider: String) -> Bool {
+        guard let platformFilter else { return true }
+        return platformFilter == .youtube && provider == "youtube"
+    }
+
+    private var filteredPluginArtists: [AlohaSearchArtistHit] {
+        guard decadeFilter == nil, genreFilter == nil, languageFilter == nil else { return [] }
+        return pluginArtists.filter { matchesPluginPlatform($0.platform.provider) }
+    }
+
+    private var filteredPluginAlbums: [AlohaSearchAlbumHit] {
+        guard decadeFilter == nil else { return [] }
+        return pluginAlbums.filter { matchesPluginPlatform($0.platform.provider) }
+    }
+
+    private var filteredPluginPlaylists: [AlohaSearchPlaylistHit] {
+        pluginPlaylists.filter { matchesPluginPlatform($0.platform.provider) }
+    }
+
     /// Whether any filter is active right now.
     private var hasActiveFilters: Bool {
         decadeFilter != nil || genreFilter != nil || languageFilter != nil || platformFilter != nil
@@ -288,12 +324,17 @@ struct MusicSearchView: View {
         case .songs:
             return (!results.isEmpty || !youtubeTracks.isEmpty) && filteredTracks.isEmpty && filteredYouTubeTracks.isEmpty && filteredAppleSongs.isEmpty
         case .artists:
-            return !artistTracksBase.isEmpty && artistTracks.isEmpty
+            return (!artistTracksBase.isEmpty || !pluginArtists.isEmpty)
+                && artistTracks.isEmpty && filteredPluginArtists.isEmpty
         case .albums:
-            return (collections.contains { $0.kind == .album } || !appleAlbums.isEmpty)
-                && filteredCollections.filter { $0.kind == .album }.isEmpty && filteredAppleAlbums.isEmpty
+            return (collections.contains { $0.kind == .album } || !appleAlbums.isEmpty
+                    || !pluginAlbums.isEmpty)
+                && filteredCollections.filter { $0.kind == .album }.isEmpty
+                && filteredAppleAlbums.isEmpty && filteredPluginAlbums.isEmpty
         case .playlists:
-            return !collections.isEmpty && filteredCollections.filter { $0.kind == .playlist }.isEmpty
+            return (!collections.isEmpty || !pluginPlaylists.isEmpty)
+                && filteredCollections.filter { $0.kind == .playlist }.isEmpty
+                && filteredPluginPlaylists.isEmpty
         }
     }
 
@@ -782,7 +823,7 @@ struct MusicSearchView: View {
                                    actionPerform: { clearFilters() },
                                    settings: viewModel.settingsStore.settings)
                     }
-                } else if results.isEmpty, youtubeTracks.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
+                } else if results.isEmpty, youtubeTracks.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty, pluginArtists.isEmpty, pluginAlbums.isEmpty, pluginPlaylists.isEmpty {
                     if allCatalogsFailed {
                         // Every catalog failed: Yingxia's `ErrorState` with the
                         // per-platform failure details (`MusicView.swift:299-302`,
@@ -888,6 +929,9 @@ struct MusicSearchView: View {
                 collections = []
                 appleSongs = []
                 appleAlbums = []
+                pluginArtists = []
+                pluginAlbums = []
+                pluginPlaylists = []
                 failures = []
                 failureDetails = [:]
                 hasSearched = false
@@ -1180,9 +1224,9 @@ struct MusicSearchView: View {
     private var globalResultCount: Int {
         switch selectedKind {
         case .songs: return filteredTracks.count + filteredYouTubeTracks.count + filteredAppleSongs.count
-        case .artists: return artistTracks.count
-        case .albums: return filteredCollections.filter { $0.kind == .album }.count + filteredAppleAlbums.count
-        case .playlists: return filteredCollections.filter { $0.kind == .playlist }.count
+        case .artists: return artistTracks.count + filteredPluginArtists.count
+        case .albums: return filteredCollections.filter { $0.kind == .album }.count + filteredAppleAlbums.count + filteredPluginAlbums.count
+        case .playlists: return filteredCollections.filter { $0.kind == .playlist }.count + filteredPluginPlaylists.count
         }
     }
 
@@ -1468,6 +1512,25 @@ struct MusicSearchView: View {
     /// Yingxia's search page.
     @ViewBuilder
     private var artistsSection: some View {
+        // Coda explore artist hits (Jack 2026-12-17): the
+        // platforms' own artists, opening their artist page
+        // as explore's artist cards do.
+        if !filteredPluginArtists.isEmpty {
+            Section {
+                ForEach(filteredPluginArtists) { hit in
+                    NavigationLink(value: AlohaBrowseRoute.artist(
+                        hit.artist, provider: hit.platform.provider)) {
+                        pluginHitRow(title: hit.artist.name,
+                                     subtitle: hit.platform.descriptor.name,
+                                     coverURL: hit.artist.coverURL,
+                                     symbol: "music.mic")
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        }
         if !artistTracks.isEmpty {
             Section {
                 selectButtonRow(tracks: artistTracks)
@@ -1575,6 +1638,26 @@ struct MusicSearchView: View {
                 Text(L.string("apple.metadataOnlyNote"))
             }
         }
+        // Coda explore album hits (Jack 2026-12-17), after
+        // the channel collections and Apple metadata.
+        if !filteredPluginAlbums.isEmpty {
+            Section {
+                ForEach(filteredPluginAlbums) { hit in
+                    NavigationLink(value: AlohaBrowseRoute.album(
+                        hit.album, provider: hit.platform.provider, current: .explore)) {
+                        pluginHitRow(
+                            title: hit.album.title,
+                            subtitle: [hit.album.artistName, hit.platform.descriptor.name]
+                                .filter { !$0.isEmpty }.joined(separator: " · "),
+                            coverURL: hit.album.coverURL,
+                            symbol: "square.stack")
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        }
     }
 
     @ViewBuilder
@@ -1602,6 +1685,66 @@ struct MusicSearchView: View {
                 .listRowSeparator(.hidden)
             }
         }
+        // Coda explore playlist hits (Jack 2026-12-17),
+        // after the channel collections.
+        if !filteredPluginPlaylists.isEmpty {
+            Section {
+                ForEach(filteredPluginPlaylists) { hit in
+                    NavigationLink(value: AlohaBrowseRoute.playlist(
+                        hit.playlist, provider: hit.platform.provider, current: .explore)) {
+                        pluginHitRow(
+                            title: hit.playlist.title,
+                            subtitle: [hit.playlist.data[AlohaPluginModels.creatorNameKey]?.string,
+                                       hit.platform.descriptor.name]
+                                .compactMap { $0 }.filter { !$0.isEmpty }
+                                .joined(separator: " · "),
+                            coverURL: hit.playlist.coverURL,
+                            symbol: "music.note.list")
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        }
+    }
+
+    /// One Coda explore hit row on this page: the
+    /// collection row's shape (48pt art, headline title,
+    /// subheadline details, 6pt vertical padding —
+    /// `collectionRow` below) without its hand-drawn
+    /// chevron, because the NavigationLink draws its own.
+    private func pluginHitRow(title: String, subtitle: String,
+                              coverURL: URL?, symbol: String) -> some View {
+        HStack(spacing: 14) {
+            if let coverURL {
+                AsyncImage(url: coverURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: symbol)
+                    .frame(width: 48, height: 48)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.vertical, 6)
     }
 
     /// The search row's long-press menu, in Yingxia's order
@@ -1930,11 +2073,20 @@ struct MusicSearchView: View {
         async let appleAlbums: [AppleMusicMetadata] = AlohaChannelPlugin.isAvailable("apple")
             ? ((try? await AlohaChannelPlugin.appleAlbums(query: text)) ?? [])
             : []
+        // Coda explore search (Jack 2026-12-17): every
+        // browsing platform's artists / albums / playlists
+        // alongside, best-effort like the collections.
+        async let exploreArtists = AlohaGlobalPlugin.searchArtists(query: text)
+        async let exploreAlbums = AlohaGlobalPlugin.searchAlbums(query: text)
+        async let explorePlaylists = AlohaGlobalPlugin.searchPlaylists(query: text)
         let ranked = MusicCollections.rank(
             (await albumLists).flatMap { $0 } + (await playlistLists).flatMap { $0 }, query: text)
         collections = ranked
         self.appleSongs = await appleSongs
         self.appleAlbums = await appleAlbums
+        pluginArtists = await exploreArtists
+        pluginAlbums = await exploreAlbums
+        pluginPlaylists = await explorePlaylists
     }
 
     /// An Apple song row opens its album page (metadata only):

@@ -1271,6 +1271,96 @@ enum AlohaGlobalPlugin {
         }
     }
 
+    /// Coda explore search in global search (Jack
+    /// 2026-12-17): the explore page asks every browsing
+    /// platform for songs / artists / albums / playlists
+    /// (Coda `SearchView.swift:18-21` capability gates,
+    /// `AggregateSearch.swift:104-123` per-kind aggregate;
+    /// Aloha explore `performSearch` above). Global search
+    /// already had the songs; artists / albums / playlists
+    /// from those same platforms now join it too, opening
+    /// on their own platform like explore's cards. The
+    /// aloha- channel sources are not platforms and stay
+    /// out; qq/netease albums/playlists already arrive
+    /// through their channel collections, so they are not
+    /// asked twice. Card off = not asked, as explore.
+    static var explorePlatforms: [AlohaScriptPlatform] {
+        AlohaPluginManager.shared.browsingPlatforms.filter {
+            !$0.provider.hasPrefix("aloha-")
+        }
+    }
+
+    static func searchArtists(query: String) async -> [AlohaSearchArtistHit] {
+        await withTaskGroup(of: [AlohaSearchArtistHit].self) { group in
+            for platform in explorePlatforms
+            where platform.has("search@1", "searchArtists") {
+                group.addTask { @MainActor in
+                    let artists = (try? await platform.searchArtists(
+                        keyword: query, limit: 10)) ?? []
+                    return artists.map {
+                        AlohaSearchArtistHit(artist: $0, platform: platform)
+                    }
+                }
+            }
+            var hits: [AlohaSearchArtistHit] = []
+            var seen = Set<String>()
+            for await list in group {
+                for hit in list where seen.insert(hit.id).inserted {
+                    hits.append(hit)
+                }
+            }
+            return hits
+        }
+    }
+
+    static func searchAlbums(query: String) async -> [AlohaSearchAlbumHit] {
+        await withTaskGroup(of: [AlohaSearchAlbumHit].self) { group in
+            for platform in explorePlatforms
+            where !["qq", "netease"].contains(platform.provider)
+                && platform.has("search@1", "searchAlbums") {
+                group.addTask { @MainActor in
+                    let albums = (try? await platform.searchAlbums(
+                        keyword: query, limit: 10)) ?? []
+                    return albums.map {
+                        AlohaSearchAlbumHit(album: $0, platform: platform)
+                    }
+                }
+            }
+            var hits: [AlohaSearchAlbumHit] = []
+            var seen = Set<String>()
+            for await list in group {
+                for hit in list where seen.insert(hit.id).inserted {
+                    hits.append(hit)
+                }
+            }
+            return hits
+        }
+    }
+
+    static func searchPlaylists(query: String) async -> [AlohaSearchPlaylistHit] {
+        await withTaskGroup(of: [AlohaSearchPlaylistHit].self) { group in
+            for platform in explorePlatforms
+            where !["qq", "netease"].contains(platform.provider)
+                && platform.has("search@1", "searchPlaylists") {
+                group.addTask { @MainActor in
+                    let playlists = (try? await platform.searchPlaylists(
+                        keyword: query, limit: 10)) ?? []
+                    return playlists.map {
+                        AlohaSearchPlaylistHit(playlist: $0, platform: platform)
+                    }
+                }
+            }
+            var hits: [AlohaSearchPlaylistHit] = []
+            var seen = Set<String>()
+            for await list in group {
+                for hit in list where seen.insert(hit.id).inserted {
+                    hits.append(hit)
+                }
+            }
+            return hits
+        }
+    }
+
     static var catalogs: [any MusicCatalogSource] {
         platforms.map { AlohaPluginCatalog(providerID: $0.provider) }
     }
