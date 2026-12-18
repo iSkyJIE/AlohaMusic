@@ -83,7 +83,13 @@ struct AlohaDriveSection: View {
         // driveSection (SourcesLibraryView.swift:471-544).
         let providers = AlohaDriveProvider.allCases
         let connected = providers.filter { $0.isSignedIn(accounts) }.count
-        let shownDrives = hidesSignedOut && connected > 0
+        // Jack 2026-12-18: the switch really hides signed-out
+        // drives, zero connected included — all ten hide and
+        // only the server tiles / Add Server tile and the
+        // switch itself remain. (Yingxia :474-476 keeps every
+        // tile when none is connected; that gate made the
+        // switch 无效果 for Jack, so it is gone.)
+        let shownDrives = hidesSignedOut
             ? providers.filter { $0.isSignedIn(accounts) } : providers
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -116,9 +122,9 @@ struct AlohaDriveSection: View {
             // Yingxia gates this switch on some-but-not-all
             // connected (SourcesLibraryView.swift:529-538);
             // Jack 2026-12-18 asked for the item itself, so it
-            // always shows. With none connected the tiles all
-            // stay (shownDrives above, Yingxia :474-476), so
-            // there is still a drive to sign in to.
+            // always shows — and on means signed-out tiles
+            // hide even with none connected (shownDrives
+            // above), leaving Add Server + this switch.
             Toggle(isOn: $hidesSignedOut) {
                 Text(L.string("drive.hideSignedOut")).font(.footnote)
             }
@@ -238,7 +244,10 @@ struct AlohaDriveSection: View {
                 .settingsGlassPage(store: settingsStore)
         } label: {
             AlohaDriveConnectTile(title: server.name,
-                                  status: (server.isWebDAV ? "WebDAV · " : "")
+                                  status: (server.isWebDAV ? "WebDAV · "
+                                           : server.isSMB ? "SMB · "
+                                           : server.isEmby ? "Emby · "
+                                           : server.isPlex ? "Plex · " : "")
                                       + (URL(string: server.address)?.host ?? server.address),
                                   connected: false, tint: .teal) {
                 GlyphTile(symbol: "k-server-teal", tint: .teal, size: 34)
@@ -1699,20 +1708,20 @@ struct AlohaAListServerForm: View {
         .tint(settingsStore.settings.themeAccent)
     }
 
-    /// The server address in what was pasted: an http(s)
-    /// address picked out of a longer message, or a bare
+    /// The server address in what was pasted: an http(s) or
+    /// smb address picked out of a longer message, or a bare
     /// "host:port" that came alone
-    /// (CloudFilesView.swift:745-760; smb addresses are not
-    /// picked out, SMB is not ported yet).
+    /// (CloudFilesView.swift:745-760).
     private func pasteAddress() {
         guard let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else { return }
         var found: [String] = []
-        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+        if AlohaSMB.address(text) != nil { found = [text] }
+        if found.isEmpty, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             let range = NSRange(text.startIndex..., in: text)
             for match in detector.matches(in: text, range: range) {
                 guard let url = match.url, let scheme = url.scheme?.lowercased(),
-                      scheme == "http" || scheme == "https" else { continue }
+                      scheme == "http" || scheme == "https" || scheme == "smb" else { continue }
                 found.append(url.absoluteString)
             }
         }
@@ -1725,13 +1734,23 @@ struct AlohaAListServerForm: View {
         defer { checking = false }
         do {
             let username = server.username.trimmingCharacters(in: .whitespaces)
-            let url = try AlohaDriveWebAddress.server(typed: address)
-            // An AList server, else a WebDAV share such as a
-            // NAS's (CloudFilesView.swift:762-800; SMB, Emby,
-            // fnOS and Plex are not detected yet).
-            var probed = await AlohaAList.probe(url)
-            if probed == nil {
-                probed = try await AlohaWebDAV.shared.probe(url, username: username, password: server.password)
+            // Yingxia's detection order (CloudFilesView.swift:
+            // 762-800): an SMB share typed smb://host/share or
+            // \\host\share, else AList, Emby/Jellyfin, Plex,
+            // then a WebDAV share such as a NAS's. fnOS sits
+            // between Emby and Plex in Yingxia and is not
+            // ported.
+            var probed: AlohaAListServer?
+            if let smb = AlohaSMB.address(address) {
+                probed = try await AlohaSMB.shared.probe(smb, username: username, password: server.password)
+            } else {
+                let url = try AlohaDriveWebAddress.server(typed: address)
+                probed = await AlohaAList.probe(url)
+                if probed == nil { probed = await AlohaEmby.probe(url) }
+                if probed == nil { probed = await AlohaPlex.probe(url) }
+                if probed == nil {
+                    probed = try await AlohaWebDAV.shared.probe(url, username: username, password: server.password)
+                }
             }
             guard var found = probed else {
                 error = L.string("drive.serverNoAnswer")
@@ -1744,7 +1763,16 @@ struct AlohaAListServerForm: View {
             found.username = username
             found.password = server.password
             found.folderPassword = server.folderPassword
+            if found.isPlex, found.password.isEmpty {
+                // CloudFilesView.swift:790-793: the token goes
+                // where a password would.
+                error = L.string("drive.plexNeedsToken")
+                return
+            }
             if found.isWebDAV { try await AlohaWebDAV.shared.check(found) }
+            else if found.isSMB { try await AlohaSMB.shared.check(found) }
+            else if found.isEmby { try await AlohaEmby.shared.check(found) }
+            else if found.isPlex { try await AlohaPlex.shared.check(found) }
             else { try await AlohaAList.shared.check(found) }
             if AlohaAListServers.load().contains(where: { $0.id == found.id }) {
                 try AlohaAListServers.update(found)

@@ -138,6 +138,15 @@ private struct AlohaMainNavigation: View {
     /// 云盘 login gate sheet (Coda showLogin,
     /// IOSMainWindow.swift:906,1299-1301).
     @State private var showCloudLogin = false
+    /// Gear settings sheet (Jack 2026-12-18): presented
+    /// over the showing page, so closing it returns to
+    /// exactly that page. Pushing settings into More
+    /// replaced More's path — back landed on the More
+    /// list (or, with a stale folded top rebuilt under
+    /// it, a blank page), never the page the gear was
+    /// tapped on.
+    @State private var showGearSettings = false
+    @State private var gearSettingsPath = NavigationPath()
     @StateObject private var cloudLoginSession = AlohaPlatformLoginSession()
 
     private var landscapeShortcut: AlohaCoverFlowShortcut? {
@@ -385,10 +394,23 @@ private struct AlohaMainNavigation: View {
                                       settings: viewModel.settingsStore.settings)
         }
         // Gear (Coda WideTopChromeTrailing): settings
-        // overflow into More on the wide bar, so a plain
-        // `selection = .settings` showed the More list —
-        // openSection pushes it folded / selects its tab.
-        .overlay { AlohaWideTopChrome(onOpenSettings: { openSection(.settings) }) }
+        // over the showing page as its own stack, as
+        // the plugin presents it — Done/swipe returns
+        // to the page the gear was tapped on, with its
+        // stack untouched underneath.
+        .overlay { AlohaWideTopChrome(onOpenSettings: { showGearSettings = true }) }
+        .sheet(isPresented: $showGearSettings,
+               onDismiss: { gearSettingsPath = NavigationPath() }) {
+            NavigationStack(path: $gearSettingsPath) {
+                settingsPage(path: $gearSettingsPath)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(L.string("settings.done")) { showGearSettings = false }
+                        }
+                    }
+            }
+            .tint(viewModel.settingsStore.settings.themeAccent)
+        }
         .overlay {
             if showsChromeBar {
                 // LandscapeChromeBar.sideInset verbatim

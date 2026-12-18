@@ -1944,8 +1944,9 @@
 "drive.serverName" = "Name (Optional)";
 "drive.username" = "User Name (Optional)";
 "drive.passwordOptional" = "Password (Optional)";
-"drive.serverFooter" = "The server's address, such as http://192.168.1.10:5244 for AList or the WebDAV address your NAS shows. Add a folder after the address to start there. The user name and password are only needed when the server doesn't let guests browse. SMB, Emby, Jellyfin, fnOS and Plex servers are not supported in Aloha yet.";
-"drive.serverNoAnswer" = "No AList or WebDAV server answered at this address.";
+"drive.serverFooter" = "The server's address, such as http://192.168.1.10:5244 for AList, http://192.168.1.10:8096 for Emby or Jellyfin, http://192.168.1.10:32400 for Plex, the WebDAV address your NAS shows, or smb://192.168.1.10/share for an SMB share. Add a folder after an AList, WebDAV or SMB address to start there. Emby and Jellyfin always want the user name; a Plex server wants its access token in place of a password; the others only when they don't let guests browse.";
+"drive.plexNeedsToken" = "A Plex server doesn't take a password. Enter its access token instead.";
+"drive.serverNoAnswer" = "No AList, WebDAV, SMB, Emby, Jellyfin or Plex server answered at this address.";
 "drive.paste" = "Paste";
 "drive.showPassword" = "Show Password";
 "drive.hidePassword" = "Hide Password";

@@ -2248,10 +2248,102 @@ struct AlohaLandscapeChromeBar: View {
 /// Settings button beside it (GlassTabBar.swift:
 /// 745-758, gearshape, label 设置）; the root passes
 /// its own settings entry (app tab / plugin sheet).
+/// Scroll-follow visibility for the wide top chrome
+/// (Jack 2026-12-18: the two top-trailing buttons hide
+/// while scrolling down, return scrolling up). No
+/// global scroll-offset publisher exists in Aloha, so
+/// a non-swallowing window pan observer (the
+/// KubaiPressObserver pattern) follows the drag
+/// direction; vertical-dominant drags only, so Cover
+/// Flow's horizontal swipes never toggle it.
+final class AlohaWideChromeScrollState: ObservableObject {
+    static let shared = AlohaWideChromeScrollState()
+    @Published var hidden = false
+}
+
+#if os(iOS)
+private struct AlohaWideChromeScrollObserver: UIViewRepresentable {
+    final class ObserverView: UIView, UIGestureRecognizerDelegate {
+        private weak var observedWindow: UIWindow?
+        private var anchorY: CGFloat = 0
+        private lazy var observer: UIPanGestureRecognizer = {
+            let gesture = UIPanGestureRecognizer(
+                target: self, action: #selector(panChanged(_:)))
+            gesture.cancelsTouchesInView = false
+            gesture.delaysTouchesBegan = false
+            gesture.delaysTouchesEnded = false
+            gesture.delegate = self
+            return gesture
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            observedWindow?.removeGestureRecognizer(observer)
+            observedWindow = nil
+            if let window {
+                window.addGestureRecognizer(observer)
+                observedWindow = window
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            // Drags starting on the buttons themselves
+            // never hide them.
+            guard window != nil else { return false }
+            return !bounds.insetBy(dx: -8, dy: -8)
+                .contains(touch.location(in: self))
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
+
+        @objc private func panChanged(_ gesture: UIPanGestureRecognizer) {
+            let translation = gesture.translation(in: window)
+            switch gesture.state {
+            case .began:
+                anchorY = 0
+            case .changed:
+                guard abs(translation.y) > abs(translation.x) else { return }
+                let delta = translation.y - anchorY
+                if delta < -24 {
+                    // Finger moving up: page scrolling
+                    // down, chrome hides.
+                    anchorY = translation.y
+                    if !AlohaWideChromeScrollState.shared.hidden {
+                        AlohaWideChromeScrollState.shared.hidden = true
+                    }
+                } else if delta > 24 {
+                    anchorY = translation.y
+                    if AlohaWideChromeScrollState.shared.hidden {
+                        AlohaWideChromeScrollState.shared.hidden = false
+                    }
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        return view
+    }
+
+    func updateUIView(_ view: ObserverView, context: Context) {}
+}
+#endif
+
 struct AlohaWideTopChrome: View {
     var onOpenSettings: (() -> Void)? = nil
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @ObservedObject private var wideCoverFlow = AlohaWideCoverFlowState.shared
+    @ObservedObject private var scrollState = AlohaWideChromeScrollState.shared
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
 
     var body: some View {
@@ -2287,6 +2379,19 @@ struct AlohaWideTopChrome: View {
             }
             .padding(.top, 12)
             .padding(.trailing, 20)
+            .background {
+                #if os(iOS)
+                AlohaWideChromeScrollObserver()
+                #endif
+            }
+            .opacity(scrollState.hidden ? 0 : 1)
+            .offset(y: scrollState.hidden ? -16 : 0)
+            .allowsHitTesting(!scrollState.hidden)
+            .animation(.spring(response: 0.35, dampingFraction: 0.9),
+                       value: scrollState.hidden)
+            .onChange(of: orientation.isWideScreen) { _, _ in
+                scrollState.hidden = false
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: .topTrailing)
         }

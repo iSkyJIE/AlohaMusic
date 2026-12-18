@@ -1917,8 +1917,9 @@
 "drive.serverName" = "名前（任意）";
 "drive.username" = "ユーザー名（任意）";
 "drive.passwordOptional" = "パスワード（任意）";
-"drive.serverFooter" = "サーバのアドレスです（例：AList なら http://192.168.1.10:5244、NAS なら表示される WebDAV のアドレス）。アドレスの後ろにフォルダを付けると、そこから閲覧を始めます。ユーザ名とパスワードは、ゲストに閲覧を許可していないサーバの場合のみ必要です。SMB、Emby、Jellyfin、飛牛 fnOS、Plex のサーバは Aloha ではまだ使えません。";
-"drive.serverNoAnswer" = "このアドレスで応答する AList または WebDAV サーバがありません。";
+"drive.serverFooter" = "サーバのアドレスです（例：AList なら http://192.168.1.10:5244、Emby / Jellyfin なら http://192.168.1.10:8096、Plex なら http://192.168.1.10:32400、NAS なら表示される WebDAV のアドレス、SMB 共有なら smb://192.168.1.10/share）。AList、WebDAV、SMB のアドレスの後ろにフォルダを付けると、そこから閲覧を始めます。Emby と Jellyfin は常にユーザ名が必要です。Plex サーバはパスワードの代わりにアクセストークンが必要です。その他はゲストに閲覧を許可していない場合のみ必要です。";
+"drive.plexNeedsToken" = "Plex サーバはパスワードを受け付けません。代わりにアクセストークンを入力してください。";
+"drive.serverNoAnswer" = "このアドレスで応答する AList、WebDAV、SMB、Emby、Jellyfin、Plex サーバがありません。";
 "drive.paste" = "貼り付け";
 "drive.showPassword" = "パスワードを表示";
 "drive.hidePassword" = "パスワードを隠す";

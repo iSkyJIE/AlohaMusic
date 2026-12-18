@@ -380,6 +380,29 @@ if _pbx is not None:
     for _ent in ("App/Aloha.entitlements", "Widgets/Extension/AlohaWidgets.entitlements"):
         check("group.com.aloha.music" in open(os.path.join(ROOT, _ent)).read(),
               f"{_ent} carries the App Group")
+    # Widget 无效果 (Jack 2026-12-18): the unsigned IPA carried
+    # no entitlements blob, so AltStore/SideStore never
+    # provisioned the App Group and TrollStore preserved
+    # nothing; and the granted group is
+    # group.com.aloha.music.<TEAMID>, published as ALTAppGroups.
+    # package-ipa.sh must ad-hoc sign app + appex with the App
+    # Group and assert it, and the shared code must resolve
+    # ALTAppGroups before the literal.
+    _shared = open(os.path.join(ROOT, "Widgets/Shared/AlohaWidgetShared.swift")).read()
+    check("ALTAppGroups" in _shared and "declaredAppGroup" in _shared,
+          "widget shared code resolves ALTAppGroups before the literal group")
+    _pkg = open(os.path.join(ROOT, "scripts/package-ipa.sh")).read()
+    check("codesign --force --sign -" in _pkg
+          and "group.com.aloha.music" in _pkg
+          and 'codesign -d --entitlements -' in _pkg,
+          "package-ipa ad-hoc signs app+appex with App Group and asserts it")
+    # Hide-signed-out switch (Jack 2026-12-18): on must hide
+    # signed-out drives even with zero connected — no
+    # connected>0 gate may come back.
+    _drives = open(os.path.join(ROOT, "Sources/AlohaUI/AlohaDrivePages.swift")).read()
+    check("hidesSignedOut && connected" not in _drives
+          and "let shownDrives = hidesSignedOut" in _drives,
+          "hide-signed-out hides with zero connected (no connected>0 gate)")
     _wkeys = None
     for _lang in ("en", "zh-Hans", "zh-Hant", "ja", "ko"):
         _path = os.path.join(ROOT, "Widgets/Resources", f"{_lang}.lproj", "Localizable.strings")

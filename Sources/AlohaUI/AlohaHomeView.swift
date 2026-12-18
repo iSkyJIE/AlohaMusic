@@ -1040,7 +1040,7 @@ struct AlohaRootView: View {
             // derives the row from tab+path,
             // IOSMainWindow.swift:1008-1026).
             .overlay { AlohaCoverFlowRootOverlay(expected: coverFlowChrome.current, gated: true, settings: viewModel.settingsStore.settings) }
-            .overlay { AlohaWideTopChrome(onOpenSettings: { AlohaPluginNavPathStore.shared.settingsRoute = nil; AlohaPluginNavPathStore.shared.showSettings = true }) }
+            .overlay { AlohaWideTopChrome(onOpenSettings: { AlohaPluginNavPathStore.shared.settingsRoute = nil; AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false; AlohaPluginNavPathStore.shared.showSettings = true }) }
             .overlay {
                 if orientation.isLandscape, miniBarStyle == .coda {
                     // Coda IOSMainWindow.swift:1028-1042
@@ -1254,7 +1254,7 @@ private struct AlohaHomeRouteDestination: View {
             ownModel: MusicOwnModel.shared,
             dataDirectory: viewModel.context.dataDirectory,
             viewModel: viewModel,
-            startsAtMusicSettings: route == nil,
+            startsAtMusicSettings: route == nil && AlohaPluginNavPathStore.shared.settingsStartsAtMusic,
             startsAtRoute: route
         )
     }
@@ -1541,6 +1541,12 @@ final class AlohaPluginNavPathStore: ObservableObject {
     @Published var searchSubmitToken = 0
     @Published var showSettings = false
     @Published var settingsRoute: SettingsRoute?
+    /// Which settings the sheet opens on when no route
+    /// is set: the music-settings buttons open music
+    /// settings, the wide-bar gear opens project
+    /// settings (Jack 2026-12-18 — the gear landed on
+    /// music settings because route == nil meant music).
+    @Published var settingsStartsAtMusic = true
     /// Rebuilt when the chrome bar replaces a non-empty
     /// path wholesale: replacing the showing top does
     /// not take and the stale page resurfaces (same
@@ -1691,7 +1697,7 @@ struct AlohaHomeView: View {
             ownModel: MusicOwnModel.shared,
             dataDirectory: viewModel.context.dataDirectory,
             viewModel: viewModel,
-            startsAtMusicSettings: route == nil,
+            startsAtMusicSettings: route == nil && AlohaPluginNavPathStore.shared.settingsStartsAtMusic,
             startsAtRoute: route
         )
     }
@@ -2078,6 +2084,7 @@ struct AlohaHomeView: View {
                     #else
                     Button {
                         settingsRoute = nil
+                        AlohaPluginNavPathStore.shared.settingsStartsAtMusic = true
                         showSettings = true
                     } label: {
                         Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
@@ -2855,6 +2862,7 @@ struct AlohaHomeView: View {
                 #else
                 Button {
                     settingsRoute = nil
+                    AlohaPluginNavPathStore.shared.settingsStartsAtMusic = true
                     showSettings = true
                 } label: {
                     Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")

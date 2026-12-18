@@ -77,6 +77,8 @@ CORE_FILES = [
     "MusicServers.swift",
     "AlohaDriveCore.swift",
     "AlohaDriveClients.swift",
+    "AlohaDriveMediaServers.swift",
+    "AlohaDriveSMB.swift",
     "AlohaDriveLogin.swift",
     "MusicServerLibrary.swift",
     "MusicLocalLibrary.swift",

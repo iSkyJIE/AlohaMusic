@@ -30,13 +30,16 @@ import FoundationNetworking
 //   1950-1962): their tiles only sign in/out. The other eight
 //   browse and play audio originals; video is not played (Aloha
 //   has no film player — the UI says so).
-// - Server kinds (AList.swift:20-32): AList/OpenList and WebDAV
-//   are ported (WebDAV.swift, in AlohaDriveClients.swift); the
-//   Add Server form auto-detects AList then WebDAV, as Yingxia
-//   detects SMB -> AList -> Emby -> fnOS -> Plex -> WebDAV
-//   (CloudFilesView.swift:762-800). SMB/Emby/fnOS/Plex are NOT
-//   ported yet: a saved server of those kinds says so plainly
-//   instead of pretending to browse. Stated gap.
+// - Server kinds (AList.swift:20-32): AList/OpenList, WebDAV,
+//   SMB, Emby/Jellyfin and Plex are ported (WebDAV.swift in
+//   AlohaDriveClients.swift; Emby.swift/Plex.swift in
+//   AlohaDriveMediaServers.swift; SMB.swift in AlohaDriveSMB.swift,
+//   SMB 2 self-written — Yingxia's Vendor/SMBClient is not in the
+//   local clone and Aloha takes no third-party library). The Add
+//   Server form auto-detects in Yingxia's order SMB -> AList ->
+//   Emby -> Plex -> WebDAV (CloudFilesView.swift:762-800; fnOS
+//   between Emby and Plex is NOT ported: a saved fnOS server says
+//   so plainly instead of pretending to browse. Stated gap).
 
 /// One file or folder in a drive (Yingxia `CloudFile`,
 /// CloudFiles.swift:5-57; artwork/title/watched dropped — those
@@ -468,8 +471,15 @@ public enum AlohaDriveFiles {
         case .guangya: files = try await AlohaGuangyaFiles.shared.list(folder)
         case .yun139: files = try await AlohaYun139Files.shared.list(folder)
         case .alist(let server):
+            // CloudFiles.swift:186-205 dispatch, by kind.
             if server.isWebDAV {
                 files = try await AlohaWebDAV.shared.list(server, path: folder)
+            } else if server.isSMB {
+                files = try await AlohaSMB.shared.list(server, path: folder)
+            } else if server.isEmby {
+                files = try await AlohaEmby.shared.list(server, id: folder)
+            } else if server.isPlex {
+                files = try await AlohaPlex.shared.list(server, id: folder)
             } else if let kind = server.kind, kind != .alist {
                 throw AlohaDriveError.message("\(server.name): \(kind.rawValue) servers are not supported in Aloha yet.")
             } else {
@@ -492,6 +502,9 @@ public enum AlohaDriveFiles {
         case .yun139: return try await AlohaYun139Files.shared.link(file.id, name: file.name)
         case .alist(let server):
             if server.isWebDAV { return try await AlohaWebDAV.shared.link(server, path: file.id, name: file.name) }
+            if server.isSMB { return try await AlohaSMB.shared.link(server, path: file.id, name: file.name) }
+            if server.isEmby { return try await AlohaEmby.shared.link(server, id: file.id, name: file.name) }
+            if server.isPlex { return try await AlohaPlex.shared.link(server, id: file.id, name: file.name) }
             if let kind = server.kind, kind != .alist {
                 throw AlohaDriveError.message("\(server.name): \(kind.rawValue) servers are not supported in Aloha yet.")
             }

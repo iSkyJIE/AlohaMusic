@@ -1917,8 +1917,9 @@
 "drive.serverName" = "이름(선택)";
 "drive.username" = "사용자 이름(선택)";
 "drive.passwordOptional" = "비밀번호(선택)";
-"drive.serverFooter" = "서버 주소입니다(예: AList는 http://192.168.1.10:5244, NAS에 표시되는 WebDAV 주소). 주소 뒤에 폴더를 추가하면 해당 폴더에서 시작합니다. 사용자 이름과 암호는 게스트 탐색을 허용하지 않는 경우에만 필요합니다. SMB, Emby, Jellyfin, fnOS, Plex 서버는 Aloha에서 아직 지원되지 않습니다.";
-"drive.serverNoAnswer" = "이 주소에서 응답하는 AList 또는 WebDAV 서버가 없습니다.";
+"drive.serverFooter" = "서버 주소입니다(예: AList는 http://192.168.1.10:5244, Emby/Jellyfin은 http://192.168.1.10:8096, Plex는 http://192.168.1.10:32400, NAS에 표시되는 WebDAV 주소, SMB 공유는 smb://192.168.1.10/share). AList, WebDAV, SMB 주소 뒤에 폴더를 추가하면 해당 폴더에서 시작합니다. Emby와 Jellyfin은 항상 사용자 이름이 필요합니다. Plex 서버는 암호 대신 액세스 토큰이 필요합니다. 그 외에는 게스트 탐색을 허용하지 않는 경우에만 필요합니다.";
+"drive.plexNeedsToken" = "Plex 서버는 암호를 받지 않습니다. 대신 액세스 토큰을 입력하세요.";
+"drive.serverNoAnswer" = "이 주소에서 응답하는 AList, WebDAV, SMB, Emby, Jellyfin, Plex 서버가 없습니다.";
 "drive.paste" = "붙여넣기";
 "drive.showPassword" = "비밀번호 표시";
 "drive.hidePassword" = "비밀번호 숨기기";

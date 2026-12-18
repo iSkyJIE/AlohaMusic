@@ -1944,8 +1944,9 @@
 "drive.serverName" = "名称（可选）";
 "drive.username" = "用户名（可选）";
 "drive.passwordOptional" = "密码（可选）";
-"drive.serverFooter" = "服务器的地址，例如 AList 的 http://192.168.1.10:5244，或 NAS 显示的 WebDAV 地址。在地址后面加上文件夹即可从那里开始浏览。仅在服务器不允许游客浏览时才需要用户名和密码。Aloha 暂不支持 SMB、Emby、Jellyfin、飞牛 fnOS 和 Plex 服务器。";
-"drive.serverNoAnswer" = "此地址上没有响应的 AList 或 WebDAV 服务器。";
+"drive.serverFooter" = "服务器的地址，例如 AList 的 http://192.168.1.10:5244、Emby 或 Jellyfin 的 http://192.168.1.10:8096、Plex 的 http://192.168.1.10:32400、NAS 显示的 WebDAV 地址，或 SMB 共享的 smb://192.168.1.10/share。在 AList、WebDAV 或 SMB 地址后面加上文件夹即可从那里开始浏览。Emby 和 Jellyfin 始终需要用户名；Plex 服务器需要用访问令牌代替密码；其他服务器仅在不允许游客浏览时才需要。";
+"drive.plexNeedsToken" = "Plex 服务器不接受密码，请改填它的访问令牌。";
+"drive.serverNoAnswer" = "此地址上没有响应的 AList、WebDAV、SMB、Emby、Jellyfin 或 Plex 服务器。";
 "drive.paste" = "粘贴";
 "drive.showPassword" = "显示密码";
 "drive.hidePassword" = "隐藏密码";

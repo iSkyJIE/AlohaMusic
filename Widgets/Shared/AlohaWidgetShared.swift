@@ -53,7 +53,26 @@ struct AlohaWidgetCommand: Codable {
 }
 
 enum AlohaWidgetShared {
-    static let appGroup = "group.com.aloha.music"
+    /// The declared App Group. AltStore/SideStore cannot register
+    /// this literal under the user's team, so on resign they
+    /// provision `group.com.aloha.music.<TEAMID>` instead and
+    /// record the granted id in `ALTAppGroups` in the Info.plist
+    /// of the app AND of every appex (AltStore
+    /// ResignAppOperation.prepare). Reading the hard-coded
+    /// literal there asks for a container the signature does not
+    /// grant: `containerURL` is nil and the suite defaults are
+    /// per-process, so the widget never sees the app's snapshot
+    /// (Jack 2026-12-18, widget 无效果). Resolve the granted id
+    /// first; TrollStore / paid-cert installs keep the literal
+    /// (no ALTAppGroups key), so they fall through to it.
+    static let declaredAppGroup = "group.com.aloha.music"
+    static var appGroup: String {
+        if let granted = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
+           let match = granted.first(where: { $0 == declaredAppGroup || $0.hasPrefix(declaredAppGroup + ".") }) {
+            return match
+        }
+        return declaredAppGroup
+    }
     /// The Yingxia-shaped now-playing widget.
     static let nowPlayingKind = "AlohaNowPlayingWidget"
     /// Aloha's own cover-forward widget (Coda has none to port).
