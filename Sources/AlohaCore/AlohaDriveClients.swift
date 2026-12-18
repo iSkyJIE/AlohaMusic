@@ -5,11 +5,15 @@ import FoundationNetworking
 #if canImport(Security)
 import Security
 #endif
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 // MARK: - Cloud drive clients (Yingxia TVCore, ported)
 //
 // The eight browsable drives' list/link clients and the AList
-// client, ported from Yingxia `Sources/TVCore/*Files.swift` and
+// client and the WebDAV client, ported from Yingxia
+// `Sources/TVCore/*Files.swift`, `WebDAV.swift` and
 // `AList.swift` (line ranges per section below), renamed
 // `Aloha*`. Adaptations, stated once:
 // - `CloudFile`/`CloudFilesError`/`CloudStreams.Source` are
@@ -1509,5 +1513,223 @@ public actor AlohaAList {
         if let date = formatter.date(from: text) { return date }
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: text)
+    }
+}
+
+
+// MARK: - WebDAV (WebDAV.swift:1-211; ranged-stream registration dropped)
+
+/// WebDAV shares in Cloud Files: the file server a NAS turns
+/// on, rclone, or AList's own `/dav`. Folders list with
+/// PROPFIND; audio files play direct from their address with
+/// the account as Basic authentication in the link's headers
+/// (Yingxia registers a ranged-read proxy instead,
+/// WebDAV.swift:69-78; Aloha's player takes headers, so the
+/// original address plays as it is).
+public actor AlohaWebDAV {
+    public static let shared = AlohaWebDAV()
+    private let session: URLSession
+
+    init(session: URLSession? = nil) {
+        self.session = session ?? {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 20
+            // Session-level delegate, as Baidu's client does:
+            // the async `data(for:delegate:)` is not in the
+            // Linux core's Foundation.
+            return URLSession(configuration: configuration, delegate: KeepAccount.shared, delegateQueue: nil)
+        }()
+    }
+
+    /// The WebDAV share at `url`, or nil when nothing there
+    /// answers PROPFIND. The share is the address's server; its
+    /// path is the folder to start in (WebDAV.swift:20-52).
+    /// Throws when the share wants an account and none, or a
+    /// wrong one, was given.
+    public func probe(_ url: URL, username: String = "", password: String = "") async throws -> AlohaAListServer? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = url.host(),
+              ["http", "https"].contains(parts.scheme?.lowercased() ?? "") else { return nil }
+        let root = AlohaAListServer.folder(parts.percentEncodedPath)
+        parts.percentEncodedPath = ""; parts.query = nil; parts.fragment = nil; parts.user = nil; parts.password = nil
+        guard let address = parts.string else { return nil }
+        var server = AlohaAListServer(name: host, address: address, root: root,
+                                      username: username, password: password, kind: .webdav)
+        let status: Int
+        do {
+            let answer = try await propfind(server, path: root, folder: true, depth: 0)
+            status = answer.status
+            // A share that moved to another address (`http://` to
+            // `https://`) is kept at its new one.
+            if status == 207, let moved = Self.moved(server, to: answer.url) { server.address = moved }
+        } catch {
+            // A certificate the device doesn't trust (a NAS's
+            // self-signed one) has its own message.
+            if let code = (error as? URLError)?.code, Self.certificateFailures.contains(code) {
+                throw AlohaDriveError.message("\(host) uses a certificate this device doesn't trust, for example a self-signed one. Use the server's http:// address, or give the server a trusted certificate.")
+            }
+            return nil
+        }
+        if status == 401 { throw refusal(server) }
+        return status == 207 ? server : nil
+    }
+
+    private static let certificateFailures: Set<URLError.Code> = [
+        .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+    ]
+
+    /// Checks a share before it is saved: its root lists with
+    /// the account given (WebDAV.swift:58-61).
+    public func check(_ server: AlohaAListServer) async throws {
+        _ = try await list(server, path: server.root)
+    }
+
+    func list(_ server: AlohaAListServer, path: String) async throws -> [AlohaDriveFile] {
+        let folder = AlohaAListServer.folder(path)
+        return try await entries(server, path: folder, folder: true, depth: 1).compactMap { entry in
+            let path = AlohaAListServer.folder(entry.path)
+            // The folder answers for itself too.
+            guard path != folder, let name = path.split(separator: "/").last.map(String.init) else { return nil }
+            return AlohaDriveFile(id: path, name: name, isFolder: entry.isFolder, size: entry.size, modified: entry.modified)
+        }
+    }
+
+    /// The file's own address with its Basic-auth header
+    /// (WebDAV.swift:80-84 `source`).
+    func link(_ server: AlohaAListServer, path: String, name: String) async throws -> AlohaDriveLink {
+        let size = try await entries(server, path: path, folder: false, depth: 0).first?.size ?? 0
+        return AlohaDriveLink(url: try Self.url(server, path: path, folder: false),
+                              headers: Self.headers(server), length: Int(size), name: name)
+    }
+
+    private func entries(_ server: AlohaAListServer, path: String, folder: Bool, depth: Int) async throws -> [Entry] {
+        let (status, data, _) = try await propfind(server, path: path, folder: folder, depth: depth)
+        if status == 207 { return Self.entries(data) }
+        if status == 401 { throw refusal(server) }
+        throw AlohaDriveError.http(status)
+    }
+
+    private func refusal(_ server: AlohaAListServer) -> Error {
+        server.username.isEmpty ? AlohaDriveError.signInRequired(server.name)
+            : AlohaDriveError.message("\(server.name) didn't accept the user name and password.")
+    }
+
+    private func propfind(_ server: AlohaAListServer, path: String, folder: Bool, depth: Int) async throws -> (status: Int, data: Data, url: URL?) {
+        var request = URLRequest(url: try Self.url(server, path: path, folder: folder))
+        request.httpMethod = "PROPFIND"
+        request.setValue(String(depth), forHTTPHeaderField: "Depth")
+        request.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.setValue(MusicHTTP.userAgent, forHTTPHeaderField: "User-Agent")
+        Self.headers(server).forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        request.httpBody = Data(#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"#.utf8)
+        let (data, response) = try await session.data(for: request)
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, data, response.url)
+    }
+
+    /// The server's address after a redirect to another scheme
+    /// or port of the same host (WebDAV.swift:108-118).
+    static func moved(_ server: AlohaAListServer, to url: URL?) -> String? {
+        guard let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let before = URLComponents(string: server.address), before.host?.lowercased() == parts.host?.lowercased(),
+              AlohaAListServer.folder(parts.percentEncodedPath) == server.root,
+              before.scheme?.lowercased() != parts.scheme?.lowercased() || before.port != parts.port else { return nil }
+        parts.percentEncodedPath = ""; parts.query = nil; parts.fragment = nil; parts.user = nil; parts.password = nil
+        return parts.string
+    }
+
+    /// Keeps the request whole on a redirect within the same
+    /// host: URLSession drops the `Authorization` header on
+    /// every redirect (WebDAV.swift:120-137).
+    final class KeepAccount: NSObject, URLSessionTaskDelegate, Sendable {
+        static let shared = KeepAccount()
+        // Completion-handler form, as Baidu's client uses: the
+        // async form is not in the Linux core's Foundation.
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            guard let original = task.originalRequest, let target = request.url,
+                  original.url?.host()?.lowercased() == target.host()?.lowercased(),
+                  // Never sent in the clear after it went encrypted.
+                  !(original.url?.scheme?.lowercased() == "https" && target.scheme?.lowercased() != "https") else {
+                completionHandler(request); return
+            }
+            var kept = original
+            kept.url = target
+            completionHandler(kept)
+        }
+    }
+
+    /// The share's address for `path`, each name
+    /// percent-encoded; a folder's ends in a slash
+    /// (WebDAV.swift:139-146).
+    static func url(_ server: AlohaAListServer, path: String, folder: Bool) throws -> URL {
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let names = path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: unreserved) ?? String($0) }
+        let encoded = names.map { "/" + $0 }.joined() + (folder ? "/" : "")
+        guard let url = URL(string: server.address + (encoded.isEmpty ? "/" : encoded)) else { throw AlohaDriveError.invalidURL }
+        return url
+    }
+
+    static func headers(_ server: AlohaAListServer) -> [String: String] {
+        guard !server.username.isEmpty else { return [:] }
+        return ["Authorization": "Basic " + Data("\(server.username):\(server.password)".utf8).base64EncodedString()]
+    }
+
+    struct Entry: Equatable {
+        /// The `href`'s path, as the server sent it (usually percent-encoded).
+        var path = ""
+        var isFolder = false
+        var size: Int64 = 0
+        var modified: Date?
+    }
+
+    /// The entries of a PROPFIND answer (a `multistatus`),
+    /// whatever prefixes its namespaces use (WebDAV.swift:163-211).
+    static func entries(_ data: Data) -> [Entry] {
+        let reader = MultistatusReader()
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        parser.delegate = reader
+        parser.parse()
+        return reader.entries
+    }
+}
+
+private final class MultistatusReader: NSObject, XMLParserDelegate {
+    var entries: [AlohaWebDAV.Entry] = []
+    private var entry: AlohaWebDAV.Entry?
+    private var text = ""
+    private let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter
+    }()
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
+        text = ""
+        if name == "response" { entry = AlohaWebDAV.Entry() }
+        if name == "collection" { entry?.isFolder = true }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch name {
+        case "href" where entry?.path.isEmpty == true:
+            // An absolute address or a path; only the path names the file.
+            var path = value
+            if let scheme = path.range(of: "://") {
+                path = path[scheme.upperBound...].firstIndex(of: "/").map { String(path[$0...]) } ?? "/"
+            }
+            entry?.path = path
+        case "getcontentlength": if let size = Int64(value) { entry?.size = size }
+        case "getlastmodified": entry?.modified = dateFormatter.date(from: value)
+        case "response":
+            if let entry, !entry.path.isEmpty { entries.append(entry) }
+            entry = nil
+        default: break
+        }
     }
 }

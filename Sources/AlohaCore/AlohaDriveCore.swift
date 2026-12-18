@@ -30,9 +30,13 @@ import FoundationNetworking
 //   1950-1962): their tiles only sign in/out. The other eight
 //   browse and play audio originals; video is not played (Aloha
 //   has no film player — the UI says so).
-// - WebDAV/SMB/Emby/fnOS/Plex server kinds (AList.swift:20-32)
-//   are not ported: the Add Server tile is AList/OpenList only.
-//   Stated gap, not silently dropped kinds in the form.
+// - Server kinds (AList.swift:20-32): AList/OpenList and WebDAV
+//   are ported (WebDAV.swift, in AlohaDriveClients.swift); the
+//   Add Server form auto-detects AList then WebDAV, as Yingxia
+//   detects SMB -> AList -> Emby -> fnOS -> Plex -> WebDAV
+//   (CloudFilesView.swift:762-800). SMB/Emby/fnOS/Plex are NOT
+//   ported yet: a saved server of those kinds says so plainly
+//   instead of pretending to browse. Stated gap.
 
 /// One file or folder in a drive (Yingxia `CloudFile`,
 /// CloudFiles.swift:5-57; artwork/title/watched dropped — those
@@ -267,6 +271,14 @@ public struct AlohaAListServer: Codable, Hashable, Identifiable, Sendable {
     public var folderPassword: String
     public var kind: Kind?
     public enum Kind: String, Codable, Sendable { case alist, webdav, emby, fnos, plex, smb }
+    /// AList.swift:21-32. Nil kind is a server saved before
+    /// WebDAV could be added, which is AList.
+    public var isWebDAV: Bool { kind == .webdav }
+    public var isSMB: Bool { kind == .smb }
+    public var isEmby: Bool { kind == .emby }
+    public var isFnOS: Bool { kind == .fnos }
+    public var isPlex: Bool { kind == .plex }
+    public var isMediaLibrary: Bool { isEmby || isFnOS || isPlex }
 
     public init(id: String = UUID().uuidString, name: String, address: String, root: String = "/",
                 username: String = "", password: String = "", folderPassword: String = "", kind: Kind? = nil) {
@@ -382,6 +394,9 @@ public enum AlohaDriveTarget: Hashable, Identifiable, Sendable {
     }
     public var provider: AlohaDriveProvider? { AlohaDriveProvider(rawValue: key) }
     public var isAList: Bool { if case .alist = self { true } else { false } }
+    /// The saved server behind a server target (AList or WebDAV;
+    /// the case keeps its name so saved track refs still read).
+    public var server: AlohaAListServer? { if case .alist(let server) = self { server } else { nil } }
 
     /// Whether `file` plays here: audio AVPlayer opens as stored.
     /// Yingxia also transcodes video (CloudFiles.swift:96-110);
@@ -452,7 +467,14 @@ public enum AlohaDriveFiles {
         case .pan123: files = try await AlohaPan123Files.shared.list(folder)
         case .guangya: files = try await AlohaGuangyaFiles.shared.list(folder)
         case .yun139: files = try await AlohaYun139Files.shared.list(folder)
-        case .alist(let server): files = try await AlohaAList.shared.list(server, path: folder, password: password)
+        case .alist(let server):
+            if server.isWebDAV {
+                files = try await AlohaWebDAV.shared.list(server, path: folder)
+            } else if let kind = server.kind, kind != .alist {
+                throw AlohaDriveError.message("\(server.name): \(kind.rawValue) servers are not supported in Aloha yet.")
+            } else {
+                files = try await AlohaAList.shared.list(server, path: folder, password: password)
+            }
         }
         return AlohaDriveFile.arranged(files)
     }
@@ -468,7 +490,12 @@ public enum AlohaDriveFiles {
         case .pan123: return try await AlohaPan123Files.shared.link(file.id, name: file.name)
         case .guangya: return try await AlohaGuangyaFiles.shared.link(file.id, name: file.name)
         case .yun139: return try await AlohaYun139Files.shared.link(file.id, name: file.name)
-        case .alist(let server): return try await AlohaAList.shared.link(server, path: file.id, name: file.name)
+        case .alist(let server):
+            if server.isWebDAV { return try await AlohaWebDAV.shared.link(server, path: file.id, name: file.name) }
+            if let kind = server.kind, kind != .alist {
+                throw AlohaDriveError.message("\(server.name): \(kind.rawValue) servers are not supported in Aloha yet.")
+            }
+            return try await AlohaAList.shared.link(server, path: file.id, name: file.name)
         }
     }
 }
@@ -549,6 +576,192 @@ public enum AlohaDrivePlayback {
         let file = AlohaDriveFile(id: ref.fileID, name: ref.name, isFolder: false)
         let link = try await AlohaDriveFiles.link(target, file: file)
         return ResolvedSourceStream(url: link.url, headers: link.headers, upstream: target.englishName)
+    }
+}
+
+// MARK: - Pins (Yingxia `CloudPins`, Sources/TVCore/CloudPins.swift:6-28)
+
+/// Cloud files and folders kept at the top of their folder's
+/// list (CloudFilesView.swift:285-336,350-363). Scoped by
+/// target + folder + file id, so an item of another drive or
+/// folder with the same id stays on its own. Playback still
+/// steps through the folder's own order: only the shown list
+/// is arranged (CloudFilesView.swift:149,345-348).
+public enum AlohaDrivePins {
+    public static let changed = Notification.Name("AlohaDrivePinsChanged")
+    private static let storageKey = "cloudPins.v1"
+
+    public static func key(target: AlohaDriveTarget, folder: String, file: AlohaDriveFile) -> String {
+        target.key + "|" + folder + "|" + file.id
+    }
+    public static func keys(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: storageKey) ?? [])
+    }
+    public static func contains(target: AlohaDriveTarget, folder: String, file: AlohaDriveFile,
+                                defaults: UserDefaults = .standard) -> Bool {
+        keys(defaults: defaults).contains(key(target: target, folder: folder, file: file))
+    }
+    /// Pins or unpins; returns whether it is pinned now.
+    @discardableResult
+    public static func toggle(target: AlohaDriveTarget, folder: String, file: AlohaDriveFile,
+                              defaults: UserDefaults = .standard) -> Bool {
+        var stored = keys(defaults: defaults)
+        let itemKey = key(target: target, folder: folder, file: file)
+        let pinned: Bool
+        if stored.contains(itemKey) { stored.remove(itemKey); pinned = false }
+        else { stored.insert(itemKey); pinned = true }
+        defaults.set(Array(stored), forKey: storageKey)
+        NotificationCenter.default.post(name: changed, object: nil)
+        return pinned
+    }
+    /// The pinned items first, the rest in the drive's own order.
+    public static func arrange(_ files: [AlohaDriveFile], target: AlohaDriveTarget, folder: String,
+                               pinned: Set<String>? = nil) -> [AlohaDriveFile] {
+        let pinnedKeys = pinned ?? keys()
+        guard !pinnedKeys.isEmpty else { return files }
+        return files.filter { pinnedKeys.contains(key(target: target, folder: folder, file: $0)) }
+            + files.filter { !pinnedKeys.contains(key(target: target, folder: folder, file: $0)) }
+    }
+}
+
+// MARK: - Drive access for sources (Yingxia `DriveAccess`, Sources/TVCore/DriveAccess.swift)
+//
+// A source reads a drive sign-in by its `ENV` key
+// (DriveAccess.swift `keys`); the viewer allows each drive for
+// each subscription once, and the answer is kept to revoke
+// (App/DriveAccessViews.swift:43-76). Aloha's JS spider has no
+// `ENV` yet (JSSpiderClient.swift header: "no drive ENV
+// sign-ins"), so nothing is supplied today; this store is the
+// gate that supply must go through when it lands: `values`
+// hands out only the drives the viewer allowed that
+// subscription, never the accounts whole. Wiring the spider's
+// `ENV` to `values`/`undecided`/`record` is outside the drive
+// files' scope and is stated, not faked.
+
+/// One subscription's answers: the drives its sources may read,
+/// and the ones the viewer refused (Yingxia `DriveGrant`).
+public struct AlohaDriveGrant: Codable, Hashable, Identifiable, Sendable {
+    /// The subscription's address (or the source's own id).
+    public var config: String
+    /// Its name when the viewer answered, for the access list.
+    public var name: String
+    public var allowed: Set<String>
+    public var denied: Set<String>
+    public var id: String { config }
+    public init(config: String, name: String, allowed: Set<String> = [], denied: Set<String> = []) {
+        self.config = config; self.name = name; self.allowed = allowed; self.denied = denied
+    }
+    public var allowedProviders: [AlohaDriveProvider] {
+        AlohaDriveProvider.allCases.filter { allowed.contains($0.rawValue) }
+    }
+    public var deniedProviders: [AlohaDriveProvider] {
+        AlohaDriveProvider.allCases.filter { denied.contains($0.rawValue) }
+    }
+}
+
+public enum AlohaDriveAccess {
+    /// Posted when an answer is kept or revoked.
+    public static let changed = Notification.Name("DriveAccessChanged")
+    private static let storageKey = "driveAccessGrants"
+
+    /// The `ENV` keys a source reads a sign-in by, drpy-node's
+    /// names where it has one (DriveAccess.swift `keys`).
+    /// Guangya and Xunlei lend no sign-in in Yingxia either.
+    public static let envKeys: [(key: String, provider: AlohaDriveProvider)] = [
+        ("quark_cookie", .quark), ("quark_service_ticket", .quark),
+        ("uc_cookie", .uc), ("uc_token", .uc),
+        ("ali_token", .aliyun), ("baidu_cookie", .baidu),
+        ("pan115_cookie", .pan115), ("tianyi_token", .tianyi),
+        ("pan123_token", .pan123), ("yun139_authorization", .yun139),
+    ]
+    public static func provider(forEnvKey key: String) -> AlohaDriveProvider? {
+        envKeys.first { $0.key == key }?.provider
+    }
+
+    private static func value(_ key: String, in accounts: AlohaDriveAccounts) -> String {
+        switch key {
+        case "quark_cookie": accounts.quarkCookie
+        case "quark_service_ticket": accounts.quarkServiceTicket ?? ""
+        case "uc_cookie": accounts.ucCookie
+        case "uc_token": accounts.ucToken
+        case "ali_token": accounts.token
+        case "baidu_cookie": accounts.baiduCookie ?? ""
+        case "pan115_cookie": accounts.pan115Cookie ?? ""
+        case "tianyi_token": accounts.tianyiToken ?? ""
+        case "pan123_token": accounts.pan123Token ?? ""
+        case "yun139_authorization": accounts.yun139Authorization ?? ""
+        default: ""
+        }
+    }
+
+    /// Every subscription the viewer answered for, by name.
+    public static func grants(defaults: UserDefaults = .standard) -> [AlohaDriveGrant] {
+        let data = defaults.data(forKey: storageKey)
+        let grants = data.flatMap { try? JSONDecoder().decode([AlohaDriveGrant].self, from: $0) } ?? []
+        return grants.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    public static func grant(config: String, defaults: UserDefaults = .standard) -> AlohaDriveGrant? {
+        grants(defaults: defaults).first { $0.config == config }
+    }
+    private static func store(_ grants: [AlohaDriveGrant], defaults: UserDefaults) {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        defaults.set(try? encoder.encode(grants.sorted { $0.config < $1.config }), forKey: storageKey)
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+
+    /// Keeps the viewer's answer for one subscription and drives.
+    public static func record(config: String, name: String, providers: [AlohaDriveProvider],
+                              allowed: Bool, defaults: UserDefaults = .standard) {
+        var all = grants(defaults: defaults)
+        var grant = all.first { $0.config == config } ?? AlohaDriveGrant(config: config, name: name)
+        for provider in providers {
+            if allowed { grant.allowed.insert(provider.rawValue); grant.denied.remove(provider.rawValue) }
+            else { grant.denied.insert(provider.rawValue); grant.allowed.remove(provider.rawValue) }
+        }
+        grant.name = name
+        all.removeAll { $0.config == config }
+        all.append(grant)
+        store(all, defaults: defaults)
+    }
+
+    /// Forgets a subscription's answers: its sources ask again
+    /// the next time they read a sign-in (DriveAccessViews.swift:43-76).
+    public static func revoke(config: String, defaults: UserDefaults = .standard) {
+        var all = grants(defaults: defaults)
+        guard all.contains(where: { $0.config == config }) else { return }
+        all.removeAll { $0.config == config }
+        store(all, defaults: defaults)
+    }
+
+    /// The sign-ins a subscription may read, by `ENV` key: all a
+    /// source gets. Denied and unanswered drives give nothing.
+    public static func values(config: String, accounts: AlohaDriveAccounts,
+                              defaults: UserDefaults = .standard) -> [String: String] {
+        guard let allowed = grant(config: config, defaults: defaults)?.allowed, !allowed.isEmpty else { return [:] }
+        var values: [String: String] = [:]
+        for entry in envKeys where allowed.contains(entry.provider.rawValue) {
+            let value = value(entry.key, in: accounts).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { values[entry.key] = value }
+        }
+        return values
+    }
+
+    /// Drives a source read by key that have no answer yet and a
+    /// sign-in to allow: the ones to ask the viewer about
+    /// (DriveAccessViews.swift:6-39).
+    public static func undecided(config: String, requestedKeys: [String], accounts: AlohaDriveAccounts,
+                                 defaults: UserDefaults = .standard) -> [AlohaDriveProvider] {
+        let grant = grant(config: config, defaults: defaults)
+        var providers: [AlohaDriveProvider] = []
+        for key in requestedKeys {
+            guard let provider = provider(forEnvKey: key),
+                  grant?.allowed.contains(provider.rawValue) != true,
+                  grant?.denied.contains(provider.rawValue) != true,
+                  !value(key, in: accounts).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !providers.contains(provider) else { continue }
+            providers.append(provider)
+        }
+        return providers
     }
 }
 

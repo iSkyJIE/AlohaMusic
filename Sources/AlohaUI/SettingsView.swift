@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import Security
 import AVFoundation
 import PhotosUI
+import Network
 
 // MARK: - Glass card settings (1.0.118, Yingxia SettingsDashboard)
 //
@@ -5896,6 +5897,7 @@ struct AlohaSourcesAccountsView: View {
     /// `matches()` the other sections use.
     @ViewBuilder private var localFilesSection: some View {
         if matches(L.string("sources.local.title"))
+            || matches(L.string("sources.local.onThisDevice"))
             || matches(L.string("sources.local.addFolder"))
             || matches(L.string("sources.local.playFile"))
             || matches(L.string("sources.local.fromPhotos"))
@@ -5918,19 +5920,35 @@ struct AlohaSourcesAccountsView: View {
     /// `AlohaManageRows`), so the section never heads an
     /// empty grid.
     private var manageVisible: Bool {
+        // Yingxia's row conditions (manageSection,
+        // SourcesLibraryView.swift:736-841) mapped to
+        // Aloha's source kinds, broadened where Aloha's
+        // kinds split one Yingxia condition: a row shows
+        // when Aloha has anything it acts on. Arrange
+        // (:766-771, subscriptions > 1) counts every
+        // subscription-like source; DoH (:780-786,
+        // providers non-empty) always shows, Aloha's
+        // provider list being built in (see
+        // `AlohaEncryptedDNS`).
         let channels = subscription.displayListing.channels.count
         let lx = lxSources?.sources.count ?? 0
         let ext = extSources?.extensions.count ?? 0
-        let hideShow = channels + subscription.spiderSites.count + lx + ext
+        let plugins = pluginManager.enabledSources.count
+            + pluginManager.foreignStreamSources.count
+        let hideShow = channels + subscription.spiderSites.count + lx + ext + plugins
         let removable = lx + ext + markedSpiderCount
+        let arrange = lx + markedSpiderCount + plugins
         let title = matches(L.string("sources.manage.title"))
         return (hideShow > 0 && (title || matches(L.string("sources.manage.hideShow"))))
-            || (markedSpiderCount > 0 && (title || matches(L.string("sources.manage.check"))))
-            || (channels + lx + markedSpiderCount > 1
+            || ((markedSpiderCount + lx + ext + channels) > 0
+                && (title || matches(L.string("sources.manage.check"))))
+            || (channels + lx + markedSpiderCount + plugins > 1
                 && (title || matches(L.string("sources.manage.customOrder"))))
-            || (subscription.spiderSites.contains {
-                    MusicSpiderRuntime.of($0) == .javascript }
+            || (arrange > 1
+                && (title || matches(L.string("sources.manage.arrange"))))
+            || (!subscription.spiderSites.isEmpty
                 && (title || matches(L.string("sources.manage.variables"))))
+            || title || matches(L.string("sources.manage.doh"))
             || title || matches(L.string("sources.manage.autoUpdate"))
             || (removable > 1 && (title || matches(L.string("sources.manage.removeBatch"))))
             || (hideShow > 1 && (title || matches(L.string("sources.manage.turnBatch"))))
@@ -6040,11 +6058,23 @@ private struct AlohaManageRowLabel: View {
 /// `MusicOwnModel.addFolder` (bookmark persisted by
 /// `MusicLocalLibrary.add`, then scanned); Play a File and
 /// From Photos play through `PlayerViewModel.playLocalFile`.
-/// Yingxia's own-folder tile (bookmark nil, "On My
-/// iPhone", :553-554) has no Aloha counterpart: neither
-/// the plugin nor the IPA exposes a Files-visible own
-/// folder (the stated gap in `MusicLocalViews.swift`), so
-/// only added folders tile here.
+/// Yingxia's own-folder tile (bookmark nil, "On This
+/// Device" over "On My iPhone/iPad", :553-556,
+/// `place(of:)` :596-605) tiles first, before the added
+/// folders and Add Folder, with no Remove in its long
+/// press (:557-561). Aloha mapping: the IPA's Documents
+/// folder, made Files-visible by `UIFileSharingEnabled`
+/// + `LSSupportsOpeningDocumentsInPlace` in
+/// App/Info.plist; its page scans Documents for audio
+/// and plays files where they are
+/// (`AlohaOwnFolderPage`). The plugin form has no
+/// Documents of its own, so the tile still shows and
+/// its page says so instead of scanning the host's
+/// Documents. The scan is the page's own:
+/// `MusicLocalLibrary` has no documents row to reuse
+/// (its header states the plugin gap) and that file is
+/// outside this change, so own-folder songs do not
+/// merge into the local index (`MusicLocalView`).
 private struct AlohaLocalFilesTiles: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     let ownModel: MusicOwnModel?
@@ -6073,6 +6103,21 @@ private struct AlohaLocalFilesTiles: View {
         VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12, alignment: .top)],
                       alignment: .leading, spacing: 12) {
+                if matches(L.string("sources.local.onThisDevice"))
+                    || matches(L.string("sources.local.title")) {
+                    AlohaPreservedSettingsLink(id: "sources-local-own",
+                                               showsChevron: false) {
+                        AlohaOwnFolderPage(settingsStore: settingsStore,
+                                           viewModel: viewModel)
+                    } label: {
+                        AlohaConnectTile(
+                            artwork: "k-smartphone-blue", tint: .blue,
+                            title: L.string("sources.local.onThisDevice"),
+                            status: Self.device)
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.local.own")
+                }
                 ForEach(folders) { folder in
                     AlohaPreservedSettingsLink(id: "sources-local-" + folder.id,
                                                showsChevron: false) {
@@ -6126,9 +6171,8 @@ private struct AlohaLocalFilesTiles: View {
             // Yingxia footer: the error when there is one,
             // else `localFooter` verbatim (:548, :584-586),
             // its %@ the app's folder as Files names it
-            // (`appFolder`, :611-615). Aloha has no
-            // own-folder tile for that path to show under
-            // (the stated gap in this section's header);
+            // (`appFolder`, :611-615), the path the
+            // own-folder tile above opens in the IPA;
             // the wording is Yingxia's, not rewritten.
             Text(localError ?? String(format: L.string("sources.local.footer"), Self.appFolder))
                 .font(.footnote).foregroundStyle(.secondary)
@@ -6272,6 +6316,173 @@ private struct AlohaLocalFilesTiles: View {
     }
 }
 
+
+/// The own-folder page behind the "On This Device" tile
+/// (Yingxia's bookmark-nil folder, SourcesLibraryView.swift:
+/// 553-561): in the IPA it lists the audio in the app's
+/// Documents folder — the folder Files shows as On My
+/// iPhone/iPad › Aloha — and a tap plays the file where
+/// it is (`PlayerViewModel.playLocalFile`, as Play a File
+/// does). In the plugin form there is no own Documents,
+/// so the page is the empty state saying so; the host's
+/// Documents is never scanned.
+private struct AlohaOwnFolderPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let viewModel: AlohaViewModel?
+
+    @State private var files: [URL]?
+    @State private var failure: String?
+
+    /// The IPA (and a LiveContainer guest of it) owns its
+    /// Documents: its bundle id, or the file-sharing keys
+    /// App/Info.plist now carries. The Gnoix plugin runs
+    /// in the host's bundle, which is neither.
+    private static var hasOwnDocuments: Bool {
+        Bundle.main.bundleIdentifier == "com.aloha.music"
+            || Bundle.main.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool == true
+    }
+
+    private static var documents: URL? {
+        FileManager.default.urls(for: .documentDirectory,
+                                 in: .userDomainMask).first
+    }
+
+    private static var appFolder: String {
+        let app = Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Aloha"
+        let device = UIDevice.current.userInterfaceIdiom == .pad
+            ? L.string("sources.local.onMyIPad") : L.string("sources.local.onMyIPhone")
+        return device + " › " + app
+    }
+
+    var body: some View {
+        Form {
+            if !Self.hasOwnDocuments {
+                Section {
+                    AlohaMusicSourceEmptyState(
+                        artwork: "k-smartphone-blue", tint: .blue,
+                        title: L.string("sources.local.onThisDevice"),
+                        message: L.string("sources.local.ownPluginNote"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            } else if let files, files.isEmpty {
+                Section {
+                    AlohaMusicSourceEmptyState(
+                        artwork: "k-smartphone-blue", tint: .blue,
+                        title: L.string("sources.local.ownEmptyTitle"),
+                        message: String(format: L.string("sources.local.ownEmptyNote"),
+                                        Self.appFolder))
+                }
+                .settingsGlassRows(store: settingsStore)
+            } else {
+                Section {
+                    ForEach(files ?? [], id: \.path) { url in
+                        Button { play(url) } label: {
+                            HStack(spacing: 10) {
+                                GlyphTile(symbol: "k-play-cyan", tint: .cyan, size: 34)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text((url.lastPathComponent as NSString)
+                                            .deletingPathExtension)
+                                        .foregroundStyle(.primary).lineLimit(1)
+                                    Text(relativePath(url))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("sources.local.own." + url.lastPathComponent)
+                    }
+                    if files == nil {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text(L.string("own.indexing").replacingOccurrences(
+                                of: "%lld", with: "0"))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text(String(format: L.string("home.tracksCount"),
+                                files?.count ?? 0))
+                } footer: {
+                    Text(failure ?? String(
+                        format: L.string("sources.local.footer"),
+                        Self.appFolder))
+                }
+                .settingsGlassRows(store: settingsStore)
+                Section {
+                    Button(L.string("own.rescan")) { Task { await scan() } }
+                        .accessibilityIdentifier("sources.local.own.rescan")
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(L.string("sources.local.onThisDevice"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if Self.hasOwnDocuments { await scan() } }
+    }
+
+    private func relativePath(_ url: URL) -> String {
+        guard let root = Self.documents else { return url.lastPathComponent }
+        let path = url.path
+        return path.hasPrefix(root.path + "/")
+            ? String(path.dropFirst(root.path.count + 1))
+            : url.lastPathComponent
+    }
+
+    /// Every audio file under Documents, Finder order —
+    /// the formats the local index scans
+    /// (`MusicLocalLibrary.audioExtensions`).
+    private func scan() async {
+        guard let root = Self.documents else { files = []; return }
+        let found = await Task.detached(priority: .utility) { () -> [URL] in
+            var result: [URL] = []
+            let walker = FileManager.default.enumerator(
+                at: root, includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            while let url = walker?.nextObject() as? URL {
+                guard MusicLocalLibrary.audioExtensions
+                        .contains(url.pathExtension.lowercased()),
+                      (try? url.resourceValues(forKeys: [.isRegularFileKey]))?
+                        .isRegularFile == true
+                else { continue }
+                result.append(url)
+            }
+            return result.sorted {
+                $0.lastPathComponent.localizedStandardCompare(
+                    $1.lastPathComponent) == .orderedAscending
+            }
+        }.value
+        files = found
+    }
+
+    private func play(_ url: URL) {
+        guard let player = viewModel?.player else {
+            failure = L.string("sources.local.noPlayer")
+            return
+        }
+        Task {
+            let duration = try? await AVURLAsset(url: url).load(.duration)
+            let seconds = duration?.seconds
+            let name = (url.lastPathComponent as NSString).deletingPathExtension
+            let parts = name.components(separatedBy: " - ")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            let track = PlaylistTrack(
+                videoId: "own-folder:" + url.path,
+                title: parts.count == 2 ? parts[1] : name,
+                artist: parts.count == 2 ? parts[0] : nil,
+                durationSeconds: (seconds?.isFinite == true && (seconds ?? 0) > 0)
+                    ? seconds : nil)
+            failure = nil
+            player.playLocalFile(url: url, track: track)
+        }
+    }
+}
+
 /// The picked file's security-scoped access, kept for the
 /// player and released when the next file is picked.
 @MainActor private enum AlohaPickedFileAccess {
@@ -6314,31 +6525,36 @@ private struct AlohaPickedPhotosVideo: Transferable {
 
 
 /// Manage rows (Yingxia `manageSection`,
-/// SourcesLibraryView.swift:734-841), in Yingxia's row
+/// SourcesLibraryView.swift:736-841), in Yingxia's row
 /// order, each row only when Aloha has the thing it acts
 /// on, as Yingxia's rows are conditional: Hide or Show
 /// Sources (:742-750), Check Sources (:751-755), Custom
-/// Search Order (:756-764), Source Variables (:772-779),
-/// Auto Update (:787-809), Remove several at once
-/// (:810-822), Turn several on or off (:824-838).
-/// Yingxia's Arrange Subscriptions (:766-771) and DNS
-/// over HTTPS (:780-786) have no Aloha counterpart —
-/// Aloha keeps one subscription document and no DoH
-/// providers — so those rows are absent, not faked.
-/// Row grid: `rowColumns` adaptive minimum 300,
-/// spacing 12 (`LibraryMetrics` :1083-1092).
+/// Search Order (:756-764), Arrange Subscriptions
+/// (:766-771), Source Variables (:772-779), DNS over
+/// HTTPS (:780-786), Auto Update (:787-809), Remove
+/// several at once (:810-822), Turn several on or off
+/// (:824-838). Aloha mappings, stated where each lands:
+/// its sources are recommended channels, spider sources,
+/// LX sources, extensions and plugin sources, so a
+/// condition counts those kinds; Arrange orders the
+/// play-order sources (the priority Aloha actually
+/// resolves by); DoH's providers are built in, not a
+/// subscription's list. Row grid: `rowColumns` adaptive
+/// minimum 300, spacing 12 (`LibraryMetrics` :1083-1092).
 private struct AlohaManageRows: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
+    @ObservedObject private var pluginManager = AlohaPluginManager.shared
+    @ObservedObject private var doh = AlohaEncryptedDNS.shared
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     let query: String
 
-    @AppStorage(AlohaSourceAutoUpdate.key) private var autoUpdate = true
+    @AppStorage(AlohaSourceAutoUpdate.intervalKey)
+    private var autoUpdateInterval = AlohaSourceAutoUpdate.current().rawValue
     @AppStorage(AlohaCheckSourcesPage.summaryKey) private var checkSummary = ""
     @State private var marksRevision = 0
-
-    private var languageCode: String { AppLanguage.resolvedLanguage() }
+    @State private var orderRevision = 0
 
     private func matches(_ name: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespaces)
@@ -6357,6 +6573,10 @@ private struct AlohaManageRows: View {
         return MusicSpiderRows(sites: subscription.spiderSites,
                                origin: subscription.spiderOrigin,
                                marks: MusicSpiderMarks.all())
+    }
+    private var pluginCount: Int {
+        pluginManager.enabledSources.count
+            + pluginManager.foreignStreamSources.count
     }
     private var hiddenCount: Int {
         let marks = MusicSpiderMarks.all()
@@ -6377,16 +6597,28 @@ private struct AlohaManageRows: View {
         channels.count + subscription.spiderSites.count
             + (lxSources?.sources.count ?? 0)
             + (extSources?.extensions.count ?? 0)
+            + pluginCount
     }
     private var removableCount: Int {
         (lxSources?.sources.count ?? 0)
             + (extSources?.extensions.count ?? 0)
             + spiderRows.marked.count
     }
-    private var hasJSSpiders: Bool {
-        subscription.spiderSites.contains {
-            MusicSpiderRuntime.of($0) == .javascript
-        }
+    /// Subscription-like sources for Arrange (Yingxia
+    /// subscriptions > 1, :766): LX sources, marked
+    /// spider sources and plugin sources are the entries
+    /// its page orders.
+    private var arrangeCount: Int {
+        (lxSources?.sources.count ?? 0) + spiderRows.marked.count + pluginCount
+    }
+    private var checkableCount: Int {
+        spiderRows.marked.count + channels.count
+            + (lxSources?.sources.count ?? 0)
+            + (extSources?.extensions.count ?? 0)
+    }
+    private var customOrderOn: Bool {
+        _ = orderRevision
+        return AlohaCustomSearchOrder.isOn
     }
 
     var body: some View {
@@ -6409,10 +6641,12 @@ private struct AlohaManageRows: View {
                 .buttonStyle(KubaiRowButtonStyle())
                 .accessibilityIdentifier("sources.hiddenSources")
             }
-            if !spiderRows.marked.isEmpty, matches(L.string("sources.manage.check")) {
+            if checkableCount > 0, matches(L.string("sources.manage.check")) {
                 AlohaPreservedSettingsLink(id: "sources-check", showsChevron: false) {
                     AlohaCheckSourcesPage(settingsStore: settingsStore,
-                                          subscription: subscription)
+                                          subscription: subscription,
+                                          lxSources: lxSources,
+                                          extSources: extSources)
                 } label: {
                     AlohaManageRowLabel(
                         artwork: "k-circle-check-green", tint: .green,
@@ -6424,27 +6658,38 @@ private struct AlohaManageRows: View {
                 .accessibilityIdentifier("sources.check")
             }
             if channels.count + (lxSources?.sources.count ?? 0)
-                + spiderRows.marked.count > 1,
+                + spiderRows.marked.count + pluginCount > 1,
                matches(L.string("sources.manage.customOrder")) {
                 AlohaPreservedSettingsLink(id: "sources-manage-order", showsChevron: false) {
-                    Form {
-                        AlohaPlayOrderSection(settingsStore: settingsStore,
-                                              subscription: subscription,
-                                              lxSources: lxSources)
-                    }
-                    .settingsGlassPage(store: settingsStore)
-                    .environment(\.editMode, .constant(.active))
-                    .navigationTitle(L.string("sources.manage.customOrder"))
-                    .navigationBarTitleDisplayMode(.inline)
+                    AlohaCustomSearchOrderPage(settingsStore: settingsStore,
+                                               subscription: subscription,
+                                               lxSources: lxSources)
                 } label: {
                     AlohaManageRowLabel(
                         artwork: "k-sort-indigo", tint: .indigo,
-                        title: L.string("sources.manage.customOrder"))
+                        title: L.string("sources.manage.customOrder"),
+                        value: L.string(customOrderOn
+                            ? "sources.manage.onPlain" : "sources.manage.off"))
                 }
                 .buttonStyle(KubaiRowButtonStyle())
                 .accessibilityIdentifier("sources.order")
             }
-            if hasJSSpiders, matches(L.string("sources.manage.variables")) {
+            if arrangeCount > 1, matches(L.string("sources.manage.arrange")) {
+                AlohaPreservedSettingsLink(id: "sources-arrange", showsChevron: false) {
+                    AlohaArrangeSubscriptionsPage(settingsStore: settingsStore,
+                                                  subscription: subscription,
+                                                  lxSources: lxSources)
+                } label: {
+                    AlohaManageRowLabel(
+                        artwork: "k-list-blue", tint: .blue,
+                        title: L.string("sources.manage.arrange"),
+                        value: L.string("sources.manage.arrangeValue"))
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.arrangeSubscriptions")
+            }
+            if !subscription.spiderSites.isEmpty,
+               matches(L.string("sources.manage.variables")) {
                 AlohaPreservedSettingsLink(id: "sources-variables", showsChevron: false) {
                     AlohaSourceVariablesPage(settingsStore: settingsStore,
                                              subscription: subscription)
@@ -6457,28 +6702,44 @@ private struct AlohaManageRows: View {
                 .buttonStyle(KubaiRowButtonStyle())
                 .accessibilityIdentifier("sources.variables")
             }
+            if matches(L.string("sources.manage.doh")) {
+                AlohaPreservedSettingsLink(id: "sources-doh", showsChevron: false) {
+                    AlohaEncryptedDNSPage(settingsStore: settingsStore)
+                } label: {
+                    AlohaManageRowLabel(
+                        artwork: "k-globe-mint", tint: .mint,
+                        title: L.string("sources.manage.doh"),
+                        value: doh.summary)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.doh")
+            }
             if matches(L.string("sources.manage.autoUpdate")) {
-                // Yingxia's menu-picker row (:787-809); Aloha
-                // has no interval, so the choice is Yingxia's
-                // On Launch or Off (`AlohaSourceAutoUpdate`).
+                // Yingxia's menu-picker row (:787-809) over
+                // `SubscriptionAutoUpdate`'s whole tier list
+                // (TVCore/SubscriptionAutoUpdate.swift:6-27).
+                let mode = AlohaSourceAutoUpdate(rawValue: autoUpdateInterval) ?? .off
                 Menu {
-                    Picker(L.string("sources.manage.autoUpdate"), selection: $autoUpdate) {
-                        Text(L.string("sources.manage.on")).tag(true)
-                        Text(L.string("sources.manage.off")).tag(false)
+                    Picker(L.string("sources.manage.autoUpdate"),
+                           selection: $autoUpdateInterval) {
+                        ForEach(AlohaSourceAutoUpdate.allCases) {
+                            Text($0.title).tag($0.rawValue)
+                        }
                     }
                     .pickerStyle(.inline)
                 } label: {
                     AlohaManageRowLabel(
                         artwork: "k-rotate-cw-green", tint: .green,
                         title: L.string("sources.manage.autoUpdate"),
-                        value: L.string(autoUpdate
-                            ? "sources.manage.on" : "sources.manage.off"),
+                        value: mode.title,
                         choice: true)
                 }
                 .buttonStyle(KubaiRowButtonStyle())
                 .accessibilityIdentifier("settings.autoUpdateSubscriptions")
-                .accessibilityValue(L.string(autoUpdate
-                    ? "sources.manage.on" : "sources.manage.off"))
+                .accessibilityValue(mode.title)
+                .onChange(of: autoUpdateInterval) { _, _ in
+                    AlohaSourceAutoUpdate.noteChoiceChanged()
+                }
             }
             if removableCount > 1, matches(L.string("sources.manage.removeBatch")) {
                 AlohaPreservedSettingsLink(id: "sources-remove-batch", showsChevron: false) {
@@ -6513,22 +6774,505 @@ private struct AlohaManageRows: View {
                 .accessibilityIdentifier("sources.turnSubscriptions")
             }
         }
-        .onAppear { marksRevision += 1 }
+        .onAppear { marksRevision += 1; orderRevision += 1 }
     }
 }
 
-/// Auto Update Subscriptions (Yingxia `SubscriptionAutoUpdate`,
-/// SourcesLibraryView.swift:787-809): Aloha has no
-/// subscription interval; the switch gates the two launch
-/// update checks Aloha already runs — LX sources
+/// Auto Update Subscriptions (Yingxia
+/// `SubscriptionAutoUpdate`,
+/// TVCore/SubscriptionAutoUpdate.swift:6-64, row
+/// SourcesLibraryView.swift:787-809): the same tiers and
+/// raw values — Off 0, On Launch -1, Every Day 1, Every
+/// 3 Days 3, Every 7 Days 7 — and the same due rule
+/// (calendar days since the last run, :41-52). Aloha
+/// mapping: the launch checks it gates are the two it
+/// already runs — LX sources
 /// (`LXSourceLibraryStore.startupUpdateCheck`) and plugin
-/// indexes (`AlohaPluginManager.bootstrap`). Default on,
-/// the behaviour before the switch existed. Manual
-/// update-all and plugin update checks are untouched.
-enum AlohaSourceAutoUpdate {
+/// indexes (`AlohaPluginManager.bootstrap`) — which ask
+/// `isOn` once each at startup, outside this file. So
+/// `isOn` is the due answer for this launch: the first
+/// read decides by the tier and the last run's date,
+/// stamps the run when due, and the launch's later reads
+/// get the same answer. The old on/off switch migrates
+/// as Yingxia's did (:29-38): On is On Launch, and the
+/// pre-switch default (on) stays On Launch.
+enum AlohaSourceAutoUpdate: Int, CaseIterable, Identifiable {
+    case off = 0
+    case onLaunch = -1
+    case daily = 1
+    case everyThreeDays = 3
+    case everySevenDays = 7
+
+    var id: Int { rawValue }
+
+    /// The old switch's key, kept for migration and for
+    /// readers of the pre-tier value.
     static let key = "aloha.sources.autoUpdate"
+    static let intervalKey = "aloha.sources.autoUpdateInterval"
+    private static let lastRunKey = "aloha.sources.autoUpdateLastRun"
+
+    var title: String {
+        switch self {
+        case .off: L.string("sources.manage.off")
+        case .onLaunch: L.string("sources.manage.on")
+        case .daily: L.string("sources.manage.everyDay")
+        case .everyThreeDays: L.string("sources.manage.every3Days")
+        case .everySevenDays: L.string("sources.manage.every7Days")
+        }
+    }
+
+    static func current(_ defaults: UserDefaults = .standard) -> AlohaSourceAutoUpdate {
+        if let raw = defaults.object(forKey: intervalKey) as? Int {
+            return AlohaSourceAutoUpdate(rawValue: raw) ?? .off
+        }
+        if let old = defaults.object(forKey: key) as? Bool {
+            return old ? .onLaunch : .off
+        }
+        return .onLaunch
+    }
+
+    /// Whether a check last run at `lastRun` is due now
+    /// (Yingxia `isDue`, :41-52): On Launch always, Off
+    /// never, by days on calendar days; never run is due.
+    func isDue(lastRun: Date?, now: Date = Date(),
+               calendar: Calendar = .current) -> Bool {
+        switch self {
+        case .off: return false
+        case .onLaunch: return true
+        case .daily, .everyThreeDays, .everySevenDays:
+            guard let lastRun else { return true }
+            let days = calendar.dateComponents(
+                [.day], from: calendar.startOfDay(for: lastRun),
+                to: calendar.startOfDay(for: now)).day ?? 0
+            return days >= rawValue
+        }
+    }
+
+    /// This launch's due answer, decided on first read.
+    /// Nonisolated (the launch checks ask from their own
+    /// contexts), guarded by its lock.
+    private static let launchLock = NSLock()
+    nonisolated(unsafe) private static var launchAnswer: Bool?
+
     static var isOn: Bool {
-        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+        launchLock.lock()
+        defer { launchLock.unlock() }
+        if let launchAnswer { return launchAnswer }
+        let defaults = UserDefaults.standard
+        let mode = current(defaults)
+        let lastRun = defaults.object(forKey: lastRunKey) as? Date
+        let due = mode.isDue(lastRun: lastRun)
+        if due { defaults.set(Date(), forKey: lastRunKey) }
+        launchAnswer = due
+        return due
+    }
+
+    /// The tier changed in Manage: the next launch
+    /// re-decides, and the old switch follows for any
+    /// pre-tier reader.
+    static func noteChoiceChanged() {
+        launchLock.lock()
+        launchAnswer = nil
+        launchLock.unlock()
+        UserDefaults.standard.set(current() != .off, forKey: key)
+    }
+}
+
+/// Custom Search Order's on/off (Yingxia
+/// `SourceOrderEditor`'s toggle, SitesView.swift:
+/// 1654-1666, row value SourcesLibraryView.swift:761):
+/// Aloha's order is the play order (`MusicPlayOrder`),
+/// which the resolver reads as saved-or-recommended, so
+/// Off stashes the saved order and clears it — playback
+/// really returns to the recommended order — and On
+/// restores the stash. Nothing stashed and nothing
+/// saved is Off, the recommended order.
+enum AlohaCustomSearchOrder {
+    private static let stashKey = "aloha.sources.customOrderStash"
+
+    static var isOn: Bool { MusicPlayOrder.isCustom() }
+
+    static func setOn(_ on: Bool) {
+        let defaults = UserDefaults.standard
+        if on {
+            if let stash = defaults.stringArray(forKey: stashKey),
+               !stash.isEmpty {
+                MusicPlayOrder.save(stash)
+            }
+        } else if MusicPlayOrder.isCustom() {
+            defaults.set(MusicPlayOrder.saved(), forKey: stashKey)
+            MusicPlayOrder.reset()
+        }
+    }
+}
+
+/// Custom Search Order (Yingxia `SourceOrderEditor`,
+/// SitesView.swift:1584-1760, iPhone form): the toggle
+/// with its off-note (:1655-1665), then the drag list
+/// while on. Aloha's list is the play-order section —
+/// the sources asked first for another song's audio are
+/// the search priority Aloha has (`MusicPlayOrder`,
+/// resolved through `arrangedOrder` at the resolver
+/// seam) — under the same toggle.
+private struct AlohaCustomSearchOrderPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
+    @State private var on = AlohaCustomSearchOrder.isOn
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: Binding(
+                    get: { on },
+                    set: { value in
+                        withAnimation(.smooth) {
+                            AlohaCustomSearchOrder.setOn(value)
+                            on = AlohaCustomSearchOrder.isOn
+                        }
+                    })) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L.string("sources.manage.customOrder"))
+                        if !on {
+                            Text(L.string("sources.manage.customOrderOffNote"))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("sources.order.toggle")
+            }
+            .settingsGlassRows(store: settingsStore)
+            if on {
+                AlohaPlayOrderSection(settingsStore: settingsStore,
+                                      subscription: subscription,
+                                      lxSources: lxSources)
+                    .id("custom-order-on")
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .environment(\.editMode, .constant(.active))
+        .navigationTitle(L.string("sources.manage.customOrder"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { on = AlohaCustomSearchOrder.isOn }
+    }
+}
+
+/// Arrange Subscriptions (Yingxia
+/// `ArrangeSubscriptionsView`, SettingsView.swift:
+/// 3494-3525): the subscriptions in their order, dragged
+/// into another, the higher one's source winning a
+/// duplicate, footer verbatim. Aloha has one retained
+/// subscription document, so its "subscriptions" here
+/// are the subscription-like sources that can answer
+/// for a song — each LX source, each marked spider
+/// source, each plugin source — in the play order the
+/// resolver actually asks them in (`MusicPlayOrder`,
+/// saved on every drag and followed by the LX library,
+/// `AlohaPlayOrderModel.move`). Earlier really wins:
+/// `arrangedOrder` sorts the resolver's routes by this
+/// order, so a duplicate song's audio comes from the
+/// higher source that answers.
+private struct AlohaArrangeSubscriptionsPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
+    @StateObject private var model: AlohaPlayOrderModel
+
+    init(settingsStore: PluginSettingsStore,
+         subscription: CloudMusicSubscription,
+         lxSources: LXSourceLibraryStore?) {
+        self.settingsStore = settingsStore
+        self.subscription = subscription
+        self.lxSources = lxSources
+        _model = StateObject(wrappedValue: AlohaPlayOrderModel(
+            settingsStore: settingsStore,
+            subscription: subscription,
+            lxSources: lxSources))
+    }
+
+    var body: some View {
+        Form {
+            if model.entries.isEmpty {
+                Section {
+                    AlohaMusicSourceEmptyState(
+                        artwork: "k-list-blue", tint: .blue,
+                        title: L.string("sources.playOrder.emptyTitle"),
+                        message: L.string("sources.playOrder.emptyNote"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            } else {
+                Section {
+                    ForEach(model.entries) { entry in
+                        HStack(spacing: 10) {
+                            SettingsFormLabel(
+                                symbol: "list.bullet.rectangle.fill",
+                                tint: model.isOn(entry).wrappedValue ? .blue : .gray,
+                                title: entry.name,
+                                titleColor: .primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 6)
+                            Text(entry.kindTag).lineLimit(1)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier(
+                            "settings.arrangeSubscriptions." + entry.provider)
+                    }
+                    .onMove { offsets, destination in
+                        withAnimation(.smooth(duration: 0.3)) {
+                            model.move(offsets, destination)
+                        }
+                    }
+                } footer: {
+                    Text(L.string("sources.manage.arrangeFooter"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .environment(\.editMode, .constant(.active))
+        .navigationTitle(L.string("sources.manage.arrange"))
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.arrangeSubscriptions")
+        .onAppear { model.load() }
+    }
+}
+
+/// DNS over HTTPS (Yingxia `EncryptedDNS` +
+/// `EncryptedDNSView`, TVCore/EncryptedDNS.swift:18-110,
+/// SourcesLibraryView.swift:888-946). Yingxia's servers
+/// come from the subscription's `doh` list and the row
+/// hides without one (:780-786); Aloha's subscription
+/// carries no such list, so the servers are the public
+/// ones below — Cloudflare, Google and Quad9 at their
+/// published DoH addresses — and the row always shows.
+/// The mechanism is Yingxia's: a chosen server is asked
+/// a dns-json question first, and only once it answers
+/// is it put in force process-wide through
+/// `NWParameters.PrivacyContext`
+/// (`requireEncryptedNameResolution`, EncryptedDNS.swift:
+/// 97-109), so the app's own URLSession requests —
+/// source APIs, scripts, subscription and plugin-index
+/// updates — resolve through it with TLS still checked
+/// against the real name. Playback and web pages keep
+/// the system's DNS, a VPN's still wins, and an
+/// unreachable server leaves system DNS in use, as
+/// Yingxia's footer says. Limits, stated: the choice
+/// is applied when this model first loads (the Manage
+/// row), not at launch — launch code is outside this
+/// file — and in the plugin form the privacy context is
+/// the host process's, so it covers the host's requests
+/// too while Aloha is loaded.
+@MainActor
+final class AlohaEncryptedDNS: ObservableObject {
+    static let shared = AlohaEncryptedDNS()
+    private static let choiceKey = "aloha.dohProvider"
+
+    struct Provider: Equatable, Identifiable {
+        let name: String
+        /// The DoH endpoint put in force (RFC 8484).
+        let url: String
+        /// Its dns-json question address, for the probe.
+        let jsonURL: String
+        let ips: [String]
+        var id: String { url }
+        var host: String { URL(string: url)?.host() ?? url }
+    }
+
+    static let providers: [Provider] = [
+        Provider(name: "Cloudflare",
+                 url: "https://cloudflare-dns.com/dns-query",
+                 jsonURL: "https://cloudflare-dns.com/dns-query?name=www.apple.com&type=A",
+                 ips: ["1.1.1.1", "1.0.0.1"]),
+        Provider(name: "Google",
+                 url: "https://dns.google/dns-query",
+                 jsonURL: "https://dns.google/resolve?name=www.apple.com&type=A",
+                 ips: ["8.8.8.8", "8.8.4.4"]),
+        Provider(name: "Quad9",
+                 url: "https://dns.quad9.net/dns-query",
+                 jsonURL: "https://dns.quad9.net/dns-query?name=www.apple.com&type=A",
+                 ips: ["9.9.9.9", "149.112.112.112"]),
+    ]
+
+    enum State: Equatable {
+        case off
+        case checking(Provider)
+        case on(Provider)
+        case unreachable(Provider)
+    }
+
+    @Published private(set) var state: State = .off
+    @Published private(set) var choice: String?
+    private var applied: Provider?
+    private var task: Task<Void, Never>?
+
+    /// The Manage row's value (Yingxia `summary`,
+    /// SourcesLibraryView.swift:892-899).
+    var summary: String {
+        switch state {
+        case .off: L.string("sources.manage.off")
+        case .checking: L.string("sources.manage.dohChecking")
+        case .on(let provider): provider.name
+        case .unreachable: L.string("sources.manage.dohUnreachable")
+        }
+    }
+
+    private init() {
+        choice = UserDefaults.standard.string(forKey: Self.choiceKey)
+        reconcile()
+    }
+
+    func choose(_ address: String?) {
+        choice = address
+        if let address {
+            UserDefaults.standard.set(address, forKey: Self.choiceKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.choiceKey)
+        }
+        reconcile()
+    }
+
+    func retry() { applied = nil; reconcile() }
+
+    private func reconcile() {
+        task?.cancel(); task = nil
+        guard let wanted = Self.providers.first(where: { $0.url == choice }) else {
+            if applied != nil { Self.applyToProcess(nil); applied = nil }
+            state = .off
+            return
+        }
+        if applied == wanted { state = .on(wanted); return }
+        state = .checking(wanted)
+        task = Task {
+            let answered = await Self.answers(wanted)
+            guard !Task.isCancelled else { return }
+            if answered {
+                Self.applyToProcess(wanted)
+                applied = wanted
+                state = .on(wanted)
+            } else {
+                if applied != nil { Self.applyToProcess(nil); applied = nil }
+                state = .unreachable(wanted)
+            }
+            task = nil
+        }
+    }
+
+    /// Puts `provider` in force for the whole process, or
+    /// gives resolution back to the system (Yingxia
+    /// `applyToProcess`, EncryptedDNS.swift:97-109).
+    private static func applyToProcess(_ provider: Provider?) {
+        let context = NWParameters.PrivacyContext.default
+        if let provider, let url = URL(string: provider.url) {
+            let port = NWEndpoint.Port(rawValue: UInt16(url.port ?? 443)) ?? .https
+            let addresses = provider.ips.map {
+                NWEndpoint.hostPort(host: NWEndpoint.Host($0), port: port)
+            }
+            context.requireEncryptedNameResolution(
+                true, fallbackResolver: .https(url, serverAddresses: addresses))
+        } else {
+            context.requireEncryptedNameResolution(false, fallbackResolver: nil)
+        }
+        context.flushCache()
+    }
+
+    /// The one dns-json question asked before relying on
+    /// a server (Yingxia asks the RFC 8484 wire form,
+    /// EncryptedDNS.swift:112-161; the JSON form is what
+    /// these three publish for probing): true once it
+    /// answers as a DNS server — HTTP 200 with a `Status`
+    /// of 0 (answered) or 3 (name doesn't exist, still an
+    /// answer).
+    private nonisolated static func answers(_ provider: Provider) async -> Bool {
+        guard let url = URL(string: provider.jsonURL) else { return false }
+        var request = URLRequest(url: url,
+                                 cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 6)
+        request.setValue("application/dns-json", forHTTPHeaderField: "Accept")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.waitsForConnectivity = false
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let status = object["Status"] as? Int
+        else { return false }
+        return status == 0 || status == 3
+    }
+}
+
+/// The DoH page (Yingxia `EncryptedDNSView`,
+/// SourcesLibraryView.swift:888-946): Off/system DNS,
+/// then the servers single-choice with a tick, checking
+/// spinner and unreachable mark, footer verbatim with
+/// the subscription wording mapped to Aloha's built-in
+/// list, and Try Again while unreachable.
+private struct AlohaEncryptedDNSPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject private var dns = AlohaEncryptedDNS.shared
+
+    var body: some View {
+        Form {
+            Section {
+                row(title: L.string("sources.manage.off"),
+                    detail: L.string("sources.manage.dohSystem"),
+                    chosen: dns.choice == nil) { dns.choose(nil) }
+                ForEach(AlohaEncryptedDNS.providers) { provider in
+                    row(title: provider.name, detail: provider.host,
+                        chosen: dns.choice == provider.url,
+                        busy: dns.state == .checking(provider),
+                        failed: dns.state == .unreachable(provider)) {
+                        dns.choose(provider.url)
+                    }
+                }
+            } footer: {
+                Text(L.string("sources.manage.dohFooter"))
+            }
+            .settingsGlassRows(store: settingsStore)
+            if case .unreachable(let provider) = dns.state {
+                Section {
+                    Button {
+                        dns.retry()
+                    } label: {
+                        SettingsFormLabel(symbol: "arrow.clockwise",
+                                          tint: settingsStore.settings.themeAccent,
+                                          title: L.string("sources.manage.dohTryAgain"),
+                                          titleColor: .primary)
+                    }
+                    .accessibilityIdentifier("sources.doh.retry")
+                } footer: {
+                    Text(String(format: L.string("sources.manage.dohFailedFooter"),
+                                provider.name))
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(L.string("sources.manage.doh"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(title: String, detail: String, chosen: Bool,
+                     busy: Bool = false, failed: Bool = false,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            LabeledContent {
+                if busy { ProgressView().controlSize(.small) }
+                else if chosen {
+                    Image(systemName: "checkmark").fontWeight(.semibold)
+                        .foregroundStyle(settingsStore.settings.themeAccent)
+                }
+            } label: {
+                SettingsFormLabel(
+                    symbol: failed ? "exclamationmark.triangle.fill" : "globe",
+                    tint: failed ? .orange : chosen ? .mint : .gray,
+                    title: title, subtitle: detail, titleColor: .primary)
+            }
+        }
+        .tint(.primary)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("sources.doh." + title)
     }
 }
 
@@ -6771,14 +7515,20 @@ private struct AlohaHideShowSourcesPage: View {
 /// Check These Again / Hide These / per-source Hide,
 /// response times. Aloha probes the marked spider
 /// sources' home pages (`MusicSpiderClient.home()`, the
-/// registry the player searches through), three at a
-/// time (`SourceCheck.width`, TVCore/SourceCheck.swift:24).
+/// registry the player searches through) and, for LX
+/// sources and extensions, the address they came from
+/// (origin, else update/home page), three at a time
+/// (`SourceCheck.width`, TVCore/SourceCheck.swift:24).
 /// Recommended channels parse inside the plugin and have
 /// no home page for the host to ask, so they are not
-/// probed; the footer says so.
+/// probed; the footer says so. Hiding maps per kind:
+/// a spider's mark, an LX source's or extension's
+/// enabled switch.
 private struct AlohaCheckSourcesPage: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
+    let extSources: ExtLibraryStore?
 
     static let summaryKey = "aloha.sources.lastCheckSummary"
 
@@ -6787,9 +7537,41 @@ private struct AlohaCheckSourcesPage: View {
         case failed(String)
         case timedOut
     }
+    private enum EntryKind {
+        case spider(MusicSpiderSource)
+        case lx(LXSource)
+        case ext(MusicExtension)
+    }
     private struct Entry: Identifiable {
-        let source: MusicSpiderSource
-        var id: String { source.id }
+        let kind: EntryKind
+        var id: String {
+            switch kind {
+            case .spider(let source): "spider:" + source.id
+            case .lx(let source): "lx:" + source.id
+            case .ext(let ext): "ext:" + ext.id
+            }
+        }
+        var name: String {
+            switch kind {
+            case .spider(let source): source.name
+            case .lx(let source): source.info.name
+            case .ext(let ext): ext.name
+            }
+        }
+        /// The address asked, for the kinds asked by
+        /// address rather than through their client.
+        var probeURL: URL? {
+            switch kind {
+            case .spider: nil
+            case .lx(let source):
+                [source.origin, source.info.updateURL, source.info.homepage]
+                    .compactMap { $0 }
+                    .first { !$0.isEmpty }
+                    .flatMap { URL(string: $0) }
+            case .ext(let ext):
+                ext.origin.flatMap { $0.isEmpty ? nil : URL(string: $0) }
+            }
+        }
     }
 
     @State private var outcomes: [String: Outcome] = [:]
@@ -6825,7 +7607,17 @@ private struct AlohaCheckSourcesPage: View {
         }
     }
     private func isHidden(_ entry: Entry) -> Bool {
-        MusicSpiderMarks.kind(entry.id) == .video
+        _ = marksRevision
+        switch entry.kind {
+        case .spider(let source):
+            return MusicSpiderMarks.kind(source.id) == .video
+        case .lx(let source):
+            return !(lxSources?.sources.first { $0.id == source.id }?.enabled
+                     ?? source.enabled)
+        case .ext(let ext):
+            return !(extSources?.extensions.first { $0.id == ext.id }?.enabled
+                     ?? ext.enabled)
+        }
     }
 
     var body: some View {
@@ -6906,7 +7698,7 @@ private struct AlohaCheckSourcesPage: View {
                 Section {
                     ForEach(responding, id: \.entry.id) { item in
                         HStack(spacing: 12) {
-                            Text(item.entry.source.name).lineLimit(1)
+                            Text(item.entry.name).lineLimit(1)
                             Spacer(minLength: 8)
                             Text(String(format: L.string("sources.check.seconds"),
                                         String(format: "%.1f", item.seconds)))
@@ -6935,7 +7727,10 @@ private struct AlohaCheckSourcesPage: View {
         .task {
             if entries.isEmpty {
                 subscription.refreshSpiderRegistry()
-                entries = MusicSpiderRegistry.shared.all.map(Entry.init)
+                entries = MusicSpiderRegistry.shared.all.map {
+                    Entry(kind: .spider($0))
+                } + (lxSources?.sources ?? []).map { Entry(kind: .lx($0)) }
+                    + (extSources?.extensions ?? []).map { Entry(kind: .ext($0)) }
             }
             // Opening the page the first time starts a check
             // (Yingxia SourceCheckView.swift:97-100).
@@ -6951,7 +7746,7 @@ private struct AlohaCheckSourcesPage: View {
         let isAsking = asking.contains(entry.id)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(entry.source.name).lineLimit(1)
+                Text(entry.name).lineLimit(1)
                     .foregroundStyle(hidden ? .secondary : .primary)
                 Text(isAsking ? L.string("sources.check.checkingPlain")
                      : reason(entry))
@@ -7010,8 +7805,21 @@ private struct AlohaCheckSourcesPage: View {
     }
 
     private func setHidden(_ entry: Entry, _ hidden: Bool) {
-        MusicSpiderMarks.set(hidden ? .video : .music, for: entry.id)
-        subscription.refreshSpiderRegistry()
+        switch entry.kind {
+        case .spider(let source):
+            MusicSpiderMarks.set(hidden ? .video : .music, for: source.id)
+            subscription.refreshSpiderRegistry()
+        case .lx(let source):
+            if let lxSources,
+               let current = lxSources.sources.first(where: { $0.id == source.id }) {
+                Task { await lxSources.setEnabled(current, enabled: !hidden) }
+            }
+        case .ext(let ext):
+            if let extSources,
+               let current = extSources.extensions.first(where: { $0.id == ext.id }) {
+                Task { await extSources.setEnabled(current, enabled: !hidden) }
+            }
+        }
         marksRevision += 1
     }
 
@@ -7048,7 +7856,7 @@ private struct AlohaCheckSourcesPage: View {
                     index += 1
                     asking.insert(entry.id)
                     group.addTask {
-                        (entry.id, await Self.probe(entry.source,
+                        (entry.id, await Self.probe(entry,
                                                     deadline: deadline))
                     }
                 }
@@ -7077,14 +7885,37 @@ private struct AlohaCheckSourcesPage: View {
     }
 
     private nonisolated static func probe(
-        _ source: MusicSpiderSource, deadline: Int
+        _ entry: Entry, deadline: Int
     ) async -> Outcome {
         let started = Date()
         return await withCheckedContinuation { continuation in
             let once = AlohaResumeOnce(continuation)
             Task {
                 do {
-                    _ = try await source.client.home()
+                    switch entry.kind {
+                    case .spider(let source):
+                        _ = try await source.client.home()
+                    case .lx, .ext:
+                        guard let url = entry.probeURL else {
+                            once.resume(.failed(
+                                L.string("sources.check.noAddress")))
+                            return
+                        }
+                        var request = URLRequest(
+                            url: url,
+                            cachePolicy: .reloadIgnoringLocalCacheData,
+                            timeoutInterval: TimeInterval(deadline))
+                        request.httpMethod = "HEAD"
+                        let session = URLSession(
+                            configuration: .ephemeral)
+                        defer { session.finishTasksAndInvalidate() }
+                        let (_, response) = try await session.data(for: request)
+                        // Any HTTP answer means the address
+                        // responds, even a refusal.
+                        guard response is HTTPURLResponse else {
+                            throw URLError(.badServerResponse)
+                        }
+                    }
                     once.resume(.working(Date().timeIntervalSince(started)))
                 } catch {
                     once.resume(.failed(error.localizedDescription))
@@ -7128,13 +7959,77 @@ private final class AlohaResumeOnce<T: Sendable>: @unchecked Sendable {
 /// (JSSpiderClient.swift:311-328, prelude :502-506) — those
 /// entries are listed per site and edited in place, and a
 /// new one can be added for any JS site, a site's cookie
-/// say. Yingxia's drive sign-ins through `ENV` have no
-/// Aloha counterpart (the JS prelude has no `ENV`), so no
-/// drive rows are shown.
+/// say. Below them, Yingxia's drive sign-ins through
+/// `ENV` (SourceVariablesView.swift:55-64,
+/// DriveAccess.swift:148-157 for the keys): every
+/// signed-in drive's keys, masked, with the
+/// Allow / Don't Allow / Ask First answer
+/// (DriveAnswerRow, :91-125) persisted per key, and a
+/// custom value of the same name replacing the sign-in
+/// in the detail line, as Yingxia's does. Limit, stated:
+/// Aloha's JS prelude has no `ENV` yet
+/// (JSSpiderClient.swift), so no source reads these
+/// today — the rows and answers are real and persisted
+/// for the runtime that adds `ENV`, not a claim that a
+/// source already received them.
 private struct AlohaSourceVariablesPage: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
     @State private var revision = 0
+    @State private var driveAccounts = AlohaDriveAccounts()
+
+    /// One drive sign-in key a source reads through
+    /// `ENV` (Yingxia `DriveKey`, DriveAccess.swift:
+    /// 34-46, keys :148-157), over Aloha's saved accounts.
+    private struct DriveEntry: Identifiable {
+        let key: String
+        let provider: AlohaDriveProvider
+        let value: String
+        var id: String { key }
+        var answerKey: String { "aloha.driveAccess." + key }
+    }
+
+    private var driveEntries: [DriveEntry] {
+        let accounts = driveAccounts
+        let all: [DriveEntry] = [
+            DriveEntry(key: "quark_cookie", provider: .quark,
+                       value: accounts.quarkCookie),
+            DriveEntry(key: "quark_service_ticket", provider: .quark,
+                       value: accounts.quarkServiceTicket ?? ""),
+            DriveEntry(key: "uc_cookie", provider: .uc,
+                       value: accounts.ucCookie),
+            DriveEntry(key: "uc_token", provider: .uc,
+                       value: accounts.ucToken),
+            DriveEntry(key: "ali_token", provider: .aliyun,
+                       value: accounts.token),
+            DriveEntry(key: "baidu_cookie", provider: .baidu,
+                       value: accounts.baiduCookie ?? ""),
+            DriveEntry(key: "pan115_cookie", provider: .pan115,
+                       value: accounts.pan115Cookie ?? ""),
+            DriveEntry(key: "tianyi_token", provider: .tianyi,
+                       value: accounts.tianyiToken ?? ""),
+            DriveEntry(key: "pan123_token", provider: .pan123,
+                       value: accounts.pan123Token ?? ""),
+            DriveEntry(key: "yun139_authorization", provider: .yun139,
+                       value: accounts.yun139Authorization ?? ""),
+        ]
+        return all.filter {
+            !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    private func driveAnswer(_ entry: DriveEntry) -> Binding<String> {
+        Binding(
+            get: {
+                _ = revision
+                return UserDefaults.standard.string(forKey: entry.answerKey)
+                    ?? "asks"
+            },
+            set: { value in
+                UserDefaults.standard.set(value, forKey: entry.answerKey)
+                revision += 1
+            })
+    }
 
     private struct Variable: Identifiable, Hashable {
         let siteKey: String
@@ -7233,6 +8128,25 @@ private struct AlohaSourceVariablesPage: View {
                     }
                 }
             }
+            if !driveEntries.isEmpty {
+                Section {
+                    ForEach(driveEntries) { entry in
+                        driveRow(entry)
+                    }
+                } header: {
+                    Text(L.string("sources.variables.driveHeader")
+                         + " · " + String(
+                            format: L.string("sources.variables.sentCount"),
+                            driveEntries.filter { entry in
+                                driveAnswer(entry).wrappedValue == "allowed"
+                                    && !variables.contains { $0.key == entry.key }
+                            }.count))
+                } footer: {
+                    Text(L.string("sources.variables.driveFooter"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+            if !jsSites.isEmpty {
             Section {
                 AlohaPreservedSettingsLink(id: "sources-variable-add") {
                     AlohaSourceVariableEditor(
@@ -7250,15 +8164,65 @@ private struct AlohaSourceVariablesPage: View {
                     }
                 }
                 .accessibilityIdentifier("sourceVariables.add")
+            } header: {
+                Text(L.string("sources.variables.allSubscriptions"))
             } footer: {
                 Text(L.string("sources.variables.footer"))
             }
             .settingsGlassRows(store: settingsStore)
+            }
         }
         .settingsGlassPage(store: settingsStore)
         .navigationTitle(L.string("sources.manage.variables"))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { revision += 1 }
+        .onAppear {
+            revision += 1
+            driveAccounts = (try? AlohaDriveAccounts.load())
+                ?? AlohaDriveAccounts()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: AlohaDriveAccounts.changed).receive(on: RunLoop.main)) { _ in
+            driveAccounts = (try? AlohaDriveAccounts.load())
+                ?? AlohaDriveAccounts()
+        }
+    }
+
+    /// One drive sign-in (Yingxia `DriveAnswerRow`,
+    /// SourceVariablesView.swift:91-125): the key, "Quark
+    /// sign-in · __pus=abcd…" or why it isn't sent, and
+    /// the Allow / Don't Allow / Ask First picker.
+    private func driveRow(_ entry: DriveEntry) -> some View {
+        let answer = driveAnswer(entry).wrappedValue
+        let replaced = variables.contains { $0.key == entry.key }
+        let sent = answer == "allowed" && !replaced
+        let detail: String = {
+            let from = String(format: L.string("sources.variables.driveSignIn"),
+                              driveName(entry.provider))
+            if sent { return from + " · " + Self.masked(entry.value) }
+            if replaced {
+                return from + " · " + L.string("sources.variables.driveReplaced")
+            }
+            return from + " · " + L.string("sources.variables.driveNotSent")
+        }()
+        return HStack(spacing: 10) {
+            GlyphTile(symbol: "k-hard-drive-orange",
+                      tint: sent ? .green : .gray, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.key).foregroundStyle(.primary).lineLimit(1)
+                Text(detail).font(.caption)
+                    .foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Picker(L.string("sources.variables.driveAccess"),
+                   selection: driveAnswer(entry)) {
+                Text(L.string("sources.variables.allow")).tag("allowed")
+                Text(L.string("sources.variables.deny")).tag("denied")
+                Text(L.string("sources.variables.askFirst")).tag("asks")
+            }
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityIdentifier("sourceVariables.drive." + entry.key)
+        }
     }
 
     /// A value with only its head showing (Yingxia

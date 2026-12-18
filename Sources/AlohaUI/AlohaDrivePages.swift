@@ -42,9 +42,14 @@ import WebKit
 // the scan-code page (App/CloudQRLoginView.swift:9-202), the
 // Xunlei form (App/XunleiSignInView.swift:27-101), file browsing
 // (App/CloudFilesView.swift:92-554, list form: kind tabs,
-// search, rows; poster/comic/pin forms are the film side and
-// are not ported), and the AList server form
-// (CloudFilesView.swift:555-813, AList fields only).
+// search, rows, pin/favorite long-press menus; poster/comic
+// forms are the film side and are not ported), the server form
+// (CloudFilesView.swift:555-813: no protocol picker, the
+// address is auto-detected AList then WebDAV; SMB/Emby/fnOS/
+// Plex detection is not ported yet and the footer says so),
+// and the subscription-access group under the tiles
+// (CloudDriveView.swift:368-369, App/DriveAccessViews.swift:
+// 43-76).
 //
 // Adaptations stated once: Aloha has no film player, so video
 // files say so instead of playing; audio files play the
@@ -117,6 +122,10 @@ struct AlohaDriveSection: View {
                 .padding(.top, 2)
                 .accessibilityIdentifier("sources.hideSignedOut")
             }
+            // Subscription access (CloudDriveView.swift:368-369,
+            // DriveAccessViews.swift:43-76): answers a source was
+            // given for drive sign-ins, revocable here.
+            AlohaDriveAccessGroup(accent: accent)
             // Yingxia `LibraryNote.drives` footer
             // (SourcesLibraryView.swift:989-999), the
             // extras wording: Aloha supplies drive
@@ -225,7 +234,8 @@ struct AlohaDriveSection: View {
                 .settingsGlassPage(store: settingsStore)
         } label: {
             AlohaDriveConnectTile(title: server.name,
-                                  status: URL(string: server.address)?.host ?? server.address,
+                                  status: (server.isWebDAV ? "WebDAV · " : "")
+                                      + (URL(string: server.address)?.host ?? server.address),
                                   connected: false, tint: .teal) {
                 GlyphTile(symbol: "k-server-teal", tint: .teal, size: 34)
             }
@@ -237,6 +247,86 @@ struct AlohaDriveSection: View {
             }
         }
         .accessibilityIdentifier("sources.server." + server.name)
+    }
+}
+
+
+/// Cloud Drive Accounts' list of subscriptions that were asked
+/// for a sign-in, with what the viewer answered
+/// (DriveAccessViews.swift:43-76), in the drive section: Aloha
+/// has no separate accounts page, the section is that page's
+/// drive part. Revoking forgets the answer, so the source asks
+/// again; the gate itself is `AlohaDriveAccess.values`
+/// (AlohaDriveCore.swift).
+struct AlohaDriveAccessGroup: View {
+    let accent: Color
+    @State private var grants: [AlohaDriveGrant] = []
+
+    var body: some View {
+        Group {
+            if !grants.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L.string("drive.access.title"))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
+                    ForEach(grants) { grant in
+                        HStack(spacing: 10) {
+                            Image(systemName: grant.allowed.isEmpty ? "lock.fill" : "key.fill")
+                                .foregroundStyle(grant.allowed.isEmpty ? Color.secondary : Color.orange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(grant.name).font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary).lineLimit(1)
+                                Text(Self.summary(grant)).font(.caption)
+                                    .foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
+                            Button(L.string("drive.access.revoke")) {
+                                AlohaDriveAccess.revoke(config: grant.config)
+                                reload()
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("driveAccess.revoke")
+                        }
+                        .padding(.horizontal, 12.8).padding(.vertical, 11.2)
+                        .background {
+                            Color.clear.contentPanel(cornerRadius: 22)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                        .strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                                }
+                        }
+                    }
+                    Text(L.string("drive.access.footer"))
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                }
+            }
+        }
+        .onAppear(perform: reload)
+        .onReceive(NotificationCenter.default.publisher(for: AlohaDriveAccess.changed)) { _ in reload() }
+    }
+
+    private func reload() { grants = AlohaDriveAccess.grants() }
+
+    /// "Allowed: Quark and UC · Not Allowed: Baidu Netdisk"
+    /// (DriveAccessViews.swift:72-76).
+    static func summary(_ grant: AlohaDriveGrant) -> String {
+        var parts: [String] = []
+        if !grant.allowed.isEmpty {
+            parts.append(String(format: L.string("drive.access.allowed"), names(grant.allowedProviders)))
+        }
+        if !grant.denied.isEmpty {
+            parts.append(String(format: L.string("drive.access.notAllowed"), names(grant.deniedProviders)))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Quark, UC and Baidu Netdisk" style list (`DriveKind.names`).
+    static func names(_ providers: [AlohaDriveProvider]) -> String {
+        let names = providers.map(driveName)
+        guard names.count > 1 else { return names.first ?? "" }
+        return String(format: L.string("drive.access.and"),
+                      names.dropLast().joined(separator: ", "), names.last!)
     }
 }
 
@@ -1068,11 +1158,17 @@ struct AlohaDriveManualSignIn: View {
 
 /// One folder of a drive or server, as a list with kind tabs
 /// and search. Folders open the next folder; audio files play
-/// (the whole folder queues, as a playlist does); video files
-/// say Aloha has no film player — Yingxia plays them in its
-/// film player, which Aloha does not have. Files that are
-/// neither are dimmed and inert, as Yingxia dims what its
-/// player cannot open (CloudFilesView.swift:252-263).
+/// (the whole folder's same-kind playable files queue, as a
+/// playlist does); video files say Aloha has no film player —
+/// Yingxia plays them in its film player, which Aloha does not
+/// have. Files that are neither are dimmed and inert, as
+/// Yingxia dims what its player cannot open
+/// (CloudFilesView.swift:252-263). Every row's long-press menu
+/// pins/unpins it (CloudFilesView.swift:285-336,350-363), and a
+/// playable audio row's menu likes/unlikes it through Aloha's
+/// own favorites (`FavoritesStore` via the view model), with a
+/// heart on the row (CloudFilesView.swift:303-315,
+/// FavoriteControls.swift:40-52).
 struct AlohaDriveFolderView: View {
     let target: AlohaDriveTarget
     let folder: String
@@ -1081,53 +1177,99 @@ struct AlohaDriveFolderView: View {
     let viewModel: AlohaViewModel?
 
     @State private var files: [AlohaDriveFile]?
-    @State private var failure: String?
+    /// The failure kept whole, not just its text, so a
+    /// sign-in failure can offer the accounts entry
+    /// (CloudFilesView.swift:165-186).
+    @State private var failure: AlohaDriveError?
     @State private var kind: AlohaDriveFile.Kind?
     @State private var query = ""
     @State private var password = ""
     @State private var askingPassword = false
     @State private var notice: String?
     @State private var editingServer: AlohaAListServer?
+    @State private var signingIn: AlohaDriveProvider?
+    /// The target after a server edit or re-sign-in, replacing
+    /// the stale copy this page was opened with
+    /// (CloudFilesView.swift:215-221).
+    @State private var currentTarget: AlohaDriveTarget?
+    @State private var pinnedKeys: Set<String> = []
+    /// Liked drive tracks by track id, mirrored from the view
+    /// model's published favorites for the row hearts.
+    @State private var likedIDs: Set<String> = []
 
     private var accent: Color { settingsStore.settings.themeAccent }
+    private var effectiveTarget: AlohaDriveTarget { currentTarget ?? target }
 
+    /// Subtitles count with the other files: a tab of their own
+    /// would mostly hold one or two (CloudFilesView.swift:478-491).
+    private static func group(_ kind: AlohaDriveFile.Kind) -> AlohaDriveFile.Kind {
+        kind == .subtitle ? .other : kind
+    }
+
+    /// Pinned items first; playback still steps through the
+    /// drive's own order (CloudFilesView.swift:345-348).
     private var shown: [AlohaDriveFile] {
-        (files ?? []).filter {
-            (kind == nil || $0.kind == kind)
-                && (query.isEmpty || $0.name.localizedStandardContains(query))
-        }
+        AlohaDrivePins.arrange(files ?? [], target: effectiveTarget, folder: folder, pinned: pinnedKeys)
+            .filter { file in
+                (kind == nil || Self.group(file.kind) == kind)
+                    && (query.isEmpty || file.name.localizedCaseInsensitiveContains(query))
+            }
     }
 
     var body: some View {
         List {
-            if let failure {
+            if let files, !files.isEmpty {
+                if shown.isEmpty {
+                    // A search with no hits says so its own way;
+                    // a kind tab with nothing in it is "No
+                    // Results" (CloudFilesView.swift:370-374).
+                    if query.isEmpty {
+                        Text(L.string("drive.noResults")).font(.subheadline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(.top, 48)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                            .listRowBackground(Color.clear)
+                    }
+                } else {
+                    ForEach(shown) { file in
+                        row(file)
+                            .contextMenu { menu(file) }
+                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                }
+            } else if let failure {
+                // Behind the password alert this is what shows,
+                // not an empty folder (CloudFilesView.swift:165-186).
                 ContentUnavailableView {
                     Label(L.string("drive.folderFailed"), systemImage: "exclamationmark.triangle")
                 } description: {
-                    Text(failure)
+                    // The core's password error is English; the
+                    // folder-password wording is localized.
+                    Text(failure == .passwordRequired
+                        ? String(format: L.string("drive.folderPasswordMessage"), name)
+                        : failure.localizedDescription)
                 } actions: {
                     Button(L.string("drive.retry")) { Task { await load() } }
                         .buttonStyle(.borderedProminent)
-                    if case .alist(let server) = target {
+                    if case .signInRequired = failure, !effectiveTarget.isAList,
+                       let provider = effectiveTarget.provider {
+                        Button(L.string("drive.accounts")) { signingIn = provider }
+                            .buttonStyle(.bordered)
+                    }
+                    if let server = effectiveTarget.server {
                         Button(L.string("drive.editServer")) { editingServer = server }
                             .buttonStyle(.bordered)
                     }
                 }
                 .listRowBackground(Color.clear)
-            } else if let files, files.isEmpty {
+            } else if files != nil {
                 ContentUnavailableView(L.string("drive.folderEmpty"),
                                        systemImage: "folder")
                     .listRowBackground(Color.clear)
-            } else if files != nil, shown.isEmpty {
-                ContentUnavailableView.search(text: query)
-                    .listRowBackground(Color.clear)
-            } else {
-                ForEach(shown) { file in
-                    row(file)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
             }
         }
         .listStyle(.plain)
@@ -1138,15 +1280,20 @@ struct AlohaDriveFolderView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { kindTabs }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
+        // Always shown: on a pushed page iOS otherwise tucks
+        // the field away until the list is pulled down
+        // (CloudFilesView.swift:390).
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: Text(L.string("drive.search")))
         .refreshable { await load() }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .alert(L.string("drive.folderPassword"), isPresented: $askingPassword) {
             SecureField(L.string("drive.password"), text: $password)
-            Button(L.string("drive.open")) { Task { await load(password: password) } }
             Button(L.string("drive.cancel"), role: .cancel) {}
+            Button(L.string("drive.open")) { Task { await load(password: password) } }
+        } message: {
+            Text(String(format: L.string("drive.folderPasswordMessage"), name))
         }
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil },
                                                   set: { if !$0 { notice = nil } })) {
@@ -1154,19 +1301,36 @@ struct AlohaDriveFolderView: View {
         }
         .sheet(item: $editingServer) { server in
             AlohaAListServerForm(server: server, settingsStore: settingsStore) {
+                // The saved server carries the password this
+                // page's copy lacks, so list with the stored
+                // target, not the stale one
+                // (CloudFilesView.swift:215-221).
+                if let updated = AlohaAListServers.load().first(where: { $0.id == server.id }) {
+                    currentTarget = .alist(updated)
+                }
                 Task { await load() }
             }
         }
-        .task(id: folder) { await load() }
+        .sheet(item: $signingIn) { provider in
+            AlohaDriveSignInSheet(provider: provider, settingsStore: settingsStore) {
+                Task { await load() }
+            }
+        }
+        .task(id: folder) {
+            pinnedKeys = AlohaDrivePins.keys()
+            refreshLiked()
+            await load()
+        }
+        .onAppear { refreshLiked() }
         .tint(accent)
     }
 
-    /// Yingxia's kind tabs (CloudFilesView.swift:166-188): All
-    /// plus the kinds this folder holds, folders first.
+    /// Yingxia's kind tabs (CloudFilesView.swift:478-491): All
+    /// plus the kinds this folder holds, folders first,
+    /// subtitles counted with Other.
     @ViewBuilder private var kindTabs: some View {
-        let kinds: [AlohaDriveFile.Kind] = [.folder, .video, .audio, .image, .subtitle, .other].filter { tab in
-            (files ?? []).contains { $0.kind == tab }
-        }
+        let present = Set((files ?? []).map { Self.group($0.kind) })
+        let kinds: [AlohaDriveFile.Kind] = [.folder, .video, .audio, .image, .other].filter(present.contains)
         if kinds.count > 1 {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -1197,24 +1361,26 @@ struct AlohaDriveFolderView: View {
         case .video: L.string("drive.kind.videos")
         case .audio: L.string("drive.kind.audio")
         case .image: L.string("drive.kind.images")
-        case .subtitle: L.string("drive.kind.subtitles")
-        case .other: L.string("drive.kind.other")
+        case .subtitle, .other: L.string("drive.kind.other")
         }
     }
 
     @ViewBuilder private func row(_ file: AlohaDriveFile) -> some View {
         if file.isFolder {
             AlohaPreservedSettingsLink(
-                id: "drive-folder-\(target.key)-\(file.id)", showsChevron: false) {
-                AlohaDriveFolderView(target: target, folder: file.id, name: file.name,
+                id: "drive-folder-\(effectiveTarget.key)-\(file.id)", showsChevron: false) {
+                AlohaDriveFolderView(target: effectiveTarget, folder: file.id, name: file.name,
                                      settingsStore: settingsStore, viewModel: viewModel)
                     .settingsGlassPage(store: settingsStore)
             } label: {
                 AlohaDriveFileRow(file: file)
             }
-        } else if target.plays(file) {
-            Button { play(file) } label: { AlohaDriveFileRow(file: file) }
-                .buttonStyle(KubaiRowButtonStyle())
+        } else if effectiveTarget.plays(file) {
+            Button { play(file) } label: {
+                AlohaDriveFileRow(file: file, liked: isLiked(file), heartTint: accent)
+            }
+            .buttonStyle(KubaiRowButtonStyle())
+            .accessibilityIdentifier("files.play." + file.name)
         } else if file.kind == .video {
             Button { notice = L.string("drive.videoUnsupported") } label: {
                 AlohaDriveFileRow(file: file)
@@ -1233,30 +1399,85 @@ struct AlohaDriveFolderView: View {
         }
     }
 
-    /// Plays this file with the folder's playable audio queued
-    /// around it, through the own-track play shape
-    /// (MusicOwnViews.swift:463-472).
+    /// The row's long-press menu: pin/unpin on every row, and
+    /// like/unlike on a playable audio row
+    /// (CloudFilesView.swift:285-336).
+    @ViewBuilder private func menu(_ file: AlohaDriveFile) -> some View {
+        pinButton(file)
+        if effectiveTarget.plays(file), viewModel != nil {
+            favoriteButton(file)
+        }
+    }
+
+    /// Keeps a folder or file at the top of the list, or takes
+    /// the pin off (CloudFilesView.swift:328-336).
+    private func pinButton(_ file: AlohaDriveFile) -> some View {
+        let pinned = pinnedKeys.contains(
+            AlohaDrivePins.key(target: effectiveTarget, folder: folder, file: file))
+        return Button {
+            AlohaDrivePins.toggle(target: effectiveTarget, folder: folder, file: file)
+            pinnedKeys = AlohaDrivePins.keys()
+        } label: {
+            Label(L.string(pinned ? "drive.unpin" : "drive.pin"),
+                  systemImage: pinned ? "pin.slash" : "pin")
+        }
+    }
+
+    /// Like/unlike through Aloha's favorites, the drive file as
+    /// its track (FavoriteControls.swift:40-52; the track is
+    /// `AlohaDrivePlayback.track`, so a liked drive song plays
+    /// from Favorites like any other).
+    private func favoriteButton(_ file: AlohaDriveFile) -> some View {
+        let liked = isLiked(file)
+        return Button {
+            guard let viewModel else { return }
+            let track = AlohaDrivePlayback.track(file, in: effectiveTarget)
+            Task {
+                await viewModel.toggleLike(track: track)
+                refreshLiked()
+            }
+        } label: {
+            Label(L.string(liked ? "favorites.unlike" : "favorites.like"),
+                  systemImage: liked ? "heart.slash" : "heart")
+        }
+        .accessibilityLabel(String(format: L.string(liked ? "drive.favorite.remove" : "drive.favorite.add"),
+                                   file.name))
+    }
+
+    private func isLiked(_ file: AlohaDriveFile) -> Bool {
+        likedIDs.contains(AlohaDrivePlayback.track(file, in: effectiveTarget).videoId)
+    }
+
+    private func refreshLiked() {
+        likedIDs = Set((viewModel?.favorites.tracks ?? []).map(\.videoId))
+    }
+
+    /// Plays this file with the folder's same-kind playable
+    /// files queued around it — the whole folder, not the
+    /// searched/tabbed/pinned subset shown
+    /// (CloudFilesView.swift:517-520) — through the own-track
+    /// play shape (MusicOwnViews.swift:463-472).
     private func play(_ file: AlohaDriveFile) {
         guard let player = viewModel?.player else {
             notice = L.string("drive.videoUnsupported")
             return
         }
-        let queue = shown.filter { target.plays($0) }
-        let tracks = queue.map { AlohaDrivePlayback.track($0, in: target) }
+        let queue = (files ?? []).filter { $0.kind == file.kind && effectiveTarget.plays($0) }
+        let tracks = queue.map { AlohaDrivePlayback.track($0, in: effectiveTarget) }
         let start = queue.firstIndex(of: file) ?? 0
-        MusicOwnPlayButtons.play(tracks, start: start, source: target.englishName, player: player)
+        MusicOwnPlayButtons.play(tracks, start: start, source: effectiveTarget.englishName, player: player)
     }
 
     private func load(password: String? = nil) async {
         do {
-            files = try await AlohaDriveFiles.list(target, folder: folder, password: password)
+            files = try await AlohaDriveFiles.list(effectiveTarget, folder: folder, password: password)
             failure = nil
         } catch AlohaDriveError.passwordRequired {
+            self.password = ""
             askingPassword = true
-            if files == nil { files = [] }
+            failure = .passwordRequired
         } catch {
-            failure = error.localizedDescription
-            if files == nil { files = [] }
+            failure = (error as? AlohaDriveError) ?? .message(error.localizedDescription)
         }
     }
 }
@@ -1265,6 +1486,11 @@ struct AlohaDriveFolderView: View {
 /// 46 tile, radius 12, name 17, detail 14 date · size).
 struct AlohaDriveFileRow: View {
     let file: AlohaDriveFile
+    /// A liked playable file carries a heart on its row
+    /// (CloudFilesView.swift:303-315), in Aloha's theme accent
+    /// as its other liked hearts are.
+    var liked = false
+    var heartTint: Color = .pink
     var body: some View {
         HStack(spacing: 14) {
             ZStack {
@@ -1285,6 +1511,10 @@ struct AlohaDriveFileRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if liked {
+                Image(systemName: "heart.fill").foregroundStyle(heartTint)
+                    .fixedSize().accessibilityHidden(true)
+            }
             if file.isFolder {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -1350,39 +1580,66 @@ extension AlohaDriveFile {
     }
 }
 
-// MARK: - AList server form (CloudFilesView.swift:555-813)
+// MARK: - Server form (CloudFilesView.swift:555-813)
 
-/// Add or edit an AList server. Yingxia's form also detects
-/// Emby, fnOS, Plex, WebDAV and SMB at the same address; Aloha
-/// takes AList only (the others are film servers; the gap is
-/// stated in the footer). Saving checks the server answers and
-/// the sign-in works before keeping it, as Yingxia does.
+/// Add or edit a server. There is no protocol picker: the
+/// address is checked as AList first, then WebDAV, as Yingxia
+/// detects SMB -> AList -> Emby -> fnOS -> Plex -> WebDAV at
+/// the same address (CloudFilesView.swift:762-800). SMB, Emby,
+/// fnOS and Plex detection is not ported yet — the footer says
+/// so instead of offering kinds that cannot browse. A folder
+/// after the address is where browsing starts
+/// (CloudFilesView.swift:565-571). Saving checks the server
+/// answers and the sign-in works before keeping it.
 struct AlohaAListServerForm: View {
     @State var server: AlohaAListServer
+    /// The address as typed, starting folder included
+    /// (CloudFilesView.swift:565-571).
+    @State private var address: String
     @ObservedObject var settingsStore: PluginSettingsStore
     let saved: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var showsPassword = false
     @State private var checking = false
     @State private var error: String?
+    private let isNew: Bool
 
-    private var isNew: Bool { server.address.isEmpty && server.name.isEmpty }
+    init(server: AlohaAListServer, settingsStore: PluginSettingsStore, saved: @escaping () -> Void) {
+        _server = State(initialValue: server)
+        _address = State(initialValue: server.address.isEmpty ? ""
+            : server.address + (server.root == "/" ? "" : server.root))
+        _settingsStore = ObservedObject(wrappedValue: settingsStore)
+        isNew = server.address.isEmpty
+        self.saved = saved
+    }
+
+    private var canSave: Bool {
+        !checking && !address.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     HStack {
-                        TextField("https://…", text: $server.address)
+                        TextField(L.string("drive.address"), text: $address,
+                                  prompt: Text(verbatim: "http://192.168.1.10:5244"))
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        Button(L.string("drive.paste"), systemImage: "doc.on.clipboard") {
-                            if let text = UIPasteboard.general.string {
-                                server.address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            .accessibilityIdentifier("alist.address")
+                        if address.trimmingCharacters(in: .whitespaces).isEmpty {
+                            // Filling the address from the
+                            // pasteboard: a NAS's address arrives
+                            // inside a message and is picked out
+                            // of its text
+                            // (CloudFilesView.swift:684-692).
+                            Button { pasteAddress() } label: {
+                                Image(systemName: "doc.on.clipboard")
                             }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(L.string("drive.paste"))
                         }
-                        .labelStyle(.iconOnly)
                     }
                     TextField(L.string("drive.serverName"), text: $server.name)
                         .autocorrectionDisabled()
@@ -1397,11 +1654,14 @@ struct AlohaAListServerForm: View {
                         } else {
                             SecureField(L.string("drive.passwordOptional"), text: $server.password)
                         }
-                        Button(showsPassword ? L.string("drive.hidePassword") : L.string("drive.showPassword"),
-                               systemImage: showsPassword ? "eye.slash" : "eye") {
-                            showsPassword.toggle()
+                        // Pasted passwords arrive with trailing
+                        // spaces a masked field hides
+                        // (CloudFilesView.swift:728-736).
+                        Button { showsPassword.toggle() } label: {
+                            Image(systemName: showsPassword ? "eye.slash" : "eye")
                         }
-                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(L.string(showsPassword ? "drive.hidePassword" : "drive.showPassword"))
                     }
                 } header: {
                     Text(L.string("drive.serverAddress"))
@@ -1427,7 +1687,7 @@ struct AlohaAListServerForm: View {
                         ProgressView()
                     } else {
                         Button(L.string("drive.save")) { Task { await save() } }
-                            .disabled(server.address.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .disabled(!canSave)
                     }
                 }
             }
@@ -1435,32 +1695,62 @@ struct AlohaAListServerForm: View {
         .tint(settingsStore.settings.themeAccent)
     }
 
+    /// The server address in what was pasted: an http(s)
+    /// address picked out of a longer message, or a bare
+    /// "host:port" that came alone
+    /// (CloudFilesView.swift:745-760; smb addresses are not
+    /// picked out, SMB is not ported yet).
+    private func pasteAddress() {
+        guard let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return }
+        var found: [String] = []
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            let range = NSRange(text.startIndex..., in: text)
+            for match in detector.matches(in: text, range: range) {
+                guard let url = match.url, let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https" else { continue }
+                found.append(url.absoluteString)
+            }
+        }
+        if found.isEmpty, !text.contains(where: \.isWhitespace), text.contains(".") { found = [text] }
+        if let picked = found.first { address = picked }
+    }
+
     private func save() async {
         checking = true; error = nil
         defer { checking = false }
-        var candidate = server
-        candidate.address = candidate.address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let address = try? AlohaDriveWebAddress.server(typed: candidate.address) else {
-            error = L.string("drive.serverNoAnswer")
-            return
-        }
-        candidate.address = address.absoluteString
-        if candidate.name.trimmingCharacters(in: .whitespaces).isEmpty {
-            candidate.name = address.host ?? candidate.address
-        }
         do {
-            guard await AlohaAList.probe(address) != nil else {
+            let username = server.username.trimmingCharacters(in: .whitespaces)
+            let url = try AlohaDriveWebAddress.server(typed: address)
+            // An AList server, else a WebDAV share such as a
+            // NAS's (CloudFilesView.swift:762-800; SMB, Emby,
+            // fnOS and Plex are not detected yet).
+            var probed = await AlohaAList.probe(url)
+            if probed == nil {
+                probed = try await AlohaWebDAV.shared.probe(url, username: username, password: server.password)
+            }
+            guard var found = probed else {
                 error = L.string("drive.serverNoAnswer")
                 return
             }
-            try await AlohaAList.shared.check(candidate)
-            if AlohaAListServers.load().contains(where: { $0.id == candidate.id }) {
-                try AlohaAListServers.update(candidate)
+            found.id = server.id
+            if !server.name.trimmingCharacters(in: .whitespaces).isEmpty {
+                found.name = server.name.trimmingCharacters(in: .whitespaces)
+            }
+            found.username = username
+            found.password = server.password
+            found.folderPassword = server.folderPassword
+            if found.isWebDAV { try await AlohaWebDAV.shared.check(found) }
+            else { try await AlohaAList.shared.check(found) }
+            if AlohaAListServers.load().contains(where: { $0.id == found.id }) {
+                try AlohaAListServers.update(found)
             } else {
-                try AlohaAListServers.add([candidate])
+                try AlohaAListServers.add([found])
             }
             saved()
             dismiss()
+        } catch AlohaDriveError.signInRequired(_) where server.username.trimmingCharacters(in: .whitespaces).isEmpty {
+            error = L.string("drive.serverNeedsAccount")
         } catch {
             self.error = error.localizedDescription
         }
