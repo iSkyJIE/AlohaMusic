@@ -404,11 +404,10 @@ private struct AlohaMainNavigation: View {
                 .ignoresSafeArea()
             }
         }
-        // Geometry only refreshes the shared window
-        // read (a Duo fold); portrait/landscape itself
-        // comes from the scene orientation, so the
+        // Geometry refreshes the shared window-bounds
+        // read (Duo fold, split-screen resize), so the
         // chrome bar comes down and the tab bar/sidebar
-        // returns the moment the window turns back.
+        // returns the moment the window turns portrait.
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
         }

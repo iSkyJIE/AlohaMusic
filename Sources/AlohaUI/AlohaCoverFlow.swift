@@ -232,9 +232,10 @@ enum AlohaPageSlideDirection {
 /// The one landscape fact every mini-bar surface reads:
 /// the app root's chrome bar, each page's
 /// `alohaPlayerInset`, the Cover Flow modifier/screen
-/// and the plugin's mini host. Read from the window
-/// scene's interface orientation (bounds aspect while
-/// the orientation is still unknown), never from a
+/// and the plugin's mini host. Read from the live
+/// window's bounds aspect (split-screen windows are
+/// portrait halves on a landscape device, Jack
+/// 2026-12-18), never from a
 /// page's own geometry — under a full-screen cover the
 /// presenting hierarchy leaves the window and stops
 /// receiving geometry, so a per-page `width > height`
@@ -285,20 +286,23 @@ final class AlohaLandscapeState: ObservableObject {
     func refresh() {
         #if os(iOS)
         guard let scene = UIApplication.shared.appWindowScene else { return }
-        let landscape: Bool
-        if scene.interfaceOrientation.isLandscape {
-            landscape = true
-        } else if scene.interfaceOrientation.isPortrait {
-            landscape = false
-        } else {
-            let bounds = scene.coordinateSpace.bounds
-            landscape = bounds.width > bounds.height && bounds.width > 0
-        }
+        // Jack 2026-12-18 split-screen: the window's own
+        // bounds decide, never interfaceOrientation — in
+        // multitasking split view the device/interface is
+        // landscape while this window is a portrait half,
+        // and the bottom bar must take the portrait form.
+        // Window wider than tall = landscape form, taller
+        // than wide = portrait form; geometry-change
+        // refresh() calls make split/fold switches live.
+        let window = scene.keyWindow ?? scene.windows.first
+        let bounds = window?.bounds ?? scene.coordinateSpace.bounds
+        let landscape = bounds.width > bounds.height && bounds.width > 0
         if landscape != isLandscape { isLandscape = landscape }
         let traits = scene.traitCollection
-        let wide = traits.horizontalSizeClass == .regular
+        let wide = landscape
+            && traits.horizontalSizeClass == .regular
             && traits.verticalSizeClass == .regular
-            && scene.coordinateSpace.bounds.width >= 700
+            && bounds.width >= 700
         if wide != isWideScreen { isWideScreen = wide }
         #endif
     }
