@@ -160,6 +160,9 @@ private struct TransportButtons: View {
                 .disabled(!entry.state.canPlay)
             }
         }
+        // Never let long text squeeze the transport row out of
+        // any of the six widget sizes.
+        .fixedSize()
     }
 }
 
@@ -179,13 +182,14 @@ private struct TrackText: View {
     var entry: AlohaWidgetEntry
     var titleFont: Font = .headline
     var showsCollection: Bool = false
+    var titleLineLimit: Int = 2
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(entry.state.title ?? String(localized: "widget.notPlaying"))
                 .font(titleFont)
                 .foregroundStyle(.primary)
-                .lineLimit(2)
+                .lineLimit(titleLineLimit)
             if let artist = entry.state.artist, !artist.isEmpty {
                 Text(artist)
                     .font(.subheadline)
@@ -229,24 +233,43 @@ struct AlohaNowPlayingWidgetView: View {
                     Spacer(minLength: 0)
                 }
             case .systemLarge:
-                VStack(alignment: .leading, spacing: 14) {
-                    ArtworkView(entry: entry, cornerRadius: 16)
-                        .frame(maxWidth: .infinity)
-                        .aspectRatio(1.35, contentMode: .fit)
-                    TrackText(entry: entry, titleFont: .title3.weight(.semibold), showsCollection: true)
-                    Spacer(minLength: 0)
-                    HStack {
-                        Spacer()
-                        TransportButtons(entry: entry, compact: false)
-                        Spacer()
+                // The artwork height is capped by the tile height
+                // minus the space the text and transport row need:
+                // sizing it from the width alone (aspect 1.35) made
+                // it taller than a large tile on a wide screen and
+                // pushed the transport row out of the frame
+                // (Jack 2026-12-18).
+                GeometryReader { geo in
+                    let reserved: CGFloat = 176
+                    let artworkHeight = max(96, min(geo.size.width / 1.35,
+                                                    geo.size.height - reserved))
+                    let artworkWidth = min(geo.size.width, artworkHeight * 1.35)
+                    VStack(alignment: .leading, spacing: 14) {
+                        ArtworkView(entry: entry, cornerRadius: 16)
+                            .frame(width: artworkWidth, height: artworkHeight)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(maxWidth: .infinity)
+                        TrackText(entry: entry, titleFont: .title3.weight(.semibold), showsCollection: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Spacer(minLength: 0)
+                        HStack {
+                            Spacer()
+                            TransportButtons(entry: entry, compact: false)
+                            Spacer()
+                        }
+                        .layoutPriority(1)
                     }
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
             default: // systemMedium
                 HStack(spacing: 14) {
                     ArtworkView(entry: entry, cornerRadius: 12)
                         .frame(width: 104, height: 104)
                     VStack(alignment: .leading, spacing: 8) {
-                        TrackText(entry: entry, showsCollection: true)
+                        // One title line here: two lines plus
+                        // artist/collection left no room for the
+                        // transport row in a medium tile.
+                        TrackText(entry: entry, showsCollection: true, titleLineLimit: 1)
                         Spacer(minLength: 0)
                         // Centred in the right-hand column, not
                         // pinned to its leading edge with the rest
