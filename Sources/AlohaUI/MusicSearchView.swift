@@ -184,6 +184,13 @@ struct MusicSearchView: View {
     @State private var pluginArtists: [AlohaSearchArtistHit] = []
     @State private var pluginAlbums: [AlohaSearchAlbumHit] = []
     @State private var pluginPlaylists: [AlohaSearchPlaylistHit] = []
+    /// Explore kinds still in flight / which search they
+    /// belong to: each lands on its own (Coda AggregateFeed
+    /// publishes per kind, AggregateSearch.swift:104-123),
+    /// never waiting for songs/collections, and a stale
+    /// answer never overwrites a newer query.
+    @State private var explorePending = 0
+    @State private var searchGeneration = 0
     @State private var failures: [MusicPlatform] = []
     /// The per-platform reason, by platform, for the all-failed error state (Yingxia
     /// `MusicView.failureDetails`, `MusicView.swift:352-354`): the search that failed
@@ -288,12 +295,18 @@ struct MusicSearchView: View {
     /// Plugin hits carry no year/genre/language label, so a
     /// filter that needs one hides them — the unlabelled
     /// rule (`MusicSearchFilter.swift:9-10`). The platform
-    /// filter only names the four catalogs / YouTube /
-    /// Apple, so a plugin hit passes it only unfiltered or
-    /// as the YouTube pick.
+    /// filter matches the hit's own provider: a catalog
+    /// pick keeps that platform's explore hits (qq/netease/
+    /// kuwo/migu), YouTube/Apple theirs; other platforms
+    /// (spotify/kugou/qishui/…) show unfiltered, as the
+    /// filter menu does not name them.
     private func matchesPluginPlatform(_ provider: String) -> Bool {
         guard let platformFilter else { return true }
-        return platformFilter == .youtube && provider == "youtube"
+        switch platformFilter {
+        case .catalog(let platform): return provider == platform.rawValue
+        case .youtube: return provider == "youtube"
+        case .apple: return provider == "apple"
+        }
     }
 
     private var filteredPluginArtists: [AlohaSearchArtistHit] {
@@ -319,7 +332,7 @@ struct MusicSearchView: View {
     /// while the unfiltered lists are non-empty (the
     /// "no matching results" state).
     private var filteredOutEverything: Bool {
-        guard hasActiveFilters, hasSearched, !isSearching else { return false }
+        guard hasActiveFilters, hasSearched, !isSearching, explorePending == 0 else { return false }
         switch selectedKind {
         case .songs:
             return (!results.isEmpty || !youtubeTracks.isEmpty) && filteredTracks.isEmpty && filteredYouTubeTracks.isEmpty && filteredAppleSongs.isEmpty
@@ -381,6 +394,7 @@ struct MusicSearchView: View {
     /// `MusicView.swift:311-313`).
     private var hasAnyResults: Bool {
         !results.isEmpty || !youtubeTracks.isEmpty || !collections.isEmpty || !appleSongs.isEmpty || !appleAlbums.isEmpty
+            || !pluginArtists.isEmpty || !pluginAlbums.isEmpty || !pluginPlaylists.isEmpty
     }
 
     /// The songs the picker acts on: the current kind's shown song list (Yingxia
@@ -788,7 +802,7 @@ struct MusicSearchView: View {
             // Yingxia `content` (`MusicView.swift:280-281`): the spinner
             // only while busy with nothing found yet — a bare
             // ProgressView, full width, 80pt of vertical room.
-            if isSearching, results.isEmpty, youtubeTracks.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty {
+            if isSearching || explorePending > 0, results.isEmpty, youtubeTracks.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty, pluginArtists.isEmpty, pluginAlbums.isEmpty, pluginPlaylists.isEmpty {
                 Section {
                     ProgressView()
                         .frame(maxWidth: .infinity)
@@ -809,7 +823,7 @@ struct MusicSearchView: View {
                 playlistsSection
             }
 
-            if hasSearched, !isSearching {
+            if hasSearched, !isSearching, explorePending == 0 {
                 if filteredOutEverything {
                     // Yingxia `content` (`MusicView.swift:287-290`):
                     // `EmptyResults` with the decrease symbol, the
@@ -932,6 +946,8 @@ struct MusicSearchView: View {
                 pluginArtists = []
                 pluginAlbums = []
                 pluginPlaylists = []
+                searchGeneration += 1
+                explorePending = 0
                 failures = []
                 failureDetails = [:]
                 hasSearched = false
@@ -1934,6 +1950,41 @@ struct MusicSearchView: View {
         failureDetails = [:]
         showsFailureDetails = false
         defer { isSearching = false }
+        // Coda explore search (Jack 2026-12-17) starts with
+        // the songs, not after them: every browsing
+        // platform's artists / albums / playlists in
+        // parallel (Coda SearchView.swift:18-21 capability
+        // gates, AggregateSearch.swift:104-123 per-kind
+        // feeds), each kind landing as it answers. The old
+        // shape started these only after songs + YouTube +
+        // global tracks had all landed and assigned them
+        // after collections/Apple, so a slow platform kept
+        // 探索 results off the page (Jack: 全局搜索接入探索
+        // 的搜索未做). Generation guard: stale never lands.
+        searchGeneration += 1
+        let generation = searchGeneration
+        pluginArtists = []
+        pluginAlbums = []
+        pluginPlaylists = []
+        explorePending = 3
+        Task { @MainActor in
+            let hits = await AlohaGlobalPlugin.searchArtists(query: text)
+            guard generation == searchGeneration else { return }
+            pluginArtists = hits
+            explorePending -= 1
+        }
+        Task { @MainActor in
+            let hits = await AlohaGlobalPlugin.searchAlbums(query: text)
+            guard generation == searchGeneration else { return }
+            pluginAlbums = hits
+            explorePending -= 1
+        }
+        Task { @MainActor in
+            let hits = await AlohaGlobalPlugin.searchPlaylists(query: text)
+            guard generation == searchGeneration else { return }
+            pluginPlaylists = hits
+            explorePending -= 1
+        }
         // Songs: all four catalogs in parallel, plus the
         // enabled extensions (Phase 4). Yingxia always asks all
         // four (`MusicSearchModel.defaultCatalogs`,
@@ -2073,20 +2124,11 @@ struct MusicSearchView: View {
         async let appleAlbums: [AppleMusicMetadata] = AlohaChannelPlugin.isAvailable("apple")
             ? ((try? await AlohaChannelPlugin.appleAlbums(query: text)) ?? [])
             : []
-        // Coda explore search (Jack 2026-12-17): every
-        // browsing platform's artists / albums / playlists
-        // alongside, best-effort like the collections.
-        async let exploreArtists = AlohaGlobalPlugin.searchArtists(query: text)
-        async let exploreAlbums = AlohaGlobalPlugin.searchAlbums(query: text)
-        async let explorePlaylists = AlohaGlobalPlugin.searchPlaylists(query: text)
         let ranked = MusicCollections.rank(
             (await albumLists).flatMap { $0 } + (await playlistLists).flatMap { $0 }, query: text)
         collections = ranked
         self.appleSongs = await appleSongs
         self.appleAlbums = await appleAlbums
-        pluginArtists = await exploreArtists
-        pluginAlbums = await exploreAlbums
-        pluginPlaylists = await explorePlaylists
     }
 
     /// An Apple song row opens its album page (metadata only):

@@ -110,12 +110,8 @@
 "source.error.differentRecording" = "このチャンネルの音声はこの曲の別バージョンです。";
 "source.error.notLossless" = "このチャンネルにはこの曲のロスレス音声がありません。";
 "source.error.unsupportedFormat" = "このデバイスはこのチャンネルの音声形式を再生できません。";
-"lx.title" = "LX ソース";
-"lx.footer" = "LX ソースはコミュニティが作成した .js スクリプトです。プラグインには同梱されていません。ここで明示的に追加したスクリプトだけが実行されます。スクリプトはネットワーク経由で音声のアドレスを取得するだけで、ファイルに触れることはありません。信頼できるソースのスクリプトだけを追加してください。";
-"lx.addTitle" = "LX ソースを追加";
 "lx.addURLPlaceholder" = "ソースのアドレス";
 "lx.add" = "追加";
-"lx.addFromFile" = "ファイルから追加…";
 "lx.moveToTop" = "一番上へ移動";
 "lx.update" = "アップデート";
 "lx.delete" = "削除";
@@ -135,7 +131,6 @@
 "lx.updateAll.done" = "%d 件を更新、%d 件はすでに最新です。";
 "lx.updateAll.someFailed" = "%d 件を更新、%d 件の更新に失敗しました。";
 "lx.updateAll.upToDate" = "すべてのソースが最新です。";
-"lx.lastUpdated" = "最終更新 %@";
 "browse.title" = "見つける";
 "browse.loading" = "チャートを読み込んでいます…";
 "browse.empty" = "現在閲覧できるものがありません。後でもう一度お試しください。";
@@ -511,6 +506,9 @@
 "settings.ttml.mirrorHint" = "空欄の場合はAMLL公式サービスを使用します。ミラーには曲IDを表す %s を含むHTTPSアドレスを指定してください。%p は ncm-lyrics または qq-lyrics に置換されます。ミラーでは曲IDのみで検索します。";
 "settings.ttml.useOfficial" = "公式サービスを使用";
 "settings.ttml.invalid" = "%s を含むHTTPSアドレスを入力するか、空欄にしてください。";
+"music.sources.title" = "ミュージックのソース";
+"music.sources.value" = "配信ソース";
+"music.sources.note" = "LX Music カスタムソース、音楽拡張機能、ミュージックサーバ、ローカルミュージックは、ほかのソースと一緒に「配信ソース」ページにあります。";
 "lx.title109" = "LX Music カスタムソース";
 "lx.footer109" = "LX Music のカスタムソース用のスクリプトです。QQ Music、NetEase Cloud Music、Kuwo、Migu の曲について、検索の順番（ミュージック設定 › 検索の順番）どおりに音声を問い合わせます。Aloha には付属しません。信頼できるソースだけを追加してください。";
 "lx.footerOrder109" = "上から順に使われます。長押しすると一番上へ移動できます。";

@@ -407,7 +407,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
 //      "Use My Lyrics Server" 开关 + "Server Address" 行，进编
 //      辑器（HTTPS 地址，{title}/{artist}/{album}/{duration}
 //      占位或查询项，返回 LRC/TTML/JSON）。
-//   6. 洛雪音乐自定义源 (LXSourcesSection).
+//   6. 音乐源 row to 来源与账号 (Yingxia MusicPlayerViews.swift:1168-1187; no LX section here).
 //   7. 音乐扩展 (ExtSourcesSection).
 //   8. 音乐服务器 (MusicServersSection, 1.0.93).
 //   9. 本地音乐 (MusicLocalFoldersSection, 1.0.93, last).
@@ -940,9 +940,7 @@ struct SettingsView: View {
                 lyricsInNowPlayingSection
                 music140TtmlSection
                 music140LyricsServerSection
-                if let lxSources {
-                    LXSourcesSection(settingsStore: settingsStore, store: lxSources)
-                }
+                musicSourcesSection
                 if let extSources {
                     ExtSourcesSection(settingsStore: settingsStore, store: extSources)
                 }
@@ -957,6 +955,35 @@ struct SettingsView: View {
         .task { await subscription.loadPluginChannels() }
         .navigationTitle(L.string("settings.title"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Yingxia Music Settings' last row (MusicPlayerViews
+    /// .swift:1168-1187, note :1223-1230): no LX section in
+    /// Music Settings — LX sources live on the Sources page
+    /// (MusicOwnSettings.swift:337-376), and this row goes
+    /// there. Aloha pushes its 来源与账号 page as a path
+    /// value through the one settingsContent registration,
+    /// so IPA, plugin tab and plugin sheet all resolve it
+    /// and Back returns here. Extensions/servers/local
+    /// sections below are untouched (Jack 2026-12-17).
+    private var musicSourcesSection: some View {
+        Section {
+            AlohaPreservedSettingsLink(id: "music-settings-sources") {
+                sourcesPage
+            } label: {
+                HStack {
+                    Text(L.string("music.sources.title"))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(L.string("music.sources.value"))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("music.settings.sources")
+        } footer: {
+            Text(L.string("music.sources.note"))
+        }
     }
 
     #if !ALOHA_APP

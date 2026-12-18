@@ -123,12 +123,8 @@
 "source.error.notLossless" = "This channel has no lossless audio for the song.";
 "source.error.unsupportedFormat" = "This device can't play the channel's audio format.";
 
-"lx.title" = "LX Sources";
-"lx.footer" = "LX sources are community-written .js scripts. The plugin ships with none — only scripts you explicitly add here ever run. A script only fetches audio addresses over the network; it never touches your files. Only add scripts from sources you trust.";
-"lx.addTitle" = "Add an LX Source";
 "lx.addURLPlaceholder" = "Source address";
 "lx.add" = "Add";
-"lx.addFromFile" = "Add from File…";
 "lx.moveToTop" = "Move to Top";
 "lx.update" = "Update";
 "lx.delete" = "Remove";
@@ -148,7 +144,6 @@
 "lx.updateAll.done" = "Updated %d, %d already up to date.";
 "lx.updateAll.someFailed" = "Updated %d, %d failed to update.";
 "lx.updateAll.upToDate" = "All sources are up to date.";
-"lx.lastUpdated" = "Last updated %@";
 
 
 /* Phase 3 (1.0.7): Browse / Collections / Favorites / Apple metadata */
@@ -531,6 +526,9 @@
 "settings.ttml.mirrorHint" = "Leave empty to use the official AMLL service. A mirror needs an HTTPS address with %s for the song ID and optional %p for ncm-lyrics or qq-lyrics. Mirrors are searched by song ID only.";
 "settings.ttml.useOfficial" = "Use Official Service";
 "settings.ttml.invalid" = "Enter an HTTPS address containing %s, or leave it empty.";
+"music.sources.title" = "Music Sources";
+"music.sources.value" = "Sources";
+"music.sources.note" = "LX Music sources, music extensions, music servers and local music are on the Sources page, with your other sources.";
 "lx.title109" = "LX Music Sources";
 "lx.footer109" = "Scripts made for LX Music's custom sources. They are asked for a song's audio in the search order (Music Settings › Search Order), for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. Aloha includes none: add only sources you trust.";
 "lx.footerOrder109" = "They are asked from the top down. Touch and hold one to move it to the top.";

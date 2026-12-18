@@ -110,12 +110,8 @@
 "source.error.differentRecording" = "此渠道是這首歌的另一個版本。";
 "source.error.notLossless" = "這個管道沒有這首歌的無損喇片。";
 "source.error.unsupportedFormat" = "此裝置無法播放該渠道的音訊格式。";
-"lx.title" = "LX安喇源";
-"lx.footer" = "LX安喇源是社區寫的安.js安腳字，外案內帶安0安個，僅執列你即這裡明確匯入的腳字。腳字僅連網得喇片網址，未存問理機檔案；匯入快請確認來源選資。";
-"lx.addTitle" = "加入安LX安喇源";
 "lx.addURLPlaceholder" = "音源網址";
 "lx.add" = "新增";
-"lx.addFromFile" = "從檔案加入…";
 "lx.moveToTop" = "移到最前";
 "lx.update" = "更新";
 "lx.delete" = "移除";
@@ -135,7 +131,6 @@
 "lx.updateAll.done" = "已更新 %d 個，%d 個已是最新。";
 "lx.updateAll.someFailed" = "已更新 %d 個，%d 個失敗。";
 "lx.updateAll.upToDate" = "全部音源已是最新。";
-"lx.lastUpdated" = "上次更新 %@";
 "browse.title" = "探索";
 "browse.loading" = "現即入載榜單…";
 "browse.empty" = "暫時沒有選瀏覽的內容，稍後再試。";
@@ -511,6 +506,9 @@
 "settings.ttml.mirrorHint" = "留空使用 AMLL 官方服務。鏡像須填寫 HTTPS 位址，以 %s 表示歌曲 ID，可用 %p 表示 ncm-lyrics 或 qq-lyrics。鏡像僅依歌曲 ID 查找。";
 "settings.ttml.useOfficial" = "使用官方服務";
 "settings.ttml.invalid" = "請輸入包含 %s 的 HTTPS 位址，或留空。";
+"music.sources.title" = "音樂來源";
+"music.sources.value" = "隨選來源";
+"music.sources.note" = "洛雪音樂自訂源、音樂擴充、音樂伺服器和本機音樂都在「隨選來源」頁面，和你的其他來源放在一起。";
 "lx.title109" = "洛雪音樂自訂源";
 "lx.footer109" = "為洛雪音樂「自訂源」編寫的腳本。按搜尋順序（音樂設定 › 搜尋順序）向它們取得歌曲音訊，適用於 QQ 音樂、網易雲音樂、酷我和咪咕的歌曲。Aloha 不內建任何音源，請只加入你信任的音源。";
 "lx.footerOrder109" = "音源從上往下依序使用。長按一個音源，可將它移到最前。";
