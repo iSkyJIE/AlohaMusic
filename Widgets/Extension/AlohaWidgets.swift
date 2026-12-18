@@ -217,6 +217,10 @@ struct AlohaNowPlayingWidgetView: View {
     var entry: AlohaWidgetEntry
     @Environment(\.widgetFamily) private var family
     @Environment(\.colorScheme) private var scheme
+    // System margins are disabled on the configuration (below)
+    // so the large tile can use one inset on all four sides;
+    // small/medium re-apply the system margins unchanged.
+    @Environment(\.widgetContentMargins) private var contentMargins
 
     var body: some View {
         Group {
@@ -232,33 +236,41 @@ struct AlohaNowPlayingWidgetView: View {
                     TrackText(entry: entry, titleFont: .subheadline.weight(.semibold))
                     Spacer(minLength: 0)
                 }
+                .padding(contentMargins)
             case .systemLarge:
-                // The artwork height is capped by the tile height
-                // minus the space the text and transport row need:
-                // sizing it from the width alone (aspect 1.35) made
-                // it taller than a large tile on a wide screen and
-                // pushed the transport row out of the frame
-                // (Jack 2026-12-18).
+                // One inset on all four sides and the same value
+                // between artwork / text / transport (Jack
+                // 2026-12-18: 上下左右间距不一). The system margin
+                // plus a centred, aspect-capped artwork stacked
+                // extra side gaps on top of the margin, and the
+                // Spacer made the bottom gap larger than the rest.
+                // Now the artwork takes the full inner width and
+                // whatever height is left after the fixed text
+                // block, transport row and two gaps, so the tile
+                // is filled exactly: inset == gap everywhere.
                 GeometryReader { geo in
-                    let reserved: CGFloat = 176
-                    let artworkHeight = max(96, min(geo.size.width / 1.35,
-                                                    geo.size.height - reserved))
-                    let artworkWidth = min(geo.size.width, artworkHeight * 1.35)
-                    VStack(alignment: .leading, spacing: 14) {
-                        ArtworkView(entry: entry, cornerRadius: 16)
-                            .frame(width: artworkWidth, height: artworkHeight)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .frame(maxWidth: .infinity)
-                        TrackText(entry: entry, titleFont: .title3.weight(.semibold), showsCollection: true)
+                    let inset: CGFloat = 16
+                    let textHeight: CGFloat = 68
+                    let transportHeight: CGFloat = 44
+                    let artworkHeight = max(80, geo.size.height
+                        - inset * 2 - textHeight - transportHeight - inset * 2)
+                    VStack(alignment: .leading, spacing: inset) {
+                        ArtworkView(entry: entry, cornerRadius: inset)
+                            .frame(width: geo.size.width - inset * 2,
+                                   height: artworkHeight)
+                            .clipShape(RoundedRectangle(cornerRadius: inset, style: .continuous))
+                        TrackText(entry: entry, titleFont: .title3.weight(.semibold),
+                                  showsCollection: true, titleLineLimit: 1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Spacer(minLength: 0)
+                            .frame(height: textHeight, alignment: .topLeading)
                         HStack {
                             Spacer()
                             TransportButtons(entry: entry, compact: false)
                             Spacer()
                         }
-                        .layoutPriority(1)
+                        .frame(height: transportHeight)
                     }
+                    .padding(inset)
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
             default: // systemMedium
@@ -282,6 +294,7 @@ struct AlohaNowPlayingWidgetView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(contentMargins)
             }
         }
         .containerBackground(entry.state.canvas(scheme), for: .widget)
@@ -297,6 +310,9 @@ struct AlohaNowPlayingWidget: Widget {
         .configurationDisplayName("widget.nowPlaying.name")
         .description("widget.nowPlaying.description")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        // Margins are applied in the view: system margins for
+        // small/medium, one uniform inset for large.
+        .contentMarginsDisabled()
     }
 }
 

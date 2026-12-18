@@ -3376,6 +3376,54 @@ private enum AlohaExploreLayout {
 /// the root while the chrome bar is up
 /// (`AlohaTabFormModifier`), so Coda's shelf stands as-is:
 /// content inset 20 inside the stack, nothing added.
+/// Wrapping row layout for the empty-query hot words
+/// (Jack 2026-12-18): chips flow left to right and wrap
+/// to the next line at the proposed width.
+private struct AlohaKeywordFlowLayout: Layout {
+    var spacing: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
+                      cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                widest = max(widest, x - spacing)
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        widest = max(widest, x > 0 ? x - spacing : 0)
+        return CGSize(width: proposal.width ?? widest,
+                      height: subviews.isEmpty ? 0 : y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+                       subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 private struct AlohaExploreStrip<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -4967,24 +5015,43 @@ struct AlohaExploreView: View {
     /// tint is the colour theme's accent, put on every chip
     /// itself so no chip falls back to untinted grey.
     private var keywordChips: some View {
-        ZStack(alignment: .leading) {
-            Button(L.string("coda.search.hot")) {}
-                .buttonStyle(.bordered).tint(accent).hidden()
-            AlohaExploreStrip {
-                HStack(spacing: 12) {
+        Group {
+            if trimmedQuery.isEmpty {
+                // No query yet (Jack 2026-12-18): hot words
+                // wrap across the full screen width instead
+                // of scrolling off in one row.
+                AlohaKeywordFlowLayout(spacing: 12) {
                     ForEach(searchKeywords, id: \.self) { keyword in
-                        Button { applyKeyword(keyword) } label: {
-                            Text(keyword).frame(minWidth: 52)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(accent)
+                        keywordChip(keyword)
                     }
                 }
                 .padding(.horizontal, inset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ZStack(alignment: .leading) {
+                    Button(L.string("coda.search.hot")) {}
+                        .buttonStyle(.bordered).tint(accent).hidden()
+                    AlohaExploreStrip {
+                        HStack(spacing: 12) {
+                            ForEach(searchKeywords, id: \.self) { keyword in
+                                keywordChip(keyword)
+                            }
+                        }
+                        .padding(.horizontal, inset)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
         .animation(.easeOut(duration: 0.2), value: searchKeywords)
+    }
+
+    private func keywordChip(_ keyword: String) -> some View {
+        Button { applyKeyword(keyword) } label: {
+            Text(keyword).frame(minWidth: 52)
+        }
+        .buttonStyle(.bordered)
+        .tint(accent)
     }
 
     /// End text input before replacing the query, then search
