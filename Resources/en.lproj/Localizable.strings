@@ -1773,3 +1773,5 @@
 "coda.removeAlbumDownload" = "Remove Album Download";
 "coda.removePlaylistDownload" = "Remove Playlist Download";
 "coda.albumSaved" = "Album Saved";
+"automix.on" = "On";
+"automix.off" = "Off";

@@ -1746,3 +1746,5 @@
 "coda.removeAlbumDownload" = "移除專輯下載";
 "coda.removePlaylistDownload" = "移除歌單下載";
 "coda.albumSaved" = "已收藏專輯";
+"automix.on" = "已開啟";
+"automix.off" = "已關閉";

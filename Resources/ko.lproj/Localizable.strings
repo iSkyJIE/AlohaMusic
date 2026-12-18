@@ -1746,3 +1746,5 @@
 "coda.removeAlbumDownload" = "앨범 다운로드 제거";
 "coda.removePlaylistDownload" = "플레이리스트 다운로드 제거";
 "coda.albumSaved" = "앨범을 저장했습니다";
+"automix.on" = "켬";
+"automix.off" = "끔";

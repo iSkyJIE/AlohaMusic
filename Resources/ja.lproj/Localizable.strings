@@ -1746,3 +1746,5 @@
 "coda.removeAlbumDownload" = "アルバムのダウンロードを削除";
 "coda.removePlaylistDownload" = "プレイリストのダウンロードを削除";
 "coda.albumSaved" = "アルバムを保存しました";
+"automix.on" = "オン";
+"automix.off" = "オフ";

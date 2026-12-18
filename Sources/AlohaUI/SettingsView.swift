@@ -1142,7 +1142,7 @@ struct SettingsView: View {
         Form {
             Group {
                 controlsStyleSection
-                AlohaAutoMixSettingsSection()
+                AlohaAutoMixEntrySection(settingsStore: settingsStore)
                 lyricsAppearanceSection
                 lyricsInNowPlayingSection
                 ttmlSection

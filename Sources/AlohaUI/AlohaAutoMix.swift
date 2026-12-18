@@ -340,3 +340,54 @@ struct AlohaAutoMixSettingsSection: View {
         }
     }
 }
+
+/// Coda `AutoMixSettingsLink` (SettingsView.swift:126-135):
+/// one entry row on the Playback page — AutoMix title, the
+/// 已开启/已关闭 status value and the chevron — opening the
+/// AutoMix subpage (Jack 2026-12-17). Whole row tappable
+/// through AlohaPreservedSettingsLink.
+struct AlohaAutoMixEntrySection: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject private var preferences = AlohaAutoMixPreferences.shared
+
+    var body: some View {
+        Section {
+            AlohaPreservedSettingsLink(id: "automix") {
+                AlohaAutoMixPage(settingsStore: settingsStore)
+            } label: {
+                HStack(spacing: 8) {
+                    SettingsFormLabel(
+                        symbol: "point.topleft.down.to.point.bottomright.curvepath",
+                        tint: .indigo, title: "AutoMix")
+                    Spacer(minLength: 8)
+                    Text(L.string(preferences.enabled ? "automix.on" : "automix.off"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("settings.autoMix")
+            .accessibilityValue(L.string(preferences.enabled ? "automix.on" : "automix.off"))
+        } header: {
+            Text("AutoMix")
+        }
+    }
+}
+
+/// Coda `AutoMixSettingsPage` (SettingsView.swift:259-264):
+/// the AutoMix section alone on its own page, in Aloha's
+/// glass settings card / colour theme like every settings
+/// subpage; back returns to the Playback page.
+struct AlohaAutoMixPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+
+    var body: some View {
+        Form {
+            Group {
+                AlohaAutoMixSettingsSection()
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle("AutoMix")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
