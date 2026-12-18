@@ -4625,13 +4625,20 @@ enum AlohaHostAggregateSearch {
 /// 经典 the colour-theme canvas (AlohaExploreBackdrop),
 /// no plugin → 「无内容」.
 
-/// 探索 search state, shared like Coda's SearchViewModel:
+/// 探索 search state, retained like Coda's SearchViewModel:
 /// rotation rebuilds the tab container, and page @State
 /// took the query and results with it, so 探索 refreshed
-/// back to its home (Jack 2026-12-14).
+/// back to its home (Jack 2026-12-14). One retained
+/// instance per surface, never shared across surfaces:
+/// the 探索 page, the standalone 全局搜索 page and the
+/// music-page embedded search each keep their own query,
+/// scope, suggestions and results, so searching in one
+/// never shows up in another (Jack 2026-12-17 19:11).
 @MainActor
 final class AlohaExploreSearchState: ObservableObject {
-    static let shared = AlohaExploreSearchState()
+    static let explore = AlohaExploreSearchState()
+    static let globalSearch = AlohaExploreSearchState()
+    static let embedded = AlohaExploreSearchState()
     @Published var searchText = ""
     @Published var searchKeywords: [String] = []
     @Published var scopeProvider = ""
@@ -4715,10 +4722,15 @@ struct AlohaExploreView: View {
         self.embeddedQuery = embeddedQuery
         self.searchOnly = searchOnly
         _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+        _state = ObservedObject(wrappedValue: embeddedQuery != nil
+                                ? AlohaExploreSearchState.embedded
+                                : searchOnly
+                                ? AlohaExploreSearchState.globalSearch
+                                : AlohaExploreSearchState.explore)
     }
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
-    @ObservedObject private var state = AlohaExploreSearchState.shared
+    @ObservedObject private var state: AlohaExploreSearchState
     @FocusState private var searchFocused: Bool
     private var searchText: String {
         get { state.searchText } nonmutating set { state.searchText = newValue }
