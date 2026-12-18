@@ -907,7 +907,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t);
-\t\t\t\tMARKETING_VERSION = 1.0.141;
+\t\t\t\tMARKETING_VERSION = 1.0.142;
 \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.aloha.music;
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSDKROOT = iphoneos;
@@ -950,7 +950,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t);
-\t\t\t\tMARKETING_VERSION = 1.0.141;
+\t\t\t\tMARKETING_VERSION = 1.0.142;
 \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.aloha.music;
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSDKROOT = iphoneos;
