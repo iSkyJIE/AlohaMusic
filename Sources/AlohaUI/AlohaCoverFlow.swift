@@ -2848,6 +2848,12 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .environment(\.editMode, .constant(.active))
+                // The system reorder handle is drawn at the
+                // List's own trailing edge, ignoring
+                // listRowInsets; inset the whole List so
+                // the handle (and duration) sit >=16pt
+                // inside the panel frame.
+                .padding(.trailing, 16)
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "list.bullet")
