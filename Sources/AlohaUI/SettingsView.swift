@@ -473,7 +473,11 @@ struct AlohaPreservedSettingsLink<Destination: View, Label: View>: View {
     /// Row-wide press for the label's Kubai artwork:
     /// Form/List NavigationLinks do not drive a custom
     /// ButtonStyle's isPressed, so publish iconActive
-    /// from a simultaneous gesture too (Jack 2026-12-17).
+    /// from a non-consuming press observer too (Jack
+    /// 2026-12-17). Not a SwiftUI gesture: the simultaneous
+    /// DragGesture(minimumDistance: 0) first shipped in
+    /// dev325 ate taps on the enclosing link (More cards
+    /// needed several taps, Jack 2026-12-17 19:01 HST).
     @State private var pressing = false
 
     var body: some View {
@@ -497,10 +501,7 @@ struct AlohaPreservedSettingsLink<Destination: View, Label: View>: View {
         // on tap/press (Jack 2026-12-17, dev322).
         .buttonStyle(KubaiRowButtonStyle())
         .environment(\.iconActive, pressing)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in pressing = true }
-                .onEnded { _ in pressing = false })
+        .background { KubaiPressObserver(pressing: $pressing) }
         .navigationLinkIndicatorVisibility(.hidden)
         .onAppear {
             AlohaSettingsSubrouteStore.shared.register(id: id) { AnyView(destination()) }

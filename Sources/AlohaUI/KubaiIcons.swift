@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Kubai icon style (Yingxia exact port)
 //
@@ -331,8 +332,12 @@ struct KubaiGlyph: View {
     /// container publishes no `iconActive` (plain
     /// NavigationLink/Toggle/Menu rows): Jack 2026-12-17
     /// device report, tap/press/long-press on the source
-    /// kind rows played nothing. Simultaneous, so the
-    /// row's own navigation/toggle/menu still fires.
+    /// kind rows played nothing. Observed through
+    /// `KubaiPressObserver`, never a SwiftUI gesture: the
+    /// simultaneous DragGesture(minimumDistance: 0) first
+    /// shipped in dev325 arbitrated against the enclosing
+    /// NavigationLink/Button and ate taps (Jack 2026-12-17
+    /// 19:01 HST, More cards needed several taps).
     @State private var pressing = false
     private static let frames = 31
     var body: some View {
@@ -352,10 +357,7 @@ struct KubaiGlyph: View {
             holding = on
             if on { play() }
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in pressing = true }
-                .onEnded { _ in pressing = false })
+        .background { KubaiPressObserver(pressing: $pressing) }
         .onAppear {
             if active { holding = true; play() }
         }
@@ -389,6 +391,118 @@ struct KubaiRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .environment(\.iconActive, configuration.isPressed)
+    }
+}
+
+/// Non-consuming press observation for Kubai artwork: a
+/// window-level long-press recognizer (minimum duration 0)
+/// that never cancels or delays the touches it sees and
+/// recognizes simultaneously with everything, so the
+/// enclosing NavigationLink/Button/Toggle/Menu receives
+/// its tap exactly as if this were not here. Same shape
+/// as the Coda player's controls touch observer
+/// (`AlohaCodaControlsTouchObserver`,
+/// AlohaCodaPlayerSkin.swift). A SwiftUI
+/// DragGesture(minimumDistance: 0) in this spot ate taps
+/// on the enclosing card/row (dev325, Jack 2026-12-17
+/// 19:01 HST: More cards needed several taps to enter).
+/// Sized by `.background`, so it observes presses landing
+/// on the artwork (or the whole row, where the caller
+/// backgrounds the row). Moving more than 12pt ends the
+/// press, so starting a scroll on an icon does not keep
+/// it playing.
+struct KubaiPressObserver: UIViewRepresentable {
+    @Binding var pressing: Bool
+
+    final class ObserverView: UIView, UIGestureRecognizerDelegate {
+        var onPressChange: ((Bool) -> Void)?
+        private var isTracking = false
+        private var startLocation: CGPoint?
+        private weak var observedWindow: UIWindow?
+        private lazy var observer: UILongPressGestureRecognizer = {
+            let gesture = UILongPressGestureRecognizer(
+                target: self, action: #selector(touchChanged(_:)))
+            gesture.minimumPressDuration = 0
+            gesture.allowableMovement = .greatestFiniteMagnitude
+            gesture.cancelsTouchesInView = false
+            gesture.delaysTouchesBegan = false
+            gesture.delaysTouchesEnded = false
+            gesture.delegate = self
+            return gesture
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            if let window {
+                window.addGestureRecognizer(observer)
+                observedWindow = window
+            }
+        }
+
+        func detach() {
+            observedWindow?.removeGestureRecognizer(observer)
+            observedWindow = nil
+            if isTracking {
+                isTracking = false
+                startLocation = nil
+                let notify = onPressChange
+                DispatchQueue.main.async { notify?(false) }
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            guard !isHidden, window != nil else { return false }
+            return bounds.insetBy(dx: -6, dy: -6).contains(touch.location(in: self))
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func touchChanged(_ gesture: UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                isTracking = true
+                startLocation = gesture.location(in: self)
+                onPressChange?(true)
+            case .changed:
+                guard isTracking, let startLocation else { break }
+                let location = gesture.location(in: self)
+                if hypot(location.x - startLocation.x, location.y - startLocation.y) > 12 {
+                    isTracking = false
+                    self.startLocation = nil
+                    onPressChange?(false)
+                }
+            case .ended, .cancelled, .failed:
+                guard isTracking else { break }
+                isTracking = false
+                startLocation = nil
+                onPressChange?(false)
+            default: break
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        view.onPressChange = { pressing = $0 }
+        return view
+    }
+
+    func updateUIView(_ view: ObserverView, context: Context) {
+        view.onPressChange = { pressing = $0 }
+    }
+
+    static func dismantleUIView(_ view: ObserverView, coordinator: ()) {
+        view.detach()
     }
 }
 
