@@ -240,6 +240,39 @@ final class LXSourceLibraryStore: ObservableObject {
     /// `origin` is the URL for updates, or nil for pasted/file
     /// imports (those cannot be updated from the network).
     func importScript(_ text: String, origin: String? = nil) async throws -> LXSource {
+        // Dedupe (Yingxia MusicLXSources.swift:177-205): the
+        // same script text is already added; a new script
+        // from the same origin replaces it in place.
+        let existing = await library.loadAll()
+        let checksum = lxChecksum(Data(text.utf8))
+        if let same = existing.first(where: { $0.checksum == checksum }) {
+            sources = existing
+            return same
+        }
+        if let origin, !origin.isEmpty,
+           let prior = existing.first(where: { $0.origin == origin }) {
+            do {
+                let declared = try await runtime.load(source: prior, script: text)
+                guard !declared.isEmpty else {
+                    throw LXImportError.declaresNothing
+                }
+                let updated = try await library.update(
+                    id: prior.id, script: text,
+                    sources: encodeDeclared(declared)) ?? prior
+                sources = await library.loadAll()
+                return updated
+            } catch let error as LXImportError {
+                if let old = await library.scriptText(prior.id) {
+                    _ = try? await runtime.load(source: prior, script: old)
+                }
+                throw error
+            } catch {
+                if let old = await library.scriptText(prior.id) {
+                    _ = try? await runtime.load(source: prior, script: old)
+                }
+                throw LXImportError.loadFailed
+            }
+        }
         let added = try await library.add(script: text, origin: origin)
         do {
             let declared = try await runtime.load(source: added, script: text)

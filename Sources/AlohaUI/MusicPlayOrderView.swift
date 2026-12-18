@@ -62,7 +62,7 @@ final class AlohaPlayOrderModel: ObservableObject {
     }
 
     private var languageCode: String {
-        AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans"
+        AppLanguage.resolvedLanguage()
     }
 
     /// The sources there are now, in recommended order:

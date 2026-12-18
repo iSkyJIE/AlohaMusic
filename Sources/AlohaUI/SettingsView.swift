@@ -588,7 +588,7 @@ struct SettingsView: View {
     }
 
     private var languageCode: String {
-        AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans"
+        AppLanguage.resolvedLanguage()
     }
 
     var body: some View {
@@ -1001,7 +1001,7 @@ struct SettingsView: View {
                         .navigationBarTitleDisplayMode(.inline)
                 } label: {
                     HStack {
-                        Label(L.string("sound.title"), systemImage: "slider.vertical.3")
+                        SettingsFormLabel(symbol: "slider.vertical.3", tint: .purple, title: L.string("sound.title"))
                         Spacer()
                         Text(MusicSoundController.shared.summary)
                             .foregroundStyle(.secondary)
@@ -1170,9 +1170,8 @@ struct SettingsView: View {
             viewModel: viewModel,
             channelsPage: AnyView(
                 AlohaOfficialSourcePage(settingsStore: settingsStore,
-                                        subscription: subscription) {
-                    channelsSection
-                }))
+                                        subscription: subscription,
+                                        lxSources: lxSources)))
     }
 
     // MARK: - 1. Audio quality
@@ -2197,11 +2196,11 @@ struct AlohaStorageDetailView: View {
                     Text(model.snapshot.map { format($0.appBytes) } ?? "—")
                         .font(.body.weight(.semibold)).monospacedDigit()
                 } label: {
-                    Label(L.string("storage.appUsage"), systemImage: "internaldrive")
+                    SettingsFormLabel(symbol: "internaldrive", tint: .gray, title: L.string("storage.appUsage"))
                 }
                 NavigationLink(value: AlohaSettingsSubrouteID(id: "cached-songs")) {
                     HStack {
-                        Label(L.string("storage.downloaded"), systemImage: "arrow.down.circle")
+                        SettingsFormLabel(symbol: "arrow.down.circle", tint: settingsStore.settings.themeAccent, title: L.string("storage.downloaded"))
                         Spacer()
                         Text(model.snapshot.map { format($0.downloads) } ?? "—")
                             .foregroundStyle(.secondary).monospacedDigit()
@@ -2218,14 +2217,14 @@ struct AlohaStorageDetailView: View {
                         Text(audioQualityLabel(quality)).tag(quality)
                     }
                 } label: {
-                    Label(L.string("storage.downloadQuality"), systemImage: "waveform")
+                    SettingsFormLabel(symbol: "waveform", tint: .pink, title: L.string("storage.downloadQuality"))
                 }
                 ForEach(AlohaStorageModel.Item.allCases) { item in
                     itemRow(item)
                 }
                 // Coda 歌曲缓存开关 + 上限 (StorageSpaceView.swift:80-104).
                 Toggle(isOn: $enableAudioCache) {
-                    Label(L.string("storage.songCache"), systemImage: "slider.horizontal.3")
+                    SettingsFormLabel(symbol: "slider.horizontal.3", tint: .indigo, title: L.string("storage.songCache"))
                 }
                 if enableAudioCache {
                     Picker(selection: cacheLimitSelection) {
@@ -2239,7 +2238,7 @@ struct AlohaStorageDetailView: View {
                             Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
                         }
                     } label: {
-                        Label(L.string("storage.cacheLimit"), systemImage: "arrow.up.to.line")
+                        SettingsFormLabel(symbol: "arrow.up.to.line", tint: .blue, title: L.string("storage.cacheLimit"))
                     }
                 }
                 if let message = model.message {
@@ -2418,7 +2417,7 @@ struct AlohaStorageDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } icon: {
-                Image(systemName: item.icon)
+                SettingsIconTile(symbol: item.icon, tint: settingsStore.settings.themeAccent)
             }
             if item.isDeletable {
                 if model.clearing == item {
@@ -5318,9 +5317,8 @@ struct AlohaSourcesAccountsView: View {
     @State private var query = ""
     @State private var filter: AlohaSourceFilter = .all
     @State private var adding = false
-    @State private var confirmingOfficialRemove = false
 
-    private var languageCode: String { AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans" }
+    private var languageCode: String { AppLanguage.resolvedLanguage() }
     private var accent: Color { settingsStore.settings.themeAccent }
 
     private func matches(_ name: String) -> Bool {
@@ -5450,16 +5448,6 @@ struct AlohaSourcesAccountsView: View {
         .sheet(isPresented: $adding) {
             AlohaAddSourceSheet(settingsStore: settingsStore, subscription: subscription,
                                 lxSources: lxSources, extSources: extSources, ownModel: ownModel)
-        }
-        // 官方源 row long-press remove, same confirm as the
-        // LX source page (`AlohaLXSourcePage`).
-        .confirmationDialog(
-            String(format: L.string("lx.removeConfirm"),
-                   L.string("sources.official")),
-            isPresented: $confirmingOfficialRemove, titleVisibility: .visible) {
-            Button(L.string("lx.delete"), role: .destructive) {
-                subscription.removeOfficialSource()
-            }
         }
         // Yingxia SourcesLibraryView.swift:214
         // `.modifier(ClipboardSubscriptions())`.
@@ -5597,7 +5585,7 @@ struct AlohaSourcesAccountsView: View {
             GlyphTile(symbol: artwork, tint: dimmed ? .secondary : tint, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
-                    .foregroundStyle(accent).lineLimit(1)
+                    .foregroundStyle(.primary).lineLimit(1)
                 if let value, !value.isEmpty {
                     Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -5696,33 +5684,22 @@ struct AlohaSourcesAccountsView: View {
                             value: recommendedRowValue)
                     }
                     .buttonStyle(KubaiRowButtonStyle())
-                    // Long-press remove like the LX rows
-                    // (Jack 2026-12-12); confirm like the
-                    // LX page. Only while there is something
-                    // to remove: an added address or the
-                    // installed 映匣 plugin.
-                    .contextMenu {
-                        if subscription.officialSourceURL != nil
-                            || AlohaPluginManager.shared.officialSourcePluginInstalled {
-                            Button(role: .destructive) {
-                                confirmingOfficialRemove = true
-                            } label: {
-                                Label(L.string("sources.official.remove"), menuIcon: "trash")
-                            }
-                        }
-                    }
                     .accessibilityIdentifier("sources.music.channels")
                 }
                 if let lxSources,
                    matches(L.string("lx.title109"))
                     || lxSources.sources.contains(where: { matches($0.info.name) }) {
                     AlohaPreservedSettingsLink(id: "music-lx", showsChevron: false) {
-                        Form { LXSourcesSection(settingsStore: settingsStore, store: lxSources) }
+                        Form {
+                            AlohaLXSourcesPageContent(settingsStore: settingsStore,
+                                                      subscription: subscription,
+                                                      store: lxSources)
+                        }
                             .settingsGlassPage(store: settingsStore)
                             .navigationTitle(L.string("lx.title109"))
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
-                        row(artwork: "k-music-pink", tint: accent,
+                        row(artwork: "k-music-pink", tint: .pink,
                             title: L.string("lx.title109"),
                             value: lxSources.sources.isEmpty ? nil
                                 : String(format: L.string("sources.kind.on"),
@@ -5740,8 +5717,8 @@ struct AlohaSourcesAccountsView: View {
                             .navigationTitle(L.string("ext.title"))
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
-                        row(artwork: "k-puzzle-purple",
-                            tint: settingsStore.settings.themeTeal,
+                        row(artwork: "k-package-purple",
+                            tint: .purple,
                             title: L.string("ext.title"),
                             value: extSources.extensions.isEmpty ? nil
                                 : String(format: L.string("sources.kind.on"),
@@ -5783,7 +5760,7 @@ struct AlohaSourcesAccountsView: View {
                             .navigationTitle(L.string("own.serversTitle"))
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
-                        row(artwork: "k-server-blue", tint: accent,
+                        row(artwork: "k-server-teal", tint: .teal,
                             title: L.string("own.serversTitle"),
                             value: ownModel.servers.isEmpty ? nil
                                 : String(format: L.string("sources.kind.servers"),
@@ -5802,7 +5779,7 @@ struct AlohaSourcesAccountsView: View {
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         row(artwork: "k-folder-blue",
-                            tint: settingsStore.settings.themeAmber,
+                            tint: .blue,
                             title: L.string("music.platform.local"),
                             value: ownModel.localSongs > 0
                                 ? String(format: L.string("home.tracksCount"),
@@ -6244,31 +6221,42 @@ private struct AlohaClipboardSources: ViewModifier {
     }
 }
 
-/// 推荐音源 detail (Jack 2026-12-17: 音乐类里的官方源
-/// 删除，安装映匣插件后推荐音源对应上映匣的渠道）:
-/// Yingxia's channels page (MusicChannelsPage.swift:
-/// 15-46) — empty state until the 映匣 plugin (or an
-/// added address) brings channels, then the channel
-/// toggles + HYW (`content`). The 使用此音源 toggle,
-/// 地址/更新 and 移除 rows stay from the LX-styled
-/// source page (Jack 2026-12-12) while a source exists,
-/// because the account card has no remove of its own.
-/// The toggle is the account-card use switch
-/// (`aloha-original` aggregate guest state), so this page
-/// and the card stay in sync. Removing clears only the
-/// official-source subscription and its channels
-/// (`removeOfficialSource`); playlists, favorites,
-/// history and cache stay.
-struct AlohaOfficialSourcePage<Content: View>: View {
+/// 推荐音源 detail, whole page against Yingxia
+/// `MusicChannelsSection` (App/MusicChannelsPage.swift:9-58)
+/// on the `MusicSourcesPage` shell
+/// (App/MusicOwnSettings.swift:337-376; kind title/icon/
+/// tint/subtitle/symbol :262-335): empty state, else the
+/// Play Order link (`MusicPlayOrderLink`,
+/// App/MusicSearchOrderView.swift:315-325) then the
+/// channels in "Order of Use" (`MusicOrderSection`
+/// channelsOnly, :156-207), each row opening the channel's
+/// page (`MusicChannelDetail`, MusicChannelsPage.swift:
+/// 97-152). Aloha's plugin architecture adds what Yingxia
+/// does not have — 使用此音源 / 地址 / 更新 / 移除 for the
+/// installed 映匣 plugin or added address — after the
+/// Yingxia content, never before it. The use toggle is the
+/// account-card switch (`aloha-original` aggregate guest
+/// state); removing clears only the subscription/channels
+/// (`removeOfficialSource`), user data stays.
+/// Gap, not faked: Yingxia's per-channel "Use Even If
+/// Lossy" pin/context/group (MusicSearchOrderView.swift:
+/// 174,177-180; MusicChannelsPage.swift:122) has no Aloha
+/// mechanism — channels resolve inside the 映匣 plugin,
+/// which takes no lossy-first preference — so no pin,
+/// context menu or toggle is drawn for it.
+struct AlohaOfficialSourcePage: View {
     let settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
-    @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
     @State private var updating = false
     @State private var updateMessage: String?
     @State private var confirmingRemove = false
+
+    private var languageCode: String { AppLanguage.resolvedLanguage() }
+    private var channels: [CloudChannel] { subscription.displayListing.channels }
 
     /// Card use state: no-auth source, on by default,
     /// explicit off persisted (see `AlohaAggregateMode`).
@@ -6277,14 +6265,12 @@ struct AlohaOfficialSourcePage<Content: View>: View {
     }
 
     /// The address the listener added; with none added, the
-    /// installed 官方源 plugin's own declared source
-    /// document address (manifest `sources[].address`), so
-    /// the 地址 row shows the URL like an LX source page
-    /// (Jack 2026-12-17 screenshot: it showed only the name
-    /// 官方源）. The address is the plugin's own, never
-    /// hardcoded here (Jack 2026-12-14: nothing built in);
-    /// older plugin builds without the declaration fall
-    /// back to the plugin name until updated.
+    /// installed 映匣 plugin's own declared source document
+    /// address (manifest `sources[].address`), so the 地址
+    /// row shows the URL like an LX source page. The address
+    /// is the plugin's own, never hardcoded here (Jack
+    /// 2026-12-14: nothing built in); older plugin builds
+    /// without the declaration fall back to the plugin name.
     private var address: String {
         if let added = subscription.officialSourceURL {
             return added.absoluteString
@@ -6298,10 +6284,10 @@ struct AlohaOfficialSourcePage<Content: View>: View {
         return manifest?.name.localized ?? L.string("sources.official")
     }
 
-    /// LX detail line (`AlohaLXSourcePage.detail`):
-    /// platforms the channels play, empty parts dropped.
+    /// Platforms the channels play, empty parts dropped
+    /// (footer under 使用此音源, as before).
     private var detail: String {
-        let played = Set(subscription.displayListing.channels.flatMap(\.platforms))
+        let played = Set(channels.flatMap(\.platforms))
         return MusicPlatform.allCases
             .filter { played.contains($0) }
             .map { L.platformName($0) }
@@ -6309,78 +6295,141 @@ struct AlohaOfficialSourcePage<Content: View>: View {
     }
 
     /// Nothing to manage yet: no added address and no
-    /// installed 映匣 plugin (Yingxia empty state,
-    /// MusicChannelsPage.swift:26-38).
+    /// installed 映匣 plugin.
     private var hasSource: Bool {
         subscription.officialSourceURL != nil
             || pluginManager.officialSourcePluginInstalled
     }
 
+    /// HYW key field while the plugin is installed but its
+    /// listing carries no `hyw` channel (feeds plugin
+    /// storage `hywKey` at resolve time); with the channel
+    /// listed, the key lives on its channel page instead.
+    private var showsHYWFallback: Bool {
+        pluginManager.plugin("aloha-channels") != nil
+            && !channels.contains { $0.id == "hyw" }
+    }
+
     var body: some View {
         Form {
-            if !hasSource {
+            if channels.isEmpty {
+                // Yingxia MusicChannelsPage.swift:23-32.
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(L.string("sources.recommended.empty"))
-                            .font(.headline)
-                        Text(L.string("sources.recommended.empty.note"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if subscription.pluginChannelsLoading {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                        .padding(.vertical, 18)
+                    } else {
+                        AlohaMusicSourceEmptyState(
+                            artwork: "k-radio-tower-coral", tint: .orange,
+                            title: L.string("sources.recommended.empty"),
+                            message: L.string("sources.recommended.empty.note"))
                     }
-                    .padding(.vertical, 4)
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+            } else {
+                // Yingxia MusicChannelsPage.swift:37-41.
+                Section {
+                    AlohaPreservedSettingsLink(id: "recommended-play-order") {
+                        Form {
+                            AlohaPlayOrderSection(
+                                settingsStore: settingsStore,
+                                subscription: subscription,
+                                lxSources: lxSources)
+                        }
+                        .settingsGlassPage(store: settingsStore)
+                        .environment(\.editMode, .constant(.active))
+                        .navigationTitle(L.string("sources.playOrder.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        SettingsFormLabel(
+                            symbol: "arrow.up.arrow.down", tint: .indigo,
+                            title: L.string("sources.recommended.changeOrder"),
+                            titleColor: .primary)
+                    }
+                    .accessibilityIdentifier("music.playOrder.open")
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
+                Section {
+                    ForEach(channels, id: \.self) { channel in
+                        channelRow(channel)
+                            .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))
+                            .accessibilityIdentifier("music.searchOrder." + channel.id)
+                    }
+                } header: {
+                    Text(L.string("sources.playOrder.sectionTitle"))
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
             }
+
+            if showsHYWFallback {
+                Section {
+                    TextField(L.string("sources.recommended.hywKey"), text: Binding(
+                        get: { settingsStore.settings.hywKey },
+                        set: {
+                            settingsStore.settings.hywKey = $0
+                            settingsStore.settings.channelKeys["hyw"] = $0
+                        }))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("music.channel.key")
+                } header: {
+                    Text(L.string("sources.recommended.key"))
+                } footer: {
+                    if settingsStore.settings.hywKey.isEmpty {
+                        Text(L.string("sources.recommended.keyFooter"))
+                    }
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+            }
+
             if hasSource {
-            Section {
-                Toggle(isOn: Binding(
-                    get: { isOn },
-                    set: { aggregate.setUsingGuest(["aloha-original"], on: $0) }
-                )) {
-                    SettingsFormLabel(symbol: "music.note",
-                                      tint: isOn ? settingsStore.settings.themeAccent : .gray,
-                                      title: L.string("lx.useThisSource"),
-                                      titleColor: .primary)
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { isOn },
+                        set: { aggregate.setUsingGuest(["aloha-original"], on: $0) }
+                    )) {
+                        SettingsFormLabel(symbol: "music.note",
+                                          tint: isOn ? settingsStore.settings.themeAccent : .gray,
+                                          title: L.string("lx.useThisSource"),
+                                          titleColor: .primary)
+                    }
+                    .accessibilityIdentifier("sources.official.use")
+                } footer: {
+                    if !detail.isEmpty { Text(detail) }
                 }
-                .accessibilityIdentifier("sources.official.use")
-            } footer: {
-                if !detail.isEmpty { Text(detail) }
-            }
-            .settingsGlassRows(store: settingsStore, glow: true)
+                .settingsGlassRows(store: settingsStore, glow: true)
 
-            Section {
-                LabeledContent {
-                    Text(address)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.trailing)
-                        .textSelection(.enabled)
-                } label: {
-                    SettingsFormLabel(symbol: "link", tint: settingsStore.settings.themeAccent,
-                                      title: L.string("lx.address"),
-                                      titleColor: .primary)
+                Section {
+                    LabeledContent {
+                        Text(address)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
+                    } label: {
+                        SettingsFormLabel(symbol: "link", tint: settingsStore.settings.themeAccent,
+                                          title: L.string("lx.address"),
+                                          titleColor: .primary)
+                    }
+                    Button {
+                        Task { await update() }
+                    } label: {
+                        SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
+                                            title: L.string("lx.updateSource"),
+                                            busy: updating,
+                                            titleColor: .primary)
+                    }
+                    .disabled(updating)
+                    .accessibilityIdentifier("sources.official.update")
+                } footer: {
+                    if let updateMessage { Text(updateMessage) }
                 }
-                Button {
-                    Task { await update() }
-                } label: {
-                    SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
-                                        title: L.string("lx.updateSource"),
-                                        busy: updating,
-                                        titleColor: .primary)
-                }
-                .disabled(updating)
-                .accessibilityIdentifier("sources.official.update")
-            } footer: {
-                if let updateMessage { Text(updateMessage) }
-            }
-            .settingsGlassRows(store: settingsStore, glow: true)
+                .settingsGlassRows(store: settingsStore, glow: true)
 
-            // Remove like the LX detail page, also when the
-            // source came from the 官方源 plugin and there
-            // is no added address (Jack 2026-12-12:
-            // 播放渠道只有开关和 HYW、没有移除).
-            if subscription.officialSourceURL != nil
-                || pluginManager.officialSourcePluginInstalled {
                 Section {
                     Button(role: .destructive) {
                         confirmingRemove = true
@@ -6394,12 +6443,6 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                     Text(L.string("sources.official.footer"))
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
-            }
-
-            }
-            if hasSource {
-                content()
-                    .settingsGlassRows(store: settingsStore, glow: true)
             }
         }
         .settingsGlassPage(store: settingsStore)
@@ -6417,13 +6460,64 @@ struct AlohaOfficialSourcePage<Content: View>: View {
         }
     }
 
+    /// One channel row, Yingxia `MusicOrderRow`
+    /// (App/MusicSearchOrderView.swift:210-254) channelsOnly:
+    /// 32pt monogram, name over catalog tags (kind tag
+    /// omitted, :173), needs-key capsule first, switch at
+    /// the trailing edge, no grab handle, no reorder. A tap
+    /// on the label opens the channel page (:224-230,38-41);
+    /// the switch is the same disabledChannels set the
+    /// plugin reads, so off really stops the channel.
+    private func channelRow(_ channel: CloudChannel) -> some View {
+        let name = channel.displayName(languageCode: languageCode)
+        let tags = MusicPlatform.allCases
+            .filter { channel.platforms.contains($0) }
+            .map { L.platformName($0) }
+        let key = channel.id == "hyw"
+            ? settingsStore.settings.hywKey
+            : (settingsStore.settings.channelKeys[channel.id] ?? "")
+        let needsKey = channel.keyLabel(languageCode: languageCode) != nil && key.isEmpty
+        let isOn = settingsStore.isChannelEnabled(channel.id)
+        return HStack(spacing: 12) {
+            AlohaPreservedSettingsLink(id: "official-channel-" + channel.id,
+                                       showsChevron: false) {
+                AlohaRecommendedChannelPage(settingsStore: settingsStore,
+                                            subscription: subscription,
+                                            channelID: channel.id)
+            } label: {
+                HStack(spacing: 12) {
+                    AlohaMonogramIcon(seed: name, label: AlohaSourceLabel(name),
+                                      size: 32,
+                                      indigo: settingsStore.settings.themeIndigo,
+                                      amber: settingsStore.settings.themeAmber)
+                        .saturation(0.78)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(name).font(.body.weight(.semibold))
+                            .foregroundStyle(.primary).lineLimit(1)
+                        AlohaPlayOrderTags(tags: tags, needsKey: needsKey)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .opacity(isOn ? 1 : 0.5)
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint(L.string("sources.recommended.opensPage"))
+            Toggle(name, isOn: Binding(
+                get: { settingsStore.isChannelEnabled(channel.id) },
+                set: { settingsStore.setChannel(channel.id, enabled: $0) }))
+                .labelsHidden()
+                .fixedSize()
+        }
+        .frame(minHeight: 44)
+    }
+
     /// 更新音源, like LX: re-fetch the source document
     /// (added address, else the plugin's channels) and
     /// report updated / already latest / failed.
     private func update() async {
         updating = true
         defer { updating = false }
-        let before = subscription.displayListing.channels
+        let before = channels
         if let official = subscription.officialSourceURL {
             do {
                 try await subscription.addOfficialSource(official)
@@ -6433,14 +6527,149 @@ struct AlohaOfficialSourcePage<Content: View>: View {
             }
         } else {
             await subscription.loadPluginChannels()
-            guard !subscription.displayListing.channels.isEmpty else {
+            guard !channels.isEmpty else {
                 updateMessage = L.string("lx.update.failed")
                 return
             }
         }
-        let changed = subscription.displayListing.channels != before
+        let changed = channels != before
         updateMessage = String(format: L.string(changed ? "lx.update.done" : "lx.update.unchanged"),
                                L.string("sources.official"))
+    }
+}
+
+/// One channel's page, Yingxia `MusicChannelDetail`
+/// (App/MusicChannelsPage.swift:97-152): header
+/// (`MusicSourceHeader`, App/MusicSourcePages.swift:
+/// 507-525), Catalogs, Use This Channel, Key, About
+/// (credit, budget, subscription notes naming it).
+/// Lossy-first group omitted — see the gap note on
+/// `AlohaOfficialSourcePage`; nothing is faked.
+struct AlohaRecommendedChannelPage: View {
+    let settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    let channelID: String
+
+    private var languageCode: String { AppLanguage.resolvedLanguage() }
+    private var channel: CloudChannel? {
+        subscription.displayListing.channels.first { $0.id == channelID }
+    }
+
+    var body: some View {
+        Form {
+            if let channel {
+                let name = channel.displayName(languageCode: languageCode)
+                Section {
+                    VStack(spacing: 8) {
+                        AlohaMonogramIcon(seed: name, label: AlohaSourceLabel(name),
+                                          size: 72,
+                                          indigo: settingsStore.settings.themeIndigo,
+                                          amber: settingsStore.settings.themeAmber)
+                        Text(name).font(.title3.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.center)
+                        Text(L.string("sources.recommended.title"))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        let summary = channel.detail(languageCode: languageCode)
+                        if !summary.isEmpty {
+                            Text(summary).font(.footnote).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
+                Section {
+                    ForEach(MusicPlatform.allCases.filter { channel.platforms.contains($0) },
+                            id: \.self) { platform in
+                        SettingsFormLabel(symbol: "music.note.list", tint: .orange,
+                                          title: L.platformName(platform),
+                                          titleColor: .primary)
+                    }
+                } header: {
+                    Text(L.string("sources.recommended.catalogs"))
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { settingsStore.isChannelEnabled(channel.id) },
+                        set: { settingsStore.setChannel(channel.id, enabled: $0) })) {
+                        SettingsFormLabel(symbol: "power", tint: .green,
+                                          title: L.string("sources.recommended.useChannel"),
+                                          titleColor: .primary)
+                    }
+                    .accessibilityIdentifier("music.channel.enabled")
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
+                if let label = channel.keyLabel(languageCode: languageCode) {
+                    Section {
+                        TextField(label, text: Binding(
+                            get: {
+                                channel.id == "hyw"
+                                    ? settingsStore.settings.hywKey
+                                    : (settingsStore.settings.channelKeys[channel.id] ?? "")
+                            },
+                            set: {
+                                settingsStore.settings.channelKeys[channel.id] = $0
+                                if channel.id == "hyw" {
+                                    settingsStore.settings.hywKey = $0
+                                }
+                            }))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .accessibilityIdentifier("music.channel.key")
+                    } header: {
+                        Text(L.string("sources.recommended.key"))
+                    } footer: {
+                        let key = channel.id == "hyw"
+                            ? settingsStore.settings.hywKey
+                            : (settingsStore.settings.channelKeys[channel.id] ?? "")
+                        if key.isEmpty {
+                            Text(L.string("sources.recommended.keyFooter"))
+                        }
+                    }
+                    .settingsGlassRows(store: settingsStore, glow: true)
+                }
+
+                let about = aboutLines(channel, name: name)
+                if !about.isEmpty {
+                    Section {
+                        ForEach(about, id: \.self) { line in
+                            Text(line).font(.footnote).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    } header: {
+                        Text(L.string("sources.recommended.about"))
+                    }
+                    .settingsGlassRows(store: settingsStore, glow: true)
+                }
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(channel?.displayName(languageCode: languageCode)
+                         ?? L.string("sources.recommended.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Credit, the request limit and the subscription's
+    /// notes about it (MusicChannelsPage.swift:145-151).
+    private func aboutLines(_ channel: CloudChannel, name: String) -> [String] {
+        var lines: [String] = []
+        if let credit = channel.credit(languageCode: languageCode), !credit.isEmpty {
+            lines.append(credit)
+        }
+        if let budget = channel.budget {
+            lines.append(String(format: L.string("sources.recommended.budget"), budget))
+        }
+        lines += subscription.displayListing.notes(languageCode: languageCode)
+            .filter { $0.localizedCaseInsensitiveContains(name) }
+        return lines
     }
 }
 
@@ -6955,19 +7184,19 @@ struct AlohaAboutView: View {
                 header
                 Group {
                     LabeledContent { Text(AlohaAboutInfo.version) }
-                        label: { Label(L.string("about.version"), systemImage: "number") }
+                        label: { SettingsFormLabel(symbol: "number", tint: .gray, title: L.string("about.version")) }
                     LabeledContent { Text(AlohaAboutInfo.build) }
-                        label: { Label(L.string("about.build"), systemImage: "hammer") }
+                        label: { SettingsFormLabel(symbol: "hammer", tint: .gray, title: L.string("about.build")) }
                     LabeledContent { Text("iSkyJIE") }
-                        label: { Label(L.string("about.developer"), systemImage: "person") }
+                        label: { SettingsFormLabel(symbol: "person", tint: .gray, title: L.string("about.developer")) }
                 }
                 .textSelection(.enabled)
 
                 Toggle(isOn: $autoCheckUpdates) {
-                    Label(L.string("about.autoCheck"), systemImage: "clock.arrow.circlepath")
+                    SettingsFormLabel(symbol: "clock.arrow.circlepath", tint: .orange, title: L.string("about.autoCheck"))
                 }
                 Button { AlohaUpdater.shared.check(interactive: true) } label: {
-                    Label(L.string("about.checkUpdate"), systemImage: "arrow.triangle.2.circlepath")
+                    SettingsFormLabel(symbol: "arrow.triangle.2.circlepath", tint: settingsStore.settings.themeAccent, title: L.string("about.checkUpdate"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -6994,11 +7223,11 @@ struct AlohaAboutView: View {
                 AlohaPreservedSettingsLink(id: "about.licenses") {
                     AlohaLicensesView(settingsStore: settingsStore)
                 } label: {
-                    Label(L.string("about.licenses"), systemImage: "doc.text")
+                    SettingsFormLabel(symbol: "doc.text", tint: .blue, title: L.string("about.licenses"))
                 }
 
                 Button { showsDisclaimer = true } label: {
-                    Label(L.string("about.disclaimer"), systemImage: "exclamationmark.shield")
+                    SettingsFormLabel(symbol: "exclamationmark.shield", tint: .gray, title: L.string("about.disclaimer"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -7060,7 +7289,7 @@ struct AlohaAboutView: View {
     private func linkRow(title: String, systemImage: String, detail: String?, url: URL) -> some View {
         Link(destination: url) {
             HStack(spacing: 12) {
-                Label(title, systemImage: systemImage)
+                SettingsFormLabel(symbol: systemImage, tint: settingsStore.settings.themeAccent, title: title)
                 Spacer(minLength: 8)
                 if let detail {
                     Text(detail).font(.subheadline).foregroundStyle(.secondary)

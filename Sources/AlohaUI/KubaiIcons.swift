@@ -48,22 +48,25 @@ enum IconStyle: String, CaseIterable, Identifiable {
     ]
 
     private static let plainSymbols: [String: String] = [
-        "arrow-up-down": "arrow.up.arrow.down", "calendar-clock": "calendar.badge.clock",
+        "app-window": "macwindow", "arrow-up": "arrow.up.to.line",
+        "arrow-up-down": "arrow.up.arrow.down", "audio-lines": "waveform", "calendar-clock": "calendar.badge.clock",
+        "circle": "circle.fill", "circle-dot": "circle.circle",
         "circle-check": "checkmark.circle.fill", "circle-plus": "plus.circle.fill",
         "cloud": "cloud.fill", "cloud-upload": "icloud.and.arrow.up.fill", "compass": "safari.fill",
-        "copy": "doc.on.doc", "download": "arrow.down.circle.fill", "file-archive": "doc.zipper",
+        "copy": "doc.on.doc", "download": "arrow.down.circle.fill", "file-archive": "doc.zipper", "file-code": "character.textbox",
         "file-search": "doc.text.magnifyingglass", "file-text": "doc.text.fill", "folder": "folder.fill",
         "globe": "globe", "grid": "square.grid.2x2.fill", "hard-drive": "externaldrive.fill",
-        "heart": "heart.fill", "history": "clock.arrow.circlepath", "home": "house.fill",
+        "heart": "heart.fill", "history": "clock.arrow.circlepath", "home": "house.fill", "images": "photo.on.rectangle",
         "info": "info.circle.fill",
-        "link": "link", "minimize": "arrow.down.right.and.arrow.up.left", "moon": "circle.lefthalf.filled",
+        "link": "link", "list": "list.bullet", "minimize": "arrow.down.right.and.arrow.up.left", "moon": "circle.lefthalf.filled",
+        "hash": "number", "network": "network", "package": "shippingbox.fill", "power": "power",
         "music": "music.note", "paintbrush": "paintbrush.fill", "palette": "paintpalette.fill",
         "panel-bottom": "dock.rectangle", "playlist": "music.note.list", "playlist-plus": "text.badge.plus",
         "puzzle": "puzzlepiece.extension.fill", "radio-tower": "dot.radiowaves.left.and.right",
         "repeat": "repeat", "rotate-cw": "arrow.clockwise", "scroll": "scroll.fill",
         "search": "magnifyingglass", "server": "server.rack", "settings": "gearshape.fill", "sort": "arrow.up.arrow.down",
         "share": "square.and.arrow.up", "sliders": "slider.horizontal.3", "trash": "trash.fill",
-        "type": "textformat", "user-round": "person.crop.circle.fill",
+        "type": "textformat", "user-round": "person.crop.circle.fill", "wand": "wand.and.stars",
     ]
 
     /// Motion strips shipped in Kubai.xcassets: every Kubai
@@ -78,6 +81,19 @@ enum IconStyle: String, CaseIterable, Identifiable {
         "k-download-teal", "k-settings-gray", "k-cloud-blue", "k-palette-purple", "k-puzzle-purple",
         "k-folder-blue", "k-sort-indigo", "k-grid-indigo", "k-rotate-cw-green", "k-sliders-indigo",
         "k-trash-red", "k-radio-tower-coral",
+        // Colour variants Yingxia ships motion for, found
+        // by the 2026-12-17 whole-project audit (the first
+        // pass only scanned literal k- names and missed
+        // SF Symbol -> Kubai mappings): server kind row
+        // k-server-teal (MusicOwnSettings.swift:296),
+        // account k-user-round-indigo
+        // (SourcesLibraryView.swift:2400; SettingsView
+        // .swift:730), extensions k-package-purple
+        // (MusicOwnSettings.swift:294), hard drive
+        // k-hard-drive-gray (SettingsView.swift:648,685),
+        // list k-list-blue (SettingsView.swift:698).
+        "k-server-teal", "k-user-round-indigo", "k-package-purple",
+        "k-hard-drive-gray", "k-list-blue",
     ]
 
     static var bundle: Bundle {
@@ -97,7 +113,15 @@ enum IconStyle: String, CaseIterable, Identifiable {
 }
 
 /// Yingxia `KubaiSymbols` subset for Aloha's rows
-/// (App/SettingsView.swift:550-818).
+/// (App/SettingsView.swift:550-833), plus the motion
+/// colour variant where Yingxia ships one for the same
+/// glyph elsewhere (Jack 2026-12-17: icons Yingxia can
+/// move must move in Aloha): history amber (More),
+/// download teal (cache tab), server teal (kind row),
+/// user-round indigo (account row), hard-drive gray
+/// (externaldrive). Yingxia's own SettingsIcon is static
+/// (SettingsView.swift:838-869); Aloha rows draw through
+/// KubaiGlyph, so these loop like every motion artwork.
 enum KubaiSymbols {
     static func artwork(_ symbol: String, tint: Color) -> String? {
         tinted[symbol]?[tint] ?? settings[symbol]
@@ -120,14 +144,15 @@ enum KubaiSymbols {
         "checkmark.circle.fill": "k-circle-check-green",
         "circle.circle": "k-circle-dot-indigo",
         "circle.dotted": "k-circle-gray",
-        "clock.arrow.circlepath": "k-history-orange",
+        "clock.arrow.circlepath": "k-history-amber",
         "cloud.fill": "k-cloud-blue",
         "doc.badge.plus": "k-file-plus-orange",
         "doc.on.doc": "k-copy-blue",
         "doc.text": "k-file-text-blue",
         "doc.text.magnifyingglass": "k-file-search-gray",
         "doc.zipper": "k-file-archive-orange",
-        "externaldrive.badge.timemachine": "k-hard-drive-indigo",
+        "externaldrive.badge.timemachine": "k-hard-drive-gray",
+        "internaldrive": "k-hard-drive-gray",
         "folder": "k-folder-blue",
         "folder.fill": "k-folder-blue",
         "folder.badge.plus": "k-folder-blue",
@@ -140,11 +165,12 @@ enum KubaiSymbols {
         "list.bullet.rectangle.fill": "k-scroll-blue",
         "music.note": "k-music-pink",
         "paintpalette.fill": "k-palette-purple",
-        "person.crop.circle": "k-user-round-blue",
+        "person.crop.circle": "k-user-round-indigo",
+        "person.crop.circle.fill": "k-user-round-indigo",
         "plus.circle.fill": "k-circle-plus-green",
         "puzzlepiece.extension.fill": "k-puzzle-purple",
-        "server.rack": "k-server-blue",
-        "square.and.arrow.down": "k-download-green",
+        "server.rack": "k-server-teal",
+        "square.and.arrow.down": "k-download-teal",
         "square.and.arrow.up": "k-share-blue",
         "square.grid.2x2": "k-grid-indigo",
         "square.grid.2x2.fill": "k-grid-indigo",
@@ -153,6 +179,33 @@ enum KubaiSymbols {
         "textformat": "k-type-indigo",
         "trash": "k-trash-red",
         "wand.and.stars": "k-wand-purple",
+        // Yingxia SettingsView.swift:560,563-564,588,641,
+        // 664,698,710,714,735,758,778-781 rows Aloha draws
+        // that the subset had missed (they showed SF).
+        "arrow.down.circle": "k-download-teal",
+        "arrow.up.arrow.down": "k-arrow-up-down-indigo",
+        "arrow.up.to.line": "k-arrow-up-blue",
+        "character.textbox": "k-file-code-blue",
+        "dock.rectangle": "k-panel-bottom-gray",
+        "gearshape": "k-settings-gray",
+        "list.bullet": "k-list-blue",
+        "music.note.list": "k-music-pink",
+        "network": "k-network-indigo",
+        "paintbrush.fill": "k-paintbrush-purple",
+        "photo.on.rectangle": "k-images-indigo",
+        "power": "k-power-green",
+        "rectangle.on.rectangle": "k-copy-indigo",
+        "slider.horizontal.3": "k-sliders-indigo",
+        "slider.vertical.3": "k-sliders-indigo",
+        "square.bottomhalf.filled": "k-panel-bottom-gray",
+        "square.tophalf.filled": "k-app-window-gray",
+        "waveform": "k-audio-lines-pink",
+        "doc.fill": "k-file-plus-orange",
+        "plus": "k-circle-plus-green",
+        "trash.fill": "k-trash-red",
+        "number": "k-hash-gray",
+        "person": "k-user-gray",
+        "shippingbox": "k-package-purple",
     ]
 }
 
@@ -306,11 +359,15 @@ enum MenuIcon {
         "arrow.down.to.line": "arrow-down-to-line",
         "arrow.down.to.line.compact": "arrow-down-to-line",
         "arrow.up": "arrow-up",
+        "arrow.up.to.line": "arrow-up-to-line",
         "arrow.up.arrow.down": "arrow-up-down",
         "arrowshape.turn.up.right": "forward",
         "character": "letters",
         "checkmark": "check",
+        "checkmark.circle": "circle-check",
         "doc.on.doc": "copy",
+        "film": "film",
+        "heart": "heart",
         "info.circle": "info",
         "link": "link",
         "minus.circle": "circle-minus",
@@ -331,6 +388,7 @@ enum MenuIcon {
         "quote.bubble": "message-square-quote",
         "slider.vertical.3": "sliders-vertical",
         "square.and.arrow.up": "share",
+        "square.grid.2x2": "layout-grid",
         "square.stack": "layers",
         "square.stack.3d.down.right": "layers",
         "star.slash": "star-off",

@@ -203,6 +203,7 @@ struct AlohaMusicSourceEmptyState: View {
     let tint: Color
     let title: String
     let message: String
+    var action: (title: String, run: () -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 10) {
@@ -215,6 +216,17 @@ struct AlohaMusicSourceEmptyState: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            if let action {
+                Button(action: action.run) {
+                    Label(action.title, systemImage: "plus")
+                        .font(.body.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .tint(tint)
+                .padding(.top, 4)
+                .accessibilityIdentifier("music.sources.emptyAdd")
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 18).padding(.horizontal, 8)
