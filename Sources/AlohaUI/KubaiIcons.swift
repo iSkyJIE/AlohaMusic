@@ -72,10 +72,10 @@ enum IconStyle: String, CaseIterable, Identifiable {
     /// Motion strips shipped in Kubai.xcassets: every Kubai
     /// artwork Aloha draws that Yingxia ships a `-motion`
     /// strip for (Jack 2026-12-17, whole project animated
-    /// like Yingxia). These animate continuously while
-    /// visible (Jack 2026-12-17 13:47 device correction:
-    /// not only once on long-press); artwork Yingxia itself
-    /// ships static-only stays static.
+    /// like Yingxia). A tap/press plays the strip once,
+    /// exactly as Yingxia (Jack 2026-12-17 15:07 correction:
+    /// not continuously); artwork Yingxia itself ships
+    /// static-only stays static.
     static let motionArtwork: Set<String> = [
         "k-music-pink", "k-compass-violet", "k-search-blue", "k-history-amber", "k-heart-rose",
         "k-download-teal", "k-settings-gray", "k-cloud-blue", "k-palette-purple", "k-puzzle-purple",
@@ -121,7 +121,7 @@ enum IconStyle: String, CaseIterable, Identifiable {
 /// user-round indigo (account row), hard-drive gray
 /// (externaldrive). Yingxia's own SettingsIcon is static
 /// (SettingsView.swift:838-869); Aloha rows draw through
-/// KubaiGlyph, so these loop like every motion artwork.
+/// KubaiGlyph, so a tap/press plays them once like Yingxia.
 enum KubaiSymbols {
     static func artwork(_ symbol: String, tint: Color) -> String? {
         tinted[symbol]?[tint] ?? settings[symbol]
@@ -252,65 +252,66 @@ struct GlyphTile: View {
     }
 }
 
-/// Yingxia `KubaiGlyph` artwork/frame strip
-/// (App/SourcesLibraryView.swift:2287-2336 in Yingxia
-/// 1.8.55; local clone App/SourcesLibraryView.swift:1880-1929),
-/// with Jack's 2026-12-17 13:47 device correction applied:
-/// Yingxia plays the strip only while its button is pressed
-/// (`iconActive`, App/GlassKit.swift:839-847, published by
-/// the Lift/SettingsCard styles), so on device the icon
-/// moved once on long-press. Jack requires the icons to
-/// animate continuously, so every artwork with a `-motion`
-/// strip loops while visible, with no press/long-press
-/// needed. `active`/`enabled` are kept for the existing
-/// call sites but no longer gate the motion; dimmed rows
-/// keep their grey/opacity at the call site and still move.
-///
-/// Performance: no per-icon Task/timer. All glyphs derive
-/// their frame from the shared `TimelineView` animation
-/// clock date (31 frames at 30 fps, Yingxia's strip rate),
-/// so every visible icon is in step on one display-link
-/// schedule. The timeline pauses when the glyph leaves the
-/// screen, when the scene is not active, and under Reduce
-/// Motion (static artwork then). Artwork without a motion
-/// strip never enters a timeline.
+/// Yingxia `KubaiGlyph` (App/SourcesLibraryView.swift:
+/// 1880-1929 in the local clone; 2287-2336 in Yingxia
+/// 1.8.55): plays its `-motion` strip while its button is
+/// pressed — a quick tap plays it once, a finger held down
+/// keeps it moving (Jack 2026-12-17 15:07: tap/press once,
+/// same as Yingxia, not continuously). `iconActive` is
+/// published by the Lift/SettingsCard/row button styles
+/// (GlassKit.swift:839-847,983; SettingsDashboard.swift:109).
+/// Adaptations: artwork loads from the owning bundle
+/// (`IconStyle.image`, plugin framework), and only artwork
+/// in `motionArtwork` with `enabled` plays (dimmed rows
+/// stay still, as Yingxia's `.secondary` gate does).
 struct KubaiGlyph: View {
     let name: String
     let side: CGFloat
     let active: Bool
     var enabled = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var visible = false
+    @State private var frame: Int?
+    @State private var holding = false
+    @State private var playing = false
     private static let frames = 31
-    private var hasMotion: Bool {
-        IconStyle.motionArtwork.contains(name)
-    }
     var body: some View {
         Group {
-            if hasMotion && !reduceMotion {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0,
-                                        paused: !visible || scenePhase != .active)) { context in
-                    strip(frame: Self.frame(at: context.date))
-                }
+            if let frame {
+                IconStyle.image(name + "-motion").resizable().interpolation(.high)
+                    .frame(width: side * CGFloat(Self.frames), height: side)
+                    .offset(x: -side * CGFloat(frame))
+                    .frame(width: side, height: side, alignment: .leading)
+                    .clipped()
             } else {
                 IconStyle.image(name).resizable().interpolation(.high).scaledToFit()
                     .frame(width: side, height: side)
             }
         }
-        .onAppear { visible = true }
-        .onDisappear { visible = false }
+        .onChange(of: active) { _, on in
+            holding = on
+            if on { play() }
+        }
+        .onAppear {
+            if active { holding = true; play() }
+        }
     }
-    private func strip(frame: Int) -> some View {
-        IconStyle.image(name + "-motion").resizable().interpolation(.high)
-            .frame(width: side * CGFloat(Self.frames), height: side)
-            .offset(x: -side * CGFloat(frame))
-            .frame(width: side, height: side, alignment: .leading)
-            .clipped()
-    }
-    private static func frame(at date: Date) -> Int {
-        let tick = Int(date.timeIntervalSinceReferenceDate * 30)
-        return ((tick % frames) + frames) % frames
+    private func play() {
+        guard enabled, IconStyle.motionArtwork.contains(name),
+              !reduceMotion, !playing else { return }
+        playing = true
+        Task { @MainActor in
+            repeat {
+                for index in 0..<Self.frames {
+                    frame = index
+                    try? await Task.sleep(for: .milliseconds(33))
+                }
+                // A finger held down keeps it moving, the whole
+                // motion again and again; a quick tap plays once
+                // (Yingxia KubaiGlyph, SourcesLibraryView.swift).
+            } while holding
+            frame = nil
+            playing = false
+        }
     }
 }
 
