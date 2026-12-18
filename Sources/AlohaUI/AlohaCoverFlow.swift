@@ -2578,39 +2578,47 @@ private struct AlohaAdaptiveCapsulePlayer: View {
     }
 
     private var queuePanel: some View {
-        ScrollView(showsIndicators: false) {
+        let tracks: [PlaylistTrack] = player.queue?.tracks ?? []
+        let currentIndex: Int = player.queue?.currentIndex ?? -1
+        return ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 2) {
-                ForEach(Array((player.queue?.tracks ?? []).enumerated()), id: \.offset) { index, track in
-                    Button { player.playTrack(at: index) } label: {
-                        HStack(spacing: 10) {
-                            if index == player.queue?.currentIndex {
-                                Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(accent).frame(width: 16)
-                            } else {
-                                Text("\(index + 1)").font(.system(size: 12))
-                                    .foregroundStyle(.secondary).frame(width: 16)
-                            }
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(track.title).font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(index == player.queue?.currentIndex ? accent : .primary)
-                                    .lineLimit(1)
-                                Text(track.displayArtist).font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(index == player.queue?.currentIndex
-                            ? accent.opacity(0.12) : .clear,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
+                    queueRow(index: index, track: track, isCurrent: index == currentIndex)
                 }
             }
             .padding(8)
         }
+    }
+
+    private func queueRow(index: Int, track: PlaylistTrack, isCurrent: Bool) -> some View {
+        let numberText: String = String(index + 1)
+        let titleColor: Color = isCurrent ? accent : .primary
+        let rowBackground: Color = isCurrent ? accent.opacity(0.12) : .clear
+        return Button { player.playTrack(at: index) } label: {
+            HStack(spacing: 10) {
+                if isCurrent {
+                    Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accent).frame(width: 16)
+                } else {
+                    Text(numberText).font(.system(size: 12))
+                        .foregroundStyle(.secondary).frame(width: 16)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track.title).font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(titleColor)
+                        .lineLimit(1)
+                    Text(track.displayArtist).font(.system(size: 11.5))
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(rowBackground,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
