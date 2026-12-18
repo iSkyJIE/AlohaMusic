@@ -29,8 +29,22 @@ final class AlohaWidgetPublisher {
     private weak var settingsStore: PluginSettingsStore?
     private var watchTask: Task<Void, Never>?
     private var lastPublished: AlohaWidgetState?
-    private var artworkTrackID: String?
+    /// Identity of the cover the current track needs: track id
+    /// plus the cover address. The address belongs in the key —
+    /// a track can start with no cover (or a placeholder one)
+    /// and be enriched in place under the same id, and an
+    /// id-only key then never fetched again (Jack 2026-12-18,
+    /// both widgets stuck on the placeholder note while title
+    /// and controls updated).
+    private var artworkKey: String?
+    /// The key whose JPEG is actually written in the container.
+    /// State points at the artwork file only for this key, so a
+    /// fetch in flight never publishes the previous track's
+    /// cover (or a file a failed fetch deleted) as this track's.
+    private var artworkReadyKey: String?
     private var artworkTask: Task<Void, Never>?
+    /// A failed fetch retries, but not on every 500 ms tick.
+    private var artworkRetryAfter = Date.distantPast
     private var lastReload = Date.distantPast
     private var reloadTask: Task<Void, Never>?
     private var commandObserver: UnsafeMutableRawPointer?
@@ -56,11 +70,13 @@ final class AlohaWidgetPublisher {
     private func publishIfChanged() {
         guard let player, let settingsStore else { return }
         let track = player.currentTrack
+        let coverKey = track.map { Self.artworkKey(track: $0, player: player) }
+        artworkKey = coverKey
         var state = AlohaWidgetState(
             title: track?.title,
             artist: track?.displayArtist,
             collection: player.playlist?.title,
-            artworkFile: artworkTrackID == track?.videoId && track != nil
+            artworkFile: coverKey != nil && artworkReadyKey == coverKey
                 ? AlohaWidgetShared.artworkFileName : nil,
             isPlaying: player.isPlaying,
             canPlay: track != nil)
@@ -74,8 +90,9 @@ final class AlohaWidgetPublisher {
         state.panelLight = Self.rgb(palette.surfaceLight)
         state.panelDark = Self.rgb(palette.surfaceDark)
 
-        if let track, artworkTrackID != track.videoId {
-            fetchArtwork(for: track)
+        if let track, let coverKey, artworkReadyKey != coverKey,
+           artworkTask == nil, Date() >= artworkRetryAfter {
+            fetchArtwork(for: track, key: coverKey)
         }
         var comparable = state
         comparable.updatedAt = lastPublished?.updatedAt ?? .distantPast
@@ -86,40 +103,104 @@ final class AlohaWidgetPublisher {
         scheduleReload()
     }
 
+    private static func artworkKey(track: PlaylistTrack, player: PlayerViewModel) -> String {
+        track.videoId + "|" + (player.coverURL(for: track)?.absoluteString ?? "")
+    }
+
     /// The cover into the App Group container, downscaled — the
     /// widget extension reads the file, never the network
     /// (Yingxia saveImages/thumbnail, WidgetPublisher.swift:
-    /// 231-243). Local saved cover first, own-server artwork
-    /// through its loader, else the remote cover URL.
-    private func fetchArtwork(for track: PlaylistTrack) {
-        artworkTask?.cancel()
-        artworkTrackID = track.videoId
-        guard let player, let container = AlohaWidgetShared.containerURL else { return }
-        let coverURL = player.coverURL(for: track)
+    /// 231-243). Candidates in order: the saved local cover,
+    /// then the listing's remote cover. Remote bytes go through
+    /// `CoverImageCache` — the same memory/disk cache and
+    /// mobile-Safari User-Agent every in-app cover uses. The
+    /// publisher used a bare `URLSession` fetch before, which
+    /// some image hosts answer 403 (the in-app cover showed,
+    /// the widget's never arrived), and a failure deleted the
+    /// file and left the placeholder with no working retry.
+    /// A fetch that still fails retries with backoff, and the
+    /// publish loop re-asks after `artworkRetryAfter` for as
+    /// long as the track stays current.
+    private func fetchArtwork(for track: PlaylistTrack, key: String) {
+        guard let player, AlohaWidgetShared.containerURL != nil else {
+            artworkRetryAfter = Date().addingTimeInterval(5)
+            return
+        }
+        var candidates: [URL] = []
+        for url in [player.localCoverURL(for: track), track.coverURL] {
+            if let url, !candidates.contains(url) { candidates.append(url) }
+        }
+        guard !candidates.isEmpty else {
+            // No cover address yet; the key changes when one is
+            // enriched in, which re-triggers the fetch. The
+            // backoff only stops a 500 ms busy loop meanwhile.
+            artworkRetryAfter = Date().addingTimeInterval(5)
+            return
+        }
         artworkTask = Task { [weak self] in
-            var data: Data?
-            if let coverURL {
-                if coverURL.isFileURL {
-                    data = try? Data(contentsOf: coverURL)
-                } else if MusicOwnArtwork.handles(coverURL) {
-                    data = await MusicOwnArtwork.data(for: coverURL)
-                } else {
-                    data = try? await URLSession.shared.data(from: coverURL).0
+            var jpeg: Data?
+            for attempt in 0..<3 {
+                if attempt > 0 {
+                    try? await Task.sleep(for: .seconds(attempt == 1 ? 1 : 3))
                 }
+                guard !Task.isCancelled else { return }
+                for url in candidates {
+                    jpeg = await Self.artworkJPEG(from: url)
+                    if jpeg != nil { break }
+                }
+                if jpeg != nil { break }
             }
-            guard !Task.isCancelled, let self, self.artworkTrackID == track.videoId else { return }
-            if let data, let image = UIImage(data: data),
-               let jpeg = Self.downscaledJPEG(image, maxSide: 600) {
-                try? jpeg.write(to: container.appendingPathComponent(AlohaWidgetShared.artworkFileName),
-                                options: .atomic)
+            guard !Task.isCancelled, let self else { return }
+            self.artworkTask = nil
+            // The track (or its cover address) moved on while
+            // fetching: drop the result; the publish loop
+            // fetches the cover the current key needs.
+            guard self.artworkKey == key else {
+                self.publishIfChanged()
+                return
+            }
+            if let jpeg, let container = AlohaWidgetShared.containerURL,
+               (try? jpeg.write(
+                   to: container.appendingPathComponent(AlohaWidgetShared.artworkFileName),
+                   options: .atomic)) != nil {
+                // File first, state second: the republish below
+                // is the first state naming the artwork file,
+                // and the file is already complete (atomic).
+                self.artworkReadyKey = key
+                self.artworkRetryAfter = .distantPast
             } else {
-                try? FileManager.default.removeItem(
-                    at: container.appendingPathComponent(AlohaWidgetShared.artworkFileName))
-                self.artworkTrackID = nil
+                self.artworkRetryAfter = Date().addingTimeInterval(5)
             }
             self.lastPublished = nil // republish with the artwork file set
             self.publishIfChanged()
         }
+    }
+
+    /// One candidate's cover as a downscaled JPEG, or nil.
+    /// Bytes that do not decode as an image (a 403 page, a
+    /// poisoned cache entry) fall through to a direct fetch
+    /// with the cache's User-Agent and a status check, so one
+    /// bad answer cannot pin the placeholder forever.
+    private static func artworkJPEG(from url: URL) async -> Data? {
+        func jpeg(_ data: Data?) -> Data? {
+            guard let data, let image = UIImage(data: data) else { return nil }
+            return downscaledJPEG(image, maxSide: 600)
+        }
+        if url.isFileURL {
+            return jpeg(try? Data(contentsOf: url))
+        }
+        if MusicOwnArtwork.handles(url) {
+            return jpeg(await MusicOwnArtwork.data(for: url))
+        }
+        if let cached = jpeg(await CoverImageCache.shared.data(for: url)) {
+            return cached
+        }
+        var request = URLRequest(url: url)
+        request.setValue(CoverImageCache.mobileUserAgent, forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true
+        else { return nil }
+        return jpeg(data)
     }
 
     private static func downscaledJPEG(_ image: UIImage, maxSide: CGFloat) -> Data? {
