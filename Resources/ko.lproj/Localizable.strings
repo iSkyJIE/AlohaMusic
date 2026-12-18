@@ -1922,3 +1922,12 @@
 "drive.paste" = "붙여넣기";
 "drive.showPassword" = "비밀번호 표시";
 "drive.hidePassword" = "비밀번호 숨기기";
+"wide.lyrics.contributor" = "기여자: %@";
+"wide.lyrics.instrumental" = "연주곡";
+"wide.lyrics.enjoy" = "음악을 즐기세요";
+"wide.queue.empty" = "재생 목록이 비어 있습니다";
+"wide.queue.emptyHint" = "음악을 재생해 보세요";
+"wide.queue.noUpNext" = "다음 곡이 없습니다";
+"wide.queue.removeFromUpNext" = "다음 재생에서 제거";
+"wide.queue.moveUp" = "위로 이동";
+"wide.queue.moveDown" = "아래로 이동";

@@ -1949,3 +1949,12 @@
 "drive.paste" = "Paste";
 "drive.showPassword" = "Show Password";
 "drive.hidePassword" = "Hide Password";
+"wide.lyrics.contributor" = "Contributor: %@";
+"wide.lyrics.instrumental" = "Instrumental";
+"wide.lyrics.enjoy" = "Enjoy the music";
+"wide.queue.empty" = "The queue is empty";
+"wide.queue.emptyHint" = "Play some music";
+"wide.queue.noUpNext" = "No upcoming songs";
+"wide.queue.removeFromUpNext" = "Remove from Up Next";
+"wide.queue.moveUp" = "Move up";
+"wide.queue.moveDown" = "Move down";

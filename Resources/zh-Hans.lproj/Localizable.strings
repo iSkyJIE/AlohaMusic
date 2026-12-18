@@ -1949,3 +1949,12 @@
 "drive.paste" = "粘贴";
 "drive.showPassword" = "显示密码";
 "drive.hidePassword" = "隐藏密码";
+"wide.lyrics.contributor" = "贡献者：%@";
+"wide.lyrics.instrumental" = "纯音乐";
+"wide.lyrics.enjoy" = "请欣赏";
+"wide.queue.empty" = "播放队列是空的";
+"wide.queue.emptyHint" = "播放一些音乐吧";
+"wide.queue.noUpNext" = "没有待播歌曲";
+"wide.queue.removeFromUpNext" = "从待播清单移除";
+"wide.queue.moveUp" = "上移";
+"wide.queue.moveDown" = "下移";

@@ -1922,3 +1922,12 @@
 "drive.paste" = "貼上";
 "drive.showPassword" = "顯示密碼";
 "drive.hidePassword" = "隱藏密碼";
+"wide.lyrics.contributor" = "貢獻者：%@";
+"wide.lyrics.instrumental" = "純音樂";
+"wide.lyrics.enjoy" = "請欣賞";
+"wide.queue.empty" = "播放佇列是空的";
+"wide.queue.emptyHint" = "播放一些音樂吧";
+"wide.queue.noUpNext" = "沒有待播歌曲";
+"wide.queue.removeFromUpNext" = "從待播清單移除";
+"wide.queue.moveUp" = "上移";
+"wide.queue.moveDown" = "下移";

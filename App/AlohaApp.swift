@@ -377,7 +377,7 @@ private struct AlohaMainNavigation: View {
                                       rootBack: landscapeBackAction,
                                       settings: viewModel.settingsStore.settings)
         }
-        .overlay { AlohaWideTopChrome() }
+        .overlay { AlohaWideTopChrome(onOpenSettings: { selection = .settings }) }
         .overlay {
             if showsChromeBar {
                 // LandscapeChromeBar.sideInset verbatim
@@ -395,7 +395,7 @@ private struct AlohaMainNavigation: View {
                 ZStack {
                     Color.clear
                     AlohaLandscapeChromeBar(
-                        player: viewModel.player,
+                        player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         current: landscapeShortcut,
                         onSelect: applyCoverFlowShortcut)

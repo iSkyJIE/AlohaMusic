@@ -1040,7 +1040,7 @@ struct AlohaRootView: View {
             // derives the row from tab+path,
             // IOSMainWindow.swift:1008-1026).
             .overlay { AlohaCoverFlowRootOverlay(expected: coverFlowChrome.current, gated: true, settings: viewModel.settingsStore.settings) }
-            .overlay { AlohaWideTopChrome() }
+            .overlay { AlohaWideTopChrome(onOpenSettings: { AlohaPluginNavPathStore.shared.settingsRoute = nil; AlohaPluginNavPathStore.shared.showSettings = true }) }
             .overlay {
                 if orientation.isLandscape, miniBarStyle == .coda {
                     // Coda IOSMainWindow.swift:1028-1042
@@ -1049,7 +1049,7 @@ struct AlohaRootView: View {
                     ZStack {
                         Color.clear
                         AlohaLandscapeChromeBar(
-                        player: viewModel.player,
+                        player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         // Coda bar current
                         // (IOSMainWindow.swift:1034):

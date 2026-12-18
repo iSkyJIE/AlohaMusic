@@ -2111,6 +2111,7 @@ private struct AlohaCoverFlowScreen: View {
 /// height 52 (:412), bottom 12 (:413,532-534).
 struct AlohaLandscapeChromeBar: View {
     let player: PlayerViewModel
+    var viewModel: AlohaViewModel? = nil
     let accent: Color
     let current: AlohaCoverFlowShortcut?
     let onSelect: (AlohaCoverFlowShortcut) -> Void
@@ -2160,7 +2161,7 @@ struct AlohaLandscapeChromeBar: View {
                                        onSelect: choose)
                     Group {
                         if usesAdaptivePlayer {
-                            AlohaAdaptiveCapsulePlayer(player: player, accent: accent)
+                            AlohaAdaptiveCapsulePlayer(player: player, viewModel: viewModel, accent: accent)
                         } else {
                             AlohaCoverFlowMiniPlayer(player: player,
                                                      presentation: .legacyOverlay)
@@ -2240,9 +2241,11 @@ struct AlohaLandscapeChromeBar: View {
 /// (GlassTabBar.swift:716-758), mounted by
 /// wideFloatingOverlays (MainWindow.swift:464-481)
 /// at the top trailing corner on wide screens only.
-/// Settings button of Coda's bar is not duplicated:
-/// Aloha's wide pages keep their own settings entry.
+/// Settings button beside it (GlassTabBar.swift:
+/// 745-758, gearshape, label 设置）; the root passes
+/// its own settings entry (app tab / plugin sheet).
 struct AlohaWideTopChrome: View {
+    var onOpenSettings: (() -> Void)? = nil
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @ObservedObject private var wideCoverFlow = AlohaWideCoverFlowState.shared
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
@@ -2250,6 +2253,7 @@ struct AlohaWideTopChrome: View {
     var body: some View {
         if miniBarStyle == .coda, orientation.isLandscape,
            orientation.isWideScreen {
+            HStack(spacing: 8) {
             Button {
                 wideCoverFlow.enabled.toggle()
             } label: {
@@ -2264,6 +2268,19 @@ struct AlohaWideTopChrome: View {
             .buttonStyle(.plain)
             .accessibilityLabel(wideCoverFlow.enabled
                 ? "切换到一般样式" : "切换到封面流")
+            if let onOpenSettings {
+                Button(action: onOpenSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .glassSurface(.regular.interactive(), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("settings.title"))
+            }
+            }
             .padding(.top, 12)
             .padding(.trailing, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity,
@@ -2287,9 +2304,21 @@ struct AlohaWideTopChrome: View {
 /// mini player (AlohaMiniGlass + zoom source).
 private struct AlohaAdaptiveCapsulePlayer: View {
     let player: PlayerViewModel
+    var viewModel: AlohaViewModel? = nil
     let accent: Color
     @State private var panel: Panel?
+    @State private var menuSheet: MoreMenuSheet?
+    @State private var queueRows: [WideQueueItem] = []
+    @State private var lyricsUserScrolling = false
     private enum Panel { case lyrics, queue }
+    /// Coda InlineQueueItem (IOSPlaybackQueueView.swift:
+    /// 138-141): distinct identity per occurrence so
+    /// native drag moves the same row throughout.
+    private struct WideQueueItem: Identifiable {
+        let id = UUID()
+        var index: Int
+        var track: PlaylistTrack
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -2300,12 +2329,12 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                     leftTransport(full: width >= 520)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.trailing, 8)
-                    centerDisplay
+                    centerDisplay(more: true)
                         .frame(maxWidth: .infinity)
                     rightUtility(panels: width >= 480)
                         .fixedSize(horizontal: true, vertical: false)
                 } else {
-                    centerDisplay
+                    centerDisplay(more: width >= 310)
                         .frame(maxWidth: .infinity)
                     compactTrailing
                         .fixedSize(horizontal: true, vertical: false)
@@ -2324,6 +2353,44 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: panel)
+        .sheet(item: $menuSheet) { sheet in
+            switch sheet {
+            case .songInfo:
+                SongInfoSheet(player: player)
+            case .lyricsEditor:
+                if let track = player.currentTrack, let store = player.lyricsStore {
+                    LyricsEditorView(store: store, track: track)
+                }
+            case .lyricsPicker:
+                if let track = player.currentTrack, let store = player.lyricsStore {
+                    LyricsPickerView(store: store, track: track, accent: player.themeAccent, amber: player.themeAmber)
+                }
+            case .lyricsAppearance:
+                NavigationStack {
+                    LyricsAppearanceView()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(L.string("settings.done")) { menuSheet = nil }
+                            }
+                        }
+                }
+            case .channels:
+                ChannelsSheet(player: player)
+            case .sourcePicker:
+                AlohaSourcePickerSheet(player: player)
+            case .sound:
+                NavigationStack {
+                    MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber)
+                        .navigationTitle(L.string("sound.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(L.string("settings.done")) { menuSheet = nil }
+                            }
+                        }
+                }
+            }
+        }
         .modifier(AlohaMiniGlass(draws: true))
         .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
         .simultaneousGesture(
@@ -2414,7 +2481,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         }
     }
 
-    private var centerDisplay: some View {
+    private func centerDisplay(more: Bool) -> some View {
         ZStack(alignment: .bottom) {
             HStack(spacing: 9) {
                 Button {
@@ -2460,12 +2527,39 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    Text(player.currentTrack?.displayArtist ?? "Aloha")
+                    // Coda subtitleText (PlayerBar.swift:
+                    // 218-226): artist — album.
+                    Text(wideSubtitle)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard player.currentTrack != nil else { return }
+                    player.openNowPlaying()
+                }
+                // Coda moreMenuButton (PlayerBar.swift:
+                // 254-272): ellipsis 16.5 in 32x36, dimmed
+                // placeholder with no track.
+                if more {
+                    if let viewModel, player.currentTrack != nil {
+                        NowPlayingMoreMenu(player: player, viewModel: viewModel,
+                                           labelStyle: .coda, menuSheet: $menuSheet) {
+                            panel = .lyrics
+                        }
+                        .equatable()
+                        .frame(width: 32, height: 36)
+                    } else {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 36)
+                            .opacity(0.4)
+                            .accessibilityHidden(true)
+                    }
+                }
             }
             .padding(.bottom, 5)
             // Slim scrubber (PlayerBar.swift:207-214):
@@ -2492,6 +2586,17 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         .frame(height: 52)
     }
 
+    private var wideSubtitle: String {
+        guard let track = player.currentTrack else { return "Aloha" }
+        let artist: String = track.displayArtist ?? ""
+        let album: String = (track.album ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !artist.isEmpty, !album.isEmpty {
+            return "\(artist) — \(album)"
+        }
+        return artist.isEmpty ? (album.isEmpty ? "Aloha" : album) : artist
+    }
+
     private func rightUtility(panels: Bool) -> some View {
         HStack(spacing: 4) {
             if panels {
@@ -2512,10 +2617,31 @@ private struct AlohaAdaptiveCapsulePlayer: View {
 
     @ViewBuilder
     private func panelView(_ panel: Panel) -> some View {
+        // Coda Panels.swift: LyricsPanel width 320
+        // (:19), QueuePanel width 340 (:196), header
+        // title + count/contributor + close (:33-57,
+        // :215-239), Divider 0.3.
         VStack(spacing: 0) {
-            HStack {
-                Text(L.string(panel == .lyrics ? "lyrics.title" : "coda.player.queueSplit"))
-                    .font(.system(size: 15, weight: .semibold))
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(L.string(panel == .lyrics ? "lyrics.title" : "coda.player.queueSplit"))
+                            .font(.system(size: 15, weight: .semibold))
+                        if panel == .queue {
+                            Text(String(format: L.string("coda.queue.count"),
+                                        player.upNextTracks.count + (player.currentTrack == nil ? 0 : 1)))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    if panel == .lyrics,
+                       let source = player.lyricsStore?.lyrics?.sourceLabel,
+                       !source.isEmpty {
+                        Text(String(format: L.string("wide.lyrics.contributor"), source))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
                 Spacer()
                 Button { self.panel = nil } label: {
                     Image(systemName: "xmark")
@@ -2530,7 +2656,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             Divider().opacity(0.3)
             if panel == .lyrics { lyricsPanel } else { queuePanel }
         }
-        .frame(width: 320, height: 440)
+        .frame(width: panel == .lyrics ? 320 : 340, height: 440)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -2546,30 +2672,103 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                         LazyVStack(alignment: .leading, spacing: 14) {
                             Color.clear.frame(height: 120)
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                                Text(line.text)
-                                    .font(.system(size: index == activeLyricIndex ? 17 : 15,
-                                                  weight: index == activeLyricIndex ? .bold : .regular))
-                                    .foregroundStyle(index == activeLyricIndex ? accent : .primary.opacity(0.65))
+                                lyricRow(index: index, line: line)
                                     .id(index)
-                                    .onTapGesture { player.seek(to: line.time) }
                             }
                             Color.clear.frame(height: 160)
                         }
                         .padding(.horizontal, 20)
                     }
+                    // Coda lyricLine (Panels.swift:139-158):
+                    // active 16 bold primary, inactive 14
+                    // medium secondary at 0.72, translation
+                    // 13/12 under the line, tap seeks.
+                    // Auto-scroll pauses while the user
+                    // scrolls (Panels.swift:84-107).
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 4)
+                            .onChanged { _ in lyricsUserScrolling = true }
+                            .onEnded { _ in
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                                    lyricsUserScrolling = false
+                                    if let index = activeLyricIndex {
+                                        withAnimation(.spring(response: 0.7, dampingFraction: 0.85)) {
+                                            proxy.scrollTo(index, anchor: .center)
+                                        }
+                                    }
+                                }
+                            })
                     .onChange(of: activeLyricIndex) { index in
-                        guard let index else { return }
+                        guard let index, !lyricsUserScrolling else { return }
                         withAnimation(.spring(response: 0.7, dampingFraction: 0.85)) {
                             proxy.scrollTo(index, anchor: .center)
                         }
                     }
+                    .onAppear {
+                        guard let index = activeLyricIndex else { return }
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(index, anchor: .center)
+                        }
+                    }
                 }
+            } else if player.currentTrack != nil,
+                      player.lyricsStore?.isLoading != true,
+                      player.lyricsStore?.lyrics != nil {
+                // Coda instrumental empty state
+                // (Panels.swift:108-109).
+                VStack(spacing: 8) {
+                    Image(systemName: "music.quarternote.3")
+                        .font(.system(size: 28)).foregroundStyle(.secondary)
+                    Text(L.string("wide.lyrics.instrumental"))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(L.string("wide.lyrics.enjoy"))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if player.currentTrack != nil {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(L.string("lyrics.loading"))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Text(L.string(player.lyricsStore?.isLoading == true ? "lyrics.loading" : "lyrics.none"))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 8) {
+                    Image(systemName: "quote.bubble")
+                        .font(.system(size: 28)).foregroundStyle(.secondary)
+                    Text(L.string("lyrics.none"))
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+
+    private func lyricRow(index: Int, line: LyricLine) -> some View {
+        let isActive: Bool = index == activeLyricIndex
+        let translation: String = line.translation ?? ""
+        return Button {
+            player.seek(to: line.time - (player.lyricsStore?.timeOffset ?? 0))
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(line.text)
+                    .font(.system(size: isActive ? 16 : 14,
+                                  weight: isActive ? .bold : .medium))
+                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                    .multilineTextAlignment(.leading)
+                if !translation.isEmpty {
+                    Text(translation)
+                        .font(.system(size: isActive ? 13 : 12))
+                        .foregroundStyle(isActive ? Color.secondary : Color.secondary.opacity(0.7))
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .opacity(isActive ? 1 : 0.72)
+        }
+        .buttonStyle(.plain)
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isActive)
     }
 
     private var activeLyricIndex: Int? {
@@ -2577,49 +2776,191 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         return lyrics.lineIndex(at: player.currentTime + (player.lyricsStore?.timeOffset ?? 0))
     }
 
+    // Coda QueuePanel (Panels.swift:160-252) with the
+    // iOS queue's drag/delete (IOSPlaybackQueueView
+    // .swift:24-40 onMove, :110-116 remove, editMode
+    // active): 正在播放 current row (not removable,
+    // Panels.swift:281-292), 即将播放 upcoming rows
+    // drag to reorder for real, swipe/context removes
+    // that occurrence only.
     private var queuePanel: some View {
-        let tracks: [PlaylistTrack] = player.queue?.tracks ?? []
-        let currentIndex: Int = player.queue?.currentIndex ?? -1
-        return ScrollView(showsIndicators: false) {
-            LazyVStack(spacing: 2) {
-                ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
-                    queueRow(index: index, track: track, isCurrent: index == currentIndex)
+        VStack(alignment: .leading, spacing: 0) {
+            if let current = player.currentTrack {
+                sectionLabel(L.string("nowplaying.playingNow"))
+                queueRow(track: current, isCurrent: true, upcomingIndex: nil)
+                    .padding(.horizontal, 8)
+                if !queueRows.isEmpty {
+                    sectionLabel(L.string("nowplaying.upNext"))
+                        .padding(.top, 10)
                 }
+                List {
+                    ForEach(Array(queueRows.enumerated()), id: \.element.id) { offset, item in
+                        queueRow(track: item.track, isCurrent: false,
+                                 upcomingIndex: offset)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    removeQueueRow(at: offset)
+                                } label: {
+                                    Label(L.string("lx.delete"), systemImage: "trash")
+                                }
+                            }
+                    }
+                    .onMove { offsets, destination in
+                        if player.moveUpNext(fromOffsets: offsets, toOffset: destination) {
+                            queueRows.move(fromOffsets: offsets, toOffset: destination)
+                            reconcileQueueRows()
+                        } else {
+                            reconcileQueueRows()
+                        }
+                    }
+                    if queueRows.isEmpty {
+                        Text(L.string("wide.queue.noUpNext"))
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 80)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.editMode, .constant(.active))
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 28)).foregroundStyle(.secondary)
+                    Text(L.string("wide.queue.empty"))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(L.string("wide.queue.emptyHint"))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(8)
+        }
+        .padding(.top, 6)
+        .onAppear { reconcileQueueRows() }
+        .onChange(of: player.upNextTracks.map { $0.index }) { _ in
+            reconcileQueueRows()
         }
     }
 
-    private func queueRow(index: Int, track: PlaylistTrack, isCurrent: Bool) -> some View {
-        let numberText: String = String(index + 1)
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+    }
+
+    /// Coda reconcile (IOSPlaybackQueueView.swift:
+    /// 73-87): keep row identity per occurrence.
+    private func reconcileQueueRows() {
+        var available = Dictionary(grouping: queueRows, by: { $0.track.videoId })
+        queueRows = player.upNextTracks.map { entry in
+            if var matches = available[entry.track.videoId], !matches.isEmpty {
+                var item = matches.removeFirst()
+                available[entry.track.videoId] = matches
+                item.index = entry.index
+                item.track = entry.track
+                return item
+            }
+            return WideQueueItem(index: entry.index, track: entry.track)
+        }
+    }
+
+    private func removeQueueRow(at offset: Int) {
+        guard queueRows.indices.contains(offset) else { return }
+        player.removeUpNext(trackIndex: queueRows[offset].index)
+        reconcileQueueRows()
+    }
+
+    private func queueRow(track: PlaylistTrack, isCurrent: Bool,
+                          upcomingIndex: Int?) -> some View {
         let artistText: String = track.displayArtist ?? L.string("player.unknownArtist")
         let titleColor: Color = isCurrent ? accent : .primary
-        let rowBackground: Color = isCurrent ? accent.opacity(0.12) : .clear
-        return Button { player.playTrack(at: index) } label: {
-            HStack(spacing: 10) {
+        let durationText: String = track.durationSeconds.map { seconds in
+            let total = Int(seconds)
+            return String(format: "%d:%02d", total / 60, total % 60)
+        } ?? ""
+        return HStack(spacing: 8) {
+            Button {
+                guard !isCurrent, let upcomingIndex,
+                      queueRows.indices.contains(upcomingIndex) else { return }
+                player.playTrack(at: queueRows[upcomingIndex].index)
+            } label: {
+                HStack(spacing: 10) {
+                    Group {
+                        if let cover = track.coverURLString.flatMap(URL.init(string:)) {
+                            CachedCoverImage(url: cover) { $0.resizable().scaledToFill() }
+                                placeholder: { Color.primary.opacity(0.14) }
+                        } else {
+                            Color.primary.opacity(0.14)
+                        }
+                    }
+                    .frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(titleColor)
+                            .lineLimit(1)
+                        Text(artistText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            ZStack {
                 if isCurrent {
                     Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(accent).frame(width: 16)
-                } else {
-                    Text(numberText).font(.system(size: 12))
-                        .foregroundStyle(.secondary).frame(width: 16)
+                        .foregroundStyle(accent)
+                } else if !durationText.isEmpty {
+                    Text(durationText)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.tertiary)
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(track.title).font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(titleColor)
-                        .lineLimit(1)
-                    Text(artistText).font(.system(size: 11.5))
-                        .foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(rowBackground,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(Rectangle())
+            .frame(width: 36)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let upcomingIndex {
+                Button(role: .destructive) {
+                    removeQueueRow(at: upcomingIndex)
+                } label: {
+                    Label(L.string("wide.queue.removeFromUpNext"),
+                          systemImage: "minus.circle")
+                }
+            }
+        }
+        .accessibilityAction(named: Text(L.string("wide.queue.moveUp"))) {
+            if let upcomingIndex, upcomingIndex > 0 {
+                moveQueueRow(at: upcomingIndex, to: upcomingIndex - 1)
+            }
+        }
+        .accessibilityAction(named: Text(L.string("wide.queue.moveDown"))) {
+            if let upcomingIndex, upcomingIndex + 1 < queueRows.count {
+                moveQueueRow(at: upcomingIndex, to: upcomingIndex + 2)
+            }
+        }
+    }
+
+    private func moveQueueRow(at index: Int, to destination: Int) {
+        let offsets = IndexSet(integer: index)
+        if player.moveUpNext(fromOffsets: offsets, toOffset: destination) {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                queueRows.move(fromOffsets: offsets, toOffset: destination)
+            }
+            reconcileQueueRows()
+        }
     }
 }
 
