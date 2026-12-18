@@ -1513,15 +1513,10 @@ private struct AlohaPluginSectionDestination: View {
 /// Global Search page (same as the app's AppSearchPage).
 private struct AlohaPluginSearchPage: View {
     @ObservedObject var viewModel: AlohaViewModel
-    @State private var query = ""
-    @State private var submitToken = 0
     var body: some View {
-        MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken, globalSearch: true)
-            .navigationTitle(L.string("more.globalSearch"))
-            .navigationBarTitleDisplayMode(.inline)
-            .scrollDismissesKeyboard(.interactively)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
-            .onSubmit(of: .search) { submitToken += 1 }
+        // 沉浸 Coda 探索 search, 经典 Yingxia global search
+        // (Jack 2026-12-17, AlohaGlobalSearchPage).
+        AlohaGlobalSearchPage(viewModel: viewModel)
     }
 }
 #endif
@@ -1584,6 +1579,10 @@ struct AlohaHomeView: View {
     /// 2026-12-14). Coda holds paths at the window root
     /// (IOSMainWindow.swift:844-846).
     @ObservedObject private var navPathStore = AlohaPluginNavPathStore.shared
+    /// 沉浸 music-page search shows the Coda 探索 search
+    /// interface, 经典 the Yingxia inline search (Jack
+    /// 2026-12-17); switching style applies at once.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     private var pathBinding: Binding<NavigationPath> {
         externalPath ?? Binding(get: { navPathStore.path },
                                 set: { navPathStore.path = $0 })
@@ -1893,8 +1892,15 @@ struct AlohaHomeView: View {
                     .alohaPlayerInset(player: viewModel.player)
                 } else {
                     // Searching: the search view, embedded — its
-                    // own List carries the theme canvas.
-                    MusicSearchView(viewModel: viewModel, query: searchQueryBinding, submitToken: searchSubmitTokenBinding)
+                    // own List carries the theme canvas. 沉浸
+                    // swaps in the Coda 探索 search interface
+                    // under the same home field (Jack
+                    // 2026-12-17); 经典 keeps Yingxia's.
+                    if miniBarStyle == .coda {
+                        AlohaExploreView(viewModel: viewModel, embeddedQuery: searchQueryBinding)
+                    } else {
+                        MusicSearchView(viewModel: viewModel, query: searchQueryBinding, submitToken: searchSubmitTokenBinding)
+                    }
                 }
             }
             // Recommend/explore subpages as path values (Coda

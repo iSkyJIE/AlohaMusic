@@ -230,5 +230,9 @@ struct AlohaMusicSourceEmptyState: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 18).padding(.horizontal, 8)
+        // Whole empty-state card tappable incl. blank
+        // (Jack 2026-12-17), same action as the capsule.
+        .contentShape(Rectangle())
+        .onTapGesture { action?.run() }
     }
 }

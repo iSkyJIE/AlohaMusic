@@ -543,11 +543,11 @@ private final class SongCacheResourceLoader: NSObject {
                         servedQuality: servedQuality, source: source,
                         servedBitrate: servedBitrate,
                         fileExtension: ext, maximumSizeMB: limitMB)
-                    if let writeSession {
+                    if let openedSession = writeSession {
                         fileHandle = try? FileHandle(
-                            forUpdating: writeSession.partialFileURL)
+                            forUpdating: openedSession.partialFileURL)
                         if fileHandle == nil {
-                            try? await store.discard(writeSession)
+                            try? await store.discard(openedSession)
                             writeSession = nil
                         }
                     }

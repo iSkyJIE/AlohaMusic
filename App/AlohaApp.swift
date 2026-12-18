@@ -1267,16 +1267,13 @@ private struct MoreTile: View {
 /// page keeps its inline search.
 private struct AppSearchPage: View {
     @ObservedObject var viewModel: AlohaViewModel
-    @State private var query = ""
-    @State private var submitToken = 0
 
     var body: some View {
-        MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken, globalSearch: true)
-            .navigationTitle(L.string("more.globalSearch"))
-            .navigationBarTitleDisplayMode(.inline)
-            .scrollDismissesKeyboard(.interactively)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
-            .onSubmit(of: .search) { submitToken += 1 }
+        // 沉浸 Coda 探索 search, 经典 Yingxia global search
+        // (Jack 2026-12-17, AlohaGlobalSearchPage). No focus
+        // on arrival in either style — the keyboard only
+        // comes up when the field itself is tapped.
+        AlohaGlobalSearchPage(viewModel: viewModel)
     }
 }
 

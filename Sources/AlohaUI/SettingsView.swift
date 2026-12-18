@@ -407,10 +407,10 @@ private struct SettingsGlassPageContent<Content: View>: View {
 //      "Use My Lyrics Server" 开关 + "Server Address" 行，进编
 //      辑器（HTTPS 地址，{title}/{artist}/{album}/{duration}
 //      占位或查询项，返回 LRC/TTML/JSON）。
-//   6. 音乐源 row to 来源与账号 (Yingxia MusicPlayerViews.swift:1168-1187; no LX section here).
-//   7. 音乐扩展 (ExtSourcesSection).
-//   8. 音乐服务器 (MusicServersSection, 1.0.93).
-//   9. 本地音乐 (MusicLocalFoldersSection, 1.0.93, last).
+//   6. 音乐源 row to 来源与账号, last (Yingxia
+//      MusicPlayerViews.swift:1168-1187; no LX /
+//      extensions / servers / local sections here —
+//      they live on the Sources page).
 //
 // The source-health section is gone (1.0.9): the `healthStore`
 // init parameter is kept only so AlohaModule's call site
@@ -940,14 +940,14 @@ struct SettingsView: View {
                 lyricsInNowPlayingSection
                 music140TtmlSection
                 music140LyricsServerSection
+                // Yingxia MusicSettingsView ends at the
+                // Music Sources row (MusicPlayerViews.swift:
+                // 1168-1187): LX / extensions / servers /
+                // local live only on the Sources page
+                // (MusicOwnSettings.swift:337-376), no
+                // sections of their own here (Jack
+                // 2026-12-17, LX Music Source still shown).
                 musicSourcesSection
-                if let extSources {
-                    ExtSourcesSection(settingsStore: settingsStore, store: extSources)
-                }
-                if let ownModel {
-                    MusicServersSection(own: ownModel, settingsStore: settingsStore)
-                    MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore)
-                }
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
@@ -964,8 +964,10 @@ struct SettingsView: View {
     /// there. Aloha pushes its 来源与账号 page as a path
     /// value through the one settingsContent registration,
     /// so IPA, plugin tab and plugin sheet all resolve it
-    /// and Back returns here. Extensions/servers/local
-    /// sections below are untouched (Jack 2026-12-17).
+    /// and Back returns here. Nothing below it: LX /
+    /// extensions / servers / local sections were
+    /// removed 2026-12-17 (Jack: LX Music Source still
+    /// shown here); they live on the Sources page.
     private var musicSourcesSection: some View {
         Section {
             AlohaPreservedSettingsLink(id: "music-settings-sources") {

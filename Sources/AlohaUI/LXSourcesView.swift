@@ -282,6 +282,11 @@ struct AlohaLXSourcesPageContent: View {
                                           title: L.string("lx.addSource"),
                                           titleColor: .primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            // Whole row tappable incl. blank
+                            // (Jack 2026-12-17): .plain button
+                            // hit-tests only drawn glyph/text
+                            // without a content shape.
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("music.lx.add"))

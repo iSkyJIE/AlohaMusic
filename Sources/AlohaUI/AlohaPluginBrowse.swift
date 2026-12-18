@@ -3849,8 +3849,44 @@ final class AlohaExploreSearchState: ObservableObject {
     @Published var immediateSearch = false
 }
 
+/// Global search page, split by mini-bar style (Jack
+/// 2026-12-17): 沉浸 uses the Coda 探索 search page whole
+/// (SearchView.swift:328-482 — inline field, keyword
+/// chips, scope picker, mixed results; empty query shows
+/// ExploreShelves), 经典 keeps the Yingxia global search
+/// page (GlobalSearchView, DiscoveryView.swift:121, as
+/// MusicSearchView globalSearch). Style switches apply
+/// at once through the shared AppStorage key. Used by
+/// the app search tab / More card and the plugin
+/// auxiliary navigation / More card alike.
+struct AlohaGlobalSearchPage: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    @State private var query = ""
+    @State private var submitToken = 0
+
+    var body: some View {
+        if miniBarStyle == .coda {
+            AlohaExploreView(viewModel: viewModel)
+        } else {
+            MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken, globalSearch: true)
+                .navigationTitle(L.string("more.globalSearch"))
+                .navigationBarTitleDisplayMode(.inline)
+                .scrollDismissesKeyboard(.interactively)
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
+                .onSubmit(of: .search) { submitToken += 1 }
+        }
+    }
+}
+
 struct AlohaExploreView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// Music-page search embedded under the home field
+    /// (沉浸， Jack 2026-12-17): the home `.searchable`
+    /// drawer stays the one field, so this page hides its
+    /// own inline field and title and mirrors the home
+    /// query both ways (keyword chips write back).
+    var embeddedQuery: Binding<String>? = nil
     /// Observed directly so a colour-theme change recolours
     /// this page at once (Jack 2026-12-13), like 音乐库.
     @ObservedObject private var settingsStore: PluginSettingsStore
@@ -3863,8 +3899,9 @@ struct AlohaExploreView: View {
     /// Theme.Layout.trackListInset: inset - row inset 12.
     private var trackInset: CGFloat { inset - 12 }
 
-    init(viewModel: AlohaViewModel) {
+    init(viewModel: AlohaViewModel, embeddedQuery: Binding<String>? = nil) {
         self.viewModel = viewModel
+        self.embeddedQuery = embeddedQuery
         _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
     }
     @ObservedObject private var manager = AlohaPluginManager.shared
@@ -3933,8 +3970,10 @@ struct AlohaExploreView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                searchField
-                    .padding(.horizontal, inset)
+                if embeddedQuery == nil {
+                    searchField
+                        .padding(.horizontal, inset)
+                }
                 if hasSuggestions {
                     keywordChips
                         .accessibilityElement(children: .contain)
@@ -3971,8 +4010,11 @@ struct AlohaExploreView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
-        // Dynamic title (SearchView.swift:357-359).
-        .navigationTitle(trimmedQuery.isEmpty
+        // Dynamic title (SearchView.swift:357-359); embedded
+        // under the music page the home title stands.
+        .navigationTitle(embeddedQuery != nil
+                         ? L.string("plugin.title")
+                         : trimmedQuery.isEmpty
                          ? L.string("coda.explore")
                          : String(format: L.string("coda.search.titleFormat"), searchText))
         .navigationBarTitleDisplayMode(.large)
@@ -4022,6 +4064,21 @@ struct AlohaExploreView: View {
             if !scopeProvider.isEmpty,
                !platforms.contains(where: { $0.provider == scopeProvider }) {
                 scopeProvider = ""
+            }
+        }
+        .onAppear {
+            if let embeddedQuery, state.searchText != embeddedQuery.wrappedValue {
+                state.searchText = embeddedQuery.wrappedValue
+            }
+        }
+        .onChange(of: embeddedQuery?.wrappedValue) { _, newValue in
+            if let newValue, newValue != state.searchText {
+                state.searchText = newValue
+            }
+        }
+        .onChange(of: state.searchText) { _, newValue in
+            if let embeddedQuery, embeddedQuery.wrappedValue != newValue {
+                embeddedQuery.wrappedValue = newValue
             }
         }
     }
