@@ -54,6 +54,9 @@ struct AlohaWidgetEntry: TimelineEntry {
     var date: Date
     var state: AlohaWidgetState
     var artwork: UIImage?
+    /// Distinguishes 签名未授予共享容器 / app 未发布 from a plain
+    /// not-playing snapshot, so the tile can say which it is.
+    var status: AlohaWidgetShared.SnapshotStatus = .ok
 }
 
 struct AlohaWidgetProvider: TimelineProvider {
@@ -62,7 +65,8 @@ struct AlohaWidgetProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (AlohaWidgetEntry) -> Void) {
-        completion(entry(state: AlohaWidgetShared.loadState()))
+        let snapshot = AlohaWidgetShared.loadSnapshot()
+        completion(entry(state: snapshot.state, status: snapshot.status))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<AlohaWidgetEntry>) -> Void) {
@@ -70,15 +74,17 @@ struct AlohaWidgetProvider: TimelineProvider {
         // (throttled); the half-hour policy is only a backstop
         // for a snapshot that went stale while the app was gone.
         let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date()
-        completion(Timeline(entries: [entry(state: AlohaWidgetShared.loadState())], policy: .after(next)))
+        let snapshot = AlohaWidgetShared.loadSnapshot()
+        completion(Timeline(entries: [entry(state: snapshot.state, status: snapshot.status)], policy: .after(next)))
     }
 
-    private func entry(state: AlohaWidgetState) -> AlohaWidgetEntry {
+    private func entry(state: AlohaWidgetState,
+                       status: AlohaWidgetShared.SnapshotStatus = .ok) -> AlohaWidgetEntry {
         var artwork: UIImage?
         if let file = state.artworkFile, let container = AlohaWidgetShared.containerURL {
             artwork = UIImage(contentsOfFile: container.appendingPathComponent(file).path)
         }
-        return AlohaWidgetEntry(date: Date(), state: state, artwork: artwork)
+        return AlohaWidgetEntry(date: Date(), state: state, artwork: artwork, status: status)
     }
 }
 
@@ -157,6 +163,18 @@ private struct TransportButtons: View {
     }
 }
 
+/// Subtitle when there is no track: why, if it is not simply
+/// not playing (no shared container = signer granted no App
+/// Group; no snapshot = open Aloha once to publish).
+private func diagnosticText(_ entry: AlohaWidgetEntry) -> String? {
+    guard entry.state.title == nil else { return nil }
+    switch entry.status {
+    case .ok: return nil
+    case .noSharedContainer: return String(localized: "widget.noContainer")
+    case .noSnapshot: return String(localized: "widget.noSnapshot")
+    }
+}
+
 private struct TrackText: View {
     var entry: AlohaWidgetEntry
     var titleFont: Font = .headline
@@ -173,6 +191,11 @@ private struct TrackText: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            } else if let diagnostic = diagnosticText(entry) {
+                Text(diagnostic)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
             if showsCollection, let collection = entry.state.collection, !collection.isEmpty {
                 Text(collection)
@@ -279,6 +302,11 @@ struct AlohaCoverWidgetView: View {
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.8))
                             .lineLimit(1)
+                    } else if let diagnostic = diagnosticText(entry) {
+                        Text(diagnostic)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.8))
+                            .lineLimit(2)
                     }
                     if family == .systemLarge, let collection = entry.state.collection, !collection.isEmpty {
                         Text(collection)

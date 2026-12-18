@@ -7,3 +7,5 @@
 "widget.toggle" = "再生または一時停止";
 "widget.next" = "次の曲";
 "widget.previous" = "前の曲";
+"widget.noContainer" = "共有コンテナなし（署名で App Group が許可されていません）";
+"widget.noSnapshot" = "Aloha を一度開いて同期";

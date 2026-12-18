@@ -7,3 +7,5 @@
 "widget.toggle" = "Play or Pause";
 "widget.next" = "Next Track";
 "widget.previous" = "Previous Track";
+"widget.noContainer" = "No shared container — signing did not grant the App Group";
+"widget.noSnapshot" = "Open Aloha once to sync";

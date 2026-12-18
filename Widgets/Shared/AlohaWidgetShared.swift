@@ -58,21 +58,65 @@ enum AlohaWidgetShared {
     /// provision `group.com.aloha.music.<TEAMID>` instead and
     /// record the granted id in `ALTAppGroups` in the Info.plist
     /// of the app AND of every appex (AltStore
-    /// ResignAppOperation.prepare). Reading the hard-coded
-    /// literal there asks for a container the signature does not
-    /// grant: `containerURL` is nil and the suite defaults are
-    /// per-process, so the widget never sees the app's snapshot
-    /// (Jack 2026-12-18, widget 无效果). Resolve the granted id
-    /// first; TrollStore / paid-cert installs keep the literal
-    /// (no ALTAppGroups key), so they fall through to it.
+    /// ResignAppOperation.prepare, FetchProvisioningProfiles
+    /// updateAppGroups: adjusted = declared + "." + team).
+    /// Other Apple-ID signers (ESign/Feather/全能签 class) rename
+    /// the group the same way but do not all write ALTAppGroups,
+    /// and some grant it to the app profile only. So resolution
+    /// is by probing, not by trusting one key: build every
+    /// candidate id both sides can derive identically — granted
+    /// ALTAppGroups entries, the group derived from the resigned
+    /// bundle id (`com.aloha.music.<TEAMID>` in the app,
+    /// `com.aloha.music.widgets.<TEAMID>` in the appex, both
+    /// reduce to `group.com.aloha.music.<TEAMID>`), and the
+    /// literal — and take the first whose shared container
+    /// actually exists. `containerURL` is non-nil only for a
+    /// group the signature really grants, so app and widget
+    /// land on the same container whenever one was granted to
+    /// both (Jack 2026-12-18, ID 签名小组件恒未在播放).
     static let declaredAppGroup = "group.com.aloha.music"
-    static var appGroup: String {
-        if let granted = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
-           let match = granted.first(where: { $0 == declaredAppGroup || $0.hasPrefix(declaredAppGroup + ".") }) {
-            return match
+
+    static var candidateAppGroups: [String] {
+        var candidates: [String] = []
+        func add(_ id: String?) {
+            guard let id, !id.isEmpty, !candidates.contains(id) else { return }
+            candidates.append(id)
+        }
+        let granted = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []
+        for id in granted where id == declaredAppGroup || id.hasPrefix(declaredAppGroup + ".") { add(id) }
+        // Resigned bundle id carries the team suffix AltStore and
+        // friends append; the granted group is declared + team.
+        if let bundleID = Bundle.main.bundleIdentifier {
+            var base = bundleID
+            if base.hasSuffix(".widgets") { base = String(base.dropLast(".widgets".count)) }
+            // com.aloha.music.<TEAMID> -> group.com.aloha.music.<TEAMID>
+            if base.hasPrefix("com.aloha.music.") {
+                add("group." + base)
+                add(declaredAppGroup + "." + String(base.dropFirst("com.aloha.music.".count)))
+            }
+            add("group." + base)
+        }
+        for id in granted { add(id) }
+        add(declaredAppGroup)
+        return candidates
+    }
+
+    /// The first candidate whose shared container exists; when
+    /// none does (signer granted no App Group), the declared
+    /// literal, so callers can still attempt the suite and the
+    /// diagnostic below can say what is missing.
+    static let appGroup: String = {
+        for id in candidateAppGroups
+        where FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) != nil {
+            return id
         }
         return declaredAppGroup
-    }
+    }()
+
+    /// True when the signature really grants a shared container.
+    /// False distinguishes "签名未授予 App Group" from a plain
+    /// not-playing snapshot on the widget.
+    static var hasSharedContainer: Bool { containerURL != nil }
     /// The Yingxia-shaped now-playing widget.
     static let nowPlayingKind = "AlohaNowPlayingWidget"
     /// Aloha's own cover-forward widget (Coda has none to port).
@@ -83,6 +127,8 @@ enum AlohaWidgetShared {
 
     private static let stateKey = "aloha.widget.state"
     private static let commandKey = "aloha.widget.command"
+    private static let stateFileName = "widget-state.json"
+    private static let commandFileName = "widget-command.json"
 
     static var defaults: UserDefaults? { UserDefaults(suiteName: appGroup) }
 
@@ -90,15 +136,46 @@ enum AlohaWidgetShared {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
     }
 
+    /// Why the widget has nothing to show, so the tile can say
+    /// 签名未授予共享容器 instead of a misleading 未在播放.
+    enum SnapshotStatus {
+        case ok
+        /// No App Group container: the signer granted none.
+        case noSharedContainer
+        /// Container exists but the app has not published yet.
+        case noSnapshot
+    }
+
     static func loadState() -> AlohaWidgetState {
-        guard let data = defaults?.data(forKey: stateKey),
-              let state = try? JSONDecoder().decode(AlohaWidgetState.self, from: data)
-        else { return AlohaWidgetState() }
-        return state
+        loadSnapshot().state
+    }
+
+    static func loadSnapshot() -> (state: AlohaWidgetState, status: SnapshotStatus) {
+        // The container file is authoritative: suite UserDefaults
+        // are cached per process by cfprefsd, and the widget
+        // process can keep reading the empty value it first saw
+        // even after the app publishes — the tile then shows
+        // 未在播放 forever despite a granted group. A file in
+        // the shared container has no such cache.
+        if let container = containerURL {
+            if let data = try? Data(contentsOf: container.appendingPathComponent(stateFileName)),
+               let state = try? JSONDecoder().decode(AlohaWidgetState.self, from: data) {
+                return (state, .ok)
+            }
+            if let data = defaults?.data(forKey: stateKey),
+               let state = try? JSONDecoder().decode(AlohaWidgetState.self, from: data) {
+                return (state, .ok)
+            }
+            return (AlohaWidgetState(), .noSnapshot)
+        }
+        return (AlohaWidgetState(), .noSharedContainer)
     }
 
     static func saveState(_ state: AlohaWidgetState) {
         guard let data = try? JSONEncoder().encode(state) else { return }
+        if let container = containerURL {
+            try? data.write(to: container.appendingPathComponent(stateFileName), options: .atomic)
+        }
         defaults?.set(data, forKey: stateKey)
     }
 
@@ -108,6 +185,9 @@ enum AlohaWidgetShared {
     static func postCommand(_ action: String) {
         let command = AlohaWidgetCommand(action: action, at: Date())
         if let data = try? JSONEncoder().encode(command) {
+            if let container = containerURL {
+                try? data.write(to: container.appendingPathComponent(commandFileName), options: .atomic)
+            }
             defaults?.set(data, forKey: commandKey)
         }
         CFNotificationCenterPostNotification(
@@ -121,9 +201,16 @@ enum AlohaWidgetShared {
     /// nothing was playing) is dropped instead of firing on the
     /// next launch.
     static func takeCommand(maxAge: TimeInterval = 30) -> AlohaWidgetCommand? {
-        guard let data = defaults?.data(forKey: commandKey) else { return nil }
+        var data: Data?
+        if let container = containerURL {
+            let file = container.appendingPathComponent(commandFileName)
+            data = try? Data(contentsOf: file)
+            try? FileManager.default.removeItem(at: file)
+        }
+        if data == nil { data = defaults?.data(forKey: commandKey) }
         defaults?.removeObject(forKey: commandKey)
-        guard let command = try? JSONDecoder().decode(AlohaWidgetCommand.self, from: data),
+        guard let data,
+              let command = try? JSONDecoder().decode(AlohaWidgetCommand.self, from: data),
               Date().timeIntervalSince(command.at) <= maxAge
         else { return nil }
         return command

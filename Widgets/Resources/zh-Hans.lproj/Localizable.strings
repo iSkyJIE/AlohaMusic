@@ -7,3 +7,5 @@
 "widget.toggle" = "播放或暂停";
 "widget.next" = "下一首";
 "widget.previous" = "上一首";
+"widget.noContainer" = "无共享容器，签名未授予 App Group";
+"widget.noSnapshot" = "打开 Aloha 同步一次";

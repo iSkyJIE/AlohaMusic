@@ -392,6 +392,15 @@ if _pbx is not None:
     check("ALTAppGroups" in _shared and "declaredAppGroup" in _shared,
           "widget shared code resolves ALTAppGroups before the literal group")
     _pkg = open(os.path.join(ROOT, "scripts/package-ipa.sh")).read()
+    # ID signing (Jack 2026-12-18): non-AltStore Apple-ID
+    # signers rename the group without writing ALTAppGroups,
+    # and suite UserDefaults can stay cached-empty in the
+    # widget process. Resolution must probe candidate groups
+    # by container existence and state must ride a container
+    # file, with a no-container diagnostic on the tile.
+    check("candidateAppGroups" in _shared and "hasSharedContainer" in _shared
+          and "widget-state.json" in _shared and "noSharedContainer" in _shared,
+          "widget probes candidate app groups, file state, no-container diagnostic")
     check("codesign --force --sign -" in _pkg
           and "group.com.aloha.music" in _pkg
           and 'codesign -d --entitlements -' in _pkg,

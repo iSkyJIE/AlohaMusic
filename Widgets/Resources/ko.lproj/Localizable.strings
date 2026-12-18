@@ -7,3 +7,5 @@
 "widget.toggle" = "재생 또는 일시정지";
 "widget.next" = "다음 곡";
 "widget.previous" = "이전 곡";
+"widget.noContainer" = "공유 컨테이너 없음 — 서명에서 App Group이 허용되지 않음";
+"widget.noSnapshot" = "Aloha를 한 번 열어 동기화";
