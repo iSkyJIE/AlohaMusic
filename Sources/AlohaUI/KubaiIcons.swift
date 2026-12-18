@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Kubai icon style (Yingxia exact port)
 //
@@ -48,28 +49,106 @@ enum IconStyle: String, CaseIterable, Identifiable {
     ]
 
     private static let plainSymbols: [String: String] = [
-        "arrow-up-down": "arrow.up.arrow.down", "calendar-clock": "calendar.badge.clock",
+        "app-window": "macwindow", "arrow-up": "arrow.up.to.line",
+        "arrow-up-down": "arrow.up.arrow.down", "audio-lines": "waveform", "calendar-clock": "calendar.badge.clock",
+        "circle": "circle.fill", "circle-dot": "circle.circle",
         "circle-check": "checkmark.circle.fill", "circle-plus": "plus.circle.fill",
         "cloud": "cloud.fill", "cloud-upload": "icloud.and.arrow.up.fill", "compass": "safari.fill",
-        "copy": "doc.on.doc", "download": "arrow.down.circle.fill", "file-archive": "doc.zipper",
+        "copy": "doc.on.doc", "download": "arrow.down.circle.fill", "file-archive": "doc.zipper", "file-code": "character.textbox",
         "file-search": "doc.text.magnifyingglass", "file-text": "doc.text.fill", "folder": "folder.fill",
         "globe": "globe", "grid": "square.grid.2x2.fill", "hard-drive": "externaldrive.fill",
-        "heart": "heart.fill", "history": "clock.arrow.circlepath", "home": "house.fill",
-        "link": "link", "minimize": "arrow.down.right.and.arrow.up.left", "moon": "circle.lefthalf.filled",
+        "heart": "heart.fill", "history": "clock.arrow.circlepath", "home": "house.fill", "images": "photo.on.rectangle",
+        "info": "info.circle.fill",
+        "link": "link", "list": "list.bullet", "minimize": "arrow.down.right.and.arrow.up.left", "moon": "circle.lefthalf.filled",
+        "hash": "number", "network": "network", "package": "shippingbox.fill", "power": "power",
         "music": "music.note", "paintbrush": "paintbrush.fill", "palette": "paintpalette.fill",
         "panel-bottom": "dock.rectangle", "playlist": "music.note.list", "playlist-plus": "text.badge.plus",
-        "puzzle": "puzzlepiece.extension.fill", "repeat": "repeat", "rotate-cw": "arrow.clockwise", "scroll": "scroll.fill",
-        "search": "magnifyingglass", "server": "server.rack", "settings": "gearshape.fill",
+        "puzzle": "puzzlepiece.extension.fill", "radio-tower": "dot.radiowaves.left.and.right",
+        "repeat": "repeat", "rotate-cw": "arrow.clockwise", "scroll": "scroll.fill",
+        "search": "magnifyingglass", "server": "server.rack", "settings": "gearshape.fill", "sort": "arrow.up.arrow.down",
         "share": "square.and.arrow.up", "sliders": "slider.horizontal.3", "trash": "trash.fill",
-        "type": "textformat", "user-round": "person.crop.circle.fill",
+        "type": "textformat", "user-round": "person.crop.circle.fill", "wand": "wand.and.stars",
     ]
 
-    /// Motion strips shipped in Kubai.xcassets; pressed state
-    /// only animates these (others would draw a missing image).
+    /// Motion strips shipped in Kubai.xcassets: every Kubai
+    /// artwork Aloha draws that Yingxia ships a `-motion`
+    /// strip for (Jack 2026-12-17, whole project animated
+    /// like Yingxia). A tap/press plays the strip once,
+    /// exactly as Yingxia (Jack 2026-12-17 15:07 correction:
+    /// not continuously); artwork Yingxia itself ships
+    /// static-only stays static.
+    ///
+    /// Re-audited 2026-12-17 against Yingxia
+    /// App/Assets.xcassets/Kubai (49 `-motion` strips) and
+    /// kubai087/kubai-icons: the other 40 k- artwork Aloha
+    /// draws have no Yingxia strip in any colour, but all
+    /// 40 have an upstream layered definition with hover
+    /// motion — 36 directly (app-window, arrow-up,
+    /// arrow-up-down x2, audio-lines, circle-check,
+    /// circle-dot, circle x2, circle-plus, cloud-upload,
+    /// copy x2, file-archive, file-code, file-text,
+    /// globe, hash, home, images, info, link, minimize,
+    /// moon, network, paintbrush, panel-bottom x2,
+    /// playlist, power, repeat, scroll, share, type,
+    /// user, wand) and 4 as badged variants
+    /// (calendar-clock is calendar+check badge artwork;
+    /// file-plus, file-search and playlist-plus are the
+    /// plus/search badge variants upstream lists on
+    /// icons/file.js and icons/playlist.js). A strip can
+    /// therefore be captured for each the way Yingxia
+    /// captured its own (SourcesLibraryView.swift:
+    /// 2283-2286: 31 frames at 30 fps in Chrome from the
+    /// kubai-icons package, in to the held pose and
+    /// back), then downscaled to Aloha's 138px palette
+    /// strip (4278x138), checking frame 0 against the
+    /// shipped static artwork (accent and badge colour).
+    /// That capture ran 2026-12-17 with Jack's
+    /// approval; all 62 k- artwork now ship a strip.
+    /// The 43 m- menu symbols are Yingxia's
+    /// KubaiMenu custom symbols byte for byte; menus are
+    /// UIKit-rendered with no press/hover hook, and
+    /// Yingxia ships them static (App/MenuIcons.swift),
+    /// so they stay static too.
     static let motionArtwork: Set<String> = [
         "k-music-pink", "k-compass-violet", "k-search-blue", "k-history-amber", "k-heart-rose",
         "k-download-teal", "k-settings-gray", "k-cloud-blue", "k-palette-purple", "k-puzzle-purple",
-        "k-folder-blue",
+        "k-folder-blue", "k-sort-indigo", "k-grid-indigo", "k-rotate-cw-green", "k-sliders-indigo",
+        "k-trash-red", "k-radio-tower-coral",
+        // Colour variants Yingxia ships motion for, found
+        // by the 2026-12-17 whole-project audit (the first
+        // pass only scanned literal k- names and missed
+        // SF Symbol -> Kubai mappings): server kind row
+        // k-server-teal (MusicOwnSettings.swift:296),
+        // account k-user-round-indigo
+        // (SourcesLibraryView.swift:2400; SettingsView
+        // .swift:730), extensions k-package-purple
+        // (MusicOwnSettings.swift:294), hard drive
+        // k-hard-drive-gray (SettingsView.swift:648,685),
+        // list k-list-blue (SettingsView.swift:698).
+        "k-server-teal", "k-user-round-indigo", "k-package-purple",
+        "k-hard-drive-gray", "k-list-blue",
+        // The other 40 k- artwork Aloha draws, captured
+        // 2026-12-17 from kubai087/kubai-icons the way
+        // Yingxia captured its own strips
+        // (SourcesLibraryView.swift:2283-2286), with
+        // Jack's approval to run the upstream package:
+        // each glyph rendered in Aloha's accent colour,
+        // 31 frames in to the held pose and back,
+        // 138px palette strips; the 4 badged variants
+        // (calendar-clock, file-plus, file-search,
+        // playlist-plus) composed with the upstream
+        // badge. Frame 0 checked against the shipped
+        // static artwork.
+        "k-app-window-gray", "k-arrow-up-blue", "k-arrow-up-down-indigo", "k-arrow-up-down-teal",
+        "k-audio-lines-pink", "k-calendar-clock-purple", "k-circle-check-green", "k-circle-dot-indigo",
+        "k-circle-gray", "k-circle-indigo", "k-circle-plus-green", "k-cloud-upload-blue",
+        "k-copy-blue", "k-copy-indigo", "k-file-archive-orange", "k-file-code-blue",
+        "k-file-plus-orange", "k-file-search-gray", "k-file-text-blue", "k-globe-mint",
+        "k-hash-gray", "k-home-green", "k-images-indigo", "k-info-blue",
+        "k-link-blue", "k-minimize-yellow", "k-moon-cyan", "k-network-indigo",
+        "k-paintbrush-purple", "k-panel-bottom-gray", "k-panel-bottom-mint", "k-playlist-indigo",
+        "k-playlist-plus-teal", "k-power-green", "k-repeat-gray", "k-scroll-blue",
+        "k-share-blue", "k-type-indigo", "k-user-gray", "k-wand-purple",
     ]
 
     static var bundle: Bundle {
@@ -89,7 +168,15 @@ enum IconStyle: String, CaseIterable, Identifiable {
 }
 
 /// Yingxia `KubaiSymbols` subset for Aloha's rows
-/// (App/SettingsView.swift:550-818).
+/// (App/SettingsView.swift:550-833), plus the motion
+/// colour variant where Yingxia ships one for the same
+/// glyph elsewhere (Jack 2026-12-17: icons Yingxia can
+/// move must move in Aloha): history amber (More),
+/// download teal (cache tab), server teal (kind row),
+/// user-round indigo (account row), hard-drive gray
+/// (externaldrive). Yingxia's own SettingsIcon is static
+/// (SettingsView.swift:838-869); Aloha rows draw through
+/// KubaiGlyph, so a tap/press plays them once like Yingxia.
 enum KubaiSymbols {
     static func artwork(_ symbol: String, tint: Color) -> String? {
         tinted[symbol]?[tint] ?? settings[symbol]
@@ -112,28 +199,33 @@ enum KubaiSymbols {
         "checkmark.circle.fill": "k-circle-check-green",
         "circle.circle": "k-circle-dot-indigo",
         "circle.dotted": "k-circle-gray",
-        "clock.arrow.circlepath": "k-history-orange",
+        "clock.arrow.circlepath": "k-history-amber",
         "cloud.fill": "k-cloud-blue",
         "doc.badge.plus": "k-file-plus-orange",
         "doc.on.doc": "k-copy-blue",
         "doc.text": "k-file-text-blue",
         "doc.text.magnifyingglass": "k-file-search-gray",
         "doc.zipper": "k-file-archive-orange",
-        "externaldrive.badge.timemachine": "k-hard-drive-indigo",
+        "externaldrive.badge.timemachine": "k-hard-drive-gray",
+        "internaldrive": "k-hard-drive-gray",
         "folder": "k-folder-blue",
         "folder.fill": "k-folder-blue",
         "folder.badge.plus": "k-folder-blue",
         "globe": "k-globe-mint",
         "icloud.fill": "k-cloud-blue",
+        // Yingxia SettingsView.swift:669-670
+        "info.circle": "k-info-blue",
+        "info.circle.fill": "k-info-blue",
         "link": "k-link-blue",
         "list.bullet.rectangle.fill": "k-scroll-blue",
         "music.note": "k-music-pink",
         "paintpalette.fill": "k-palette-purple",
-        "person.crop.circle": "k-user-round-blue",
+        "person.crop.circle": "k-user-round-indigo",
+        "person.crop.circle.fill": "k-user-round-indigo",
         "plus.circle.fill": "k-circle-plus-green",
         "puzzlepiece.extension.fill": "k-puzzle-purple",
-        "server.rack": "k-server-blue",
-        "square.and.arrow.down": "k-download-green",
+        "server.rack": "k-server-teal",
+        "square.and.arrow.down": "k-download-teal",
         "square.and.arrow.up": "k-share-blue",
         "square.grid.2x2": "k-grid-indigo",
         "square.grid.2x2.fill": "k-grid-indigo",
@@ -142,6 +234,33 @@ enum KubaiSymbols {
         "textformat": "k-type-indigo",
         "trash": "k-trash-red",
         "wand.and.stars": "k-wand-purple",
+        // Yingxia SettingsView.swift:560,563-564,588,641,
+        // 664,698,710,714,735,758,778-781 rows Aloha draws
+        // that the subset had missed (they showed SF).
+        "arrow.down.circle": "k-download-teal",
+        "arrow.up.arrow.down": "k-arrow-up-down-indigo",
+        "arrow.up.to.line": "k-arrow-up-blue",
+        "character.textbox": "k-file-code-blue",
+        "dock.rectangle": "k-panel-bottom-gray",
+        "gearshape": "k-settings-gray",
+        "list.bullet": "k-list-blue",
+        "music.note.list": "k-music-pink",
+        "network": "k-network-indigo",
+        "paintbrush.fill": "k-paintbrush-purple",
+        "photo.on.rectangle": "k-images-indigo",
+        "power": "k-power-green",
+        "rectangle.on.rectangle": "k-copy-indigo",
+        "slider.horizontal.3": "k-sliders-indigo",
+        "slider.vertical.3": "k-sliders-indigo",
+        "square.bottomhalf.filled": "k-panel-bottom-gray",
+        "square.tophalf.filled": "k-app-window-gray",
+        "waveform": "k-audio-lines-pink",
+        "doc.fill": "k-file-plus-orange",
+        "plus": "k-circle-plus-green",
+        "trash.fill": "k-trash-red",
+        "number": "k-hash-gray",
+        "person": "k-user-gray",
+        "shippingbox": "k-package-purple",
     ]
 }
 
@@ -169,7 +288,8 @@ struct GlyphTile: View {
             symbolImage(plain, tint: tint == .primary ? IconStyle.color(of: symbol) ?? tint : tint)
         } else if symbol.hasPrefix("k-") {
             KubaiGlyph(name: symbol, side: size * (bold ? 1.12 : 1),
-                       active: active && tint != .secondary && IconStyle.motionArtwork.contains(symbol))
+                       active: active && tint != .secondary,
+                       enabled: tint != .secondary)
                 .grayscale(tint == .secondary ? 1 : 0).opacity(tint == .secondary ? 0.6 : 1)
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
@@ -187,16 +307,38 @@ struct GlyphTile: View {
     }
 }
 
-/// Yingxia `KubaiGlyph` (App/SourcesLibraryView.swift:1880-1929),
-/// iOS form (no macOS hover hold).
-private struct KubaiGlyph: View {
+/// Yingxia `KubaiGlyph` (App/SourcesLibraryView.swift:
+/// 1880-1929 in the local clone; 2287-2336 in Yingxia
+/// 1.8.55): plays its `-motion` strip while its button is
+/// pressed — a quick tap plays it once, a finger held down
+/// keeps it moving (Jack 2026-12-17 15:07: tap/press once,
+/// same as Yingxia, not continuously). `iconActive` is
+/// published by the Lift/SettingsCard/row button styles
+/// (GlassKit.swift:839-847,983; SettingsDashboard.swift:109).
+/// Adaptations: artwork loads from the owning bundle
+/// (`IconStyle.image`, plugin framework), and only artwork
+/// in `motionArtwork` with `enabled` plays (dimmed rows
+/// stay still, as Yingxia's `.secondary` gate does).
+struct KubaiGlyph: View {
     let name: String
     let side: CGFloat
     let active: Bool
+    var enabled = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var frame: Int?
     @State private var holding = false
     @State private var playing = false
+    /// Press landing on the artwork itself, for rows whose
+    /// container publishes no `iconActive` (plain
+    /// NavigationLink/Toggle/Menu rows): Jack 2026-12-17
+    /// device report, tap/press/long-press on the source
+    /// kind rows played nothing. Observed through
+    /// `KubaiPressObserver`, never a SwiftUI gesture: the
+    /// simultaneous DragGesture(minimumDistance: 0) first
+    /// shipped in dev325 arbitrated against the enclosing
+    /// NavigationLink/Button and ate taps (Jack 2026-12-17
+    /// 19:01 HST, More cards needed several taps).
+    @State private var pressing = false
     private static let frames = 31
     var body: some View {
         Group {
@@ -211,16 +353,18 @@ private struct KubaiGlyph: View {
                     .frame(width: side, height: side)
             }
         }
-        .onChange(of: active) { _, on in
+        .onChange(of: active || pressing) { _, on in
             holding = on
             if on { play() }
         }
+        .background { KubaiPressObserver(pressing: $pressing) }
         .onAppear {
             if active { holding = true; play() }
         }
     }
     private func play() {
-        guard !reduceMotion, !playing else { return }
+        guard enabled, IconStyle.motionArtwork.contains(name),
+              !reduceMotion, !playing else { return }
         playing = true
         Task { @MainActor in
             repeat {
@@ -228,10 +372,137 @@ private struct KubaiGlyph: View {
                     frame = index
                     try? await Task.sleep(for: .milliseconds(33))
                 }
+                // A finger held down keeps it moving, the whole
+                // motion again and again; a quick tap plays once
+                // (Yingxia KubaiGlyph, SourcesLibraryView.swift).
             } while holding
             frame = nil
             playing = false
         }
+    }
+}
+
+/// Plain row button that also publishes the press as
+/// `iconActive`, the way Yingxia's Lift/SettingsCard styles
+/// do (GlassKit.swift:997, SettingsDashboard.swift:109), so
+/// a row's Kubai artwork plays while the whole row is
+/// pressed, not only on a touch landing on the artwork.
+struct KubaiRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .environment(\.iconActive, configuration.isPressed)
+    }
+}
+
+/// Non-consuming press observation for Kubai artwork: a
+/// window-level long-press recognizer (minimum duration 0)
+/// that never cancels or delays the touches it sees and
+/// recognizes simultaneously with everything, so the
+/// enclosing NavigationLink/Button/Toggle/Menu receives
+/// its tap exactly as if this were not here. Same shape
+/// as the Coda player's controls touch observer
+/// (`AlohaCodaControlsTouchObserver`,
+/// AlohaCodaPlayerSkin.swift). A SwiftUI
+/// DragGesture(minimumDistance: 0) in this spot ate taps
+/// on the enclosing card/row (dev325, Jack 2026-12-17
+/// 19:01 HST: More cards needed several taps to enter).
+/// Sized by `.background`, so it observes presses landing
+/// on the artwork (or the whole row, where the caller
+/// backgrounds the row). Moving more than 12pt ends the
+/// press, so starting a scroll on an icon does not keep
+/// it playing.
+struct KubaiPressObserver: UIViewRepresentable {
+    @Binding var pressing: Bool
+
+    final class ObserverView: UIView, UIGestureRecognizerDelegate {
+        var onPressChange: ((Bool) -> Void)?
+        private var isTracking = false
+        private var startLocation: CGPoint?
+        private weak var observedWindow: UIWindow?
+        private lazy var observer: UILongPressGestureRecognizer = {
+            let gesture = UILongPressGestureRecognizer(
+                target: self, action: #selector(touchChanged(_:)))
+            gesture.minimumPressDuration = 0
+            gesture.allowableMovement = .greatestFiniteMagnitude
+            gesture.cancelsTouchesInView = false
+            gesture.delaysTouchesBegan = false
+            gesture.delaysTouchesEnded = false
+            gesture.delegate = self
+            return gesture
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            if let window {
+                window.addGestureRecognizer(observer)
+                observedWindow = window
+            }
+        }
+
+        func detach() {
+            observedWindow?.removeGestureRecognizer(observer)
+            observedWindow = nil
+            if isTracking {
+                isTracking = false
+                startLocation = nil
+                let notify = onPressChange
+                DispatchQueue.main.async { notify?(false) }
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            guard !isHidden, window != nil else { return false }
+            return bounds.insetBy(dx: -6, dy: -6).contains(touch.location(in: self))
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func touchChanged(_ gesture: UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                isTracking = true
+                startLocation = gesture.location(in: self)
+                onPressChange?(true)
+            case .changed:
+                guard isTracking, let startLocation else { break }
+                let location = gesture.location(in: self)
+                if hypot(location.x - startLocation.x, location.y - startLocation.y) > 12 {
+                    isTracking = false
+                    self.startLocation = nil
+                    onPressChange?(false)
+                }
+            case .ended, .cancelled, .failed:
+                guard isTracking else { break }
+                isTracking = false
+                startLocation = nil
+                onPressChange?(false)
+            default: break
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        view.onPressChange = { pressing = $0 }
+        return view
+    }
+
+    func updateUIView(_ view: ObserverView, context: Context) {
+        view.onPressChange = { pressing = $0 }
+    }
+
+    static func dismantleUIView(_ view: ObserverView, coordinator: ()) {
+        view.detach()
     }
 }
 
@@ -268,11 +539,15 @@ enum MenuIcon {
         "arrow.down.to.line": "arrow-down-to-line",
         "arrow.down.to.line.compact": "arrow-down-to-line",
         "arrow.up": "arrow-up",
+        "arrow.up.to.line": "arrow-up-to-line",
         "arrow.up.arrow.down": "arrow-up-down",
         "arrowshape.turn.up.right": "forward",
         "character": "letters",
         "checkmark": "check",
+        "checkmark.circle": "circle-check",
         "doc.on.doc": "copy",
+        "film": "film",
+        "heart": "heart",
         "info.circle": "info",
         "link": "link",
         "minus.circle": "circle-minus",
@@ -293,6 +568,7 @@ enum MenuIcon {
         "quote.bubble": "message-square-quote",
         "slider.vertical.3": "sliders-vertical",
         "square.and.arrow.up": "share",
+        "square.grid.2x2": "layout-grid",
         "square.stack": "layers",
         "square.stack.3d.down.right": "layers",
         "star.slash": "star-off",

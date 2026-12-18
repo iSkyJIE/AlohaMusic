@@ -534,22 +534,24 @@ extension MusicPlaylistImportTests {
         XCTAssertEqual(playlist.total, 3)
     }
 
-    func testYouTubeLinkIsNotReadByHost() async {
-        let reader = MusicPlaylistReader { _ in
-            XCTFail("the plugin reader must not see a YouTube link")
-            throw MusicPlaylistImportError.empty
+    func testYouTubeLinkReadsThroughPluginReader() async throws {
+        // Yingxia way (Jack 2026-12-17): the top import reads a
+        // YouTube playlist like every other service — through the
+        // YouTube platform plugin when installed, else the host
+        // Yingxia reader. With a plugin reader present it must be
+        // the one that sees the link.
+        let reader = MusicPlaylistReader { link in
+            XCTAssertEqual(link.service, .youtube)
+            XCTAssertEqual(link.id, "PLTEST1234567890")
+            return MusicImportedPlaylist(
+                service: link.service, name: "Mix",
+                songs: [MusicImportSong(title: "A", artists: [])],
+                total: 1)
         }
-        do {
-            _ = try await reader.read(
-                "https://www.youtube.com/playlist?list=PLTEST1234567890")
-            XCTFail("a YouTube link must fail in the host reader")
-        } catch let error as MusicPlaylistImportError {
-            guard case .failed = error else {
-                return XCTFail("expected .failed, got \(error)")
-            }
-        } catch {
-            XCTFail("expected MusicPlaylistImportError, got \(error)")
-        }
+        let playlist = try await reader.read(
+            "https://www.youtube.com/playlist?list=PLTEST1234567890")
+        XCTAssertEqual(playlist.name, "Mix")
+        XCTAssertEqual(playlist.songs.map(\.title), ["A"])
     }
 
     func testServiceChannelIDs() {
@@ -557,7 +559,7 @@ extension MusicPlaylistImportTests {
         XCTAssertEqual(MusicPlaylistService.netease.channelID, "netease")
         XCTAssertEqual(MusicPlaylistService.appleMusic.channelID, "apple")
         XCTAssertEqual(MusicPlaylistService.spotify.channelID, "spotify")
-        XCTAssertNil(MusicPlaylistService.youtube.channelID)
+        XCTAssertEqual(MusicPlaylistService.youtube.channelID, "youtube")
         XCTAssertNil(MusicPlaylistService.text.channelID)
     }
 }

@@ -177,6 +177,20 @@ extension QQMusicCatalog: MusicBrowseSource {
         return Self.parseBrowse(charts: answers.0, playlists: answers.1, albums: answers.2)
     }
 
+    /// QQ's chart list also carries non-song charts (MV / audio /
+    /// radio): their detail answers hold videos or programmes, not
+    /// `songInfoList`, so opening one as a playlist can only fail
+    /// to load (Jack 2026-12-17, MV榜 20首载入失败). The QQ
+    /// platform plugin drops the same charts from its chart list
+    /// (`isNonSongTopList`: ids 201/75, or a title naming MV /
+    /// 有声 / 电台); the host shelf does the same, so every chart
+    /// shown is a song chart that opens.
+    static func isNonSongChart(id: Int, title: String) -> Bool {
+        if id == 201 || id == 75 { return true }
+        return title.lowercased().contains("mv")
+            || title.contains("有声") || title.contains("电台")
+    }
+
     /// Parse the three browse answers into shelves. Pure, tested.
     static func parseBrowse(charts: [String: Any]?, playlists: [String: Any]?, albums: [String: Any]?) -> [MusicBrowseSection] {
         var top: [MusicCollection] = []
@@ -185,7 +199,8 @@ extension QQMusicCatalog: MusicBrowseSource {
         for group in groups {
             let lists = (group.jsonArray("toplist") ?? []).compactMap { chart -> MusicCollection? in
                 guard let id = chart.jsonInt("topId"),
-                      let title = chart.jsonString("title"), !title.isEmpty else { return nil }
+                      let title = chart.jsonString("title"), !title.isEmpty,
+                      !Self.isNonSongChart(id: id, title: title) else { return nil }
                 let cover = ["mbFrontPicUrl", "frontPicUrl", "headPicUrl"]
                     .lazy.compactMap { chart.jsonString($0) }.first { !$0.isEmpty }
                 return MusicCollection(

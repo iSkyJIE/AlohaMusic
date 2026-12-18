@@ -38,8 +38,9 @@ import UIKit
 // target playback loading state; shortcut taps navigate
 // only in the standalone app (the plugin has no tab bar
 // to switch — taps are inert there, the row stays up);
-// 云盘 lands on 音乐库 (its cloud list is a library-local
-// push), 收藏 lands on Aloha's favorites page. Ordinary
+// 云盘/收藏 land on their library destinations (Coda
+// `.library(.cloud)` / `.library(.collections)`,
+// GlassTabBar.swift:380). Ordinary
 // landscape pages carry the same chrome bar (Jack
 // 2026-12-13: 横屏切去其他页也用 Cover Flow 那种迷你条):
 // the app mounts it at the window root over every main
@@ -394,6 +395,19 @@ enum AlohaPageSlide {
                 container.layer.add(hide, forKey: "aloha.tabHide")
             }
             CATransaction.setCompletionBlock { [picture] in picture?.removeFromSuperview() }
+            // A turn mid-push can strand the picture:
+            // its outgoing animation holds forwards
+            // and the completion above may never run,
+            // leaving the old-orientation picture over
+            // the page — rotation blank (Jack
+            // 2026-12-16). The push is 0.38s; past it
+            // the picture has no business on screen.
+            if let picture {
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + AlohaPageSlide.duration + 0.35) {
+                    picture.removeFromSuperview()
+                }
+            }
             let incoming = CABasicAnimation(keyPath: "transform.translation.x")
             incoming.fromValue = side * width
             incoming.toValue = 0
@@ -1155,17 +1169,18 @@ extension View {
                              player: PlayerViewModel,
                              current: AlohaCoverFlowShortcut?,
                              isDetail: Bool = false,
-                             showsBack: Bool = true,
                              allowsEmpty: Bool = false,
                              hasRow: Bool = true,
+                             emptyMessageKey: String? = nil,
                              onPlay: @escaping (Int) -> Void,
                              onOpen: ((Int) -> Void)? = nil) -> some View {
         modifier(AlohaCoverFlowModifier(title: title, items: items,
                                         isLoading: isLoading, settings: settings,
                                         player: player, current: current,
                                         isDetail: isDetail,
-                                        showsBack: showsBack, allowsEmpty: allowsEmpty,
+                                        allowsEmpty: allowsEmpty,
                                         hasRow: hasRow,
+                                        emptyMessageKey: emptyMessageKey,
                                         onPlay: onPlay, onOpen: onOpen))
     }
 }
@@ -1201,11 +1216,18 @@ final class AlohaCoverFlowCenter: ObservableObject {
         /// shortcut (music home) or a different mark
         /// (library albums marked .collections).
         var isDetail: Bool = false
-        var showsBack: Bool
         var allowsEmpty: Bool
+        /// Page-specific empty text (PhoneCoverFlow.swift:
+        /// 536-547: albums 暂无收藏的专辑); nil keeps the
+        /// playlists/songs default in `screen`.
+        var emptyMessageKey: String? = nil
         var onPlay: (Int) -> Void
         var onOpen: ((Int) -> Void)?
-        var onBack: () -> Void
+        /// Coda `PhoneCoverFlow.onBack` is optional
+        /// (PhoneCoverFlow.swift:191,317-319): nil at a
+        /// tab root, where no back button is drawn
+        /// (IOSMainWindow.swift:1015,1163-1170).
+        var onBack: (() -> Void)?
     }
 
     /// Visible publishers, topmost last (a pushed detail
@@ -1259,12 +1281,26 @@ final class AlohaCoverFlowCenter: ObservableObject {
 struct AlohaCoverFlowRootOverlay: View {
     var expected: AlohaCoverFlowShortcut? = nil
     var gated = false
+    /// Coda draws ONE back button at the window root,
+    /// above Cover Flow, so it stays put while rows push
+    /// in and out (IOSMainWindow.swift:1028-1042,
+    /// landscapeBackButton :1163-1180: shown while the
+    /// selected tab's path is non-empty, pops one level).
+    /// The app passes that action here; each row drawing
+    /// its own back (leaving row and incoming row both,
+    /// each acting on its own page) is what put the
+    /// landscape back button out of order on every page
+    /// (Jack 2026-12-16). The plugin has no root stack
+    /// to pop, so it keeps the per-page back.
+    var usesRootBack = false
+    var rootBack: (() -> Void)? = nil
     /// Theme for the opaque cover drawn while a row
     /// page is expected but its publisher has not
     /// landed yet (below).
     var settings: PluginSettings? = nil
     @ObservedObject private var center = AlohaCoverFlowCenter.shared
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @ObservedObject private var collectionsPage = AlohaCollectionsPageState.shared
     @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
@@ -1316,6 +1352,17 @@ struct AlohaCoverFlowRootOverlay: View {
     /// Where the leaving row is heading, so a resumed
     /// leave/settle finishes the same push.
     @State private var leavingTarget: CGFloat = 0
+    /// The opaque cover below is Coda's hidesNew
+    /// (IOSMainWindow.swift:1270-1283): it holds the
+    /// incoming page only while the one 0.38s push
+    /// runs. It must never sit forever over a page
+    /// whose publisher did not land — that was the
+    /// blank trailing page after back + re-tap
+    /// (Jack 2026-12-16). Past the push, the page
+    /// under it shows; a late publisher still
+    /// pushes its row in over it.
+    @State private var coverExpired = false
+    @State private var coverToken = 0
 
     private var entry: AlohaCoverFlowCenter.Entry? {
         // A detail row is unconditional: empty/loading
@@ -1324,22 +1371,44 @@ struct AlohaCoverFlowRootOverlay: View {
         // PlaylistDetailView.swift:142 publish always),
         // so a loading album/playlist never shows its
         // portrait page in landscape first.
-        guard miniBarStyle == .coda, orientation.isLandscape, let top = center.top,
-              top.isDetail || top.allowsEmpty || !top.items.isEmpty else { return nil }
-        if gated, !top.isDetail {
+        guard miniBarStyle == .coda, orientation.isLandscape,
+              let top = center.top else { return nil }
+        if top.isDetail {
+            return top.allowsEmpty || !top.items.isEmpty ? top : nil
+        }
+        if gated {
             // Each shortcut's row marks itself — 云盘's
             // cloud-songs row marks .cloud, not .library
             // (Coda coverFlowShortcut, IOSMainWindow.swift:
             // 1185-1191: the library destination in the
-            // path is the mark).
-            guard let expected, top.current == expected else { return nil }
+            // path is the mark). Coda derives its row
+            // from tab+path (IOSMainWindow.swift:
+            // 1008-1026), so no stale publisher can sit
+            // over the showing page; Aloha's publishers
+            // stack by appearance, and a leaving page
+            // re-activating late (library root on the
+            // back pop) left its entry on top of the
+            // trailing page just opened — gate failed,
+            // opaque cover, blank page (Jack
+            // 2026-12-16). Take the newest entry marked
+            // for the expected shortcut, wherever a
+            // stale one sits above it.
+            guard let expected else { return nil }
+            return center.stack.last {
+                !$0.isDetail && $0.current == expected
+                    && ($0.allowsEmpty || !$0.items.isEmpty)
+            }
         }
-        return top
+        return top.allowsEmpty || !top.items.isEmpty ? top : nil
     }
 
     private var expectsRow: Bool {
         switch expected {
-        case .library, .cloud, .recents, .downloaded, .collections: true
+        case .library, .cloud, .recents, .downloaded: true
+        // Collections only on the albums tab
+        // (PhoneCoverFlow.swift:182-184 isAvailable);
+        // artists shows the ordinary page, no cover.
+        case .collections: collectionsPage.tab == .albums
         default: false
         }
     }
@@ -1364,6 +1433,7 @@ struct AlohaCoverFlowRootOverlay: View {
         GeometryReader { proxy in
             ZStack {
                 if miniBarStyle == .coda, displayed == nil, leaving == nil,
+                   !coverExpired,
                    orientation.isLandscape,
                    entry != nil || (gated && expectsRow),
                    let settings {
@@ -1372,6 +1442,25 @@ struct AlohaCoverFlowRootOverlay: View {
                     // under us (Coda hidesNew,
                     // IOSMainWindow.swift:1270-1283).
                     ThemeBackdrop(settings: settings)
+                        .ignoresSafeArea()
+                }
+                // Stationary theme canvas under the push:
+                // Coda hides the page container outright
+                // while Cover Flow is up (hidesNew opacity
+                // 0, IOSMainWindow.swift:1425-1442), so the
+                // ordinary page under the row is never
+                // shown in landscape. Aloha's row backdrop
+                // travels with the row, so the strip it
+                // vacates exposed the white list page
+                // beneath mid-push — the white flash on
+                // every shortcut switch (Jack video
+                // 2026-12-16). This un-offset canvas is
+                // that hidden container: same theme, so
+                // the push reads as one surface.
+                if miniBarStyle == .coda, orientation.isLandscape,
+                   displayed != nil || leaving != nil,
+                   let canvas = shown?.settings ?? leaving?.settings ?? settings {
+                    ThemeBackdrop(settings: canvas)
                         .ignoresSafeArea()
                 }
                 // Leaving row under incoming row, both
@@ -1392,18 +1481,66 @@ struct AlohaCoverFlowRootOverlay: View {
                     screen(shown)
                         .offset(x: offset * proxy.size.width)
                 }
+                // A detail's own back wins over the root
+                // path back: details pushed by item
+                // destinations (collections cards/albums)
+                // are not in the tab's NavigationPath, so
+                // the root back read the collections base
+                // page and jumped to the library root
+                // instead of popping the detail back to
+                // 我的收藏 (Jack 2026-12-16). Dismiss pops
+                // exactly that one level, value-routed
+                // details included.
+                if usesRootBack, displayed != nil,
+                   let back = (shown?.isDetail == true ? shown?.onBack : nil)
+                       ?? rootBack {
+                    rootBackButton(back)
+                }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .ignoresSafeArea()
         .allowsHitTesting(displayed != nil && offset == 0 && leaving == nil)
-        .onAppear { sync() }
-        .onChange(of: entry?.owner) { _, _ in sync() }
-        .onChange(of: expected) { _, _ in sync() }
-        .onChange(of: orientation.isLandscape) { _, _ in sync() }
-        .onChange(of: miniBarStyle) { _, _ in sync() }
+        .onAppear { sync(); armCoverTimeout() }
+        .onChange(of: entry?.owner) { _, _ in sync(); armCoverTimeout() }
+        .onChange(of: expected) { _, _ in sync(); armCoverTimeout() }
+        // A turn re-arms the cover's expiry too: armed
+        // only on `expected`, a cover raised by
+        // rotating into landscape (row expected,
+        // publisher not yet landed) had no expiry
+        // running and could sit over the page as a
+        // blank screen (Jack 2026-12-16: 旋转空白）.
+        .onChange(of: orientation.isLandscape) { _, _ in sync(); armCoverTimeout() }
+        .onChange(of: miniBarStyle) { _, _ in sync(); armCoverTimeout() }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
+            // Fold / 180° turn: geometry moved while
+            // landscape stayed, so no onChange above
+            // fired. A row that should be up but is
+            // not (its sync was superseded mid-turn)
+            // is driven up again instead of leaving
+            // the page under the cover blank.
+            if entry != nil, displayed == nil {
+                lastSyncKey = nil
+                sync()
+            }
+        }
+    }
+
+    /// Arm the opaque cover's expiry for this
+    /// expected shortcut (see `coverExpired`): the
+    /// push is 0.38s, the row hold 0.35s, so a
+    /// publisher still missing after 0.8s is not
+    /// landing under this cover.
+    private func armCoverTimeout() {
+        coverExpired = false
+        coverToken += 1
+        let token = coverToken
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard token == coverToken, entry == nil,
+                  displayed == nil, leaving == nil else { return }
+            coverExpired = true
         }
     }
 
@@ -1427,7 +1564,17 @@ struct AlohaCoverFlowRootOverlay: View {
             return
         }
         if let entry {
-            if turningTo == entry.owner, displayed?.owner != entry.owner { return }
+            // No early return for a turn already
+            // heading here: `displayed` is set to the
+            // entry in the same sync that starts the
+            // push, so `turningTo` matching while
+            // `displayed` does not means that push
+            // was superseded (a turn/rotation cut it)
+            // and nothing is driving the row up —
+            // returning left the cover over a blank
+            // page. Fall through and push it now;
+            // the already-displayed case below still
+            // resumes its settle instead of restarting.
             if displayed?.owner == entry.owner {
                 turningTo = entry.owner
                 // Model offset is already 0 while the push
@@ -1561,17 +1708,45 @@ struct AlohaCoverFlowRootOverlay: View {
         }
     }
 
+    /// The root back button (IOSMainWindow.swift:
+    /// 1163-1180): 44 glass circle, chevron 18
+    /// semibold, top 6; leading 16 aligns with the
+    /// bottom chrome bar's margin (Jack 2026-12-15,
+    /// as the row's own button did). A detail pushed
+    /// outside the path (album/artist destinations)
+    /// falls back to its page's dismiss, the same
+    /// one-level pop.
+    private func rootBackButton(_ back: @escaping () -> Void) -> some View {
+        Button {
+            AlohaPageSlideDirection.set(false)
+            back()
+        } label: {
+            Image(systemName: "chevron.backward")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .glassSurface(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.string("coda.back"))
+        .padding(.leading, 16)
+        .padding(.top, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
     @ViewBuilder
     private func screen(_ entry: AlohaCoverFlowCenter.Entry) -> some View {
         AlohaCoverFlowScreen(
             title: entry.title, items: entry.items, rowID: entry.owner,
             isLoading: entry.isLoading, settings: entry.settings,
             player: entry.player, current: entry.current,
-            showsBack: entry.showsBack, allowsEmpty: entry.allowsEmpty,
+            allowsEmpty: entry.allowsEmpty,
             // PhoneCoverFlow.swift:536-543 emptyMessage:
             // playlists 暂无歌单, song rows 暂无歌曲.
-            emptyMessageKey: entry.current == .library && !entry.isDetail
-                ? "coda.noPlaylists" : "coda.noSongs",
+            emptyMessageKey: entry.emptyMessageKey
+                ?? (entry.current == .library && !entry.isDetail
+                    ? "coda.noPlaylists" : "coda.noSongs"),
             initialFocusID: center.focus[entry.owner],
             onFocus: { center.recordFocus($0, for: entry.owner) },
             // One bar only (Coda IOSMainWindow.swift:
@@ -1593,9 +1768,14 @@ struct AlohaCoverFlowRootOverlay: View {
                 if let onOpen = entry.onOpen { onOpen(index) }
                 else { entry.onPlay(index) }
             },
-            onBack: {
-                AlohaPageSlideDirection.set(false)
-                entry.onBack()
+            // Root mode: the one root back button above
+            // is the only back drawn (IOSMainWindow
+            // .swift:1163-1180); rows draw none.
+            onBack: usesRootBack ? nil : entry.onBack.map { back in
+                {
+                    AlohaPageSlideDirection.set(false)
+                    back()
+                }
             },
             onShortcut: { shortcut in
                 // No tab bar to switch in the plugin:
@@ -1617,9 +1797,9 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     let player: PlayerViewModel
     let current: AlohaCoverFlowShortcut?
     var isDetail: Bool = false
-    let showsBack: Bool
     let allowsEmpty: Bool
     var hasRow: Bool = true
+    var emptyMessageKey: String? = nil
     let onPlay: (Int) -> Void
     let onOpen: ((Int) -> Void)?
 
@@ -1633,9 +1813,36 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             isLoading: isLoading, settings: settings,
             player: player, current: current,
             isDetail: isDetail,
-            showsBack: showsBack, allowsEmpty: allowsEmpty,
+            allowsEmpty: allowsEmpty,
+            emptyMessageKey: emptyMessageKey,
             onPlay: onPlay, onOpen: onOpen,
-            onBack: { dismiss() })
+            onBack: backAction)
+    }
+
+    /// Back follows Coda's path, not this page's own
+    /// stack position (IOSMainWindow.swift:1015:
+    /// empty path -> no back; otherwise pop one).
+    /// The trailing shortcuts are destinations inside
+    /// the library tab (GlassTabBar.swift:375-380),
+    /// opened as `libraryPath = [destination]`
+    /// (IOSMainWindow.swift:1298-1304), so their back
+    /// lands on the library root. Aloha keeps those
+    /// sections as tabs / More destinations instead,
+    /// where `dismiss()` landed on More (or nowhere
+    /// at a tab root) — requesting the library
+    /// shortcut is the same landing here. A pushed
+    /// detail, and an ordinary pushed song list,
+    /// pop one page, as Coda's `popLast()` does.
+    private var backAction: (() -> Void)? {
+        if isDetail { return { dismiss() } }
+        switch current {
+        case .library:
+            return nil
+        case .cloud, .recents, .downloaded, .collections:
+            return { AlohaCoverFlowChrome.shared.request(.library) }
+        case .recommend, .explore, nil:
+            return { dismiss() }
+        }
     }
 
     func body(content: Content) -> some View {
@@ -1674,14 +1881,13 @@ private struct AlohaCoverFlowScreen: View {
     let settings: PluginSettings
     let player: PlayerViewModel
     let current: AlohaCoverFlowShortcut?
-    let showsBack: Bool
     let allowsEmpty: Bool
     var emptyMessageKey = "coda.noSongs"
     var initialFocusID: String? = nil
     var onFocus: (String) -> Void = { _ in }
     let onPlay: (Int) -> Void
     let onOpen: (Int) -> Void
-    let onBack: () -> Void
+    let onBack: (() -> Void)?
     let onShortcut: (AlohaCoverFlowShortcut) -> Void
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @Environment(\.colorScheme) private var scheme
@@ -1743,8 +1949,8 @@ private struct AlohaCoverFlowScreen: View {
                                        onPlay: onPlay, onOpen: onOpen)
                 }
                 titleBar(sideInset: sideInset)
-                if showsBack {
-                    backButton(sideInset: sideInset)
+                if let onBack {
+                    backButton(sideInset: sideInset, action: onBack)
                 }
                 // Coda IOSMainWindow.swift:1028-1042: the
                 // ONE LandscapeChromeBar is mounted at the
@@ -1807,9 +2013,14 @@ private struct AlohaCoverFlowScreen: View {
     }
 
     /// IOSMainWindow.swift:1174-1193: 44 glass circle,
-    /// chevron 18 semibold, leading sideInset, top 6.
-    private func backButton(sideInset: CGFloat) -> some View {
-        Button(action: onBack) {
+    /// chevron 18 semibold, top 6. Leading aligns with
+    /// the bottom chrome bar's 16pt margin (the centre
+    /// player was lengthened from the side margins,
+    /// Jack 2026-12-15; Coda's sideInset 52 on both
+    /// left the back button floating inboard of the
+    /// bar on every landscape page, Jack 2026-12-15).
+    private func backButton(sideInset: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             Image(systemName: "chevron.backward")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.primary)
@@ -1819,7 +2030,7 @@ private struct AlohaCoverFlowScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L.string("coda.back"))
-        .padding(.leading, sideInset)
+        .padding(.leading, 16)
         .padding(.top, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

@@ -53,33 +53,14 @@ final class CloudMusicSubscription: ObservableObject {
     /// model to ask. Set by every init; app and plugin each
     /// build one over the same data directory.
     @MainActor static weak var shared: CloudMusicSubscription?
-    /// 音乐类 listing: the 官方源 row follows the same
-    /// gate as its content — added address, or plugin
-    /// installed+enabled with its account card switched
-    /// on (Jack 2026-12-12: 打开账户卡片才显示, stopped
-    /// the always-show change).
-    var showsOfficialSourceRow: Bool {
-        // An added address keeps its row while switched
-        // off, so 使用此音源 can be turned back on from
-        // the detail page; the plugin row follows its
-        // account card (Jack 2026-12-12).
-        officialSourceURL != nil
-            || AlohaPluginManager.shared.officialSourcePluginActive
-    }
-
-    /// Channel listing for the 官方源 detail page
-    /// (播放渠道) when the source came from the 官方源
-    /// plugin instead of an added address: the last good
-    /// cached copy only. The host no longer fetches the
-    /// plugin's source document itself — its address is
-    /// the plugin's own, never hardcoded here (Jack
-    /// 2026-12-14: nothing built in); a fresh plugin-only
-    /// install has no cached copy and this stays empty
-    /// until the plugin exposes its listing or the
-    /// listener adds the address. Display/toggles only:
-    /// playback still goes through the plugin, so this
-    /// never feeds `makeResolver` (no duplicate host
-    /// channels beside the plugin's).
+    /// Channel listing for the 推荐音源 page when the
+    /// source came from the 映匣 plugin instead of an
+    /// added address: loaded from the plugin's declared
+    /// document address (`loadPluginChannels`), cached
+    /// for offline. Display/toggles/count only: playback
+    /// still goes through the plugin, so this never
+    /// feeds `makeResolver` (no duplicate host channels
+    /// beside the plugin's).
     @Published private(set) var pluginListing: CloudMusicListing = .empty
     @Published private(set) var pluginChannelsLoading = false
 
@@ -87,6 +68,43 @@ final class CloudMusicSubscription: ObservableObject {
     /// else the plugin's.
     var displayListing: CloudMusicListing {
         listing.channels.isEmpty ? pluginListing : listing
+    }
+
+    /// The `sites` of the retained subscription document,
+    /// for 爬虫音乐源 (Yingxia `MusicSpiderRows` over
+    /// `store.subscription.sites`, MusicSourcePages.swift:
+    /// 65-78). Aloha retains exactly one document — the
+    /// official source the listener added (or the plugin's
+    /// last cached copy) — so these are its sites, parsed
+    /// from the same bytes as the channel listing. A
+    /// channels-only document has none; nothing is bundled
+    /// and no other subscription is kept (stated gap: a
+    /// tvbox address that is not the official source is not
+    /// retained anywhere in Aloha today).
+    @Published private(set) var spiderSites: [MusicSpiderSite] = []
+    /// The document `spiderSites` came from; nil with no
+    /// added address and no cached plugin copy. The origin
+    /// is half of a site's mark id.
+    @Published private(set) var spiderOrigin: URL?
+    /// The document's `parses` services, for a marked
+    /// source's web-page playback (Yingxia
+    /// `Subscription.parseServices`, `WebPlayback.swift:19-34`).
+    @Published private(set) var spiderParses: [MusicSpiderParseService] = []
+
+    /// The marked sources, refreshed into the shared
+    /// registry whenever the document or a mark changes
+    /// (Yingxia `Store.refreshMusicSpiders`,
+    /// `App/Store.swift:751-754`).
+    func refreshSpiderRegistry() {
+        MusicSpiderRegistry.shared.refresh(
+            sites: spiderSites, origin: spiderOrigin,
+            parses: spiderParses)
+    }
+
+    private func applySpiderDocument(_ data: Data) {
+        let document = MusicSpiderDocument.parse(data)
+        spiderSites = document.sites
+        spiderParses = document.parses
     }
 
     private let dataDirectory: URL
@@ -128,8 +146,11 @@ final class CloudMusicSubscription: ObservableObject {
               let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme == "https" || url.scheme == "http" else { return }
         officialSourceURL = url
-        guard let data = try? Data(contentsOf: cacheURL),
-              let listing = try? CloudMusicListing.parse(data) else { return }
+        guard let data = try? Data(contentsOf: cacheURL) else { return }
+        applySpiderDocument(data)
+        spiderOrigin = url
+        refreshSpiderRegistry()
+        guard let listing = try? CloudMusicListing.parse(data) else { return }
         self.listing = listing
     }
 
@@ -150,6 +171,9 @@ final class CloudMusicSubscription: ObservableObject {
         try? data.write(to: cacheURL, options: .atomic)
         officialSourceURL = url
         self.listing = listing
+        applySpiderDocument(data)
+        spiderOrigin = url
+        refreshSpiderRegistry()
         lastRefresh = Date()
     }
 
@@ -163,6 +187,10 @@ final class CloudMusicSubscription: ObservableObject {
         officialSourceURL = nil
         listing = .empty
         pluginListing = .empty
+        spiderSites = []
+        spiderOrigin = nil
+        spiderParses = []
+        refreshSpiderRegistry()
         lastRefresh = nil
         try? FileManager.default.removeItem(at: sourceURLFile)
         try? FileManager.default.removeItem(at: cacheURL)
@@ -172,26 +200,53 @@ final class CloudMusicSubscription: ObservableObject {
         }
     }
 
-    /// Load the 官方源 plugin's channel list for the
-    /// detail page toggles, from the last good cached
-    /// copy beside the added-source cache (so the page
-    /// is not empty offline, and an install from before
-    /// the host stopped fetching the plugin's document
-    /// keeps its toggles). No-op when an address was
-    /// added (its listing already has the channels) or
-    /// the plugin is not installed. Nothing is fetched:
-    /// the document address belongs to the plugin.
+    /// Load the 映匣 plugin's channel list so 推荐音源
+    /// corresponds to the plugin's channels once it is
+    /// installed (Jack 2026-12-17). The document address
+    /// is the plugin's own declaration (manifest
+    /// `sources[].address`), never hardcoded here; the
+    /// last good copy is cached beside the added-source
+    /// cache so the page is not empty offline. No-op
+    /// when an address was added (its listing already
+    /// has the channels) or the plugin is not installed.
+    /// Display/toggles/count only: playback resolution
+    /// still goes through the plugin itself, so this
+    /// never feeds `makeResolver`.
     func loadPluginChannels() async {
         guard officialSourceURL == nil,
               AlohaPluginManager.shared.officialSourcePluginInstalled,
               !pluginChannelsLoading else { return }
         pluginChannelsLoading = true
         defer { pluginChannelsLoading = false }
+        let declared = AlohaPluginManager.shared
+            .plugin("aloha-channels")?.manifest.sources
+            .first(where: { $0.id == "aloha-original" })?.address
+            .flatMap { $0.isEmpty ? nil : URL(string: $0) }
         if pluginListing.channels.isEmpty,
            let data = try? Data(contentsOf: pluginCacheURL),
            let cached = try? CloudMusicListing.parse(data) {
             pluginListing = cached
+            if spiderOrigin == nil, let declared {
+                applySpiderDocument(data)
+                spiderOrigin = declared
+                refreshSpiderRegistry()
+            }
         }
+        guard let declared else { return }
+        var request = URLRequest(url: declared)
+        request.timeoutInterval = 10
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let parsed = try? CloudMusicListing.parse(data),
+              !parsed.channels.isEmpty else { return }
+        pluginListing = parsed
+        applySpiderDocument(data)
+        spiderOrigin = declared
+        refreshSpiderRegistry()
+        try? FileManager.default.createDirectory(
+            at: dataDirectory, withIntermediateDirectories: true)
+        try? data.write(to: pluginCacheURL, options: .atomic)
     }
 
     private var pluginCacheURL: URL {
@@ -212,6 +267,9 @@ final class CloudMusicSubscription: ObservableObject {
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let listing = try? CloudMusicListing.parse(data) else { return }
             self.listing = listing
+            self.applySpiderDocument(data)
+            self.spiderOrigin = officialSourceURL
+            self.refreshSpiderRegistry()
             self.lastRefresh = Date()
             try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
             try? data.write(to: cacheURL, options: .atomic)
@@ -290,7 +348,8 @@ final class CloudMusicSubscription: ObservableObject {
             // ext/plugin routes stay serial fallbacks in
             // order, as they were behind the host channels.
             routes: MusicRoutes(order: extraOrder, primaries: 0),
-            prober: prober
+            prober: prober,
+            lossyFirstProviders: settings.lossyFirstProviders
         )
     }
 }

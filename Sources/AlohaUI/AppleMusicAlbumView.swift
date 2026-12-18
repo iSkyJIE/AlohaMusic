@@ -21,6 +21,26 @@ struct AppleMusicAlbumView: View {
     @State private var tracks: [AppleMusicMetadata] = []
     @State private var isLoading = false
     @State private var loadFailed = false
+    @State private var filter = ""
+    /// 沉浸: Coda album interface (Jack 2026-12-16);
+    /// 经典 keeps Yingxia's album page. Metadata only:
+    /// the action row shows for the … menu's 查看歌手
+    /// (the one Coda album item that truly connects,
+    /// AlbumDetailView.swift:236-240); star and play
+    /// stay disabled — no Apple subscription backend
+    /// (Coda canSave needs support + login, :225) and
+    /// no audio to play. 专辑简介/切换平台/下载全部
+    /// have no host data, so no fake items.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var displayedTracks: [AppleMusicMetadata] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard immersive, !query.isEmpty else { return tracks }
+        return tracks.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+                || ($0.displayArtist ?? "").localizedCaseInsensitiveContains(query)
+        }
+    }
 
     /// The details line: artist · year · genre · track count.
     private var detailsText: String {
@@ -61,6 +81,31 @@ struct AppleMusicAlbumView: View {
                 // (`MusicMiniPlayer.swift:36`): max(4, 150 * 0.12)
                 // = 18. (No buttons: metadata-only tracks have
                 // no play action.)
+                if immersive {
+                    AlohaCodaCollectionHeader(
+                        coverURL: metadata.artworkURL,
+                        title: metadata.title,
+                        subtitle: metadata.artist ?? L.string("collection.album"),
+                        metadata: [metadata.year, metadata.genre,
+                                   metadata.trackCount.map { String(format: L.string("coda.songCount"), $0) }]
+                            .compactMap { $0 }.joined(separator: " · "),
+                        filter: $filter,
+                        searchPlaceholderKey: "coda.searchInAlbum",
+                        searchDisabled: isLoading,
+                        isSaved: false, canSave: false,
+                        canPlay: false,
+                        showsActions: !(metadata.artist ?? "").isEmpty,
+                        accent: .primary
+                    ) {
+                        if let artist = metadata.artist, !artist.isEmpty {
+                            Button { viewModel.artistDestination = artist } label: {
+                                Label(L.string("coda.viewArtist"),
+                                      menuIcon: "person.fill")
+                            }
+                        }
+                    }
+                    .padding(.bottom, 12)
+                } else {
                 HStack(alignment: .center, spacing: 19.6) {
                     if let cover = metadata.artworkURL {
                         AsyncImage(url: cover) { image in
@@ -110,6 +155,7 @@ struct AppleMusicAlbumView: View {
                     }
                 }
                 .padding(.bottom, 24)
+                }
             // (1.0.52) No List any more: a ScrollView has no
             // separators or row backgrounds to clear, so the
             // `.listRowBackground` / `.listRowSeparator`
@@ -134,8 +180,18 @@ struct AppleMusicAlbumView: View {
                 Button(L.string("collection.retry")) {
                     Task { await loadTracks() }
                 }
-            } else if !tracks.isEmpty {
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            } else if immersive, !tracks.isEmpty, displayedTracks.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 40, weight: .regular))
+                        .foregroundStyle(.tertiary)
+                    Text(L.string("coda.noMatchingSongs")).font(.headline)
+                    Text(L.string("coda.noMatchingSongsHint"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 180)
+            } else if !displayedTracks.isEmpty {
+                ForEach(Array(displayedTracks.enumerated()), id: \.element.id) { index, track in
                         // Yingxia `MusicTrackRow` (`MusicView.swift:473`), numbered form: number
                         // `.subheadline` monospacedDigit secondary in an art×0.6 column, title
                         // `.headline`, subtitle `.subheadline` secondary (artist only on numbered rows),
@@ -144,14 +200,28 @@ struct AppleMusicAlbumView: View {
                         // no activity mark or heart here.) The number is always the row's position
                         // (Yingxia `MusicView.swift:893`: `number: index + 1`), never the iTunes track
                         // number — that one repeats across discs.
-                        HStack(spacing: 14) {
+                        HStack(spacing: immersive ? 12 : 14) {
+                            if immersive {
+                                Group {
+                                    if let cover = metadata.artworkURL {
+                                        AsyncImage(url: cover) { image in image.resizable().scaledToFill() }
+                                            placeholder: { Color.secondary.opacity(0.2) }
+                                    } else {
+                                        Image(systemName: "music.note")
+                                            .background(Color.secondary.opacity(0.2))
+                                    }
+                                }
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            } else {
                             Text("\(index + 1)")
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .frame(width: 48 * 0.6, alignment: .trailing)
-                            VStack(alignment: .leading, spacing: 3) {
+                            }
+                            VStack(alignment: .leading, spacing: immersive ? 4 : 3) {
                                 Text(track.title)
-                                    .font(.headline)
+                                    .font(immersive ? .body.weight(.medium) : .headline)
                                     .lineLimit(1)
                                 if let artist = track.displayArtist {
                                     Text(artist)
@@ -170,7 +240,19 @@ struct AppleMusicAlbumView: View {
                                 .foregroundStyle(.secondary)
                             }
                         }
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, immersive ? 12 : 0)
+                        .padding(.vertical, immersive ? 8 : 10)
+                        .frame(height: immersive ? 64 : nil)
+                        .overlay(alignment: .bottom) {
+                            if immersive, index + 1 < displayedTracks.count {
+                                Rectangle().fill(Color.primary.opacity(0.06))
+                                    .frame(height: 0.5)
+                                    .padding(.leading, 72)
+                                    .padding(.trailing, 12)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .padding(.horizontal, immersive ? 8 : 0)
                     }
                     // (1.0.52) Yingxia's numbered-row rhythm
                     // (`MusicView.swift:387,521`): 2pt between rows,
@@ -183,7 +265,7 @@ struct AppleMusicAlbumView: View {
         // Yingxia `pageContainer` (`GlassKit.swift:735-740`): 16pt
         // on all sides, content capped at 1240pt wide — same as
         // the liked page since 1.0.47.
-        .padding(16)
+        .padding(immersive ? 0 : 16)
         .frame(maxWidth: 1240)
         .frame(maxWidth: .infinity)
         }
@@ -194,7 +276,10 @@ struct AppleMusicAlbumView: View {
         // `.scrollContentBackground` modifiers are gone with the
         // List; the stack's own spacing is the 2pt now.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .background {
+            if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        }
+        .modifier(AlohaDetailArtworkBackground(artworkURL: metadata.artworkURL, enabled: immersive))
         .navigationTitle(metadata.title)
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.

@@ -197,21 +197,27 @@ extension View {
     /// selected values only) does not paint normal row text
     /// accent — Jack 2026-12-14 plugin settings screenshot:
     /// account / library titles and values all pink.
-    func settingsFormRowButton() -> some View { buttonStyle(.plain) }
+    func settingsFormRowButton() -> some View { buttonStyle(KubaiRowButtonStyle()) }
 }
 
-/// Yingxia `SettingsIcon` (App/SettingsView.swift:823-854) +
-/// `FormMetrics` (:540-546): kubai artwork 30*1.12=33.6 in a
+/// Yingxia `SettingsIcon` (App/SettingsView.swift:838-869) +
+/// `FormMetrics`: kubai artwork 30*1.12=33.6 in a
 /// 30 frame, no plate, grey-tint rows desaturate coloured
 /// art; system symbol 14 semibold on tertiarySystemFill
-/// 30x30 radius 7.8.
+/// 30x30 radius 7.8. The artwork draws through
+/// `KubaiGlyph` so row icons play their Yingxia motion on
+/// press whole-project (Jack 2026-12-17); size, grey rule
+/// and layout unchanged.
 struct SettingsIconTile: View {
     let symbol: String
     var tint: Color = .gray
+    @Environment(\.iconActive) private var active
     @AppStorage(IconStyle.key) private var style = IconStyle.kubai
     var body: some View {
         if style == .kubai, let artwork = KubaiSymbols.artwork(symbol, tint: tint) {
-            IconStyle.image(artwork).resizable().interpolation(.high).scaledToFit()
+            KubaiGlyph(name: artwork, side: 30 * 1.12,
+                       active: active,
+                       enabled: !(tint == .gray && !artwork.hasSuffix("-gray")))
                 .frame(width: 30 * 1.12, height: 30 * 1.12)
                 .grayscale(tint == .gray && !artwork.hasSuffix("-gray") ? 1 : 0)
                 .frame(width: 30, height: 30)
@@ -401,10 +407,10 @@ private struct SettingsGlassPageContent<Content: View>: View {
 //      "Use My Lyrics Server" 开关 + "Server Address" 行，进编
 //      辑器（HTTPS 地址，{title}/{artist}/{album}/{duration}
 //      占位或查询项，返回 LRC/TTML/JSON）。
-//   6. 洛雪音乐自定义源 (LXSourcesSection).
-//   7. 音乐扩展 (ExtSourcesSection).
-//   8. 音乐服务器 (MusicServersSection, 1.0.93).
-//   9. 本地音乐 (MusicLocalFoldersSection, 1.0.93, last).
+//   6. 音乐源 row to 来源与账号, last (Yingxia
+//      MusicPlayerViews.swift:1168-1187; no LX /
+//      extensions / servers / local sections here —
+//      they live on the Sources page).
 //
 // The source-health section is gone (1.0.9): the `healthStore`
 // init parameter is kept only so AlohaModule's call site
@@ -414,65 +420,68 @@ private struct SettingsGlassPageContent<Content: View>: View {
 // player reads the live settings); no restart is needed.
 
 enum SettingsRoute: Hashable {
-    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins
+    case iCloud, appearance, music, playback, lyrics, sources, backup, diagnostics, storage, accounts, plugins, about
 }
 
-/// The settings tab's pushed route, held outside the view:
-/// backgrounding can rebuild the tab hierarchy (size-class
-/// flip on Duo), and a `@State` route reset to nil then,
-/// dropping Jack from 插件源 back to the settings root on
-/// return (2026-12-14). In-memory only — a fresh launch
-/// still opens at the settings root. Coda carries this in
-/// its navigation path instead (value links,
-/// SettingsView.swift:101-112 in Wow-CaiCai/Coda); Aloha's
-/// settings tiles set a route, so the route itself is what
-/// must survive the rebuild.
+/// Settings navigation carries VALUES in the stack path,
+/// Coda's way (`Destination.settings(SettingsPage)`,
+/// Navigation.swift:148-174, registered once on the stack
+/// at :195-203). The previous construction set a shared
+/// singleton route/subroute and pushed with
+/// `navigationDestination(item:)` inside the settings
+/// page: the pushed value landed in the plugin stack's
+/// path with no `for:` registration to resolve it after a
+/// hierarchy rebuild, and a route left over from an
+/// earlier visit re-pushed its page when Settings was
+/// re-entered — cards and options landing on the wrong
+/// page in the Gnoix plugin's More -> Settings (Jack
+/// 2026-12-16). Value links resolve from the one
+/// registration in `settingsContent`, and the path the
+/// stack already holds is the only state.
 @MainActor
-final class AlohaSettingsRouteStore: ObservableObject {
-    static let shared = AlohaSettingsRouteStore()
-    @Published var route: SettingsRoute?
-}
-
-/// Second-level settings page (inside a SettingsRoute page),
-/// held outside the view for the same reason: valueless
-/// `NavigationLink`s are not in the navigation path, so a
-/// hierarchy rebuild on returning from the background
-/// dropped every settings subpage back to the settings
-/// root (Jack 2026-12-14, all items). Coda's links carry
-/// values into its path (SettingsView.swift:101-112 in
-/// Wow-CaiCai/Coda); here the pushed page's id survives
-/// the rebuild and re-presents. A nil write while the
-/// scene is not active is the rebuild tearing the
-/// destination down, not the user backing out, so it is
-/// ignored — backing out only happens while active.
-@MainActor
-final class AlohaSettingsSubrouteStore: ObservableObject {
+final class AlohaSettingsSubrouteStore {
     static let shared = AlohaSettingsSubrouteStore()
-    @Published var current: String?
+    /// Second-level destination builders, keyed by link
+    /// id. The link registers its builder when it appears;
+    /// the single `for:` registration in `settingsContent`
+    /// resolves the pushed id through here. The registry
+    /// outlives a hierarchy rebuild in-process, so a
+    /// subpage already in the path still resolves even
+    /// before its (covered) link row re-appears.
+    private var builders: [String: () -> AnyView] = [:]
 
-    func binding(id: String, sceneActive: Bool) -> Binding<AlohaSettingsSubrouteID?> {
-        Binding(get: { self.current == id ? AlohaSettingsSubrouteID(id: id) : nil },
-                set: { if $0 == nil, sceneActive, self.current == id { self.current = nil } })
+    func register(id: String, builder: @escaping () -> AnyView) {
+        builders[id] = builder
+    }
+
+    func destination(id: String) -> AnyView? {
+        builders[id]?()
     }
 }
 
 struct AlohaSettingsSubrouteID: Identifiable, Hashable { let id: String }
 
-/// A settings row that pushes `destination`, preserving
-/// the push across background hierarchy rebuilds (see
-/// `AlohaSettingsSubrouteStore`). Form rows get the
-/// chevron a `NavigationLink` drew; card/toolbar rows
-/// already carry their own, so they opt out.
+/// A settings row that pushes `destination` as a path
+/// value (see `AlohaSettingsSubrouteStore`). Form rows
+/// get the chevron a `NavigationLink` drew; card/toolbar
+/// rows already carry their own, so they opt out.
 struct AlohaPreservedSettingsLink<Destination: View, Label: View>: View {
     let id: String
     var showsChevron = true
     @ViewBuilder var destination: () -> Destination
     @ViewBuilder var label: () -> Label
-    @ObservedObject private var store = AlohaSettingsSubrouteStore.shared
-    @Environment(\.scenePhase) private var scenePhase
+    /// Row-wide press for the label's Kubai artwork:
+    /// Form/List NavigationLinks do not drive a custom
+    /// ButtonStyle's isPressed, so publish iconActive
+    /// from a non-consuming press observer too (Jack
+    /// 2026-12-17). Not a SwiftUI gesture: the simultaneous
+    /// DragGesture(minimumDistance: 0) first shipped in
+    /// dev325 ate taps on the enclosing link (More cards
+    /// needed several taps, Jack 2026-12-17 19:01 HST).
+    @State private var pressing = false
 
     var body: some View {
-        Button { store.current = id } label: {
+        NavigationLink(value: AlohaSettingsSubrouteID(id: id)) {
             if showsChevron {
                 HStack(spacing: 8) {
                     label()
@@ -486,9 +495,16 @@ struct AlohaPreservedSettingsLink<Destination: View, Label: View>: View {
                 label()
             }
         }
-        .buttonStyle(.plain)
-        .navigationDestination(item: store.binding(id: id, sceneActive: scenePhase == .active)) { _ in
-            destination()
+        // KubaiRowButtonStyle, not .plain: plain here
+        // overrode the caller's row style and published
+        // no iconActive, so kind-row artwork never played
+        // on tap/press (Jack 2026-12-17, dev322).
+        .buttonStyle(KubaiRowButtonStyle())
+        .environment(\.iconActive, pressing)
+        .background { KubaiPressObserver(pressing: $pressing) }
+        .navigationLinkIndicatorVisibility(.hidden)
+        .onAppear {
+            AlohaSettingsSubrouteStore.shared.register(id: id) { AnyView(destination()) }
         }
     }
 }
@@ -531,13 +547,27 @@ struct SettingsView: View {
     /// Plugin main-navigation tab: already inside a stack,
     /// so no own NavigationStack / Done (sheet keeps both).
     let embedded: Bool
-    /// App settings tab: route survives hierarchy rebuilds.
+    /// Kept for call sites; settings pushes are path
+    /// values now, so the stack's own path preserves them.
     let preservesRoute: Bool
     /// Home empty state deep links (Jack 2026-12-12): open
     /// straight at 来源与账号 / 插件.
     let startsAtRoute: SettingsRoute?
+    /// Hosting stack's path, when the caller has one:
+    /// the four tiles that share a Form row two-by-two
+    /// (iCloud/外观, 播放/外观) push by appending their
+    /// route value here. Two `NavigationLink(value:)`
+    /// in one List/Form row both fire on a tap anywhere
+    /// in the row — the stack went two pages deep and
+    /// Back landed on the sibling card's page instead
+    /// of Settings (Jack 2026-12-16, plugin). Buttons
+    /// with the card style scope the tap to the tile.
+    /// Nil in a sheet: the plugin sheet pushes on its
+    /// own stack path below; other sheet hosts fall
+    /// back to the item push.
+    let navPath: Binding<NavigationPath>?
+    @State private var ownPath = NavigationPath()
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     /// Platform accounts (Coda 0.1.6 MusicAccountsSection):
     /// platforms exist only while a plugin provides them.
@@ -546,12 +576,15 @@ struct SettingsView: View {
     /// and avatar refresh the moment a plugin is installed,
     /// enabled or removed (Jack 2026-12-12).
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
+    /// Deep-link entry only (`startsAtRoute`): the one
+    /// item push left, seeded at init and local to this
+    /// page — never the shared store that re-pushed a
+    /// stale page on re-entry. Cards push path values.
     @State private var route: SettingsRoute?
-    @ObservedObject private var routeStore = AlohaSettingsRouteStore.shared
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingLyricsServerEditor = false
 
-    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = true) {
+    init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = true, navPath: Binding<NavigationPath>? = nil) {
         self.settingsStore = settingsStore
         self.subscription = subscription
         self.lxSources = lxSources
@@ -565,27 +598,12 @@ struct SettingsView: View {
         self.embedded = embedded
         self.preservesRoute = preservesRoute
         self.startsAtRoute = startsAtRoute
+        self.navPath = navPath
         _route = State(initialValue: startsAtRoute)
     }
 
-    private var routeBinding: Binding<SettingsRoute?> {
-        // A nil write while not active is a background
-        // hierarchy rebuild tearing the destination down,
-        // not backing out (that only happens while
-        // active) — ignoring it keeps the subpage up on
-        // return (Jack 2026-12-14).
-        preservesRoute
-            ? Binding(get: { routeStore.route },
-                      set: { if $0 != nil || scenePhase == .active { routeStore.route = $0 } })
-            : $route
-    }
-
-    private func setRoute(_ newRoute: SettingsRoute?) {
-        if preservesRoute { routeStore.route = newRoute } else { route = newRoute }
-    }
-
     private var languageCode: String {
-        AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans"
+        AppLanguage.resolvedLanguage()
     }
 
     var body: some View {
@@ -600,7 +618,7 @@ struct SettingsView: View {
         } else {
         // Plugin sheet/host: keep its own stack
         // (subpages push inside) and Done.
-        NavigationStack {
+        NavigationStack(path: $ownPath) {
             settingsContent
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -613,24 +631,28 @@ struct SettingsView: View {
         #endif
     }
 
+    private func pushRoute(_ route: SettingsRoute) {
+        if let navPath {
+            navPath.wrappedValue.append(route)
+            return
+        }
+        #if ALOHA_APP
+        self.route = route
+        #else
+        if embedded { self.route = route } else { ownPath.append(route) }
+        #endif
+    }
+
     private var settingsContent: some View {
             Group { if startsAtMusicSettings { musicSettingsPage } else { settingsForm } }
-            .navigationDestination(item: routeBinding) { route in
-                switch route {
-                case .iCloud: AlohaICloudSyncView(settingsStore: settingsStore, dataDirectory: dataDirectory)
-                case .appearance: appearancePage
-                case .music: musicSettingsPage
-                case .playback: playbackPage
-                case .lyrics: lyricsPage
-                case .sources: sourcesPage
-                case .backup: AlohaBackupView(settingsStore: settingsStore, subscription: subscription,
-                                              dataDirectory: dataDirectory,
-                                              lxSources: lxSources, extSources: extSources)
-                case .diagnostics: AlohaDiagnosticsView(settingsStore: settingsStore)
-                case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory, viewModel: viewModel)
-                case .accounts: AlohaAccountsView(settingsStore: settingsStore)
-                case .plugins: AlohaPluginsView(settingsStore: settingsStore)
-                }
+            .navigationDestination(for: SettingsRoute.self) { route in
+                routeDestination(route)
+            }
+            .navigationDestination(for: AlohaSettingsSubrouteID.self) { subroute in
+                AlohaSettingsSubrouteStore.shared.destination(id: subroute.id)
+            }
+            .navigationDestination(item: $route) { route in
+                routeDestination(route)
             }
             .navigationTitle(L.string("settings.title"))
             .navigationBarTitleDisplayMode(.inline)
@@ -641,12 +663,27 @@ struct SettingsView: View {
                 LyricsServerEditorView(settingsStore: settingsStore)
             }
             .alohaPluginInterfaceHost()
-            .onAppear {
-                if preservesRoute, let startsAtRoute, routeStore.route == nil {
-                    routeStore.route = startsAtRoute
-                }
-            }
             .task { await AlohaPluginManager.shared.bootstrap() }
+    }
+
+    @ViewBuilder
+    private func routeDestination(_ route: SettingsRoute) -> some View {
+        switch route {
+        case .iCloud: AlohaICloudSyncView(settingsStore: settingsStore, dataDirectory: dataDirectory)
+        case .appearance: appearancePage
+        case .music: musicSettingsPage
+        case .playback: playbackPage
+        case .lyrics: lyricsPage
+        case .sources: sourcesPage
+        case .backup: AlohaBackupView(settingsStore: settingsStore, subscription: subscription,
+                                      dataDirectory: dataDirectory,
+                                      lxSources: lxSources, extSources: extSources)
+        case .diagnostics: AlohaDiagnosticsView(settingsStore: settingsStore)
+        case .storage: AlohaStorageDetailView(settingsStore: settingsStore, dataDirectory: dataDirectory, viewModel: viewModel)
+        case .accounts: AlohaAccountsView(settingsStore: settingsStore)
+        case .plugins: AlohaPluginsView(settingsStore: settingsStore)
+        case .about: AlohaAboutView(settingsStore: settingsStore)
+        }
     }
 
     /// The settings form. (1.0.120) Switches, picker values
@@ -698,14 +735,11 @@ struct SettingsView: View {
             // (1.0.141) Tappable into the platform accounts page
             // (Coda MusicAccountsSection); the subtitle is the
             // logged-in platform/nickname, or 未登录.
-            Button {
-                accountStore.reload()
-                // Always the account page (platform cards +
-                // 登录/导出/导入 actions group, Coda
-                // MusicAccountsSection.swift:104-144); never
-                // the install-plugin popup (Jack 2026-12-12).
-                setRoute(.accounts)
-            } label: {
+            // Always the account page (platform cards +
+            // 登录/导出/导入 actions group, Coda
+            // MusicAccountsSection.swift:104-144); never
+            // the install-plugin popup (Jack 2026-12-12).
+            NavigationLink(value: SettingsRoute.accounts) {
                 HStack(spacing: 14) {
                     AlohaAccountAvatar(accent: settingsStore.settings.themeAccent,
                                        record: accountStore.accountCardIdentity?.record)
@@ -724,18 +758,21 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .settingsFormRowButton()
+            .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityIdentifier("settings.account")
+            .onAppear { accountStore.reload() }
         }
     }
 
     private var storageSection: some View {
         Section {
-            Button { setRoute(.storage) } label: {
+            NavigationLink(value: SettingsRoute.storage) {
                 AlohaStorageCard(dataDirectory: dataDirectory,
                                  accent: settingsStore.settings.themeAccent,
                                  cyan: settingsStore.settings.themeCyan)
             }
             .buttonStyle(AlohaSettingsCardButtonStyle())
+            .navigationLinkIndicatorVisibility(.hidden)
             .settingsCardRow()
         }
     }
@@ -746,14 +783,14 @@ struct SettingsView: View {
         // no chevron. 外观 takes Trakt's slot (Jack).
         Section {
             HStack(spacing: 12) {
-                Button { setRoute(.iCloud) } label: {
+                Button { pushRoute(.iCloud) } label: {
                     AlohaStatusTile(artwork: "k-cloud-blue",
                                     title: L.string("settings.iCloud.title"),
                                     status: AlohaCloudSync.statusText,
                                     dotColor: AlohaCloudSync.statusText == L.string("settings.iCloud.on")
                                         ? settingsStore.settings.themeAccent : nil)
                 }
-                Button { setRoute(.appearance) } label: {
+                Button { pushRoute(.appearance) } label: {
                     AlohaStatusTile(artwork: "k-palette-purple",
                                     title: L.string("settings.appearance.card"),
                                     status: settingsStore.settings.theme.title,
@@ -761,6 +798,7 @@ struct SettingsView: View {
                 }
             }
             .buttonStyle(AlohaSettingsCardButtonStyle())
+            .navigationLinkIndicatorVisibility(.hidden)
             .settingsCardRow()
         }
     }
@@ -772,18 +810,19 @@ struct SettingsView: View {
     private var generalSection: some View {
         Section {
             HStack(spacing: 10) {
-                Button { setRoute(.playback) } label: {
+                Button { pushRoute(.playback) } label: {
                     AlohaShortcutTile(artwork: "k-sliders-indigo",
                                       title: L.string("settings.playback.title"))
                 }
                 .accessibilityIdentifier("settings.playback")
-                Button { setRoute(.appearance) } label: {
+                Button { pushRoute(.appearance) } label: {
                     AlohaShortcutTile(artwork: "k-palette-purple",
                                       title: L.string("settings.appearance.card"))
                 }
                 .accessibilityIdentifier("settings.appearance")
             }
             .buttonStyle(AlohaSettingsCardButtonStyle())
+            .navigationLinkIndicatorVisibility(.hidden)
             .settingsCardRow()
         } header: {
             Text(L.string("settings.general"))
@@ -792,17 +831,19 @@ struct SettingsView: View {
 
     private var librarySection: some View {
         Section {
-            Button { setRoute(.sources) } label: {
+            NavigationLink(value: SettingsRoute.sources) {
                 settingsRow(symbol: "square.grid.2x2.fill", tint: .indigo,
                             title: L.string("settings.sourcesAccounts.title"),
                             value: sourcesCountText)
             }
             .settingsFormRowButton()
-            Button { setRoute(.backup) } label: {
+            .navigationLinkIndicatorVisibility(.hidden)
+            NavigationLink(value: SettingsRoute.backup) {
                 settingsRow(symbol: "externaldrive.badge.timemachine", tint: .indigo,
                             title: L.string("settings.backup.title"))
             }
             .settingsFormRowButton()
+            .navigationLinkIndicatorVisibility(.hidden)
         } header: {
             Text(L.string("settings.library"))
         }
@@ -810,12 +851,26 @@ struct SettingsView: View {
 
     private var advancedSection: some View {
         Section {
-            Button { setRoute(.diagnostics) } label: {
+            NavigationLink(value: SettingsRoute.diagnostics) {
                 settingsRow(symbol: "doc.text.magnifyingglass", tint: .gray,
                             title: L.string("settings.diagnostics.title"),
                             value: "\(AlohaDiagnostics.shared.entries.count)")
             }
             .settingsFormRowButton()
+            .navigationLinkIndicatorVisibility(.hidden)
+            // Coda SettingsView.swift:64-67: 运行日志 then
+            // 关于 (info.circle) in the same section
+            // (Jack 2026-12-15). Icon follows both icon
+            // styles: Kubai k-info-blue / system info.circle
+            // (Yingxia SettingsView.swift:669,1339 tint .blue;
+            // Jack 2026-12-16).
+            NavigationLink(value: SettingsRoute.about) {
+                settingsRow(symbol: "info.circle", tint: .blue,
+                            title: L.string("about.title"),
+                            value: AlohaAboutInfo.version)
+            }
+            .settingsFormRowButton()
+            .navigationLinkIndicatorVisibility(.hidden)
         } header: {
             Text(L.string("settings.advanced"))
         }
@@ -850,12 +905,13 @@ struct SettingsView: View {
 
     /// Right-side count on the 来源与账号 row: the same
     /// total the page hero shows (musicCount + accountCount
-    /// in AlohaSourcesAccountsView). 官方源 is ONE row, not
-    /// its 6 channels (Jack 2026-12-12); account cards
-    /// count once per card, aloha-channels grouped to one
+    /// in AlohaSourcesAccountsView). 推荐音源 counts its
+    /// channels (Yingxia musicSection count,
+    /// SourcesLibraryView.swift:911); account cards count
+    /// once per card, aloha-channels grouped to one
     /// (AlohaAccounts cardEntries).
     private var sourcesCountText: String {
-        let music = (subscription.showsOfficialSourceRow ? 1 : 0)
+        let music = subscription.displayListing.channels.count
             + (lxSources?.sources.count ?? 0)
             + (extSources?.extensions.count ?? 0)
             + (ownModel?.servers.count ?? 0)
@@ -899,16 +955,14 @@ struct SettingsView: View {
                 lyricsInNowPlayingSection
                 music140TtmlSection
                 music140LyricsServerSection
-                if let lxSources {
-                    LXSourcesSection(settingsStore: settingsStore, store: lxSources)
-                }
-                if let extSources {
-                    ExtSourcesSection(settingsStore: settingsStore, store: extSources)
-                }
-                if let ownModel {
-                    MusicServersSection(own: ownModel, settingsStore: settingsStore)
-                    MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore)
-                }
+                // Yingxia MusicSettingsView ends at the
+                // Music Sources row (MusicPlayerViews.swift:
+                // 1168-1187): LX / extensions / servers /
+                // local live only on the Sources page
+                // (MusicOwnSettings.swift:337-376), no
+                // sections of their own here (Jack
+                // 2026-12-17, LX Music Source still shown).
+                musicSourcesSection
             }
             .settingsGlassRows(store: settingsStore, glow: true)
         }
@@ -916,6 +970,37 @@ struct SettingsView: View {
         .task { await subscription.loadPluginChannels() }
         .navigationTitle(L.string("settings.title"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Yingxia Music Settings' last row (MusicPlayerViews
+    /// .swift:1168-1187, note :1223-1230): no LX section in
+    /// Music Settings — LX sources live on the Sources page
+    /// (MusicOwnSettings.swift:337-376), and this row goes
+    /// there. Aloha pushes its 来源与账号 page as a path
+    /// value through the one settingsContent registration,
+    /// so IPA, plugin tab and plugin sheet all resolve it
+    /// and Back returns here. Nothing below it: LX /
+    /// extensions / servers / local sections were
+    /// removed 2026-12-17 (Jack: LX Music Source still
+    /// shown here); they live on the Sources page.
+    private var musicSourcesSection: some View {
+        Section {
+            AlohaPreservedSettingsLink(id: "music-settings-sources") {
+                sourcesPage
+            } label: {
+                HStack {
+                    Text(L.string("music.sources.title"))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(L.string("music.sources.value"))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("music.settings.sources")
+        } footer: {
+            Text(L.string("music.sources.note"))
+        }
     }
 
     #if !ALOHA_APP
@@ -960,7 +1045,7 @@ struct SettingsView: View {
                         .navigationBarTitleDisplayMode(.inline)
                 } label: {
                     HStack {
-                        Label(L.string("sound.title"), systemImage: "slider.vertical.3")
+                        SettingsFormLabel(symbol: "slider.vertical.3", tint: .purple, title: L.string("sound.title"))
                         Spacer()
                         Text(MusicSoundController.shared.summary)
                             .foregroundStyle(.secondary)
@@ -1057,6 +1142,7 @@ struct SettingsView: View {
         Form {
             Group {
                 controlsStyleSection
+                AlohaAutoMixEntrySection(settingsStore: settingsStore)
                 lyricsAppearanceSection
                 lyricsInNowPlayingSection
                 ttmlSection
@@ -1128,9 +1214,8 @@ struct SettingsView: View {
             viewModel: viewModel,
             channelsPage: AnyView(
                 AlohaOfficialSourcePage(settingsStore: settingsStore,
-                                        subscription: subscription) {
-                    channelsSection
-                }))
+                                        subscription: subscription,
+                                        lxSources: lxSources)))
     }
 
     // MARK: - 1. Audio quality
@@ -1825,11 +1910,15 @@ struct AlohaStorageCard: View {
                 .clipShape(Capsule())
             }
             .frame(height: 12)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) { legends }
-                VStack(alignment: .leading, spacing: 6) { legends }
-            }
-            .font(.footnote)
+            // Legend always one horizontal row (Jack
+            // 2026-12-16): Yingxia FlowLayout legend
+            // (SettingsDashboard.swift:260-268) never
+            // stacks vertically; shrink to fit narrow
+            // widths instead of falling to a VStack.
+            HStack(spacing: 10) { legends }
+                .font(.footnote)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
         }
         .padding(.horizontal, 24).padding(.vertical, 16)
         .contentPanel(cornerRadius: 24)
@@ -1886,11 +1975,11 @@ struct AlohaStorageCard: View {
 // log; 下载索引 = downloads index/collections/pending + Artwork;
 // 应用本体 = the Aloha bundle (app bundle / plugin framework);
 // 设置与其他 = the rest of the data directory (playlists,
-// favorites, history, LX/ext scripts, lyrics). Gaps, not invented:
-// Coda's 歌曲缓存 + cache toggle/limit (StorageSpaceView.swift:
-// 80-104) — Aloha has no streaming song cache; 账号资料
-// (StorageUsage.swift:9) — Aloha keeps server credentials in the
-// Keychain, no account files to measure. Frame/theme stay Jack's:
+// favorites, history, LX/ext scripts, lyrics). 歌曲缓存 row + toggle/limit (StorageSpaceView.swift:80-104)
+// and 账号资料 row (StorageUsage.swift:9) ported 2026-12-16;
+// song cache measures/enforces dataDirectory/AudioCache,
+// account measures plugin cookies.json files (credentials
+// themselves stay in the Keychain). Frame/theme stay Jack's:
 // glass rows + glow, bar/legend take the theme accent where Coda
 // uses red (StorageCapacityBar.swift:24,42).
 
@@ -1905,30 +1994,32 @@ final class AlohaStorageModel: ObservableObject {
         /// Card's three small items, summing to appBytes:
         /// 缓存 = clearable caches, 已下载 = downloads,
         /// 其他 = index + application + settings/other.
-        var cacheBytes: Int64 { [.imageCache, .temporary, .library, .networkCache, .diagnostics].reduce(0) { $0 + (items[$1] ?? 0) } }
+        var cacheBytes: Int64 { [.musicCache, .imageCache, .temporary, .library, .networkCache, .diagnostics].reduce(0) { $0 + (items[$1] ?? 0) } }
         var otherBytes: Int64 { max(0, appBytes - downloads - cacheBytes) }
         var deviceUsed: Int64 { max(0, deviceTotal - max(0, min(deviceTotal, deviceAvailable))) }
     }
 
     enum Item: String, CaseIterable, Identifiable {
-        case imageCache, temporary, library, networkCache, diagnostics, offlineIndex, application, other
+        case musicCache, imageCache, temporary, library, networkCache, diagnostics, offlineIndex, account, application, other
         var id: String { rawValue }
         var isDeletable: Bool {
             switch self {
-            case .imageCache, .temporary, .library, .networkCache, .diagnostics: true
-            case .offlineIndex, .application, .other: false
+            case .musicCache, .imageCache, .temporary, .library, .networkCache, .diagnostics: true
+            case .offlineIndex, .account, .application, .other: false
             }
         }
         var titleKey: String { "storage.item.\(rawValue)" }
         var detailKey: String { "storage.item.\(rawValue).detail" }
         var icon: String {
             switch self {
+            case .musicCache: "music.note"
             case .imageCache: "photo.on.rectangle"
             case .temporary: "clock.arrow.circlepath"
             case .library: "music.note.list"
             case .networkCache: "network"
             case .diagnostics: "stethoscope"
             case .offlineIndex: "list.bullet.rectangle"
+            case .account: "person.crop.circle"
             case .application: "app"
             case .other: "gearshape"
             }
@@ -1945,6 +2036,20 @@ final class AlohaStorageModel: ObservableObject {
 
     private var downloadsDirectory: URL? {
         dataDirectory?.appendingPathComponent("Downloads", isDirectory: true)
+    }
+    /// Coda 歌曲缓存 (`StorageSpaceModel.musicCacheDirectories`,
+    /// StorageSpaceModel.swift:25-28): Aloha's song-cache folder.
+    var musicCacheDirectory: URL? {
+        dataDirectory?.appendingPathComponent("AudioCache", isDirectory: true)
+    }
+    /// Coda 账号资料 (StorageSpaceModel.swift:49): plugin cookie
+    /// jars under ApplicationSupport/Aloha (AlohaPluginStores.swift:191).
+    private var accountFiles: [URL] {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        guard let base else { return [] }
+        let root = base.appendingPathComponent("Aloha", isDirectory: true)
+        let children = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return children.map { $0.appendingPathComponent("cookies.json") }
     }
     private var libraryFiles: [URL] {
         guard let dataDirectory else { return [] }
@@ -1981,6 +2086,8 @@ final class AlohaStorageModel: ObservableObject {
         let libraryFiles = libraryFiles
         let diagnosticsFiles = diagnosticsFiles
         let offlineIndexURLs = offlineIndexURLs
+        let musicCacheDirectory = musicCacheDirectory
+        let accountFiles = accountFiles
         let bundleURL = bundleURL
         let imageDirectory = CoverImageCache.shared.directory
         let networkBytes = Int64(URLCache.shared.currentDiskUsage)
@@ -1994,6 +2101,8 @@ final class AlohaStorageModel: ObservableObject {
             let offlineIndex = offlineIndexURLs.reduce(Int64(0)) { $0 + Self.size(of: $1) }
             snap.downloads = max(0, downloadsTotal - offlineIndex)
             snap.items[.offlineIndex] = offlineIndex
+            snap.items[.musicCache] = musicCacheDirectory.map { AlohaStorageCard.size(of: $0) } ?? 0
+            snap.items[.account] = accountFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
             snap.items[.imageCache] = AlohaStorageCard.size(of: imageDirectory)
             snap.items[.temporary] = AlohaStorageCard.size(of: FileManager.default.temporaryDirectory)
             snap.items[.library] = libraryFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
@@ -2001,7 +2110,7 @@ final class AlohaStorageModel: ObservableObject {
             snap.items[.diagnostics] = diagnosticsFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
             snap.items[.application] = AlohaStorageCard.size(of: bundleURL)
             let dataTotal = dataDirectory.map { AlohaStorageCard.size(of: $0) } ?? 0
-            snap.items[.other] = max(0, dataTotal - downloadsTotal - (snap.items[.library] ?? 0))
+            snap.items[.other] = max(0, dataTotal - downloadsTotal - (snap.items[.library] ?? 0) - (snap.items[.musicCache] ?? 0))
             return snap
         }.value
     }
@@ -2013,6 +2122,10 @@ final class AlohaStorageModel: ObservableObject {
         defer { clearing = nil }
         var failed = false
         switch item {
+        case .musicCache:
+            if let dir = musicCacheDirectory {
+                failed = await Task.detached(priority: .userInitiated) { Self.remove([dir]) }.value
+            }
         case .imageCache:
             await CoverImageCache.shared.clear()
         case .temporary:
@@ -2029,12 +2142,26 @@ final class AlohaStorageModel: ObservableObject {
             AlohaDiagnostics.shared.clear()
             let files = diagnosticsFiles
             failed = await Task.detached(priority: .userInitiated) { Self.remove(files) }.value
-        case .offlineIndex, .application, .other:
+        case .offlineIndex, .account, .application, .other:
             return
         }
         message = failed ? L.string("storage.clearPartial")
             : String(format: L.string("storage.cleared"), L.string(item.titleKey))
         await reload(clearMessage: false)
+    }
+
+    /// Coda `AudioCache.enforce` via host task
+    /// (StorageSpaceView.swift:196-202): trim oldest song-cache
+    /// files until under the limit.
+    func enforceMusicCacheLimit(megabytes: Int) async {
+        guard let dir = musicCacheDirectory else { return }
+        await Task.detached(priority: .utility) {
+            // Folder-aware: HLS entries are folders of segments,
+            // counted and trimmed as units with their metadata,
+            // so the trim settles the same number the page shows.
+            SongCacheDirectoryTrim.trim(
+                directory: dir, limitBytes: Int64(megabytes) * 1_000_000)
+        }.value
     }
 
     nonisolated static func size(of url: URL) -> Int64 {
@@ -2084,8 +2211,11 @@ struct AlohaStorageDetailView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @StateObject private var model: AlohaStorageModel
     let viewModel: AlohaViewModel?
-    @ObservedObject private var subrouteStore = AlohaSettingsSubrouteStore.shared
     @State private var pendingDeletion: AlohaStorageModel.Item?
+    @State private var automaticLimitMB: Int?
+    @AppStorage("aloha.enableAudioCache") private var enableAudioCache = true
+    @AppStorage("aloha.audioCacheAutomatic") private var audioCacheAutomatic = true
+    @AppStorage("aloha.audioCacheSizeMB") private var audioCacheSizeMB = 500
     @Environment(\.scenePhase) private var scenePhase
 
     init(settingsStore: PluginSettingsStore, dataDirectory: URL?, viewModel: AlohaViewModel? = nil) {
@@ -2103,11 +2233,11 @@ struct AlohaStorageDetailView: View {
                     Text(model.snapshot.map { format($0.appBytes) } ?? "—")
                         .font(.body.weight(.semibold)).monospacedDigit()
                 } label: {
-                    Label(L.string("storage.appUsage"), systemImage: "internaldrive")
+                    SettingsFormLabel(symbol: "internaldrive", tint: .gray, title: L.string("storage.appUsage"))
                 }
-                Button { subrouteStore.current = "cached-songs" } label: {
+                NavigationLink(value: AlohaSettingsSubrouteID(id: "cached-songs")) {
                     HStack {
-                        Label(L.string("storage.downloaded"), systemImage: "arrow.down.circle")
+                        SettingsFormLabel(symbol: "arrow.down.circle", tint: settingsStore.settings.themeAccent, title: L.string("storage.downloaded"))
                         Spacer()
                         Text(model.snapshot.map { format($0.downloads) } ?? "—")
                             .foregroundStyle(.secondary).monospacedDigit()
@@ -2118,15 +2248,35 @@ struct AlohaStorageDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel == nil)
+                .navigationLinkIndicatorVisibility(.hidden)
                 Picker(selection: $settingsStore.settings.audioQuality) {
                     ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
                         Text(audioQualityLabel(quality)).tag(quality)
                     }
                 } label: {
-                    Label(L.string("storage.downloadQuality"), systemImage: "waveform")
+                    SettingsFormLabel(symbol: "waveform", tint: .pink, title: L.string("storage.downloadQuality"))
                 }
                 ForEach(AlohaStorageModel.Item.allCases) { item in
                     itemRow(item)
+                }
+                // Coda 歌曲缓存开关 + 上限 (StorageSpaceView.swift:80-104).
+                Toggle(isOn: $enableAudioCache) {
+                    SettingsFormLabel(symbol: "slider.horizontal.3", tint: .indigo, title: L.string("storage.songCache"))
+                }
+                if enableAudioCache {
+                    Picker(selection: cacheLimitSelection) {
+                        if let automaticLimitMB {
+                            Text(String(format: L.string("storage.cacheLimit.autoValue"),
+                                        format(Int64(automaticLimitMB) * 1_000_000))).tag(0)
+                        } else {
+                            Text(L.string("storage.cacheLimit.auto")).tag(0)
+                        }
+                        ForEach(manualCacheLimitsMB, id: \.self) { megabytes in
+                            Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
+                        }
+                    } label: {
+                        SettingsFormLabel(symbol: "arrow.up.to.line", tint: .blue, title: L.string("storage.cacheLimit"))
+                    }
                 }
                 if let message = model.message {
                     Text(message).font(.caption).foregroundStyle(.secondary)
@@ -2144,10 +2294,14 @@ struct AlohaStorageDetailView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("downloads.storage"))
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: subrouteStore.binding(id: "cached-songs", sceneActive: scenePhase == .active)) { _ in
-            if let viewModel {
-                MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                                   player: viewModel.player, viewModel: viewModel)
+        .onAppear {
+            AlohaSettingsSubrouteStore.shared.register(id: "cached-songs") { [viewModel] in
+                AnyView(Group {
+                    if let viewModel {
+                        MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                                           player: viewModel.player, viewModel: viewModel)
+                    }
+                })
             }
         }
         .confirmationDialog(pendingDeletion.map {
@@ -2168,6 +2322,43 @@ struct AlohaStorageDetailView: View {
                 await model.reload()
             }
         }
+        // Coda host task (StorageSpaceView.swift:196-202).
+        .task(id: [enableAudioCache ? (audioCacheAutomatic ? -1 : audioCacheSizeMB) : 0]) {
+            guard enableAudioCache else { return }
+            let limit = await effectiveAudioCacheSizeMB()
+            automaticLimitMB = audioCacheAutomatic ? limit : nil
+            await model.enforceMusicCacheLimit(megabytes: limit)
+            await model.reload()
+        }
+    }
+
+    private var cacheLimitSelection: Binding<Int> {
+        Binding(get: { audioCacheAutomatic ? 0 : audioCacheSizeMB },
+                set: { value in
+                    if value == 0 { audioCacheAutomatic = true }
+                    else { audioCacheAutomatic = false; audioCacheSizeMB = value }
+                })
+    }
+    private var manualCacheLimitsMB: [Int] {
+        var sizes = [500, 1_000, 2_000, 5_000, 10_000]
+        if !audioCacheAutomatic, !sizes.contains(audioCacheSizeMB) {
+            sizes.append(audioCacheSizeMB); sizes.sort()
+        }
+        return sizes
+    }
+    /// Coda `AutomaticCacheLimit` (AutomaticCacheLimit.swift:6-26,35-47).
+    private func effectiveAudioCacheSizeMB() async -> Int {
+        guard audioCacheAutomatic else { return audioCacheSizeMB }
+        let used = model.snapshot?.items[.musicCache] ?? 0
+        let free = await Task.detached(priority: .utility) { () -> Int64 in
+            let volume = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            let values = try? volume.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+            return values?.volumeAvailableCapacityForImportantUsage ?? Int64(values?.volumeAvailableCapacity ?? 0)
+        }.value
+        let recoverable = max(0, free) + max(0, used)
+        let allowance = max(0, recoverable - 1_000_000_000) / 1_000_000
+        let wanted = min(Int64(30_000), max(Int64(2_000), recoverable / 10 / 1_000_000))
+        return Int(min(wanted, allowance))
     }
 
     @ViewBuilder
@@ -2263,7 +2454,7 @@ struct AlohaStorageDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } icon: {
-                Image(systemName: item.icon)
+                SettingsIconTile(symbol: item.icon, tint: settingsStore.settings.themeAccent)
             }
             if item.isDeletable {
                 if model.clearing == item {
@@ -5143,15 +5334,14 @@ struct AlohaSourcesAccountsView: View {
     @ObservedObject var subscription: CloudMusicSubscription
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
     @ObservedObject private var aggregateMode = AlohaAggregateMode.shared
-    /// Aux-bar pushes (导入歌单 / 安装插件) keep the
-    /// preserved-route store, but their buttons sit
-    /// directly in the ToolbarItem and their destinations
-    /// on the page — a custom link view inside the toolbar
-    /// item stays in the title bar on Duo instead of
-    /// joining the aux bar (Jack 2026-12-14 screenshot:
-    /// the plain-Button “+” moved, the two links did not).
-    @ObservedObject private var subrouteStore = AlohaSettingsSubrouteStore.shared
-    @Environment(\.scenePhase) private var scenePhase
+    /// Aux-bar pushes (导入歌单 / 安装插件) are plain
+    /// value links directly in the ToolbarItem, like the
+    /// music page's aux bar — a custom link view inside
+    /// the toolbar item stays in the title bar on Duo
+    /// instead of joining the aux bar (Jack 2026-12-14
+    /// screenshot: the plain-Button “+” moved, the two
+    /// links did not). Builders register on appear; the
+    /// one `for:` registration lives in `settingsContent`.
     let lxSources: LXSourceLibraryStore?
     let extSources: ExtLibraryStore?
     let ownModel: MusicOwnModel?
@@ -5164,25 +5354,47 @@ struct AlohaSourcesAccountsView: View {
     @State private var query = ""
     @State private var filter: AlohaSourceFilter = .all
     @State private var adding = false
-    @State private var editingServer: MusicServerDraft?
-    @State private var confirmingOfficialRemove = false
 
-    private var languageCode: String { AppLanguage.isCurrentlyEnglish() ? "en" : "zh-Hans" }
+    private var languageCode: String { AppLanguage.resolvedLanguage() }
     private var accent: Color { settingsStore.settings.themeAccent }
 
     private func matches(_ name: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespaces)
         return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
     }
-    private var lx: [LXSource] { (lxSources?.sources ?? []).filter { matches($0.info.name) } }
-    private var ext: [MusicExtension] { (extSources?.extensions ?? []).filter { matches($0.name) } }
-    private var servers: [MusicServer] { (ownModel?.servers ?? []).filter { matches($0.displayName) } }
-    private var folders: [MusicLocalFolder] { (ownModel?.folders ?? []).filter { matches($0.name) } }
+    /// Spider sources marked music, for the kind row's
+    /// value and the section count (Yingxia musicValue
+    /// .spiders and the musicSection count,
+    /// SourcesLibraryView.swift:911,935-937).
+    private var markedSpiderCount: Int {
+        MusicSpiderRows(
+            sites: subscription.spiderSites,
+            origin: subscription.spiderOrigin,
+            marks: MusicSpiderMarks.all()).marked.count
+    }
+    /// 推荐音源 row search match + value, precomputed
+    /// outside the grid ViewBuilder: inline in the row
+    /// they made the whole musicSection expression a
+    /// type-checker timeout candidate (Build #313).
+    private var recommendedRowMatches: Bool {
+        if matches(L.string("sources.recommended.title")) { return true }
+        if matches(L.string("sources.official")) { return true }
+        return subscription.displayListing.channels.contains {
+            matches($0.displayName(languageCode: languageCode))
+        }
+    }
+    private var recommendedRowValue: String? {
+        let channels = subscription.displayListing.channels
+        if channels.isEmpty { return nil }
+        let onCount = channels.filter { settingsStore.isChannelEnabled($0.id) }.count
+        return String(format: L.string("sources.kind.on"), onCount)
+    }
     private var musicCount: Int {
-        // Only the 官方源 row itself; its 6 channels are
-        // not listed here (Jack 2026-12-12).
-        (subscription.showsOfficialSourceRow ? 1 : 0)
+        // 推荐音源 counts its channels (Yingxia
+        // SourcesLibraryView.swift:911).
+        subscription.displayListing.channels.count
             + (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
+            + markedSpiderCount
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
     }
     /// 账户 count: installed platform plugin accounts
@@ -5223,7 +5435,7 @@ struct AlohaSourcesAccountsView: View {
             // 202-215; Jack 2026-12-14 also here).
             if viewModel != nil {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { subrouteStore.current = "import-playlist" } label: {
+                    NavigationLink(value: AlohaSettingsSubrouteID(id: "import-playlist")) {
                         Label(L.string("music.import.title"), systemImage: "square.and.arrow.down")
                             .labelStyle(.iconOnly)
                             .glassCircleButton()
@@ -5239,7 +5451,7 @@ struct AlohaSourcesAccountsView: View {
             // platform plugins (.codaplugin), NOT LX音源
             // (Jack 2026-12-12; see AlohaPluginInstall.swift).
             ToolbarItem(placement: .primaryAction) {
-                Button { subrouteStore.current = "plugin-install" } label: {
+                NavigationLink(value: AlohaSettingsSubrouteID(id: "plugin-install")) {
                     Label(L.string("plugin.install.title"), systemImage: "puzzlepiece.extension")
                         .labelStyle(.iconOnly)
                         .glassCircleButton()
@@ -5257,31 +5469,22 @@ struct AlohaSourcesAccountsView: View {
                 .accessibilityIdentifier("sources.add")
             }
         }
-        // Aux-bar destinations, on the page (not inside the
-        // toolbar items — see subrouteStore above). Same
-        // preserved binding AlohaPreservedSettingsLink uses.
-        .navigationDestination(item: subrouteStore.binding(id: "import-playlist", sceneActive: scenePhase == .active)) { _ in
-            if let viewModel {
-                MusicPlaylistImportView(viewModel: viewModel)
+        .task { await subscription.loadPluginChannels() }
+        .onAppear {
+            AlohaSettingsSubrouteStore.shared.register(id: "import-playlist") { [viewModel] in
+                AnyView(Group {
+                    if let viewModel {
+                        MusicPlaylistImportView(viewModel: viewModel)
+                    }
+                })
             }
-        }
-        .navigationDestination(item: subrouteStore.binding(id: "plugin-install", sceneActive: scenePhase == .active)) { _ in
-            AlohaPluginInstallView(settingsStore: settingsStore)
+            AlohaSettingsSubrouteStore.shared.register(id: "plugin-install") { [settingsStore] in
+                AnyView(AlohaPluginInstallView(settingsStore: settingsStore))
+            }
         }
         .sheet(isPresented: $adding) {
             AlohaAddSourceSheet(settingsStore: settingsStore, subscription: subscription,
                                 lxSources: lxSources, extSources: extSources, ownModel: ownModel)
-        }
-        .sheet(item: $editingServer) { MusicServerEditor(draft: $0, settingsStore: settingsStore) }
-        // 官方源 row long-press remove, same confirm as the
-        // LX source page (`AlohaLXSourcePage`).
-        .confirmationDialog(
-            String(format: L.string("lx.removeConfirm"),
-                   L.string("sources.official")),
-            isPresented: $confirmingOfficialRemove, titleVisibility: .visible) {
-            Button(L.string("lx.delete"), role: .destructive) {
-                subscription.removeOfficialSource()
-            }
         }
         // Yingxia SourcesLibraryView.swift:214
         // `.modifier(ClipboardSubscriptions())`.
@@ -5374,7 +5577,7 @@ struct AlohaSourcesAccountsView: View {
                                 : .regular.interactive(), in: Capsule())
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityAddTraits(filter == kind ? [.isSelected] : [])
                     .accessibilityIdentifier("sources.filter." + kind.rawValue)
                 }
@@ -5419,7 +5622,7 @@ struct AlohaSourcesAccountsView: View {
             GlyphTile(symbol: artwork, tint: dimmed ? .secondary : tint, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
-                    .foregroundStyle(accent).lineLimit(1)
+                    .foregroundStyle(.primary).lineLimit(1)
                 if let value, !value.isEmpty {
                     Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -5457,127 +5660,171 @@ struct AlohaSourcesAccountsView: View {
         }
     }
 
+    // Yingxia musicSection (SourcesLibraryView.swift:909-925,
+    // 1.8.55): one row per kind of music source, opening
+    // that kind's own page — the kinds are the single entry
+    // point, their contents are not spelled out again here
+    // (listing every LX source made the section grow one row
+    // per source). Kinds/order/titles/icons/values per
+    // MusicSourceKind (MusicOwnSettings.swift:262-335) and
+    // musicValue (SourcesLibraryView.swift:926-941), mapped
+    // to Aloha: Play Order leads, channels = 推荐音源
+    // (always shown like Yingxia's kinds; Jack
+    // 2026-12-17: 音乐类里的官方源删除，安装映匣插件后
+    // 推荐音源对应上映匣的渠道）, then LX / extensions /
+    // Spider Sources / servers / local.
+    // Play Order's row draws its Kubai artwork
+    // (k-sort-indigo, MusicOwnSettings.swift:291) like
+    // Yingxia's kind rows; the system icon style draws
+    // the kind's symbol (arrow.up.arrow.down, :326).
     private var musicSection: some View {
         section(title: L.string("sources.filter.music"), count: musicCount) {
             LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
-                // 官方源 row retained in 音乐类 whether it came
-                // from the added address or the 官方源 plugin
-                // (Jack 2026-12-12); only the 6 channel rows
-                // are not listed.
-                if subscription.showsOfficialSourceRow,
-                   matches(L.string("sources.official"))
-                    || matches(subscription.officialSourceURL?.host() ?? "")
-                    || matches(subscription.officialSourceURL?.absoluteString ?? "") {
+                if matches(L.string("sources.playOrder.title")) {
+                    AlohaPreservedSettingsLink(id: "music-play-order", showsChevron: false) {
+                        Form {
+                            AlohaPlayOrderSection(
+                                settingsStore: settingsStore,
+                                subscription: subscription,
+                                lxSources: lxSources)
+                        }
+                        .settingsGlassPage(store: settingsStore)
+                        // A reorderable list: in edit mode its
+                        // rows show the grab handle (Yingxia
+                        // MusicOwnSettings.swift:343-346).
+                        .environment(\.editMode, .constant(.active))
+                        .navigationTitle(L.string("sources.playOrder.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        // musicValue .order is nil
+                        // (SourcesLibraryView.swift:930).
+                        row(artwork: "k-sort-indigo", tint: .indigo,
+                            title: L.string("sources.playOrder.title"))
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.music.order")
+                }
+                if recommendedRowMatches {
                     AlohaPreservedSettingsLink(id: "official-channels", showsChevron: false) { channelsPage } label: {
-                        row(artwork: "k-music-pink", tint: accent,
-                            title: L.string("sources.official"),
-                            value: subscription.officialSourceURL?.host()
-                                ?? subscription.officialSourceURL?.absoluteString)
+                        // Yingxia channels kind: symbol
+                        // antenna.radiowaves.left.and.right,
+                        // tint orange (MusicOwnSettings.swift:
+                        // 283,294,326), artwork
+                        // k-radio-tower-coral with its motion
+                        // strip, shipped 2026-12-17. Value:
+                        // "%lld on" over the channels not
+                        // switched off
+                        // (SourcesLibraryView.swift:928-931),
+                        // nil while there are none.
+                        row(artwork: "k-radio-tower-coral", tint: .orange,
+                            title: L.string("sources.recommended.title"),
+                            value: recommendedRowValue)
                     }
-                    .buttonStyle(.plain)
-                    // Long-press remove like the LX rows below,
-                    // whether the source came from the added
-                    // address or the 官方源 plugin (Jack
-                    // 2026-12-12); confirm like the LX page.
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            confirmingOfficialRemove = true
-                        } label: {
-                            Label(L.string("sources.official.remove"), menuIcon: "trash")
-                        }
-                    }
-                    .accessibilityIdentifier("sources.official")
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.music.channels")
                 }
-                if let lxSources {
-                    ForEach(lx) { source in
-                        AlohaPreservedSettingsLink(id: "lx-\(source.id)", showsChevron: false) {
-                            AlohaLXSourcePage(settingsStore: settingsStore, store: lxSources,
-                                              sourceID: source.id, fallback: source)
-                        } label: {
-                            row(artwork: "k-music-pink", tint: source.enabled ? settingsStore.settings.themeAccent : .gray, title: source.info.name,
-                                value: source.enabled ? nil : L.string("sources.off"), dimmed: !source.enabled)
+                if let lxSources,
+                   matches(L.string("lx.title109"))
+                    || lxSources.sources.contains(where: { matches($0.info.name) }) {
+                    AlohaPreservedSettingsLink(id: "music-lx", showsChevron: false) {
+                        Form {
+                            AlohaLXSourcesPageContent(settingsStore: settingsStore,
+                                                      subscription: subscription,
+                                                      store: lxSources)
                         }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                Task { await lxSources.setEnabled(source, enabled: !source.enabled) }
-                            } label: {
-                                Label(L.string(source.enabled ? "sources.turnOff" : "sources.turnOn"),
-                                      menuIcon: source.enabled ? "pause.circle" : "play.circle")
-                            }
-                            Button {
-                                UIPasteboard.general.string = "lx " + source.id
-                            } label: { Label(L.string("sources.copy"), menuIcon: "doc.on.doc") }
-                            Button(role: .destructive) {
-                                Task { await lxSources.remove(source) }
-                            } label: { Label(L.string("lx.delete"), menuIcon: "trash") }
-                        }
-                        .accessibilityIdentifier("sources.extra.lx." + source.id)
+                            .settingsGlassPage(store: settingsStore)
+                            .navigationTitle(L.string("lx.title109"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row(artwork: "k-music-pink", tint: .pink,
+                            title: L.string("lx.title109"),
+                            value: lxSources.sources.isEmpty ? nil
+                                : String(format: L.string("sources.kind.on"),
+                                         lxSources.sources.filter(\.enabled).count))
                     }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.music.lx")
                 }
-                if let extSources {
-                    ForEach(ext) { item in
-                        AlohaPreservedSettingsLink(id: "ext-\(item.id)", showsChevron: false) {
-                            Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
-                                .settingsGlassPage(store: settingsStore)
-                                .navigationTitle(L.string("ext.title"))
-                                .navigationBarTitleDisplayMode(.inline)
-                        } label: {
-                            row(artwork: "k-puzzle-purple",
-                                tint: settingsStore.settings.themeTeal, title: item.name,
-                                value: item.version, dimmed: !item.enabled)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                Task { await extSources.setEnabled(item, enabled: !item.enabled) }
-                            } label: {
-                                Label(L.string(item.enabled ? "sources.turnOff" : "sources.turnOn"),
-                                      menuIcon: item.enabled ? "pause.circle" : "play.circle")
-                            }
-                            Button(role: .destructive) {
-                                Task { await extSources.remove(item) }
-                            } label: { Label(L.string("ext.delete"), menuIcon: "trash") }
-                        }
-                        .accessibilityIdentifier("sources.extra.ext." + item.id)
+                if let extSources,
+                   matches(L.string("ext.title"))
+                    || extSources.extensions.contains(where: { matches($0.name) }) {
+                    AlohaPreservedSettingsLink(id: "music-extensions", showsChevron: false) {
+                        Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
+                            .settingsGlassPage(store: settingsStore)
+                            .navigationTitle(L.string("ext.title"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row(artwork: "k-package-purple",
+                            tint: .purple,
+                            title: L.string("ext.title"),
+                            value: extSources.extensions.isEmpty ? nil
+                                : String(format: L.string("sources.kind.on"),
+                                         extSources.extensions.filter(\.enabled).count))
                     }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.music.extensions")
                 }
-                ForEach(servers) { server in
-                    Button { editingServer = MusicServerDraft(server) } label: {
-                        row(artwork: "k-server-blue", tint: accent, title: server.displayName,
-                            value: [server.summary, server.username]
-                                .filter { !$0.isEmpty }.joined(separator: " · "))
+                if matches(L.string("sources.spiders.title"))
+                    || subscription.spiderSites.contains(where: { matches($0.name) }) {
+                    AlohaPreservedSettingsLink(id: "music-spiders", showsChevron: false) {
+                        Form {
+                            AlohaSpiderSourcesSection(
+                                settingsStore: settingsStore,
+                                subscription: subscription)
+                        }
+                        .settingsGlassPage(store: settingsStore)
+                        .navigationTitle(L.string("sources.spiders.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        // musicValue .spiders: "%lld on" over
+                        // the marked count, nil at zero
+                        // (SourcesLibraryView.swift:935-937).
+                        row(artwork: "k-playlist-indigo", tint: .indigo,
+                            title: L.string("sources.spiders.title"),
+                            value: markedSpiderCount == 0 ? nil
+                                : String(format: L.string("sources.kind.on"),
+                                         markedSpiderCount))
                     }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            MusicServerLibrary.shared.remove(server.id)
-                        } label: { Label(L.string("own.removeServer"), menuIcon: "trash") }
-                    }
-                    .accessibilityIdentifier("sources.extra.server." + server.id)
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.music.spiders")
                 }
-                if let ownModel {
-                    ForEach(folders) { folder in
-                        AlohaPreservedSettingsLink(id: "folder-\(folder.id)", showsChevron: false) {
-                            Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
-                                .settingsGlassPage(store: settingsStore)
-                                .navigationTitle(L.string("music.platform.local"))
-                                .navigationBarTitleDisplayMode(.inline)
-                        } label: {
-                            row(artwork: "k-folder-blue", tint: settingsStore.settings.themeAmber,
-                                title: folder.name,
-                                value: String(format: L.string("home.tracksCount"), folder.songs))
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            if !folder.isDocuments {
-                                Button(role: .destructive) { ownModel.removeFolder(folder.id) } label: {
-                                    Label(L.string("lx.delete"), menuIcon: "trash")
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("sources.extra.folder." + folder.id)
+                if let ownModel,
+                   matches(L.string("own.serversTitle"))
+                    || ownModel.servers.contains(where: { matches($0.displayName) }) {
+                    AlohaPreservedSettingsLink(id: "music-servers", showsChevron: false) {
+                        Form { MusicServersSection(own: ownModel, settingsStore: settingsStore) }
+                            .settingsGlassPage(store: settingsStore)
+                            .navigationTitle(L.string("own.serversTitle"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row(artwork: "k-server-teal", tint: .teal,
+                            title: L.string("own.serversTitle"),
+                            value: ownModel.servers.isEmpty ? nil
+                                : String(format: L.string("sources.kind.servers"),
+                                         ownModel.servers.count))
                     }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.music.servers")
+                }
+                if let ownModel,
+                   matches(L.string("music.platform.local"))
+                    || ownModel.folders.contains(where: { matches($0.name) }) {
+                    AlohaPreservedSettingsLink(id: "music-local", showsChevron: false) {
+                        Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
+                            .settingsGlassPage(store: settingsStore)
+                            .navigationTitle(L.string("music.platform.local"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        row(artwork: "k-folder-blue",
+                            tint: .blue,
+                            title: L.string("music.platform.local"),
+                            value: ownModel.localSongs > 0
+                                ? String(format: L.string("home.tracksCount"),
+                                         ownModel.localSongs)
+                                : nil)
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.music.local")
                 }
             }
         }
@@ -6011,28 +6258,42 @@ private struct AlohaClipboardSources: ViewModifier {
     }
 }
 
-/// 官方源 detail, restyled exactly like the LX source
-/// page (`AlohaLXSourcePage`, Jack 2026-12-12 screenshot
-/// of 独家音源): 使用此音源 toggle pill + platform
-/// subtitle footer, 地址 card + 更新音源 row, 移除此源
-/// pill + footer, then the 6 channel toggles + HYW
-/// (`content`) below. Title is the source name, like LX.
-/// The toggle is the account-card use switch
-/// (`aloha-original` aggregate guest state), so this page
-/// and the card stay in sync. Removing clears only the
-/// official-source subscription and its channels
-/// (`removeOfficialSource`); playlists, favorites,
-/// history and cache stay.
-struct AlohaOfficialSourcePage<Content: View>: View {
+/// 推荐音源 detail, whole page against Yingxia
+/// `MusicChannelsSection` (App/MusicChannelsPage.swift:9-58)
+/// on the `MusicSourcesPage` shell
+/// (App/MusicOwnSettings.swift:337-376; kind title/icon/
+/// tint/subtitle/symbol :262-335): empty state, else the
+/// Play Order link (`MusicPlayOrderLink`,
+/// App/MusicSearchOrderView.swift:315-325) then the
+/// channels in "Order of Use" (`MusicOrderSection`
+/// channelsOnly, :156-207), each row opening the channel's
+/// page (`MusicChannelDetail`, MusicChannelsPage.swift:
+/// 97-152). Aloha's plugin architecture adds what Yingxia
+/// does not have — 使用此音源 / 地址 / 更新 / 移除 for the
+/// installed 映匣 plugin or added address — after the
+/// Yingxia content, never before it. The use toggle is the
+/// account-card switch (`aloha-original` aggregate guest
+/// state); removing clears only the subscription/channels
+/// (`removeOfficialSource`), user data stays.
+/// Yingxia's per-channel "Use Even If Lossy"
+/// pin/context/group (MusicSearchOrderView.swift:174,
+/// 177-180; MusicChannelsPage.swift:122): the mark is
+/// stored as `channel:<id>` and handed to the 映匣 plugin
+/// at resolve time, which stops at a marked channel's
+/// lossy stream and keeps looking past an unmarked one.
+struct AlohaOfficialSourcePage: View {
     let settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
     @ObservedObject private var pluginManager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
-    @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
     @State private var updating = false
     @State private var updateMessage: String?
     @State private var confirmingRemove = false
+
+    private var languageCode: String { AppLanguage.resolvedLanguage() }
+    private var channels: [CloudChannel] { subscription.displayListing.channels }
 
     /// Card use state: no-auth source, on by default,
     /// explicit off persisted (see `AlohaAggregateMode`).
@@ -6041,75 +6302,171 @@ struct AlohaOfficialSourcePage<Content: View>: View {
     }
 
     /// The address the listener added; with none added, the
-    /// installed 官方源 plugin's name — its source document
-    /// address is the plugin's own, never hardcoded here
-    /// (Jack 2026-12-14: nothing built in).
+    /// installed 映匣 plugin's own declared source document
+    /// address (manifest `sources[].address`), so the 地址
+    /// row shows the URL like an LX source page. The address
+    /// is the plugin's own, never hardcoded here (Jack
+    /// 2026-12-14: nothing built in); older plugin builds
+    /// without the declaration fall back to the plugin name.
     private var address: String {
-        subscription.officialSourceURL?.absoluteString
-            ?? pluginManager.plugin("aloha-channels")?.manifest.name.localized
-            ?? L.string("sources.official")
+        if let added = subscription.officialSourceURL {
+            return added.absoluteString
+        }
+        let manifest = pluginManager.plugin("aloha-channels")?.manifest
+        if let declared = manifest?.sources
+            .first(where: { $0.id == "aloha-original" })?.address,
+           !declared.isEmpty {
+            return declared
+        }
+        return manifest?.name.localized ?? L.string("sources.official")
     }
 
-    /// LX detail line (`AlohaLXSourcePage.detail`):
-    /// platforms the channels play, empty parts dropped.
+    /// Platforms the channels play, empty parts dropped
+    /// (footer under 使用此音源, as before).
     private var detail: String {
-        let played = Set(subscription.displayListing.channels.flatMap(\.platforms))
+        let played = Set(channels.flatMap(\.platforms))
         return MusicPlatform.allCases
             .filter { played.contains($0) }
             .map { L.platformName($0) }
             .joined(separator: ", ")
     }
 
+    /// Nothing to manage yet: no added address and no
+    /// installed 映匣 plugin.
+    private var hasSource: Bool {
+        subscription.officialSourceURL != nil
+            || pluginManager.officialSourcePluginInstalled
+    }
+
+    /// HYW key field while the plugin is installed but its
+    /// listing carries no `hyw` channel (feeds plugin
+    /// storage `hywKey` at resolve time); with the channel
+    /// listed, the key lives on its channel page instead.
+    private var showsHYWFallback: Bool {
+        pluginManager.plugin("aloha-channels") != nil
+            && !channels.contains { $0.id == "hyw" }
+    }
+
     var body: some View {
         Form {
-            Section {
-                Toggle(isOn: Binding(
-                    get: { isOn },
-                    set: { aggregate.setUsingGuest(["aloha-original"], on: $0) }
-                )) {
-                    SettingsFormLabel(symbol: "music.note",
-                                      tint: isOn ? settingsStore.settings.themeAccent : .gray,
-                                      title: L.string("lx.useThisSource"),
-                                      titleColor: .primary)
+            if channels.isEmpty {
+                // Yingxia MusicChannelsPage.swift:23-32.
+                Section {
+                    if subscription.pluginChannelsLoading {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                        .padding(.vertical, 18)
+                    } else {
+                        AlohaMusicSourceEmptyState(
+                            artwork: "k-radio-tower-coral", tint: .orange,
+                            title: L.string("sources.recommended.empty"),
+                            message: L.string("sources.recommended.empty.note"))
+                    }
                 }
-                .accessibilityIdentifier("sources.official.use")
-            } footer: {
-                if !detail.isEmpty { Text(detail) }
-            }
-            .settingsGlassRows(store: settingsStore, glow: true)
+                .settingsGlassRows(store: settingsStore, glow: true)
+            } else {
+                // Yingxia MusicChannelsPage.swift:37-41.
+                Section {
+                    AlohaPreservedSettingsLink(id: "recommended-play-order") {
+                        Form {
+                            AlohaPlayOrderSection(
+                                settingsStore: settingsStore,
+                                subscription: subscription,
+                                lxSources: lxSources)
+                        }
+                        .settingsGlassPage(store: settingsStore)
+                        .environment(\.editMode, .constant(.active))
+                        .navigationTitle(L.string("sources.playOrder.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        SettingsFormLabel(
+                            symbol: "arrow.up.arrow.down", tint: .indigo,
+                            title: L.string("sources.recommended.changeOrder"),
+                            titleColor: .primary)
+                    }
+                    .accessibilityIdentifier("music.playOrder.open")
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
 
-            Section {
-                LabeledContent {
-                    Text(address)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.trailing)
-                        .textSelection(.enabled)
-                } label: {
-                    SettingsFormLabel(symbol: "link", tint: settingsStore.settings.themeAccent,
-                                      title: L.string("lx.address"),
-                                      titleColor: .primary)
+                Section {
+                    ForEach(channels, id: \.self) { channel in
+                        channelRow(channel)
+                            .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))
+                            .accessibilityIdentifier("music.searchOrder." + channel.id)
+                    }
+                } header: {
+                    Text(L.string("sources.playOrder.sectionTitle"))
                 }
-                Button {
-                    Task { await update() }
-                } label: {
-                    SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
-                                        title: L.string("lx.updateSource"),
-                                        busy: updating,
-                                        titleColor: .primary)
-                }
-                .disabled(updating)
-                .accessibilityIdentifier("sources.official.update")
-            } footer: {
-                if let updateMessage { Text(updateMessage) }
+                .settingsGlassRows(store: settingsStore, glow: true)
             }
-            .settingsGlassRows(store: settingsStore, glow: true)
 
-            // Remove like the LX detail page, also when the
-            // source came from the 官方源 plugin and there
-            // is no added address (Jack 2026-12-12:
-            // 播放渠道只有开关和 HYW、没有移除).
-            if subscription.officialSourceURL != nil
-                || pluginManager.officialSourcePluginInstalled {
+            if showsHYWFallback {
+                Section {
+                    TextField(L.string("sources.recommended.hywKey"), text: Binding(
+                        get: { settingsStore.settings.hywKey },
+                        set: {
+                            settingsStore.settings.hywKey = $0
+                            settingsStore.settings.channelKeys["hyw"] = $0
+                        }))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("music.channel.key")
+                } header: {
+                    Text(L.string("sources.recommended.key"))
+                } footer: {
+                    if settingsStore.settings.hywKey.isEmpty {
+                        Text(L.string("sources.recommended.keyFooter"))
+                    }
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+            }
+
+            if hasSource {
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { isOn },
+                        set: { aggregate.setUsingGuest(["aloha-original"], on: $0) }
+                    )) {
+                        SettingsFormLabel(symbol: "music.note",
+                                          tint: isOn ? settingsStore.settings.themeAccent : .gray,
+                                          title: L.string("lx.useThisSource"),
+                                          titleColor: .primary)
+                    }
+                    .accessibilityIdentifier("sources.official.use")
+                } footer: {
+                    if !detail.isEmpty { Text(detail) }
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
+                Section {
+                    LabeledContent {
+                        Text(address)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
+                    } label: {
+                        SettingsFormLabel(symbol: "link", tint: settingsStore.settings.themeAccent,
+                                          title: L.string("lx.address"),
+                                          titleColor: .primary)
+                    }
+                    Button {
+                        Task { await update() }
+                    } label: {
+                        SettingsActionLabel(symbol: "arrow.clockwise", tint: settingsStore.settings.themeAccent,
+                                            title: L.string("lx.updateSource"),
+                                            busy: updating,
+                                            titleColor: .primary)
+                    }
+                    .disabled(updating)
+                    .accessibilityIdentifier("sources.official.update")
+                } footer: {
+                    if let updateMessage { Text(updateMessage) }
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
                 Section {
                     Button(role: .destructive) {
                         confirmingRemove = true
@@ -6124,13 +6481,10 @@ struct AlohaOfficialSourcePage<Content: View>: View {
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
             }
-
-            content()
-                .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore)
         .task { await subscription.loadPluginChannels() }
-        .navigationTitle(L.string("sources.official"))
+        .navigationTitle(L.string("sources.recommended.title"))
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
             String(format: L.string("lx.removeConfirm"),
@@ -6143,13 +6497,78 @@ struct AlohaOfficialSourcePage<Content: View>: View {
         }
     }
 
+    /// One channel row, Yingxia `MusicOrderRow`
+    /// (App/MusicSearchOrderView.swift:210-254) channelsOnly:
+    /// 32pt monogram, name over catalog tags (kind tag
+    /// omitted, :173), needs-key capsule first, switch at
+    /// the trailing edge, no grab handle, no reorder. A tap
+    /// on the label opens the channel page (:224-230,38-41);
+    /// the switch is the same disabledChannels set the
+    /// plugin reads, so off really stops the channel.
+    private func channelRow(_ channel: CloudChannel) -> some View {
+        let name = channel.displayName(languageCode: languageCode)
+        let tags = MusicPlatform.allCases
+            .filter { channel.platforms.contains($0) }
+            .map { L.platformName($0) }
+        let key = channel.id == "hyw"
+            ? settingsStore.settings.hywKey
+            : (settingsStore.settings.channelKeys[channel.id] ?? "")
+        let needsKey = channel.keyLabel(languageCode: languageCode) != nil && key.isEmpty
+        let isOn = settingsStore.isChannelEnabled(channel.id)
+        return HStack(spacing: 12) {
+            // Chevron before the switch (Jack 2026-12-17):
+            // Yingxia's row (App/MusicSearchOrderView.swift:
+            // 211-254) has none; style is Yingxia's settings
+            // row chevron (App/SettingsView.swift:1250,
+            // footnote semibold tertiary), drawn by
+            // AlohaPreservedSettingsLink. Tap opens detail,
+            // the switch beside it only toggles.
+            AlohaPreservedSettingsLink(id: "official-channel-" + channel.id) {
+                AlohaRecommendedChannelPage(settingsStore: settingsStore,
+                                            subscription: subscription,
+                                            channelID: channel.id)
+            } label: {
+                HStack(spacing: 12) {
+                    AlohaMonogramIcon(seed: name, label: AlohaSourceLabel(name),
+                                      size: 32,
+                                      indigo: settingsStore.settings.themeIndigo,
+                                      amber: settingsStore.settings.themeAmber)
+                        .saturation(0.78)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            Text(name).font(.body.weight(.semibold))
+                                .foregroundStyle(.primary).lineLimit(1)
+                            if settingsStore.settings.isLossyFirst("channel:" + channel.id) {
+                                AlohaLossyFirst.Pin()
+                            }
+                        }
+                        AlohaPlayOrderTags(tags: tags, needsKey: needsKey)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .opacity(isOn ? 1 : 0.5)
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint(L.string("sources.recommended.opensPage"))
+            Toggle(name, isOn: Binding(
+                get: { settingsStore.isChannelEnabled(channel.id) },
+                set: { settingsStore.setChannel(channel.id, enabled: $0) }))
+                .labelsHidden()
+                .fixedSize()
+        }
+        .frame(minHeight: 44)
+        .contextMenu {
+            AlohaLossyFirst.MenuItem(id: "channel:" + channel.id, store: settingsStore)
+        }
+    }
+
     /// 更新音源, like LX: re-fetch the source document
     /// (added address, else the plugin's channels) and
     /// report updated / already latest / failed.
     private func update() async {
         updating = true
         defer { updating = false }
-        let before = subscription.displayListing.channels
+        let before = channels
         if let official = subscription.officialSourceURL {
             do {
                 try await subscription.addOfficialSource(official)
@@ -6159,14 +6578,152 @@ struct AlohaOfficialSourcePage<Content: View>: View {
             }
         } else {
             await subscription.loadPluginChannels()
-            guard !subscription.displayListing.channels.isEmpty else {
+            guard !channels.isEmpty else {
                 updateMessage = L.string("lx.update.failed")
                 return
             }
         }
-        let changed = subscription.displayListing.channels != before
+        let changed = channels != before
         updateMessage = String(format: L.string(changed ? "lx.update.done" : "lx.update.unchanged"),
                                L.string("sources.official"))
+    }
+}
+
+/// One channel's page, Yingxia `MusicChannelDetail`
+/// (App/MusicChannelsPage.swift:97-152): header
+/// (`MusicSourceHeader`, App/MusicSourcePages.swift:
+/// 507-525), Catalogs, Use This Channel, Key, About
+/// (credit, budget, subscription notes naming it).
+/// Lossy-first group after Use This Channel, before Key
+/// (MusicChannelsPage.swift:122).
+struct AlohaRecommendedChannelPage: View {
+    let settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    let channelID: String
+
+    private var languageCode: String { AppLanguage.resolvedLanguage() }
+    private var channel: CloudChannel? {
+        subscription.displayListing.channels.first { $0.id == channelID }
+    }
+
+    var body: some View {
+        Form {
+            if let channel {
+                let name = channel.displayName(languageCode: languageCode)
+                Section {
+                    VStack(spacing: 8) {
+                        AlohaMonogramIcon(seed: name, label: AlohaSourceLabel(name),
+                                          size: 72,
+                                          indigo: settingsStore.settings.themeIndigo,
+                                          amber: settingsStore.settings.themeAmber)
+                        Text(name).font(.title3.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.center)
+                        Text(L.string("sources.recommended.title"))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        let summary = channel.detail(languageCode: languageCode)
+                        if !summary.isEmpty {
+                            Text(summary).font(.footnote).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
+                Section {
+                    ForEach(MusicPlatform.allCases.filter { channel.platforms.contains($0) },
+                            id: \.self) { platform in
+                        SettingsFormLabel(symbol: "music.note.list", tint: .orange,
+                                          title: L.platformName(platform),
+                                          titleColor: .primary)
+                    }
+                } header: {
+                    Text(L.string("sources.recommended.catalogs"))
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { settingsStore.isChannelEnabled(channel.id) },
+                        set: { settingsStore.setChannel(channel.id, enabled: $0) })) {
+                        SettingsFormLabel(symbol: "power", tint: .green,
+                                          title: L.string("sources.recommended.useChannel"),
+                                          titleColor: .primary)
+                    }
+                    .accessibilityIdentifier("music.channel.enabled")
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+
+                AlohaLossyFirst.SourceGroup(id: "channel:" + channel.id, store: settingsStore)
+                    .settingsGlassRows(store: settingsStore, glow: true)
+
+                if let label = channel.keyLabel(languageCode: languageCode) {
+                    Section {
+                        TextField(label, text: Binding(
+                            get: {
+                                channel.id == "hyw"
+                                    ? settingsStore.settings.hywKey
+                                    : (settingsStore.settings.channelKeys[channel.id] ?? "")
+                            },
+                            set: {
+                                settingsStore.settings.channelKeys[channel.id] = $0
+                                if channel.id == "hyw" {
+                                    settingsStore.settings.hywKey = $0
+                                }
+                            }))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .accessibilityIdentifier("music.channel.key")
+                    } header: {
+                        Text(L.string("sources.recommended.key"))
+                    } footer: {
+                        let key = channel.id == "hyw"
+                            ? settingsStore.settings.hywKey
+                            : (settingsStore.settings.channelKeys[channel.id] ?? "")
+                        if key.isEmpty {
+                            Text(L.string("sources.recommended.keyFooter"))
+                        }
+                    }
+                    .settingsGlassRows(store: settingsStore, glow: true)
+                }
+
+                let about = aboutLines(channel, name: name)
+                if !about.isEmpty {
+                    Section {
+                        ForEach(about, id: \.self) { line in
+                            Text(line).font(.footnote).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    } header: {
+                        Text(L.string("sources.recommended.about"))
+                    }
+                    .settingsGlassRows(store: settingsStore, glow: true)
+                }
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(channel?.displayName(languageCode: languageCode)
+                         ?? L.string("sources.recommended.title"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Credit, the request limit and the subscription's
+    /// notes about it (MusicChannelsPage.swift:145-151).
+    private func aboutLines(_ channel: CloudChannel, name: String) -> [String] {
+        var lines: [String] = []
+        if let credit = channel.credit(languageCode: languageCode), !credit.isEmpty {
+            lines.append(credit)
+        }
+        if let budget = channel.budget {
+            lines.append(String(format: L.string("sources.recommended.budget"), budget))
+        }
+        lines += subscription.displayListing.notes(languageCode: languageCode)
+            .filter { $0.localizedCaseInsensitiveContains(name) }
+        return lines
     }
 }
 
@@ -6287,3 +6844,694 @@ struct AlohaLoadingAnimationView: View {
         .contentShape(Rectangle())
     }
 }
+
+
+// MARK: - About + update prompt (Coda port, Jack 2026-12-15)
+//
+// Coda `AboutView.swift:1-260` (Wow-CaiCai/Coda 0.1.7):
+// AboutSections header/version/build/developer, update rows
+// (:63-89), link rows, licenses page (:166-260) and the
+// disclaimer row; `AppAboutInfo.swift:1-58` for the facts,
+// `IOSUpdater.swift:1-290` + `ReleaseChecker.swift:1-55` for
+// the new-version sheet, mounted at the root with a launch
+// auto-check (`IOSMainWindow.swift:810,896-905`), the toggle
+// defaulting on (`SettingsManager.swift:419-424,546`).
+// Aloha adaptations: repository iSkyJIE/AlohaMusic (the
+// manifest updateURL already points at its releases/latest),
+// theme accent instead of Coda Theme.accent (colour-theme
+// premise), glass settings rows, five-language strings, and
+// 映匣 + Coda added at the head of 本仓库中集成或改编的代码
+// 与资源 (Jack 2026-12-15). Coda's Telegram community row is
+// dropped — that group is Coda's, not Aloha's (gap stated).
+
+enum AlohaAboutInfo {
+    static let repository = "iSkyJIE/AlohaMusic"
+    static var version: String {
+        #if ALOHA_APP
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        #else
+        // Keep in sync with AlohaModule's manifest version.
+        "1.0.141"
+        #endif
+    }
+    static var build: String {
+        #if ALOHA_APP
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
+        #else
+        Bundle(for: AlohaModule.self).infoDictionary?["CFBundleVersion"] as? String ?? "—"
+        #endif
+    }
+    static var repositoryURL: URL? { URL(string: "https://github.com/\(repository)") }
+    static var issuesURL: URL? { repositoryURL?.appendingPathComponent("issues") }
+    static var releasesURL: URL? { repositoryURL?.appendingPathComponent("releases") }
+    static var websiteURL: URL? { URL(string: "https://iskyJIE.github.io/AlohaMusic/".lowercased()) }
+    static func displayAddress(_ url: URL) -> String {
+        var text = (url.host ?? "") + url.path
+        while text.hasSuffix("/") { text.removeLast() }
+        return text
+    }
+}
+
+/// Coda `ReleaseChecker` (ReleaseChecker.swift:5-55), Aloha repo.
+enum AlohaReleaseChecker {
+    struct Release {
+        let version: String
+        let url: URL
+        let ipaURL: URL?
+    }
+    static var currentVersion: String { AlohaAboutInfo.version }
+    static func latest() async throws -> Release {
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(AlohaAboutInfo.repository)/releases/latest")!)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 15
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 404 { throw AlohaUpdateError.noRelease }
+        guard (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tag = obj["tag_name"] as? String,
+              let html = obj["html_url"] as? String, let url = URL(string: html)
+        else { throw URLError(.cannotParseResponse) }
+        let assets = obj["assets"] as? [[String: Any]] ?? []
+        let ipa = assets.first { ($0["name"] as? String)?.lowercased().hasSuffix(".ipa") == true }
+        let ipaURL = (ipa?["browser_download_url"] as? String).flatMap(URL.init)
+        return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag,
+                       url: url, ipaURL: ipaURL)
+    }
+    static func isNewer(_ remote: String, than local: String) -> Bool {
+        let a = remote.split(separator: ".").map { Int($0) ?? 0 }
+        let b = local.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0
+            let y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
+}
+
+enum AlohaUpdateError: LocalizedError {
+    case noRelease, installLink, trollStore
+    var errorDescription: String? {
+        switch self {
+        case .noRelease: return L.string("about.update.noRelease")
+        case .installLink: return L.string("about.update.installLinkFailed")
+        case .trollStore: return L.string("about.update.trollStoreFailed")
+        }
+    }
+}
+
+/// Coda `IOSUpdater` (IOSUpdater.swift:14-175): launch/manual
+/// check, new-version sheet, TrollStore hand-off, IPA download
+/// with progress ring, share to a signing tool.
+@MainActor
+final class AlohaUpdater: NSObject, ObservableObject {
+    static let shared = AlohaUpdater()
+    enum Phase {
+        case idle, checking, upToDate
+        case available(AlohaReleaseChecker.Release)
+        case downloading(Double)
+        case readyToInstall(URL)
+        case handedOff
+        case failed(String)
+    }
+    @Published var phase: Phase = .idle
+    @Published var showSheet = false
+    private var downloadTask: URLSessionDownloadTask?
+    private var progressContinuation: CheckedContinuation<URL, Error>?
+    nonisolated(unsafe) private var pendingDownloadFilename = "Aloha.ipa"
+    private var didAutoCheck = false
+
+    /// Launch auto-check (Coda IOSMainWindow.swift:896-898),
+    /// once per launch even if the plugin root reappears.
+    func autoCheckIfEnabled() {
+        guard !didAutoCheck else { return }
+        didAutoCheck = true
+        let enabled = UserDefaults.standard.object(forKey: "aloha.autoCheckUpdates") as? Bool ?? true
+        if enabled { check(interactive: false) }
+    }
+
+    func check(interactive: Bool) {
+        phase = .checking
+        if interactive { showSheet = true }
+        Task {
+            do {
+                let latest = try await AlohaReleaseChecker.latest()
+                if AlohaReleaseChecker.isNewer(latest.version, than: AlohaReleaseChecker.currentVersion) {
+                    phase = .available(latest)
+                    showSheet = true
+                } else {
+                    phase = .upToDate
+                    if !interactive { showSheet = false }
+                }
+            } catch {
+                phase = .failed(error.localizedDescription)
+                if !interactive { showSheet = false }
+            }
+        }
+    }
+
+    func installViaTrollStore(_ release: AlohaReleaseChecker.Release) {
+        guard let ipaURL = release.ipaURL else { openReleasePage(release); return }
+        let encoded = ipaURL.absoluteString
+            .addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ipaURL.absoluteString
+        guard let url = URL(string: "apple-magnifier://install?url=\(encoded)") else {
+            phase = .failed(AlohaUpdateError.installLink.localizedDescription)
+            return
+        }
+        UIApplication.shared.open(url) { [weak self] success in
+            Task { @MainActor in
+                self?.phase = success ? .handedOff
+                    : .failed(AlohaUpdateError.trollStore.localizedDescription)
+            }
+        }
+    }
+
+    func download(_ release: AlohaReleaseChecker.Release) {
+        guard let ipaURL = release.ipaURL else { openReleasePage(release); return }
+        pendingDownloadFilename = "Aloha-\(release.version).ipa"
+        phase = .downloading(0)
+        Task {
+            do {
+                let localURL = try await downloadIPA(from: ipaURL)
+                phase = .readyToInstall(localURL)
+                share(localURL)
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func openReleasePage(_ release: AlohaReleaseChecker.Release) {
+        UIApplication.shared.open(release.url)
+    }
+
+    private func downloadIPA(from url: URL) async throws -> URL {
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+        return try await withCheckedThrowingContinuation { continuation in
+            progressContinuation = continuation
+            let task = session.downloadTask(with: url)
+            downloadTask = task
+            task.resume()
+        }
+    }
+
+    func share(_ url: URL) {
+        guard let scene = UIApplication.shared.connectedScenes
+            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+              let root = scene.keyWindow?.rootViewController else { return }
+        var presenter = root
+        while let next = presenter.presentedViewController { presenter = next }
+        let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let pop = activity.popoverPresentationController {
+            pop.sourceView = presenter.view
+            pop.sourceRect = CGRect(x: presenter.view.bounds.midX,
+                                    y: presenter.view.bounds.midY, width: 0, height: 0)
+            pop.permittedArrowDirections = []
+        }
+        presenter.present(activity, animated: true)
+    }
+}
+
+extension AlohaUpdater: URLSessionDownloadDelegate {
+    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                                didWriteData bytesWritten: Int64,
+                                totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let fraction = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        Task { @MainActor in
+            if case .downloading = self.phase { self.phase = .downloading(fraction) }
+        }
+    }
+    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                                didFinishDownloadingTo location: URL) {
+        let dir = (try? FileManager.default.url(for: .documentDirectory,
+                                                in: .userDomainMask,
+                                                appropriateFor: nil,
+                                                create: true))
+            ?? FileManager.default.temporaryDirectory
+        let dest = dir.appendingPathComponent(pendingDownloadFilename)
+        try? FileManager.default.removeItem(at: dest)
+        let moved = (try? { try FileManager.default.moveItem(at: location, to: dest); return true }()) ?? false
+        let result = moved ? dest : location
+        Task { @MainActor in
+            self.progressContinuation?.resume(returning: result)
+            self.progressContinuation = nil
+        }
+    }
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
+                                didCompleteWithError error: Error?) {
+        guard let error else { return }
+        Task { @MainActor in
+            self.progressContinuation?.resume(throwing: error)
+            self.progressContinuation = nil
+        }
+    }
+}
+
+/// Root mount (Coda IOSMainWindow.swift:896-905): launch
+/// auto-check + the update sheet.
+struct AlohaUpdatePromptModifier: ViewModifier {
+    let accent: Color
+    @ObservedObject private var updater = AlohaUpdater.shared
+    func body(content: Content) -> some View {
+        content
+            .task { AlohaUpdater.shared.autoCheckIfEnabled() }
+            .sheet(isPresented: $updater.showSheet) {
+                AlohaUpdaterSheet(accent: accent)
+            }
+    }
+}
+
+extension View {
+    func alohaUpdatePrompt(accent: Color) -> some View {
+        modifier(AlohaUpdatePromptModifier(accent: accent))
+    }
+}
+
+/// Coda `IOSUpdaterSheet` (IOSUpdater.swift:181-290).
+struct AlohaUpdaterSheet: View {
+    let accent: Color
+    @StateObject private var updater = AlohaUpdater.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 22) {
+            switch updater.phase {
+            case .checking:
+                ProgressView()
+                Text(L.string("about.update.checking")).foregroundStyle(.secondary)
+            case .upToDate:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 44)).foregroundStyle(.green)
+                Text(L.string("about.update.upToDate")).font(.headline)
+                doneButton
+            case .available(let release):
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 44)).foregroundStyle(accent)
+                VStack(spacing: 4) {
+                    Text(String(format: L.string("about.update.available"), release.version))
+                        .font(.headline)
+                    Text(String(format: L.string("about.update.current"),
+                                AlohaReleaseChecker.currentVersion))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(L.string("about.update.installHint"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                primaryButton(L.string("about.update.autoInstall")) {
+                    updater.installViaTrollStore(release)
+                }
+                Button(L.string("about.update.downloadIPA")) { updater.download(release) }
+                    .buttonStyle(.plain)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(accent)
+                laterButton
+            case .downloading(let progress):
+                AlohaProgressRing(progress: progress, accent: accent)
+                Text(String(format: L.string("about.update.downloading"), Int(progress * 100)))
+                    .font(.headline).monospacedDigit()
+            case .readyToInstall(let url):
+                Image(systemName: "square.and.arrow.down.fill")
+                    .font(.system(size: 40)).foregroundStyle(accent)
+                Text(L.string("about.update.downloaded")).font(.headline)
+                Text(L.string("about.update.downloadedHint"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                primaryButton(L.string("about.update.importSigning")) { updater.share(url) }
+                doneButton
+            case .handedOff:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 44)).foregroundStyle(.green)
+                Text(L.string("about.update.handedOff")).font(.headline)
+                Text(L.string("about.update.handedOffHint"))
+                    .font(.caption).foregroundStyle(.secondary)
+                doneButton
+            case .failed(let message):
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 40)).foregroundStyle(.orange)
+                Text(message).font(.subheadline)
+                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                doneButton
+            case .idle:
+                EmptyView()
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .presentationDetents([.height(360)])
+    }
+
+    private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.body.weight(.semibold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity).padding(.vertical, 12)
+                .background(accent, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var laterButton: some View {
+        Button(L.string("about.update.later")) {
+            AlohaUpdater.shared.showSheet = false
+            dismiss()
+        }
+        .buttonStyle(.plain).font(.subheadline).foregroundStyle(.secondary)
+    }
+
+    private var doneButton: some View {
+        Button(L.string("about.update.done")) { dismiss() }.buttonStyle(.plain)
+    }
+}
+
+/// Coda `ProgressRing` (IOSUpdater.swift:263-290).
+struct AlohaProgressRing: View {
+    let progress: Double
+    let accent: Color
+    var body: some View {
+        ZStack {
+            Circle().stroke(.primary.opacity(0.12), lineWidth: 8)
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(accent, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.easeInOut(duration: 0.2), value: progress)
+            Text("\(Int(progress * 100))")
+                .font(.title3.bold()).monospacedDigit()
+        }
+        .frame(width: 96, height: 96)
+    }
+}
+
+/// Coda `AboutSections` (AboutView.swift:5-61) on Aloha's
+/// glass settings page; the disclaimer sheet is hosted here
+/// (Coda SettingsView.swift:311-317).
+struct AlohaAboutView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @State private var showsDisclaimer = false
+    @AppStorage("aloha.autoCheckUpdates") private var autoCheckUpdates = true
+
+    var body: some View {
+        Form {
+            Section {
+                header
+                Group {
+                    LabeledContent { Text(AlohaAboutInfo.version) }
+                        label: { SettingsFormLabel(symbol: "number", tint: .gray, title: L.string("about.version")) }
+                    LabeledContent { Text(AlohaAboutInfo.build) }
+                        label: { SettingsFormLabel(symbol: "hammer", tint: .gray, title: L.string("about.build")) }
+                    LabeledContent { Text("iSkyJIE") }
+                        label: { SettingsFormLabel(symbol: "person", tint: .gray, title: L.string("about.developer")) }
+                }
+                .textSelection(.enabled)
+
+                Toggle(isOn: $autoCheckUpdates) {
+                    SettingsFormLabel(symbol: "clock.arrow.circlepath", tint: .orange, title: L.string("about.autoCheck"))
+                }
+                Button { AlohaUpdater.shared.check(interactive: true) } label: {
+                    SettingsFormLabel(symbol: "arrow.triangle.2.circlepath", tint: settingsStore.settings.themeAccent, title: L.string("about.checkUpdate"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if let url = AlohaAboutInfo.websiteURL {
+                    linkRow(title: L.string("about.website"), systemImage: "globe",
+                            detail: AlohaAboutInfo.displayAddress(url), url: url)
+                }
+                if let url = AlohaAboutInfo.repositoryURL {
+                    linkRow(title: L.string("about.repository"),
+                            systemImage: "chevron.left.forwardslash.chevron.right",
+                            detail: AlohaAboutInfo.repository, url: url)
+                }
+                if let url = AlohaAboutInfo.issuesURL {
+                    linkRow(title: L.string("about.issues"),
+                            systemImage: "exclamationmark.bubble", detail: nil, url: url)
+                }
+                if let url = AlohaAboutInfo.releasesURL {
+                    linkRow(title: L.string("about.releases"),
+                            systemImage: "shippingbox", detail: nil, url: url)
+                }
+
+                AlohaPreservedSettingsLink(id: "about.licenses") {
+                    AlohaLicensesView(settingsStore: settingsStore)
+                } label: {
+                    SettingsFormLabel(symbol: "doc.text", tint: .blue, title: L.string("about.licenses"))
+                }
+
+                Button { showsDisclaimer = true } label: {
+                    SettingsFormLabel(symbol: "exclamationmark.shield", tint: .gray, title: L.string("about.disclaimer"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } header: {
+                Text(L.string("about.title"))
+            } footer: {
+                Text(L.string("about.footer"))
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("about.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showsDisclaimer) {
+            AlohaDisclaimerView(accent: settingsStore.settings.themeAccent)
+        }
+    }
+
+    /// Coda `AboutHeader` (AboutView.swift:91-110).
+    private var header: some View {
+        VStack(spacing: 10) {
+            appIcon
+                .frame(width: 72, height: 72)
+                .accessibilityHidden(true)
+            Text("Aloha").font(.title2.bold())
+            Text(L.string("about.subtitle"))
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Coda `AppIconImage` (AboutView.swift:112-141).
+    @ViewBuilder private var appIcon: some View {
+        if let icon = Self.primaryIcon {
+            Image(uiImage: icon).resizable().scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+            Image(systemName: "music.note")
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(settingsStore.settings.themeAccent)
+        }
+    }
+
+    private static let primaryIcon: UIImage? = {
+        for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+            guard let icons = Bundle.main.object(forInfoDictionaryKey: key) as? [String: Any],
+                  let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+                  let name = (primary["CFBundleIconFiles"] as? [String])?.last,
+                  let image = UIImage(named: name) else { continue }
+            return image
+        }
+        return nil
+    }()
+
+    /// Coda `AboutLinkRow` (AboutView.swift:143-165).
+    private func linkRow(title: String, systemImage: String, detail: String?, url: URL) -> some View {
+        Link(destination: url) {
+            HStack(spacing: 12) {
+                SettingsFormLabel(symbol: systemImage, tint: settingsStore.settings.themeAccent, title: title)
+                Spacer(minLength: 8)
+                if let detail {
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Image(systemName: "arrow.up.right")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(Text(url.absoluteString))
+    }
+}
+
+/// Coda `BundledLegalDocument` (AppAboutInfo.swift:60-73):
+/// legal texts bundled with the product, opened in-app.
+/// Aloha keeps the two rows Jack kept (2026-12-16); the
+/// third-party notices row was removed at his direction.
+private enum AlohaLegalDocument: String, CaseIterable, Identifiable {
+    case license = "LICENSE"
+    case copying = "COPYING"
+
+    var id: String { rawValue }
+
+    var bundleURL: URL? {
+        #if ALOHA_APP
+        let bundle = Bundle.main
+        #else
+        let bundle = Bundle(for: AlohaModule.self)
+        #endif
+        guard let url = bundle.url(forResource: rawValue, withExtension: nil) else { return nil }
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    var text: String? { bundleURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } }
+}
+
+/// Coda `OpenSourceLicensesView` (AboutView.swift:167-260):
+/// groups follow Coda `ThirdPartyNotices/README.md` tables,
+/// with 映匣 + Coda at the head of the integrated group
+/// (Jack 2026-12-15). The LICENSE/COPYING rows open the
+/// bundled texts in-app like Coda (Jack 2026-12-16), not links.
+struct AlohaLicensesView: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @State private var document: AlohaLegalDocument?
+    @Environment(\.openURL) private var openURL
+
+    private struct Entry { let name: String; let url: String; let license: String? }
+    private struct LicenseGroup { let titleKey: String; let entries: [Entry] }
+
+    private static let groups: [LicenseGroup] = [
+        LicenseGroup(titleKey: "about.licenses.derived", entries: [
+            Entry(name: "missuo/kumone", url: "https://github.com/missuo/kumone", license: "LGPL-3.0"),
+        ]),
+        LicenseGroup(titleKey: "about.licenses.integrated", entries: [
+            Entry(name: "jo32/tvbox-silicon", url: "https://github.com/jo32/tvbox-silicon", license: "GPL-3.0"),
+            Entry(name: "Wow-CaiCai/Coda", url: "https://github.com/Wow-CaiCai/Coda", license: "AGPL-3.0-or-later"),
+            Entry(name: "dimitris-c/AudioStreaming", url: "https://github.com/dimitris-c/AudioStreaming", license: "MIT"),
+            Entry(name: "youshen2/MeloX", url: "https://github.com/youshen2/MeloX", license: "GPL-3.0-only"),
+            Entry(name: "mjhydri/BeatNet", url: "https://github.com/mjhydri/BeatNet", license: "CC BY 4.0"),
+            Entry(name: "XIaodou0416/Beans-Music", url: "https://github.com/XIaodou0416/Beans-Music", license: "MIT"),
+            Entry(name: "WXRIW/Lyricify-Lyrics-Helper", url: "https://github.com/WXRIW/Lyricify-Lyrics-Helper", license: "Apache-2.0"),
+            Entry(name: "sodahub-org/libresoda", url: "https://github.com/sodahub-org/libresoda", license: "AGPL-3.0-or-later"),
+            Entry(name: "guohuiyuan/music-lib", url: "https://github.com/guohuiyuan/music-lib", license: nil),
+            Entry(name: "Mintcolour/bodian-music-api", url: "https://github.com/Mintcolour/bodian-music-api", license: "AGPL-3.0"),
+            Entry(name: "sodahub-org/sodam", url: "https://github.com/sodahub-org/sodam", license: nil),
+            Entry(name: "lucide-icons/lucide", url: "https://github.com/lucide-icons/lucide", license: "ISC"),
+        ]),
+        LicenseGroup(titleKey: "about.licenses.dependencies", entries: [
+            Entry(name: "amll-dev/amll-ttml-db", url: "https://github.com/amll-dev/amll-ttml-db", license: "CC0-1.0"),
+            Entry(name: "sparkle-project/Sparkle", url: "https://github.com/sparkle-project/Sparkle", license: "MIT"),
+        ]),
+        LicenseGroup(titleKey: "about.licenses.referenceOnly", entries: [
+            Entry(name: "MakcRe/KuGouMusicApi", url: "https://github.com/MakcRe/KuGouMusicApi", license: nil),
+            Entry(name: "moli-lihuashi/Mineradio-Vision", url: "https://github.com/moli-lihuashi/Mineradio-Vision", license: nil),
+            Entry(name: "1970905901/kgka_Music_hl", url: "https://github.com/1970905901/kgka_Music_hl", license: nil),
+            Entry(name: "jsososo/QQMusicApi", url: "https://github.com/jsososo/QQMusicApi", license: "GPL-3.0"),
+            Entry(name: "Yyyangshenghao/simple-music", url: "https://github.com/Yyyangshenghao/simple-music", license: "GPL-3.0"),
+            Entry(name: "GitHub-ZC/wp_MusicApi", url: "https://github.com/GitHub-ZC/wp_MusicApi", license: nil),
+            Entry(name: "MeoProject/lx-music-api-server", url: "https://github.com/MeoProject/lx-music-api-server", license: nil),
+            Entry(name: "lyswhut/lx-music-mobile", url: "https://github.com/lyswhut/lx-music-mobile", license: "Apache-2.0"),
+            Entry(name: "jiajia2222/Moumusic", url: "https://github.com/jiajia2222/Moumusic", license: "LGPL-3.0"),
+            Entry(name: "chongya369/qqmusic-api-py", url: "https://github.com/chongya369/qqmusic-api-py", license: nil),
+            Entry(name: "XxHuberrr/Mineradio-paused", url: "https://github.com/XxHuberrr/Mineradio-paused", license: "GPL-3.0"),
+            Entry(name: "zihe114514/qishui-reverse-report", url: "https://github.com/zihe114514/qishui-reverse-report", license: nil),
+            Entry(name: "Px-asen/Twilight-Echo-plugins", url: "https://github.com/Px-asen/Twilight-Echo-plugins", license: nil),
+            Entry(name: "jayfunc/BetterLyrics", url: "https://github.com/jayfunc/BetterLyrics", license: nil),
+            Entry(name: "FFmpeg/FFmpeg", url: "https://github.com/FFmpeg/FFmpeg", license: "LGPL-2.1+"),
+        ]),
+    ]
+
+    var body: some View {
+        Form {
+            Group {
+                Section {
+                    documentRow(.license, title: "Aloha", license: "GNU AGPL v3.0")
+                    documentRow(.copying, title: "GNU GPL v3.0", license: L.string("about.licenses.gplNote"))
+                } header: {
+                    Text(L.string("about.licenses.licenses"))
+                }
+                ForEach(Array(Self.groups.enumerated()), id: \.offset) { _, group in
+                    Section(L.string(group.titleKey)) {
+                        ForEach(Array(group.entries.enumerated()), id: \.offset) { _, entry in
+                            projectRow(entry)
+                        }
+                    }
+                }
+                Section {
+                    Text(L.string("about.licenses.footer"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .settingsGlassRows(store: settingsStore, glow: true)
+        }
+        .settingsGlassPage(store: settingsStore, glow: true)
+        .navigationTitle(L.string("about.licenses"))
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $document) { AlohaLegalDocumentSheet(document: $0) }
+    }
+
+    /// Coda `documentRow` (AboutView.swift:226-247): bundled
+    /// text opens in-app; the repository copy is only Coda's
+    /// fallback when the bundle has no text.
+    private func documentRow(_ doc: AlohaLegalDocument, title: String, license: String) -> some View {
+        Button {
+            if doc.bundleURL != nil {
+                document = doc
+            } else if let url = URL(string: "https://github.com/iSkyJIE/AlohaMusic/blob/main/\(doc.rawValue)") {
+                openURL(url)
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                    Text(license).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Coda `ProjectRow` (AboutView.swift:225-260).
+    private func projectRow(_ entry: Entry) -> some View {
+        Link(destination: URL(string: entry.url)!) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: entry.name)
+                    if let license = entry.license {
+                        Text(verbatim: license).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Coda `LegalDocumentSheet` (AboutView.swift:285-311).
+private struct AlohaLegalDocumentSheet: View {
+    let document: AlohaLegalDocument
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(verbatim: document.text ?? "")
+                    .font(.system(.footnote, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle(Text(verbatim: document.rawValue))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("coda.done")) { dismiss() }
+                }
+            }
+        }
+    }
+}
+

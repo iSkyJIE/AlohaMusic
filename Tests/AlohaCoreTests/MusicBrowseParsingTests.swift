@@ -18,10 +18,13 @@ final class MusicBrowseParsingTests: XCTestCase {
             charts: try root("""
             {"req": {"code": 0, "data": {"group": [
               {"groupId": 0, "toplist": [
-                {"topId": 4, "title": "巅峰榜·流行指数", "frontPicUrl": "https://example.com/c.jpg", "totalNum": 100}
+                {"topId": 4, "title": "巅峰榜·流行指数", "frontPicUrl": "https://example.com/c.jpg", "totalNum": 100},
+                {"topId": 999, "title": "MV榜", "totalNum": 20},
+                {"topId": 201, "title": "有声榜", "totalNum": 20}
               ]},
               {"groupId": 1, "toplist": [
-                {"topId": 5, "title": "巅峰榜·内地", "totalNum": 100}
+                {"topId": 5, "title": "巅峰榜·内地", "totalNum": 100},
+                {"topId": 75, "title": "电台榜", "totalNum": 20}
               ]}
             ]}}}
             """),
@@ -45,6 +48,7 @@ final class MusicBrowseParsingTests: XCTestCase {
         XCTAssertEqual(sections[1].collections[0].subtitle, "小编")
         XCTAssertEqual(sections[1].collections[0].trackCount, 3)
         XCTAssertEqual(sections[2].collections[0].year, "2026")
+        XCTAssertEqual(sections[3].collections.count, 1)
         XCTAssertEqual(sections[3].collections[0].collectionID, "toplist:5")
     }
 

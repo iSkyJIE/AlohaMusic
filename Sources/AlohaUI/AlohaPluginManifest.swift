@@ -254,6 +254,15 @@ struct AlohaPluginManifest: Codable, Hashable, Sendable {
         var mark: Mark?
         var requires: [String]
         var enableNotice: Text?
+        /// The source document address this source reads at
+        /// runtime, when it has one (官方源's tvbox document).
+        /// Declared by the plugin so the host can show it on
+        /// the source detail page like an LX source address,
+        /// without hardcoding it (Jack 2026-12-17: 官方源
+        /// 地址也要显示网址；2026-12-14: nothing built in).
+        /// Optional and unknown to Coda, whose decoder ignores
+        /// it, so the package stays Coda-compatible.
+        var address: String?
     }
 
     struct Legacy: Codable, Hashable, Sendable {

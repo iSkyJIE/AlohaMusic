@@ -40,6 +40,8 @@ struct AlohaApp: App {
             // First-open disclaimer gate (Coda
             // FirstLaunchOnboarding; AlohaDisclaimer.swift).
             .alohaDisclaimerGate(accent: model.settingsStore.settings.themeAccent)
+            // New-version prompt (Coda IOSMainWindow.swift:896-905).
+            .alohaUpdatePrompt(accent: model.settingsStore.settings.themeAccent)
             // Platform plugins (Coda 0.1.6 PluginManager):
             // load the registry and start enabled plugins.
             .task { await AlohaPluginManager.shared.bootstrap() }
@@ -120,6 +122,12 @@ private struct AlohaMainNavigation: View {
     /// Cleared when More's stack empties or a bar tab
     /// is tapped, so a More-tile page never matches it.
     @State private var moreShortcutTarget: MainTab?
+    /// Identity of More's navigation stack. Bumped
+    /// only when a stale folded page is still its top
+    /// on re-entry (`openSection`), so the stack is
+    /// rebuilt carrying the target path and the stale
+    /// top cannot resurface.
+    @State private var moreStackID = 0
     /// 云盘 login gate sheet (Coda showLogin,
     /// IOSMainWindow.swift:906,1299-1301).
     @State private var showCloudLogin = false
@@ -129,9 +137,16 @@ private struct AlohaMainNavigation: View {
         switch selection {
         case .recommend: .recommend
         case .explore: .explore
-        case .library: chromeShortcut == .cloud ? .cloud : .library
+        case .library: chromeShortcut == .cloud || chromeShortcut == .recents || chromeShortcut == .downloaded || chromeShortcut == .collections ? chromeShortcut : .library
         case .history: .recents
         case .cache: .downloaded
+        // 收藏 tab is the collections page itself (Jack
+        // 2026-12-16 标签栏收藏同步), so its landscape
+        // shortcut is .collections — without this the
+        // root overlay gate expected nil and rotating
+        // from portrait 收藏 never raised Cover Flow
+        // (Jack 2026-12-17), while the plugin section
+        // already maps .favorites to .collections.
         case .favorites: .collections
         case .more: chromeShortcut
         default: nil
@@ -146,6 +161,44 @@ private struct AlohaMainNavigation: View {
     }
     private var barTabs: [MainTab] { MainTab.barTabs(slots: slots) }
     private var moreTabs: [MainTab] { MainTab.moreTabs(slots: slots) }
+
+    /// The one landscape back action, Coda's path rule
+    /// (IOSMainWindow.swift:1015,1163-1180: empty path
+    /// no back button, otherwise pop one level). Aloha's
+    /// trailing shortcuts are sections of their own, not
+    /// destinations in the library path, so their base
+    /// page sits at the depth `openSection` left it
+    /// (cloud/collections one into the library stack,
+    /// two folded in More; recents/downloaded at their
+    /// tab root, one folded) and back from there lands
+    /// on the library root, as Coda's pop from
+    /// `libraryPath = [destination]` does
+    /// (IOSMainWindow.swift:1298-1304). Deeper than the
+    /// base — a detail over any of these, or over
+    /// recommend/explore/home — pops exactly one level
+    /// of the showing stack, never switches section.
+    private var landscapeBackAction: (() -> Void)? {
+        let visible = barTabs.contains(selection) ? selection : .more
+        let depth = paths[visible]?.count ?? 0
+        let shortcut = landscapeShortcut
+        let trailing = shortcut == .cloud || shortcut == .recents
+            || shortcut == .downloaded || shortcut == .collections
+        let inLibrary = trailing
+        let base = trailing
+            ? (selection == .more ? (inLibrary ? 2 : 1) : (inLibrary ? 1 : 0))
+            : 0
+        if depth > base {
+            return {
+                var path = paths[visible] ?? NavigationPath()
+                if !path.isEmpty { path.removeLast() }
+                paths[visible] = path
+            }
+        }
+        if trailing {
+            return { applyCoverFlowShortcut(.library) }
+        }
+        return nil
+    }
 
     private func pathBinding(_ tab: MainTab) -> Binding<NavigationPath> {
         Binding(get: { paths[tab] ?? NavigationPath() },
@@ -245,7 +298,27 @@ private struct AlohaMainNavigation: View {
                     .tag(tab)
             }
         }
-        .modifier(TabBarCollapseModifier(enabled: miniBarStyle == .coda ? false : collapsesTabBar))
+        // 滚动时收起标签栏 (Yingxia RootView.swift:299,
+        // GlassKit.swift:307-310): the setting governs
+        // both mini-bar sets — it was hard-off in 沉浸
+        // (Coda IOSMainWindow.swift:1098 `.never`, but
+        // Coda has no such setting; a shown switch
+        // must work), so only the landscape chrome
+        // bar, which replaces the hidden system bar,
+        // suspends it. Scrolling back up expands it
+        // again (Yingxia RootView.swift:302-306);
+        // classic's sidebar form has no bar to
+        // minimize, so the watcher follows the
+        // accessory's phone-form gate below.
+        .modifier(TabBarCollapseModifier(enabled: collapsesTabBar && !showsChromeBar))
+        .background {
+            if #available(iOS 26, *), collapsesTabBar, !showsChromeBar,
+               miniBarStyle == .coda
+                   || horizontalSizeClass == .compact
+                   || UIDevice.current.userInterfaceIdiom == .phone {
+                AlohaTabBarScrollUpWatcher()
+            }
+        }
         // The tab form is fixed by the mini-bar set,
         // never by the turn. Coda has no form switch at
         // all — one TabView, fixed tabs, turning only
@@ -300,6 +373,8 @@ private struct AlohaMainNavigation: View {
         // so shortcut switches stay in landscape.
         .overlay {
             AlohaCoverFlowRootOverlay(expected: landscapeShortcut, gated: true,
+                                      usesRootBack: true,
+                                      rootBack: landscapeBackAction,
                                       settings: viewModel.settingsStore.settings)
         }
         .overlay {
@@ -464,7 +539,13 @@ private struct AlohaMainNavigation: View {
     /// Destination.cloud on the library stack, it does
     /// not land on the library root. Aloha sections
     /// folded into More are pushed there, as the launch
-    /// page is; 收藏 is Aloha's favorites section.
+    /// page is; 收藏 is Coda's collections destination
+    /// inside the library (GlassTabBar.swift:380
+    /// `.library(.collections)`, applyShortcut
+    /// IOSMainWindow.swift:1293-1303: library tab,
+    /// path = [.collections]) — not Aloha's favorites
+    /// section （喜欢的歌曲）, which the star wrongly
+    /// opened (Jack 2026-12-16).
     private func applyCoverFlowShortcut(_ shortcut: AlohaCoverFlowShortcut) {
         // Chrome-bar / Cover Flow taps only exist in
         // 沉浸; a pending request left over from a set
@@ -482,10 +563,11 @@ private struct AlohaMainNavigation: View {
         let target: MainTab = switch shortcut {
         case .recommend: .recommend
         case .explore: .explore
-        case .library, .cloud: .library
-        case .recents: .history
-        case .downloaded: .cache
-        case .collections: .favorites
+        // All four trailing shortcuts are library
+        // destinations (Coda GlassTabBar.swift:380,
+        // IOSMainWindow.swift:1293-1305), never sections
+        // folded into More.
+        case .library, .cloud, .recents, .downloaded, .collections: .library
         }
         // Already on that shortcut: pop to root only,
         // no page push (Coda `slide` guard,
@@ -515,15 +597,16 @@ private struct AlohaMainNavigation: View {
         let foldedShowing = selection == .more
             && !barTabs.contains(target)
             && moreShortcutTarget == target
-            && paths[.more]?.count == (shortcut == .cloud ? 2 : 1)
+            && paths[.more]?.count == (shortcut == .recommend || shortcut == .explore ? 1 : 2)
         if shortcut == landscapeShortcut, target == selection || foldedShowing {
             chromeShortcut = shortcut
             // Folded page already up: a true no-op —
             // resetting More's path is the reload.
             if foldedShowing { return }
-            if shortcut == .cloud {
-                // Already on 云盘: a true no-op, never a
-                // pop back to the library root.
+            if shortcut == .cloud || shortcut == .recents
+                || shortcut == .downloaded || shortcut == .collections {
+                // Already on a trailing page: a true no-op, never
+                // a pop back to the library root.
                 return
             } else if shortcut == .library {
                 paths[.library] = NavigationPath()
@@ -596,11 +679,20 @@ private struct AlohaMainNavigation: View {
         // the container, against the page push.
         var transaction = Transaction()
         transaction.disablesAnimations = true
+        // A switch expression cannot be a function
+        // argument (Build #296 red); bind it first.
+        let libraryRoute: AlohaLibraryRoute? = switch shortcut {
+        case .cloud: .cloud
+        case .recents: .recents
+        case .downloaded: .downloaded
+        case .collections: .collections
+        case .recommend, .explore, .library: nil
+        }
         withTransaction(transaction) {
             if shortcut == .library {
                 paths[.library] = NavigationPath()
             }
-            openSection(target, cloud: shortcut == .cloud)
+            openSection(target, libraryRoute: libraryRoute)
         }
         if let prepared, let index = barTabs.firstIndex(of: visible) {
             prepared.run(forward: forward, tab: index,
@@ -614,28 +706,74 @@ private struct AlohaMainNavigation: View {
         }
     }
 
-    private func openSection(_ tab: MainTab, cloud: Bool = false) {
+    private func openSection(_ tab: MainTab, libraryRoute: AlohaLibraryRoute? = nil) {
         if barTabs.contains(tab) {
-            // 云盘: library path = [.cloud] (Coda
-            // IOSMainWindow.swift:1302); other sections
-            // pop to root when already selected.
-            if cloud {
-                paths[tab] = NavigationPath([AlohaLibraryRoute.cloud])
+            // Leaving a folded shortcut page for a bar
+            // section pops it out of More, as Coda's
+            // back pops `libraryPath`
+            // (IOSMainWindow.swift:1015,1293-1305: the
+            // destination is gone, the next tap pushes
+            // afresh). Left in More's stack, it stayed
+            // the top while another tab showed, and
+            // the next folded tap resurfaced it instead
+            // of its own page （下载→返回→最近去了已缓存
+            // 的歌曲页，反过来一样，Jack 2026-12-16,
+            // still so in 288). Only the base page
+            // itself (one deep): a detail the user
+            // pushed over it is their navigation and
+            // stays; 云盘/收藏 sit two deep and are
+            // handled by the stack reset below.
+            if selection == .more, moreShortcutTarget != nil,
+               paths[.more]?.count == 1 {
+                paths[.more] = NavigationPath()
+                moreShortcutTarget = nil
+            }
+            // 云盘/收藏： library path = [.cloud] /
+            // [.collections] (Coda applyShortcut,
+            // IOSMainWindow.swift:1293-1303); other
+            // sections pop to root when already selected.
+            if let libraryRoute {
+                paths[tab] = NavigationPath([libraryRoute])
             } else if selection == tab {
                 paths[tab] = NavigationPath()
             }
             selection = tab
         } else {
+            var path = NavigationPath()
+            path.append(tab)
+            if let libraryRoute { path.append(libraryRoute) }
+            // A folded page is still More's top, left
+            // there when the showing tab switched away
+            // without the pop above (a native bar tap,
+            // or 云盘/收藏 two deep). Coda's back pops
+            // `libraryPath` (IOSMainWindow.swift:1015,
+            // 1298-1304), so its destination is gone
+            // and the next tap pushes afresh.
+            // Replacing that stale top while More is
+            // not the showing tab does not take: the
+            // same page never re-appears (its Cover
+            // Flow publisher deactivated when it
+            // disappeared, and the root overlay's
+            // opaque cover sat over a blank page —
+            // Jack 2026-12-16: 收藏→返回→下载空页，
+            // 右三键都一样）, and a different page is
+            // not pushed either, so the stale page
+            // itself resurfaces （下载→返回→最近去了
+            // 已缓存的歌曲页，反过来一样）. Clearing
+            // and re-pushing next turn (288) still
+            // crossed: the clear, the tab switch back
+            // to More and the re-push coalesced into
+            // one stack update, which the appearing
+            // stack read as the same top replacement.
+            // Rebuild More's stack instead — a fresh
+            // identity carrying the target path has
+            // no stale top to resurface.
+            let staleTop = selection != .more
+                && (paths[.more]?.count ?? 0) > 0
+            if staleTop { moreStackID += 1 }
             selection = .more
             moreShortcutTarget = tab
-            if cloud {
-                var path = NavigationPath()
-                path.append(tab)
-                path.append(AlohaLibraryRoute.cloud)
-                paths[.more] = path
-            } else {
-                paths[.more] = NavigationPath([tab])
-            }
+            paths[.more] = path
         }
     }
 
@@ -657,7 +795,10 @@ private struct AlohaMainNavigation: View {
         Group {
         switch tab {
         case .home:
-            AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
+            // Embedded in More's stack, riding its path —
+            // a stack of its own here would not open
+            // (Yingxia RootView.swift:447-452,805-806).
+            AlohaRootView(viewModel: viewModel, homePath: path, embedded: true)
         // The hosting stack's path, so a playlist row
         // appends its value route (`AlohaHomeRoute`,
         // Coda DestinationsModifier, Navigation.swift:
@@ -668,7 +809,7 @@ private struct AlohaMainNavigation: View {
         case .playlists: MyPlaylistsView(viewModel: viewModel, path: path)
         case .search: AppSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
-        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .favorites: AlohaCollectionsRootView(viewModel: viewModel)
         case .cache:
             MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
                                player: viewModel.player, viewModel: viewModel)
@@ -676,7 +817,7 @@ private struct AlohaMainNavigation: View {
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)
         case .library: AlohaLibraryView(viewModel: viewModel)
-        case .settings: settingsPage
+        case .settings: settingsPage(path: path)
         case .more: EmptyView()
         }
         }
@@ -689,10 +830,12 @@ private struct AlohaMainNavigation: View {
             // over the folded page, and the next capsule
             // tap pushed the wrong way.
             guard selection == .more else { return }
-            // 云盘 folded: the library page under the
-            // cloud page must not overwrite the cloud
-            // mark (path [library, cloud]).
-            if tab == .library, chromeShortcut == .cloud,
+            // 云盘/收藏 folded: the library page under
+            // the pushed page must not overwrite the
+            // mark (path [library, cloud/collections]).
+            if tab == .library,
+               chromeShortcut == .cloud || chromeShortcut == .recents
+                   || chromeShortcut == .downloaded || chromeShortcut == .collections,
                (paths[.more]?.count ?? 0) >= 2 { return }
             moreShortcutTarget = tab
             chromeShortcut = switch tab {
@@ -721,7 +864,13 @@ private struct AlohaMainNavigation: View {
         case .history:
             tabStack(path: pathBinding(.history)) { HistoryAllView(viewModel: viewModel) }
         case .favorites:
-            tabStack(path: pathBinding(.favorites)) { LikedSongsView(viewModel: viewModel) }
+            // In the bar or folded into More, 收藏 is the
+            // same collections page (Jack 2026-12-16:
+            // 标签栏收藏同步） — liked songs live on its
+            // first card, not as the tab's own page.
+            tabStack(path: pathBinding(.favorites)) {
+                AlohaCollectionsRootView(viewModel: viewModel)
+            }
         case .cache:
             tabStack(path: pathBinding(.cache)) {
                 MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
@@ -736,16 +885,21 @@ private struct AlohaMainNavigation: View {
         case .library:
             tabStack(path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
         case .settings:
-            tabStack(path: pathBinding(.settings)) { settingsPage }
+            tabStack(path: pathBinding(.settings)) { settingsPage(path: pathBinding(.settings)) }
         case .more:
+            // `moreStackID` rebuilds this stack when a
+            // stale folded top must not resurface
+            // (`openSection`); ordinary switches keep
+            // the same stack and its state.
             tabStack(path: pathBinding(.more)) {
                 AppMorePage(viewModel: viewModel, model: model, entries: moreTabs,
                             path: pathBinding(.more))
             }
+            .id(moreStackID)
         }
     }
 
-    private var settingsPage: some View {
+    private func settingsPage(path: Binding<NavigationPath>) -> some View {
         SettingsView(
             settingsStore: model.settingsStore,
             subscription: model.subscription,
@@ -756,7 +910,7 @@ private struct AlohaMainNavigation: View {
             ownModel: MusicOwnModel.shared,
             dataDirectory: model.environment.dataDirectory,
             viewModel: viewModel,
-            preservesRoute: true)
+            preservesRoute: true, navPath: path)
         // Settings carries no `alohaPlayerInset` (Yingxia
         // settings has no mini bar); in landscape with the
         // Coda set picked it still keeps the chrome bar's
@@ -905,7 +1059,7 @@ private struct AppMorePage: View {
         switch entry {
         case .search: AppSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
-        case .favorites: LikedSongsView(viewModel: viewModel)
+        case .favorites: AlohaCollectionsRootView(viewModel: viewModel)
         case .cache: MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
                                          player: viewModel.player, viewModel: viewModel)
         // Overflow sections keep their real pages (Jack
@@ -913,7 +1067,7 @@ private struct AppMorePage: View {
         // blank page — this switch returned EmptyView for
         // home/playlists). Yingxia More pushes the
         // section's own page (App/MoreView.swift:183-248).
-        case .home: AlohaRootView(viewModel: viewModel, homePath: .constant(NavigationPath()))
+        case .home: AlohaRootView(viewModel: viewModel, homePath: path, embedded: true)
         case .playlists: MyPlaylistsView(viewModel: viewModel, path: path)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)
@@ -929,7 +1083,7 @@ private struct AppMorePage: View {
             player: viewModel.player,
             ownModel: MusicOwnModel.shared,
             dataDirectory: model.environment.dataDirectory,
-            viewModel: viewModel)
+            viewModel: viewModel, navPath: path)
         }
     }
 
@@ -1113,16 +1267,13 @@ private struct MoreTile: View {
 /// page keeps its inline search.
 private struct AppSearchPage: View {
     @ObservedObject var viewModel: AlohaViewModel
-    @State private var query = ""
-    @State private var submitToken = 0
 
     var body: some View {
-        MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken, globalSearch: true)
-            .navigationTitle(L.string("more.globalSearch"))
-            .navigationBarTitleDisplayMode(.inline)
-            .scrollDismissesKeyboard(.interactively)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
-            .onSubmit(of: .search) { submitToken += 1 }
+        // 沉浸 Coda 探索 search, 经典 Yingxia global search
+        // (Jack 2026-12-17, AlohaGlobalSearchPage). No focus
+        // on arrival in either style — the keyboard only
+        // comes up when the field itself is tapped.
+        AlohaGlobalSearchPage(viewModel: viewModel)
     }
 }
 
@@ -1160,6 +1311,240 @@ private struct TabBarCollapseModifier: ViewModifier {
             content.tabBarMinimizeBehavior(enabled ? .onScrollDown : .never)
         } else {
             content
+        }
+    }
+}
+
+
+/// Yingxia `TabBarScrollUpWatcher` (App/TabBarScrollUp.swift:
+/// 5-24, RootView.swift:299-306): iOS 26 minimizing brings
+/// the bar back only at the very top or by tapping the
+/// small button, so a downward drag (scrolling back up)
+/// expands it again — minimizing off for a moment on the
+/// tab bar controller itself, then back on for the next
+/// scroll down. Not while it is still minimizing: switched
+/// within ~0.8s of the mini player going inline, UIKit
+/// left the accessory expanded over the tabs (Yingxia
+/// :11-14), so a scroll up that soon waits until the
+/// accessory has been inline a second, and is dropped if
+/// the page scrolls down again meanwhile. The drag is
+/// watched on the window beside every scroll view's pan,
+/// so no page reports its scrolling.
+private struct AlohaTabBarScrollUpWatcher: UIViewRepresentable {
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        view.coordinator = context.coordinator
+        return view
+    }
+    func updateUIView(_ view: Anchor, context: Context) {}
+    static func dismantleUIView(_ view: Anchor, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Anchor: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            coordinator?.attach(self)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private weak var anchor: UIView?
+        private var pan: UIPanGestureRecognizer?
+        private var fired = false
+        private var link: CADisplayLink?
+        private var step = Step.idle
+        private var since: CFTimeInterval = 0
+        private var behavior = 0
+        private weak var tabs: UITabBarController?
+        private weak var accessory: UIView?
+        private var registration: (any UITraitChangeRegistration)?
+        private var inlineSince: CFTimeInterval = 0
+
+        private enum Step {
+            case idle
+            case waiting
+            case expanding(tries: Int)
+            case checking(tries: Int)
+        }
+
+        func attach(_ anchor: UIView) {
+            guard anchor.window !== pan?.view else { return }
+            detach()
+            guard let window = anchor.window else { return }
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesEnded = false
+            pan.delegate = self
+            pan.name = "aloha.tabBar.scrollUp"
+            window.addGestureRecognizer(pan)
+            self.pan = pan
+            self.anchor = anchor
+        }
+
+        func detach() {
+            if let pan { pan.view?.removeGestureRecognizer(pan) }
+            pan = nil
+            stop()
+        }
+
+        private func scrolledUp() {
+            guard #available(iOS 26, *), case .idle = step,
+                  let tabs = Self.tabBarController(in: anchor?.window?.rootViewController)
+            else { return }
+            follow(tabs)
+            let behavior = tabs.tabBarMinimizeBehavior
+            guard behavior != .never else { return }
+            self.tabs = tabs
+            self.behavior = behavior.rawValue
+            since = CACurrentMediaTime()
+            if settled { expand(tabs) } else { go(.waiting) }
+        }
+
+        private func scrolledDown() {
+            guard case .waiting = step else { return }
+            stop()
+        }
+
+        @available(iOS 26, *)
+        private func expand(_ tabs: UITabBarController) {
+            tabs.tabBarMinimizeBehavior = .never
+            go(.expanding(tries: 0))
+        }
+
+        private func go(_ next: Step) {
+            step = next
+            since = CACurrentMediaTime()
+            guard link == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        private func stop() {
+            link?.invalidate()
+            link = nil
+            step = .idle
+        }
+
+        @objc private func tick() {
+            guard #available(iOS 26, *), let tabs else { return stop() }
+            advance(tabs)
+        }
+
+        @available(iOS 26, *)
+        private func advance(_ tabs: UITabBarController) {
+            let waited = CACurrentMediaTime() - since
+            switch step {
+            case .idle:
+                stop()
+            case .waiting:
+                if settled || waited > 1.5 { expand(tabs) }
+            case .expanding(let tries):
+                guard waited > 0.4 else { return }
+                if tabs.tabBarMinimizeBehavior == .never {
+                    tabs.tabBarMinimizeBehavior =
+                        .init(rawValue: behavior) ?? .automatic
+                }
+                go(.checking(tries: tries))
+            case .checking(let tries):
+                guard waited > 0.7 else { return }
+                if Self.accessoryInBarRow(tabs), tries < 2 {
+                    tabs.tabBarMinimizeBehavior = .never
+                    go(.expanding(tries: tries + 1))
+                } else {
+                    stop()
+                }
+            }
+        }
+
+        private var settled: Bool {
+            inlineSince == 0 || CACurrentMediaTime() - inlineSince >= 1
+        }
+
+        @available(iOS 26, *)
+        private func follow(_ tabs: UITabBarController) {
+            let content = tabs.bottomAccessory?.contentView
+            guard content !== accessory else { return }
+            if let registration, let accessory {
+                accessory.unregisterForTraitChanges(registration)
+            }
+            registration = nil
+            accessory = content
+            guard let content else { return inlineSince = 0 }
+            inlineSince = content.traitCollection.tabAccessoryEnvironment == .inline
+                ? CACurrentMediaTime() : 0
+            registration = content.registerForTraitChanges(
+                [UITraitTabAccessoryEnvironment.self]
+            ) { [weak self] (view: UIView, _: UITraitCollection) in
+                let inline = view.traitCollection.tabAccessoryEnvironment == .inline
+                MainActor.assumeIsolated {
+                    self?.inlineSince = inline ? CACurrentMediaTime() : 0
+                }
+            }
+        }
+
+        @available(iOS 26, *)
+        private static func accessoryInBarRow(_ tabs: UITabBarController) -> Bool {
+            guard let content = tabs.bottomAccessory?.contentView,
+                  content.window != nil,
+                  content.traitCollection.tabAccessoryEnvironment == .regular
+            else { return false }
+            let accessory = content.convert(content.bounds, to: nil)
+            let bar = tabs.tabBar.convert(tabs.tabBar.bounds, to: nil)
+            return accessory.midY > bar.minY
+        }
+
+        private static func tabBarController(
+            in controller: UIViewController?
+        ) -> UITabBarController? {
+            guard let controller else { return nil }
+            if let tabs = controller as? UITabBarController { return tabs }
+            for child in controller.children {
+                if let tabs = tabBarController(in: child) { return tabs }
+            }
+            return nil
+        }
+
+        func gestureRecognizer(
+            _ gesture: UIGestureRecognizer, shouldReceive touch: UITouch
+        ) -> Bool {
+            guard let anchor, let window = anchor.window else { return false }
+            var top = window.rootViewController
+            while let next = top?.presentedViewController, !next.isBeingDismissed {
+                top = next
+            }
+            return top.map { anchor.isDescendant(of: $0.view) } ?? false
+        }
+
+        func gestureRecognizer(
+            _ gesture: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
+
+        @objc private func handle(_ pan: UIPanGestureRecognizer) {
+            switch pan.state {
+            case .began:
+                fired = false
+                if #available(iOS 26, *),
+                   let tabs = Self.tabBarController(
+                       in: anchor?.window?.rootViewController) {
+                    follow(tabs)
+                }
+            case .changed:
+                guard !fired, let view = pan.view else { return }
+                let moved = pan.translation(in: view)
+                guard abs(moved.y) > 30,
+                      abs(moved.y) > abs(moved.x) * 1.5 else { return }
+                if moved.y < 0 { return scrolledDown() }
+                fired = true
+                scrolledUp()
+            default:
+                break
+            }
         }
     }
 }

@@ -301,7 +301,29 @@ struct CodaPlayerSkinView: View {
         // publishes; it is not observed through the player.
         let _ = lyricsRevision
         return GeometryReader { geo in
-            let portraitLayout = geo.size.width < 600 || geo.size.height > geo.size.width
+            // Coda's portrait rule (NowPlayingView.swift:350-356)
+            // reads its GeometryReader, which in Coda's own app
+            // spans the window. Aloha's reader sits inside the
+            // host safe area: on Duo outer landscape the system
+            // sidebar strip shrinks it under 600pt (window
+            // 678pt wide), so the rule fell into the portrait
+            // layout sideways and the cover collapsed. Decide
+            // on the live window width (LiveScene.swift
+            // appWindowScene); the layout itself stays inside
+            // geo, so controls still clear the sidebar strip.
+            // keyWindow.bounds can still report the portrait
+            // size on Duo outer landscape (Jack 2026-12-15
+            // screenshot: portrait column sideways, cover
+            // overlapping controls, empty sides), so a
+            // landscape geo decides on the window's long edge.
+            let windowSize = UIApplication.shared.appWindowScene?
+                .keyWindow?.bounds.size ?? geo.size
+            let windowWidth = geo.size.width > geo.size.height
+                ? max(windowSize.width, windowSize.height)
+                : windowSize.width
+            let decisionWidth = max(geo.size.width, windowWidth)
+            let portraitLayout = decisionWidth < 600
+                || geo.size.height > decisionWidth
             // Idiom split (NowPlayingView.swift:292-300): phone
             // landscape and pad split are different layouts.
             let splitLayout = !portraitLayout
@@ -1208,7 +1230,7 @@ struct CodaPlayerSkinView: View {
                 }
                 .id(AlohaSongCommentsStore.key(for: track))
                 .accessibilityIdentifier("iPadAddToPlaylistButton")
-                menu.frame(width: 44, height: 44)
+                menu.equatable().frame(width: 44, height: 44)
             }
         }
     }
@@ -8184,7 +8206,7 @@ private struct AlohaQualityWaveMark: Shape {
 /// also sets the active network's expected tier, as Coda's
 /// official row does (:292-294, :627-638). Membership badge
 /// has no Aloha data and is omitted from the header.
-private struct AlohaSourcePickerSheet: View {
+struct AlohaSourcePickerSheet: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var accounts = AlohaAccountStore.shared
@@ -8560,6 +8582,7 @@ private struct AlohaSourcePickerSheet: View {
         case .migu: return L.string("music.platform.migu")
         case .kuwo: return L.string("music.platform.kuwo")
         case .ext: return L.string("music.platform.ext")
+        case .spider: return L.string("music.platform.spider")
         case .server: return L.string("music.platform.server")
         case .local: return L.string("music.platform.local")
         }

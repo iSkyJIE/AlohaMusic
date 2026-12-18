@@ -605,11 +605,15 @@ public struct MusicPlaylistReader: Sendable {
             var playlist: MusicImportedPlaylist
             switch link.service {
             case .youtube:
-                // YouTube is a platform plugin, not built in
-                // (Jack 2026-12-12): the UI routes these links
-                // to the plugin; the core reader has no YouTube.
-                throw MusicPlaylistImportError.failed(
-                    "YouTube playlists are read by the YouTube plugin.")
+                // Yingxia's way (Jack 2026-12-17): the YouTube
+                // platform plugin reads when installed, else the
+                // host Yingxia reader (`readYouTube`,
+                // MusicPlaylistReadersGlobal.swift:106-128).
+                if let pluginReader {
+                    playlist = try await pluginReader(link)
+                } else {
+                    playlist = try await readYouTube(link.id)
+                }
             case .text: throw MusicPlaylistImportError.unrecognized
             default:
                 guard let pluginReader else {
@@ -656,9 +660,7 @@ public struct MusicPlaylistReader: Sendable {
                 playlist = try await readAppleMusic(
                     link.id, storefront: link.storefront ?? "us", page: link.url)
             case .spotify: playlist = try await readSpotify(link.id)
-            case .youtube:
-                throw MusicPlaylistImportError.failed(
-                    "YouTube playlists are read by the YouTube plugin.")
+            case .youtube: playlist = try await readYouTube(link.id)
             case .text: throw MusicPlaylistImportError.unrecognized
             }
             playlist.songs = Array(playlist.songs.prefix(limit)).enumerated().map { index, song in

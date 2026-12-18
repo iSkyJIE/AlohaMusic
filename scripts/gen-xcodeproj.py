@@ -85,6 +85,11 @@ CORE_FILES = [
     "LookupDatabase.swift",
     "MusicLikedLibrary.swift",
     "SettingsBackup.swift",
+    "MusicPlayOrder.swift",
+    "MusicSpiderSources.swift",
+    "MusicSpiderRuntime.swift",
+    "AlohaAutoMixEngine.swift",
+    "SongCache.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
@@ -99,6 +104,10 @@ PLUGIN_FILES = [
     "PluginSettingsStore.swift",
     "CloudMusicSubscription.swift",
     "SettingsView.swift",
+    "AlohaAutoMix.swift",
+    "AlohaAutoMixPlanner.swift",
+    "MusicPlayOrderView.swift",
+    "MusicSpiderSourcesView.swift",
     "MusicSearchView.swift",
     "LXHostAPI.swift",
     "JSCSourceRuntime.swift",
@@ -168,6 +177,7 @@ PLUGIN_FILES = [
     "AlohaCodaPlayerSkin.swift",
     "AlohaCoverFlow.swift",
     "AlohaLiquidGlassTabBar.swift",
+    "SongCachePlayback.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
@@ -229,6 +239,18 @@ RESOURCE_FILES = [
     ("VinylNoise.png", "image.png"),
     ("turntable.glb", "file"),
     ("turntable-walnut.glb", "file"),
+    # Bundled legal texts (Jack 2026-12-16, Coda AboutView
+    # OpenSourceLicensesView): LICENSE/COPYING ship in both
+    # products and open in the in-app document sheet, not links.
+    ("LICENSE", "text"),
+    ("COPYING", "text"),
+    # BeatNet compiled model folder (AutoMix): a folder
+    # reference, copied as BeatNet/BeatNetBDA.mlmodelc into
+    # both products, with its CC BY 4.0 notice beside it
+    # (BeatNet.md). Coda bundles the same folder through
+    # SwiftPM .copy (Package.swift:58-60); the lookup is
+    # subdirectory "BeatNet" either way.
+    ("BeatNet", "folder"),
 ]
 RESOURCE_IDS = ["300000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]
 RESOURCE_BUILDS = ["200000000000000000000%03X" % (0xC00 + i) for i in range(len(RESOURCE_FILES))]

@@ -207,7 +207,12 @@ final class AlohaPluginManager: ObservableObject {
     /// Stream sources of source-only plugins, by source id.
     /// Recorded as Coda does; Aloha playback does not consume
     /// them yet (stated gap).
-    private(set) var foreignSourceIDs: Set<String> = []
+    /// Published: the 官方源 card / catalog gate read this
+    /// through `cardSources`; without publishing, a fresh
+    /// sandbox install registered the source but the home
+    /// page never re-rendered and stayed sourceless
+    /// (Jack 2026-12-17, LiveContainer sandbox).
+    @Published private(set) var foreignSourceIDs: Set<String> = []
     private var bootstrapTask: Task<Void, Never>?
     private var isBootstrapped = false
 
@@ -253,7 +258,17 @@ final class AlohaPluginManager: ObservableObject {
                     String(format: L.string("plugin.crashed.log"), crashed.sorted().joined(separator: "、")),
                     level: "warn", tag: "plugin")
             }
-            let starts = plugins.filter { $0.isApproved && !crashed.contains($0.id) && isInUse($0) }.compactMap { start($0.id) }
+            // LiveContainer kills the guest app without a
+            // clean quit, so the crashed-while-starting guard
+            // would skip the 官方源 plugin on every later
+            // launch and leave the sandbox with no audio
+            // source at all (Jack 2026-12-17). It is our own
+            // parse-only plugin: always retry it; third-party
+            // plugins keep Coda's skip-until-manual-start.
+            let starts = plugins.filter {
+                $0.isApproved && isInUse($0)
+                    && (!crashed.contains($0.id) || $0.id == "aloha-channels")
+            }.compactMap { start($0.id) }
             for start in starts { await start.value }
             isBootstrapped = true
             // Refresh user-added indexes (and with them update
@@ -331,7 +346,19 @@ final class AlohaPluginManager: ObservableObject {
         plugins.flatMap { plugin in
             plugin.manifest.sources
                 .filter { state(of: $0.id) == .enabled
-                    && (platforms[$0.id] != nil || foreignSourceIDs.contains($0.id)) }
+                    && (platforms[$0.id] != nil || foreignSourceIDs.contains($0.id)
+                        // Manifest-declared source-only (the
+                        // 官方源 requires playback only): its
+                        // card and the catalog gate must not
+                        // wait on the runtime registration
+                        // callback, or a fresh sandbox install
+                        // shows no source until a restart
+                        // (Jack 2026-12-17). Playback routes
+                        // still require registration
+                        // (`foreignStreamSources`).
+                        || $0.requires.allSatisfy {
+                            $0 == "playback.audio@1" || $0 == "lyrics@1" || $0.hasPrefix("x.")
+                        }) }
                 .map { (plugin, $0) }
         }
     }
@@ -575,6 +602,17 @@ final class AlohaPluginManager: ObservableObject {
         plugins[index].legacyGrants = legacy.filter { plugins[index].manifest.legacy?[$0] != nil }
         for source in plugins[index].manifest.sources where states[source.id] == nil || states[source.id] == .disabled {
             states[source.id] = .enabled
+        }
+        if id == "aloha-channels" {
+            // Enabling the 官方源 must give parsing at once:
+            // a fresh LiveContainer sandbox can carry a stale
+            // card-off / disabled aggregate state (shared
+            // defaults) while the plugin registry is new, and
+            // that silently gated every route off
+            // (Jack 2026-12-17). Clear it here; the card can
+            // still be switched off afterwards.
+            AlohaAggregateMode.shared.setUsingGuest(["aloha-original"], on: true)
+            crashedPlugins.remove(id)
         }
         save()
         restart(id)

@@ -145,14 +145,10 @@ struct MusicPlaylistImportView: View {
         filter = nil
         name = ""
         saveFailed = false
-        // YouTube links go through Aloha's own import, which
-        // reads them via the YouTube platform plugin only
-        // (nothing built in, Jack 2026-12-12).
-        if MusicPlaylistLinks.find(in: input)?.service == .youtube {
-            ownText = input
-            Task { await addOwn() }
-            return
-        }
+        // Every link, YouTube included, goes Yingxia's way
+        // here (Jack 2026-12-17): read the list, match by
+        // name, review, save. Aloha's own direct import is
+        // the block below, untouched.
         // The link is read by its real platform plugin when
         // installed, else by the host Yingxia readers behind
         // the added tvbox official source (Jack 2026-12-14

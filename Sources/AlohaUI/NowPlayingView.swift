@@ -170,6 +170,8 @@ struct NowPlayingView: View {
                 }
             case .channels:
                 ChannelsSheet(player: player)
+            case .sourcePicker:
+                AlohaSourcePickerSheet(player: player)
             case .sound:
                 NavigationStack {
                     MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber)
@@ -194,6 +196,9 @@ struct NowPlayingView: View {
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
             averageColor.load(url: player.currentCoverURL)
+            // PlaybackSourcePicker dismisses when the song
+            // moves on, as in the 简约 skin.
+            if menuSheet == .sourcePicker { menuSheet = nil }
         }
         .onChange(of: panel) { _, _ in showsTiming = false }
         .task(id: player.currentTrack?.videoId) {
@@ -639,7 +644,7 @@ struct NowPlayingView: View {
             // a 40pt white-0.16 circle, whole round button
             // tappable (explicit content shape). The 40pt
             // frame below sizes the menu in this header.
-            moreMenu(labelStyle: .standard(compact: compact))
+            moreMenu(labelStyle: .standard(compact: compact)).equatable()
                 .frame(width: 40, height: 40)
         }
         .padding(.bottom, compact ? 14 : 0)
@@ -1786,6 +1791,7 @@ struct SongInfoSheet: View {
         case .kuwo: return L.platformName(.kuwo)
         case .migu: return L.platformName(.migu)
         case .ext: return L.platformName(.ext)
+        case .spider: return L.platformName(.spider)
         }
     }
 }
@@ -1903,6 +1909,9 @@ enum MoreMenuSheet: Identifiable {
     case lyricsAppearance
     case channels
     case sound
+    /// Coda's 音源优选 picker, for the four Yingxia skins
+    /// (the 简约 skin opens it from its quality badge).
+    case sourcePicker
 
     var id: Self { self }
 }
@@ -1911,11 +1920,11 @@ enum MoreMenuSheet: Identifiable {
 /// Automatic / Traditional / Simplified, shown when the lyric contains Chinese. Its own view so the
 /// picker observes the lyrics store and the checkmark moves when the choice changes.
 private struct LyricsScriptMenu: View {
-    @ObservedObject var store: LyricsStore
+    let store: LyricsStore
 
     var body: some View {
         Menu {
-            Picker(L.string("nowplaying.convertScript"), selection: $store.script) {
+            Picker(L.string("nowplaying.convertScript"), selection: Binding(get: { store.script }, set: { store.script = $0 })) {
                 ForEach(LyricsScript.allCases, id: \.self) { script in
                     Text(script.label).tag(script)
                 }
@@ -1971,7 +1980,7 @@ private struct LyricsScriptMenu: View {
 /// — nothing time-varying — so an open menu is never rebuilt while playing. The player is held as
 /// a plain `let` here, never `@ObservedObject`: with `@Observable`, reads in `body` track
 /// without it.
-struct NowPlayingMoreMenu: View {
+struct NowPlayingMoreMenu: View, Equatable {
     /// The player, for actions and menu content — deliberately NOT `@ObservedObject`: observing it
     /// would re-run this body on every publish. With `@Observable`, the content closure's reads
     /// track only the properties it actually reads (track, liked, repeat, style, lyrics flags),
@@ -1980,14 +1989,134 @@ struct NowPlayingMoreMenu: View {
     /// The home view model (1.0.114): the Add to Playlist
     /// submenu reads its playlists, and Go to Album checks
     /// whether that album's page is already on screen.
-    /// Observed, so a playlist made or renamed elsewhere is
-    /// in the submenu when it next opens.
-    @ObservedObject var viewModel: AlohaViewModel
+    /// Plain, NOT `@ObservedObject` (2026-12-16, Jack: the
+    /// open menu flickered and could not be used): the home
+    /// model republishes for reasons that have nothing to do
+    /// with this menu (plugin-manager / settings / aggregate
+    /// forwarding in `AlohaViewModel.init`), and every publish
+    /// re-ran this body and rebuilt the presented `UIMenu`.
+    /// Playlist/album changes reach the menu through the
+    /// snapshot below instead: the parent re-creates this
+    /// value on its own re-renders, and `.equatable()` at
+    /// every placement lets the body re-run only when a
+    /// snapshot field the menu actually shows has changed.
+    let viewModel: AlohaViewModel
     let labelStyle: LabelStyle
     @Binding var menuSheet: MoreMenuSheet?
     /// Show the lyrics' timing bar over the lyrics panel (Yingxia's timing item): set by the parent, which
     /// owns the panel and the bar's state — a closure capturing @State writes works like a Button action.
     let onShowLyricsTiming: () -> Void
+
+    /// Everything the menu's rows actually show, captured
+    /// when the parent builds this value. Equality is this
+    /// snapshot alone, so playback ticks, skin re-renders and
+    /// unrelated model publishes hand SwiftUI an equal menu
+    /// and the presented menu is never rebuilt under the
+    /// finger; a real change (track, like, repeat, style,
+    /// lyrics state, download state, playlists, sleep,
+    /// quality) still re-runs the body and updates the rows.
+    private struct Snapshot: Equatable {
+        var labelStyle: LabelStyle
+        var track: PlaylistTrack?
+        var liked: Bool
+        var playlists: [String]
+        var albumOnScreen: String?
+        var foundMusicVideo: Bool
+        var hasLyricsStore: Bool
+        var hasSyncedLyrics: Bool
+        var lyricsContainChinese: Bool
+        var lyricsScript: LyricsScript?
+        var lyricsPickedID: String?
+        var lyricsImported: Bool
+        var lyricsLoading: Bool
+        var lyricsSource: String
+        var lyricsWordTimed: Bool
+        var lyricsHasLines: Bool
+        var showsVideo: Bool
+        var isResolving: Bool
+        var offersQuality: Bool
+        var qualityFormat: MusicAudioFormat?
+        var changingQuality: Bool
+        var qualityLevel: AlohaExpectedQualityLevel?
+        var defaultQuality: AudioQualityPreference
+        var soundSummary: String
+        var downloadSaved: Bool
+        var downloadPending: PendingDownload.Status?
+        var downloadLocal: Bool
+        var shuffling: Bool
+        var queueCount: Int
+        var repeatMode: RepeatMode
+        var presentedStyle: PlayerStyle
+        var sleepEndsWithItem: Bool
+        var sleepDeadline: Date?
+        var sleepMinutes: Int?
+        var hasViewAlbum: Bool
+        var hasViewArtist: Bool
+        var iconStyle: String
+        var language: String
+    }
+
+    private let snapshot: Snapshot
+
+    static func == (lhs: NowPlayingMoreMenu, rhs: NowPlayingMoreMenu) -> Bool {
+        lhs.snapshot == rhs.snapshot
+    }
+
+    init(player: PlayerViewModel, viewModel: AlohaViewModel, labelStyle: LabelStyle,
+         menuSheet: Binding<MoreMenuSheet?>, onShowLyricsTiming: @escaping () -> Void) {
+        self.player = player
+        self.viewModel = viewModel
+        self.labelStyle = labelStyle
+        self._menuSheet = menuSheet
+        self.onShowLyricsTiming = onShowLyricsTiming
+        let track = player.currentTrack
+        let store = player.lyricsStore
+        let saved = track.flatMap { t in
+            player.downloadsStore?.tracks.first(where: { $0.id == t.videoId })
+        }
+        self.snapshot = Snapshot(
+            labelStyle: labelStyle,
+            track: track,
+            liked: player.isCurrentTrackLiked,
+            playlists: viewModel.playlists.map { $0.playlistId + "\u{1}" + $0.displayTitle },
+            albumOnScreen: viewModel.albumDestination.flatMap { $0.kind == .album ? $0.title : nil },
+            foundMusicVideo: track.map { player.foundMusicVideoTrackId == $0.videoId } ?? false,
+            hasLyricsStore: store != nil,
+            hasSyncedLyrics: store?.hasSyncedLyrics ?? false,
+            lyricsContainChinese: store?.lyricsContainChinese ?? false,
+            lyricsScript: store?.script,
+            lyricsPickedID: store?.pickedCandidate?.id,
+            lyricsImported: store?.hasImportedLyrics ?? false,
+            lyricsLoading: store?.isLoading ?? false,
+            lyricsSource: store?.sourceLabel ?? "",
+            lyricsWordTimed: store?.lyrics?.lines.contains { $0.words.count > 1 } ?? false,
+            lyricsHasLines: !(store?.lyrics?.lines.isEmpty ?? true),
+            showsVideo: track.map {
+                $0.effectiveSource == .youtube || $0.effectiveSource == .spotify
+            } ?? false,
+            isResolving: player.isResolving,
+            offersQuality: player.offersQuality,
+            qualityFormat: player.currentQualityFormat,
+            changingQuality: player.changingQuality,
+            qualityLevel: player.currentQualityLevel,
+            defaultQuality: player.defaultAudioQuality,
+            soundSummary: MusicSoundController.shared.summary,
+            downloadSaved: saved != nil,
+            downloadPending: track.flatMap { player.downloadQueue?.item(id: $0.videoId)?.status },
+            downloadLocal: track?.catalogIDs?[.local] != nil
+                || saved?.candidate?.platform == .local,
+            shuffling: player.queue?.isShuffling ?? false,
+            queueCount: player.queue?.tracks.count ?? 0,
+            repeatMode: player.queue?.repeatMode ?? .off,
+            presentedStyle: player.presentedStyle,
+            sleepEndsWithItem: player.sleepEndsWithItem,
+            sleepDeadline: player.sleepTimerDeadline,
+            sleepMinutes: player.sleepTimerMinutes,
+            hasViewAlbum: player.onViewAlbum != nil,
+            hasViewArtist: player.onViewArtist != nil,
+            iconStyle: UserDefaults.standard.string(forKey: IconStyle.key) ?? "",
+            language: UserDefaults.standard.string(forKey: "aloha.language") ?? "")
+    }
 
     /// The skin's own "..." button look (Yingxia's sizes).
     enum LabelStyle: Equatable {
@@ -2197,6 +2326,25 @@ struct NowPlayingMoreMenu: View {
         if player.offersQuality {
             MusicQualityMenu(player: player)
         }
+        // Coda's 音源优选 (PlaybackSourcePicker.swift:12-147),
+        // which only the 简约 skin could open, from its quality
+        // badge (NowPlayingQualityControl.swift:69-78). Jack
+        // 2026-12-17: every skin gets it here in the "…" menu
+        // too (简约 keeps its badge as well), so no skin's
+        // layout changes. Shown unconditionally — the sheet
+        // itself handles a missing current track — with the
+        // served tier as the second line like the quality row
+        // above.
+        Button {
+            menuSheet = .sourcePicker
+        } label: {
+            Label(L.string("coda.sourcePicker.title"),
+                  menuIcon: player.changingQuality ? "hourglass" : "waveform")
+            Text(player.currentQualityLevel?.title
+                 ?? L.string("play.quality.title"))
+        }
+        .disabled(player.changingQuality)
+        .accessibilityIdentifier("music.sourcePicker")
         // (1.0.106) Sound, after Quality and before download
         // (Yingxia `MusicSoundMenuButton`,
         // `App/MusicSoundView.swift:501-510`): shown for every
@@ -2415,17 +2563,18 @@ struct NowPlayingMoreMenu: View {
     /// entry, so it has no item (as in `downloadItems`).
     @ViewBuilder
     private func codaDownloadItems(_ track: PlaylistTrack) -> some View {
-        let pendingItem = player.downloadQueue?.item(id: track.videoId)
-        let isSaved = player.downloadsStore?.tracks.contains(where: { $0.id == track.videoId }) == true
-        let isLocalOwn = track.catalogIDs?[.local] != nil
-            || player.downloadsStore?.tracks.first(where: { $0.id == track.videoId })?.candidate?.platform == .local
-        if let pendingItem, pendingItem.status == .paused || pendingItem.status == .failed {
+        // Snapshot, not the observable queue: its progress
+        // ticks must not rebuild an open menu.
+        let pendingStatus = snapshot.downloadPending
+        let isSaved = snapshot.downloadSaved
+        let isLocalOwn = snapshot.downloadLocal
+        if pendingStatus == .paused || pendingStatus == .failed {
             Button {
                 player.downloadQueue?.retry(track.videoId)
             } label: {
                 Label(L.string("coda.menu.resumeDownload"), menuIcon: "play")
             }
-        } else if pendingItem != nil {
+        } else if pendingStatus != nil {
             Button(role: .destructive) {
                 removeDownload(track)
             } label: {
@@ -2532,17 +2681,17 @@ struct NowPlayingMoreMenu: View {
     @ViewBuilder
     private var downloadItems: some View {
         if let track = player.currentTrack {
-            let isSaved = player.downloadsStore?.tracks.contains(where: { $0.id == track.videoId }) == true
-            let pendingItem = player.downloadQueue?.item(id: track.videoId)
-            let isLocalOwn = track.catalogIDs?[.local] != nil
-                || player.downloadsStore?.tracks.first(where: { $0.id == track.videoId })?.candidate?.platform == .local
-            if isSaved && pendingItem == nil {
+            // Snapshot, not the observable queue (see above).
+            let isSaved = snapshot.downloadSaved
+            let pendingStatus = snapshot.downloadPending
+            let isLocalOwn = snapshot.downloadLocal
+            if isSaved && pendingStatus == nil {
                 Button(role: .destructive) {
                     removeDownload(track)
                 } label: {
                     Label(L.string("downloads.removeFromCache"), menuIcon: "trash")
                 }
-            } else if isSaved || pendingItem != nil {
+            } else if isSaved || pendingStatus != nil {
                 Button(role: .destructive) {
                     removeDownload(track)
                 } label: {
@@ -2653,7 +2802,7 @@ struct NowPlayingMoreMenu: View {
 /// no row of its own. Its own view observing the store, as
 /// Coda's is its own view and `LyricsScriptMenu` above.
 private struct CodaLyricsSourceMenu: View {
-    @ObservedObject var store: LyricsStore
+    let store: LyricsStore
     let track: PlaylistTrack
 
     /// Platforms with a real Aloha lyric fetcher, in the

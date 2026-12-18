@@ -217,6 +217,10 @@ enum MusicOwnTint {
 /// it is spelled out here because `homeLinkRow` is private to
 /// `AlohaHomeView`.)
 struct MusicOwnLinkLabel: View {
+    /// Kubai artwork (Yingxia servers `k-server-teal`,
+    /// MusicOwnSettings.swift:296; local `k-folder-blue`,
+    /// :297) — both have motion strips, tap/press
+    /// plays once; system style falls back to SF.
     let symbol: String
     let tint: Color
     let title: String
@@ -224,10 +228,7 @@ struct MusicOwnLinkLabel: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 48 * 0.42, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 48, height: 48)
-                .background(tint.gradient, in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
+            GlyphTile(symbol: symbol, tint: tint, size: 48)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline).lineLimit(1).foregroundStyle(.primary)
@@ -254,9 +255,9 @@ struct MusicOwnLinks: View {
             NavigationLink {
                 MusicServerView(serverID: server.id, viewModel: viewModel)
             } label: {
-                MusicOwnLinkLabel(symbol: "server.rack", tint: MusicOwnTint.server, title: server.displayName, detail: server.summary)
+                MusicOwnLinkLabel(symbol: "k-server-teal", tint: MusicOwnTint.server, title: server.displayName, detail: server.summary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KubaiRowButtonStyle())
             .accessibilityIdentifier("music.server.\(server.id)")
             .padding(.bottom, 20)
         }
@@ -264,11 +265,11 @@ struct MusicOwnLinks: View {
             NavigationLink {
                 MusicLocalView(viewModel: viewModel)
             } label: {
-                MusicOwnLinkLabel(symbol: "folder.fill", tint: MusicOwnTint.local, title: L.string("music.platform.local"),
+                MusicOwnLinkLabel(symbol: "k-folder-blue", tint: MusicOwnTint.local, title: L.string("music.platform.local"),
                                   detail: own.scan.map { String(format: L.string("own.indexing"), $0.found) }
                                     ?? String(format: L.string("home.tracksCount"), own.localSongs))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KubaiRowButtonStyle())
             .accessibilityIdentifier("music.local")
             .padding(.bottom, 20)
         }

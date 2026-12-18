@@ -489,13 +489,26 @@ private struct AlohaLibraryPressStyle: PrimitiveButtonStyle {
     }
 }
 
-/// Coda `Destination.cloud` (Navigation.swift:167,291-292):
-/// the landscape bar's 云盘 shortcut pushes this on the
-/// library stack (IOSMainWindow.swift:1293-1303
-/// `applyShortcut`: library tab, path = [.cloud]) — it
-/// does not land on the library root.
+/// Coda `Destination` library pushes (Navigation.swift:
+/// 143,165,287-292): the landscape bar's 云盘/收藏
+/// shortcuts push these on the library stack
+/// (IOSMainWindow.swift:1293-1303 `applyShortcut`:
+/// library tab, path = [.cloud] / [.collections]) —
+/// neither lands on the library root, and 收藏 is the
+/// collections page （收藏的专辑/歌手）, not 喜欢的歌曲.
+/// Coda's trailing shortcuts are all destinations in
+/// the one library path (GlassTabBar.swift:375-380
+/// `LandscapeShortcut.library(Destination)`, trailing
+/// cloud/recents/downloaded/collections;
+/// IOSMainWindow.swift:1293-1305 `libraryPath =
+/// [destination]`, back pops it :1015). Aloha folded
+/// recents/downloaded into More as sections of their
+/// own, so a stale More top resurfaced instead of the
+/// tapped page and its row publisher never landed —
+/// mutual crossing + blank page (Jack 2026-12-16,
+/// still so in 295). All four are library routes now.
 enum AlohaLibraryRoute: Hashable {
-    case cloud
+    case cloud, recents, downloaded, collections
 }
 
 private enum AlohaLibraryDestination: Hashable {
@@ -676,6 +689,13 @@ struct AlohaLibraryView: View {
             switch route {
             case .cloud:
                 AlohaCloudSongsView(viewModel: viewModel)
+            case .recents:
+                HistoryAllView(viewModel: viewModel)
+            case .downloaded:
+                MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                                   player: viewModel.player, viewModel: viewModel)
+            case .collections:
+                collectionsPage
             }
         }
         .navigationDestination(item: $destination) { destination in
@@ -1983,10 +2003,51 @@ private struct AlohaLibrarySkeleton: View {
 /// theme is Aloha's.
 /// CollectionsPage.shared (CollectionsView:4-18): tab,
 /// platform filter and the focused album live outside the
+/// The collections page as its own destination (Jack
+/// 2026-12-16: More's 收藏 tile opens this page — the
+/// two liked cards over the Coda collections wall —
+/// not 我喜欢的歌曲）. Same model/platforms/settings
+/// wiring as `AlohaLibraryView`, which pushes the same
+/// page on its own stack (`collectionsPage`).
+struct AlohaCollectionsRootView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @ObservedObject private var accounts = AlohaAccountStore.shared
+    @StateObject private var model = AlohaLibraryModel()
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+            || horizontalSizeClass == .compact
+    }
+    private var signedIn: [AlohaScriptPlatform] {
+        manager.browsingPlatforms.filter(\.isSignedIn)
+    }
+
+    var body: some View {
+        AlohaCollectionsPage(viewModel: viewModel, model: model, platforms: signedIn,
+                             accent: settingsStore.settings.themeAccent,
+                             panel: settingsStore.settings.themePanel,
+                             settings: settingsStore.settings,
+                             contentInset: isPhone ? 20 : 24, isPhone: isPhone)
+        .task(id: signedIn.map {
+            "\($0.provider):\($0.activeUserID):\($0.has("library@1", "getUserPlaylists") ? 1 : 0)"
+        }.joined(separator: "|")) {
+            await model.load(platforms: signedIn)
+        }
+    }
+}
+
 /// view, so turning the phone / leaving and returning
 /// keeps the place.
 @MainActor
-private final class AlohaCollectionsPageState: ObservableObject {
+final class AlohaCollectionsPageState: ObservableObject {
     static let shared = AlohaCollectionsPageState()
     enum Tab: String, CaseIterable, Identifiable {
         case albums, artists
@@ -2014,7 +2075,7 @@ private struct AlohaCollectionsPage: View {
     /// "itemID|provider" of the version to open, held by
     /// the page so rotation never pops the subpage.
     private enum OpenTarget: Hashable {
-        case album(String), artist(String)
+        case album(String), artist(String), likedSongs, likedCollections, myPlaylists
     }
     @State private var openTarget: OpenTarget?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -2045,6 +2106,7 @@ private struct AlohaCollectionsPage: View {
         ScrollViewReader { scroll in
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                likedCards
                 controls
                 content
                 failures
@@ -2058,6 +2120,26 @@ private struct AlohaCollectionsPage: View {
         }
         .background { ThemeBackdrop(settings: settings) }
         .tint(accent)
+        // Landscape albums row (PhoneCoverFlow.swift:
+        // 164 .collections -> .albums, :370 title 我的收藏,
+        // :708 flowItems; CollectionsView.swift:30-39
+        // filtered albums, cover/title/artist · count).
+        // Without a publisher the root overlay held its
+        // opaque cover over this page forever — the
+        // blank landscape 收藏 page (Jack 2026-12-16).
+        // Artists tab has no row (PhoneCoverFlow.swift:
+        // 182-184 isAvailable), so hasRow follows the tab.
+        .alohaPhoneCoverFlow(
+            title: L.string("coda.library.collections"),
+            items: coverFlowItems,
+            isLoading: model.isLoadingCollections,
+            settings: settings,
+            player: viewModel.player, current: .collections,
+            allowsEmpty: true,
+            hasRow: tab == .albums,
+            emptyMessageKey: "coda.library.noSavedAlbums",
+            onPlay: { openCoverFlow(at: $0) },
+            onOpen: { openCoverFlow(at: $0) })
         .navigationTitle(L.string("coda.library.collections"))
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -2077,6 +2159,12 @@ private struct AlohaCollectionsPage: View {
                     AlohaPluginArtistView(artist: hit.artist, platform: hit.platform,
                                           viewModel: viewModel)
                 }
+            case .likedSongs:
+                LikedSongsView(viewModel: viewModel)
+            case .likedCollections:
+                LikedCollectionsView(viewModel: viewModel)
+            case .myPlaylists:
+                MyPlaylistsView(viewModel: viewModel)
             }
         }
     }
@@ -2092,6 +2180,69 @@ private struct AlohaCollectionsPage: View {
     private func reveal(_ scroll: ScrollViewProxy) {
         guard page.tab == .albums, let id = page.focusedAlbum else { return }
         DispatchQueue.main.async { scroll.scrollTo(id, anchor: .center) }
+    }
+
+    /// The three liked cards lead the immersive row
+    /// (Jack 2026-12-16: 沉浸 Cover Flow 我的收藏里也能
+    /// 显示这两个卡片， plus 我的歌单卡进收藏）: the
+    /// ordinary page's cards as the row's first covers,
+    /// then the collected albums. Covers are each
+    /// list's first entry; an empty list keeps the
+    /// placeholder, title and count still read.
+    private var coverFlowItems: [AlohaCoverFlowItem] {
+        [
+            AlohaCoverFlowItem(
+                id: "aloha-liked-songs",
+                coverURL: viewModel.favorites.tracks.first?.coverURL,
+                title: L.string("home.likedSongs"),
+                subtitle: String(format: L.string("home.likedSongsCount"),
+                                 viewModel.favorites.tracks.count)),
+            AlohaCoverFlowItem(
+                id: "aloha-liked-collections",
+                coverURL: viewModel.favorites.collections.first?.artworkURL,
+                title: L.string("home.likedCollections"),
+                subtitle: String(format: L.string("home.likedCollectionsCount"),
+                                 viewModel.favorites.collections.count)),
+            AlohaCoverFlowItem(
+                id: "aloha-my-playlists",
+                coverURL: viewModel.playlists.first?.tracks.first?.coverURL,
+                title: L.string("home.myPlaylists"),
+                subtitle: String(format: L.string("home.playlistsCount"),
+                                 viewModel.playlists.count)),
+        ] + albums.map { item in
+            let version = albumVersion(item)
+            let count = (version.album.trackCount ?? 0) > 0
+                ? String(format: L.string("coda.songCount"),
+                         version.album.trackCount ?? 0) : nil
+            return AlohaCoverFlowItem(
+                id: item.id,
+                coverURL: version.album.coverURL
+                    ?? item.hits.compactMap(\.album.coverURL).first,
+                title: version.album.title,
+                subtitle: [version.album.artistName, count]
+                    .compactMap { $0 }.filter { !$0.isEmpty }
+                    .joined(separator: " · "))
+        }
+    }
+
+    /// A card cover opens its page; an album cover
+    /// opens the album (the three cards lead the row).
+    private func openCoverFlow(at index: Int) {
+        switch index {
+        case 0: openTarget = .likedSongs
+        case 1: openTarget = .likedCollections
+        case 2: openTarget = .myPlaylists
+        default: openAlbum(at: index - 3)
+        }
+    }
+
+    /// Centred-cover tap opens the album
+    /// (PhoneCoverFlow.swift:763-765 target .album).
+    private func openAlbum(at index: Int) {
+        guard albums.indices.contains(index) else { return }
+        let item = albums[index]
+        page.focusedAlbum = item.id
+        openTarget = .album(item.id + "|" + albumVersion(item).platform.provider)
     }
 
     private func albumHit(_ key: String)
@@ -2111,6 +2262,67 @@ private struct AlohaCollectionsPage: View {
               let item = model.artists.first(where: { $0.id == parts[0] })
         else { return nil }
         return item.hits.first { $0.platform.provider == parts[1] }
+    }
+
+    /// Jack 2026-12-16: the 收藏 page also carries
+    /// 我喜欢的歌曲， 专辑和歌单 and 我的歌单 cards
+    /// above the Coda collections wall.
+    /// Titles, counts and glyphs are the music page's own
+    /// (AlohaHomeView likedSongs/likedCollections rows);
+    /// always shown, empty counts included, so both pages
+    /// stay reachable from here.
+    private var likedCards: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 16, alignment: .top),
+                            GridItem(.flexible(), spacing: 16, alignment: .top)],
+                  alignment: .leading, spacing: 16) {
+            likedCard(icon: "heart.fill",
+                      title: L.string("home.likedSongs"),
+                      subtitle: String(format: L.string("home.likedSongsCount"),
+                                       viewModel.favorites.tracks.count)) {
+                openTarget = .likedSongs
+            }
+            likedCard(icon: "square.stack.fill",
+                      title: L.string("home.likedCollections"),
+                      subtitle: String(format: L.string("home.likedCollectionsCount"),
+                                       viewModel.favorites.collections.count)) {
+                openTarget = .likedCollections
+            }
+            likedCard(icon: "music.note.list",
+                      title: L.string("home.myPlaylists"),
+                      subtitle: String(format: L.string("home.playlistsCount"),
+                                       viewModel.playlists.count)) {
+                openTarget = .myPlaylists
+            }
+        }
+        .padding(.horizontal, contentInset)
+        .task { await viewModel.reloadFavorites() }
+    }
+
+    private func likedCard(icon: String, title: String, subtitle: String,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 48 * 0.42, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(accent.gradient,
+                                in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline).foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+            .glassSurface(.regular.interactive(),
+                          in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(AlohaLibraryPressStyle.interactiveCard)
     }
 
     /// controls (:132-146): segmented tabs capped at 220,

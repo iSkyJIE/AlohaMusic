@@ -531,7 +531,7 @@ struct GlassSkinView: View {
                 // (1.0.112) The tap area is the label's own
                 // 34pt frame (see `NowPlayingMoreMenu.label`);
                 // a content shape out here never widened it.
-                menu
+                menu.equatable()
                     .glassInk(ink)
                     .offset(y: -8)
             }
@@ -1026,7 +1026,7 @@ struct StudioSkinView: View {
             // `moreMenu`, built once by the parent).
             // (1.0.112) The tap area is the label's own 36pt
             // frame (see `NowPlayingMoreMenu.label`).
-            menu
+            menu.equatable()
                 .background { StudioKnobView(diameter: 36) }
         }
         .frame(height: 40)
@@ -2196,7 +2196,7 @@ struct TurntableSkinView: View {
             deckButton(size: 16).frame(width: 40, height: 40).glassSurface(.regular, in: Circle())
             // The passed-in menu (Yingxia's `moreMenu`),
             // built once by the parent.
-            menu
+            menu.equatable()
                 .frame(width: 40, height: 40)
                 .glassSurface(.regular, in: Circle())
         }
