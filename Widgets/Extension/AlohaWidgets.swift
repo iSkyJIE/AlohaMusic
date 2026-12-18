@@ -248,9 +248,16 @@ struct AlohaNowPlayingWidgetView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         TrackText(entry: entry, showsCollection: true)
                         Spacer(minLength: 0)
-                        TransportButtons(entry: entry, compact: false)
+                        // Centred in the right-hand column, not
+                        // pinned to its leading edge with the rest
+                        // of the column empty (Jack 2026-12-18).
+                        HStack {
+                            Spacer()
+                            TransportButtons(entry: entry, compact: false)
+                            Spacer()
+                        }
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -278,19 +285,13 @@ struct AlohaCoverWidgetView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            if let artwork = entry.artwork {
-                Image(uiImage: artwork).resizable().scaledToFill()
-            } else {
-                entry.state.panel(scheme)
-                Image(systemName: "music.note")
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.72)],
-                startPoint: .center, endPoint: .bottom)
+        // The artwork is a background, never a layout child: as a
+        // ZStack child a wide cover sized the stack wider than the
+        // widget, pushing the title/artist/transport row out of
+        // the visible area once a cover arrived (Jack 2026-12-18).
+        // Full-bleed via contentMarginsDisabled() below.
+        VStack {
+            Spacer(minLength: 0)
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.state.title ?? String(localized: "widget.notPlaying"))
@@ -321,6 +322,27 @@ struct AlohaCoverWidgetView: View {
             }
             .padding(14)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            ZStack {
+                if let artwork = entry.artwork {
+                    Image(uiImage: artwork)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(minWidth: 0, maxWidth: .infinity,
+                               minHeight: 0, maxHeight: .infinity)
+                } else {
+                    entry.state.panel(scheme)
+                    Image(systemName: "music.note")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                }
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.72)],
+                    startPoint: .center, endPoint: .bottom)
+            }
+            .clipped()
+        }
         .containerBackground(entry.state.canvas(scheme), for: .widget)
         .widgetURL(URL(string: "aloha://nowplaying"))
     }
@@ -334,6 +356,9 @@ struct AlohaCoverWidget: Widget {
         .configurationDisplayName("widget.cover.name")
         .description("widget.cover.description")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        // Cover fills the whole tile edge to edge, no system
+        // content margin band around it.
+        .contentMarginsDisabled()
     }
 }
 
