@@ -1281,12 +1281,6 @@ enum AlohaChannelPlugin {
         AppleMusicCatalog(languageCode: AppLanguage.resolvedLanguage())
     }
 
-    /// Host Apple metadata catalog, storefronts following
-    /// the interface language.
-    static var hostApple: AppleMusicCatalog {
-        AppleMusicCatalog(languageCode: AppLanguage.resolvedLanguage())
-    }
-
     static func appleAlbumTracks(collectionID: String) async throws -> [AppleMusicMetadata] {
         if platform("apple") == nil {
             guard hostAvailable("apple") else { throw SourceError.noChannels }
