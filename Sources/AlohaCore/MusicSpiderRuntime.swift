@@ -21,19 +21,22 @@ import FoundationNetworking
 // (`Catalog.swift:370-1032`): home, category/search list,
 // detail, and playback (direct address, `json:`/`parse:`
 // services, the embedded-media fast path of
-// `WebPlayback.swift:46-150`). A type 3 site needs a script
-// engine Yingxia embeds and Aloha does not have — QuickJS
-// with the TVBox environment for `.js`
-// (`ScriptRuntime.swift:6-10`, `ScriptAssets/tvbox/prelude.js`
-// + `ScriptAssets/js/lib`, ~1.4 MB), an embedded Python host
-// for `.py` (`EmbeddedPythonHost.swift`), a JVM/DEX host for
-// JAR spiders (`EmbeddedJarHost.swift`, `Vendor/DexRuntime`),
-// nodejs-mobile for CatPawOpen bundles. Those sources are
-// classified, listed and marked exactly as Yingxia does, and
-// asking one fails with the runtime it needs instead of
-// pretending — stated gap, not filled with a substitute
-// engine. No source is bundled or marked by default: no
-// added document or no mark, no spider source at all.
+// `WebPlayback.swift:46-150`). A type 3 `.js` site runs in
+// Aloha's JavaScriptCore spider client (`JSSpiderClient`,
+// AlohaUI), following Yingxia's TVBox script environment
+// (`ScriptAssets/tvbox/prelude.js` lifecycle and host API:
+// `req`/`fetch`, `local`, timers, `init/home/category/
+// search/detail/play`). Yingxia itself embeds QuickJS plus
+// bundled libraries (cheerio/pako/crypto-js, ~1.4 MB);
+// Aloha uses the system engine and bundles none of those,
+// so scripts importing them fail plainly — stated gap.
+// Python (`.py`, `EmbeddedPythonHost.swift`), JAR spiders
+// (`EmbeddedJarHost.swift`) and CatPawOpen bundles
+// (nodejs-mobile) still have no runtime here: classified,
+// listed and marked exactly as Yingxia does, and asking
+// one fails naming the runtime it needs instead of
+// pretending. No source is bundled or marked by default:
+// no added document or no mark, no spider source at all.
 
 // MARK: Runtime classification
 
@@ -47,17 +50,20 @@ public enum MusicSpiderRuntime: String, Sendable, Hashable {
     case jar
     case unsupported
 
-    /// Whether Aloha can run this runtime today. Only the
-    /// native API path is ported; the script/JAR hosts are
-    /// the stated gap in this file's header.
-    public var isRunnable: Bool { self == .api }
+    /// Whether Aloha can run this runtime today: the native
+    /// API path and type 3 JavaScript (system JavaScriptCore).
+    /// Python/JAR/CatPawOpen are the stated gap in the header.
+    public var isRunnable: Bool { self == .api || self == .javascript }
 
     public static func of(_ site: MusicSpiderSite) -> MusicSpiderRuntime {
         let api = (site.api ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // `Site.native` (`Models.swift:206`).
         if (site.type == 1 || site.type == 4), !api.isEmpty { return .api }
         guard site.type == 3, !api.isEmpty else { return .unsupported }
-        if site.isCatPawOpen { return .javascript }
+        // CatPawOpen bundles need Yingxia's nodejs-mobile host,
+        // not a plain JS spider: unsupported here, never faked
+        // as JavaScript.
+        if site.isCatPawOpen { return .unsupported }
         let path = api.lowercased()
         if path.hasSuffix(".js") || path.contains(".js?")
             || path.hasSuffix(".mjs") || path.contains(".mjs?")
@@ -261,7 +267,7 @@ public struct MusicSpiderNativeClient: MusicSpiderClient {
 
     /// Yingxia `HTTPClient.userAgent` (`Network.swift:4`) and
     /// its 20 MB answer limit (`Network.swift:14-15`).
-    static let userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    public static let userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     static let maximumBytes = 20_000_000
 
     public init(site: MusicSpiderSite, origin: URL,
@@ -433,32 +439,8 @@ public struct MusicSpiderNativeClient: MusicSpiderClient {
         if site.type == 4 {
             let result = try await request(
                 ["play": episode.address, "flag": episode.flag])
-            if let message = Self.providerError(result) {
-                throw SourceError.invalidResponse(message)
-            }
-            if let fields = result["header"] as? [String: Any] {
-                headers.merge(fields.compactMapValues { $0 as? String }) { _, new in new }
-            } else if let text = result["header"] as? String,
-                      let data = text.data(using: .utf8),
-                      let fields = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
-                headers.merge(fields) { _, new in new }
-            }
-            if let ua = (result["UA"] as? String) ?? (result["ua"] as? String),
-               !ua.isEmpty {
-                headers["User-Agent"] = ua
-            }
-            prefix = result["playUrl"] as? String ?? ""
-            if prefix.hasPrefix("json:") || prefix.hasPrefix("parse:") {
-                guard let first = Self.playbackChoices(result["url"], prefix: "").first
-                else { throw SourceError.invalidResponse("\(site.name): the API did not return a single playback URL.") }
-                return try await resolveWeb(prefix: prefix, page: first,
-                                            flag: episode.flag, headers: headers)
-            }
-            guard let first = Self.playbackChoices(result["url"], prefix: prefix).first
-            else { throw SourceError.invalidResponse("\(site.name): the API did not return a single playback URL.") }
-            address = first
-            needsDetection = (Self.int(result["parse"]) ?? 0) != 0
-                || (Self.int(result["jx"]) ?? 0) != 0 || !prefix.isEmpty
+            return try await resolvePlayResult(
+                result, episode: episode, headers: headers)
         } else {
             prefix = site.playUrl ?? ""
             if prefix.hasPrefix("json:") || prefix.hasPrefix("parse:") {
@@ -474,6 +456,51 @@ public struct MusicSpiderNativeClient: MusicSpiderClient {
         // A web player page: the fast path first (embedded
         // address, then JSON parse services), as Yingxia.
         if let found = await webResolve(page: address, headers: headers, flag: episode.flag) {
+            return ResolvedSourceStream(url: found.url, headers: found.headers,
+                                        upstream: "spider:" + site.name)
+        }
+        throw SourceError.invalidResponse(
+            "\(site.name): this source requires web video detection or additional parsing. Only resolved media URLs are supported.")
+    }
+
+
+    /// A `play` answer read the type 4 way, shared with the
+    /// JavaScript spider client whose `play(flag, id, [])`
+    /// answers the same shape (Yingxia prelude `answer()`).
+    public func resolvePlayResult(
+        _ result: [String: Any], episode: MusicSpiderEpisode,
+        headers baseHeaders: [String: String]
+    ) async throws -> ResolvedSourceStream {
+        var headers = baseHeaders
+        if let message = Self.providerError(result) {
+            throw SourceError.invalidResponse(message)
+        }
+        if let fields = result["header"] as? [String: Any] {
+            headers.merge(fields.compactMapValues { $0 as? String }) { _, new in new }
+        } else if let text = result["header"] as? String,
+                  let data = text.data(using: .utf8),
+                  let fields = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
+            headers.merge(fields) { _, new in new }
+        }
+        if let ua = (result["UA"] as? String) ?? (result["ua"] as? String),
+           !ua.isEmpty {
+            headers["User-Agent"] = ua
+        }
+        let prefix = result["playUrl"] as? String ?? ""
+        if prefix.hasPrefix("json:") || prefix.hasPrefix("parse:") {
+            guard let first = Self.playbackChoices(result["url"], prefix: "").first
+            else { throw SourceError.invalidResponse("\(site.name): the API did not return a single playback URL.") }
+            return try await resolveWeb(prefix: prefix, page: first,
+                                        flag: episode.flag, headers: headers)
+        }
+        guard let first = Self.playbackChoices(result["url"], prefix: prefix).first
+        else { throw SourceError.invalidResponse("\(site.name): the API did not return a single playback URL.") }
+        let needsDetection = (Self.int(result["parse"]) ?? 0) != 0
+            || (Self.int(result["jx"]) ?? 0) != 0 || !prefix.isEmpty
+        if !needsDetection || Self.isDirectMedia(first) {
+            return try direct(first, headers: headers)
+        }
+        if let found = await webResolve(page: first, headers: headers, flag: episode.flag) {
             return ResolvedSourceStream(url: found.url, headers: found.headers,
                                         upstream: "spider:" + site.name)
         }
@@ -593,7 +620,7 @@ public struct MusicSpiderNativeClient: MusicSpiderClient {
     // MARK: Answer reading
 
     /// Yingxia `CatalogPage(json:origin:)` (`Catalog.swift:356-367`).
-    func page(_ json: [String: Any]) -> MusicSpiderPage {
+    public func page(_ json: [String: Any]) -> MusicSpiderPage {
         let categories = (json["class"] as? [[String: Any]] ?? []).compactMap {
             entry -> MusicSpiderCategory? in
             guard let id = Self.string(entry["type_id"]) else { return nil }
@@ -879,6 +906,14 @@ public struct MusicSpiderSource: Identifiable, Sendable {
     public var providerID: String { "spider:" + id }
 }
 
+/// Builds the JavaScript spider client for a marked type 3
+/// `.js` site. The client itself lives in AlohaUI (system
+/// JavaScriptCore is not in this target); without a factory
+/// a JS source answers as unsupported instead of pretending.
+public typealias MusicSpiderJSClientFactory = @Sendable (
+    MusicSpiderSite, URL, [MusicSpiderParseService]
+) -> (any MusicSpiderClient)?
+
 /// The sources marked music in the retained document, set
 /// when the document or a mark changes (Yingxia
 /// `MusicSpiders.shared`, `MusicSpiders.swift:87-110`; set
@@ -913,19 +948,28 @@ public final class MusicSpiderRegistry: @unchecked Sendable {
         sites: [MusicSpiderSite], origin: URL?,
         marks: [String: MusicSpiderKind],
         parses: [MusicSpiderParseService] = [],
-        transport: MusicSpiderTransport? = nil
+        transport: MusicSpiderTransport? = nil,
+        jsFactory: MusicSpiderJSClientFactory? = nil
     ) -> [MusicSpiderSource] {
         guard let origin else { return [] }
         return sites.compactMap { site in
             let id = site.markID(origin: origin)
             guard marks[id] == .music else { return nil }
             let runtime = MusicSpiderRuntime.of(site)
-            let client: any MusicSpiderClient = runtime.isRunnable
-                ? MusicSpiderNativeClient(site: site, origin: origin,
-                                          parses: parses,
-                                          transport: transport)
-                : MusicSpiderUnsupportedClient(runtime: runtime,
-                                               sourceName: site.name)
+            let client: any MusicSpiderClient
+            switch runtime {
+            case .api:
+                client = MusicSpiderNativeClient(
+                    site: site, origin: origin, parses: parses,
+                    transport: transport)
+            case .javascript:
+                client = jsFactory?(site, origin, parses)
+                    ?? MusicSpiderUnsupportedClient(
+                        runtime: runtime, sourceName: site.name)
+            case .python, .jar, .unsupported:
+                client = MusicSpiderUnsupportedClient(
+                    runtime: runtime, sourceName: site.name)
+            }
             return MusicSpiderSource(id: id, name: site.name,
                                      runtime: runtime, client: client)
         }
@@ -934,9 +978,11 @@ public final class MusicSpiderRegistry: @unchecked Sendable {
     /// Refresh the shared registry from the retained document
     /// and the persisted marks.
     public func refresh(sites: [MusicSpiderSite], origin: URL?,
-                        parses: [MusicSpiderParseService] = []) {
+                        parses: [MusicSpiderParseService] = [],
+                        jsFactory: MusicSpiderJSClientFactory? = nil) {
         set(Self.marked(sites: sites, origin: origin,
-                        marks: MusicSpiderMarks.all(), parses: parses))
+                        marks: MusicSpiderMarks.all(), parses: parses,
+                        jsFactory: jsFactory))
     }
 }
 

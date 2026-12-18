@@ -111,6 +111,7 @@ PLUGIN_FILES = [
     "MusicSearchView.swift",
     "LXHostAPI.swift",
     "JSCSourceRuntime.swift",
+    "JSSpiderClient.swift",
     "LXMusicProvider.swift",
     "LXSourceLibraryStore.swift",
     "MusicProbeInspector.swift",

@@ -98,7 +98,10 @@ final class CloudMusicSubscription: ObservableObject {
     func refreshSpiderRegistry() {
         MusicSpiderRegistry.shared.refresh(
             sites: spiderSites, origin: spiderOrigin,
-            parses: spiderParses)
+            parses: spiderParses,
+            jsFactory: { site, origin, parses in
+                JSSpiderClient(site: site, origin: origin, parses: parses)
+            })
     }
 
     private func applySpiderDocument(_ data: Data) {

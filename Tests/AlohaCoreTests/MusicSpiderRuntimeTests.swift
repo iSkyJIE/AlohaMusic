@@ -23,7 +23,13 @@ final class MusicSpiderRuntimeTests: XCTestCase {
         XCTAssertEqual(MusicSpiderRuntime.of(site(type: 0, api: "https://a.example/xml")), .unsupported)
         XCTAssertEqual(MusicSpiderRuntime.of(site(type: 1, api: "")), .unsupported)
         XCTAssertTrue(MusicSpiderRuntime.api.isRunnable)
+        XCTAssertTrue(MusicSpiderRuntime.javascript.isRunnable)
         XCTAssertFalse(MusicSpiderRuntime.jar.isRunnable)
+        XCTAssertFalse(MusicSpiderRuntime.python.isRunnable)
+        // CatPawOpen is not a plain JS spider.
+        var cat = site(type: 3, api: "https://a.example/x.js")
+        cat.isCatPawOpen = true
+        XCTAssertEqual(MusicSpiderRuntime.of(cat), .unsupported)
     }
 
     func testDocumentParseKeepsParsesAndSiteFields() {
@@ -254,5 +260,50 @@ final class MusicSpiderRuntimeTests: XCTestCase {
             sites: [site(type: 4, api: "https://api.example/s")],
             origin: nil,
             marks: ["x": .music]).isEmpty)
+    }
+}
+
+extension MusicSpiderRuntimeTests {
+    /// A marked JS source uses the injected factory client;
+    /// without one it answers unsupported, never faked.
+    func testMarkedJSSourceUsesFactory() async throws {
+        struct FakeJS: MusicSpiderClient {
+            func home() async throws -> MusicSpiderPage {
+                MusicSpiderPage(categories: [
+                    MusicSpiderCategory(id: "1", name: "榜单")])
+            }
+            func list(category: String?, query: String,
+                      page: Int) async throws -> MusicSpiderPage {
+                MusicSpiderPage()
+            }
+            func detail(_ id: String) async throws -> MusicSpiderVideo {
+                MusicSpiderVideo(id: id, name: "歌")
+            }
+            func playback(_ episode: MusicSpiderEpisode,
+                          videoID: String) async throws -> ResolvedSourceStream {
+                ResolvedSourceStream(
+                    url: URL(string: "https://a.example/x.mp3")!,
+                    headers: [:], upstream: "spider:test")
+            }
+        }
+        let js = MusicSpiderSite(
+            key: "j", name: "JS源", type: 3,
+            api: "https://a.example/x.js")
+        let marks = [js.markID(origin: origin): MusicSpiderKind.music]
+        let withFactory = MusicSpiderRegistry.marked(
+            sites: [js], origin: origin, marks: marks,
+            jsFactory: { _, _, _ in FakeJS() })
+        XCTAssertEqual(withFactory.count, 1)
+        XCTAssertEqual(withFactory[0].runtime, .javascript)
+        let home = try await withFactory[0].client.home()
+        XCTAssertEqual(home.categories.first?.name, "榜单")
+        let without = MusicSpiderRegistry.marked(
+            sites: [js], origin: origin, marks: marks)
+        do {
+            _ = try await without[0].client.home()
+            XCTFail("JS source without factory must not pretend")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("javascript"))
+        }
     }
 }
