@@ -185,8 +185,10 @@ public actor AlohaSMB {
     /// on a new connection like a dropped socket.
     nonisolated static func refused(_ error: Error) -> Bool {
         guard let status = error as? AlohaSMBStatus else { return false }
-        return ![AlohaSMBStatus.userSessionDeleted, .networkNameDeleted, .connectionDisconnected]
-            .contains(status.code)
+        let retryable: [UInt32] = [AlohaSMBStatus.userSessionDeleted,
+                                   AlohaSMBStatus.networkNameDeleted,
+                                   AlohaSMBStatus.connectionDisconnected]
+        return !retryable.contains(status.code)
     }
 
     /// What the viewer is told: a refused account or share in
@@ -315,7 +317,13 @@ struct AlohaSMBWriter {
 
 enum AlohaSMBText {
     static func utf16(_ text: String) -> [UInt8] {
-        text.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        var out: [UInt8] = []
+        out.reserveCapacity(text.utf16.count * 2)
+        for unit in text.utf16 {
+            out.append(UInt8(unit & 0xFF))
+            out.append(UInt8(unit >> 8))
+        }
+        return out
     }
     static func string(utf16 bytes: ArraySlice<UInt8>) -> String {
         var units: [UInt16] = []
@@ -360,7 +368,10 @@ func alohaSMBFileTimeNow() -> UInt64 {
 
 func alohaSMBRandomBytes(_ count: Int) -> [UInt8] {
     var generator = SystemRandomNumberGenerator()
-    return (0..<count).map { _ in UInt8.random(in: 0...255, using: &generator) }
+    var out: [UInt8] = []
+    out.reserveCapacity(count)
+    for _ in 0..<count { out.append(UInt8.random(in: 0...255, using: &generator)) }
+    return out
 }
 
 // MARK: - MD4 (RFC 1320) and HMAC, for NTLMv2 and signing
@@ -409,9 +420,16 @@ enum AlohaSMBMD4 {
             }
             a &+= aa; b &+= bb; c &+= cc; d &+= dd
         }
-        return [a, b, c, d].flatMap {
-            [UInt8($0 & 0xFF), UInt8(($0 >> 8) & 0xFF), UInt8(($0 >> 16) & 0xFF), UInt8($0 >> 24)]
+        let words: [UInt32] = [a, b, c, d]
+        var out: [UInt8] = []
+        out.reserveCapacity(16)
+        for word in words {
+            out.append(UInt8(word & 0xFF))
+            out.append(UInt8((word >> 8) & 0xFF))
+            out.append(UInt8((word >> 16) & 0xFF))
+            out.append(UInt8(word >> 24))
         }
+        return out
     }
 }
 
@@ -427,8 +445,10 @@ enum AlohaSMBHMAC {
         var key = key
         if key.count > 64 { key = digest(key) }
         key += [UInt8](repeating: 0, count: 64 - key.count)
-        let inner = digest(key.map { $0 ^ 0x36 } + message)
-        return digest(key.map { $0 ^ 0x5C } + inner)
+        let innerPad: [UInt8] = key.map { (byte: UInt8) -> UInt8 in byte ^ 0x36 }
+        let inner = digest(innerPad + message)
+        let outerPad: [UInt8] = key.map { (byte: UInt8) -> UInt8 in byte ^ 0x5C }
+        return digest(outerPad + inner)
     }
 }
 
@@ -1489,15 +1509,18 @@ actor AlohaSMBRelay {
         guard let header, size > 0 else { return (0...max(0, size - 1), 200) }
         let spec = header.dropFirst("range: bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
         guard spec.count == 2 else { return (0...size - 1, 200) }
-        let low = Int64(spec[0]), high = Int64(spec[1])
-        let start = low ?? max(0, size - (high ?? 0)), end = low == nil ? size - 1 : min(high ?? size - 1, size - 1)
+        let low: Int64? = Int64(spec[0])
+        let high: Int64? = Int64(spec[1])
+        let start: Int64 = low ?? max(0, size - (high ?? 0))
+        let end: Int64 = low == nil ? size - 1 : min(high ?? size - 1, size - 1)
         guard start <= end, start < size else { return nil }
         return (start...end, 206)
     }
 
     private static func send(_ connection: NWConnection, status: Int, length: Int = 0, extra: String = "") async -> Bool {
-        let reason = [200: "OK", 206: "Partial Content", 404: "Not Found",
-                      405: "Method Not Allowed", 416: "Range Not Satisfiable"][status] ?? "Error"
+        let reasons: [Int: String] = [200: "OK", 206: "Partial Content", 404: "Not Found",
+                                      405: "Method Not Allowed", 416: "Range Not Satisfiable"]
+        let reason: String = reasons[status] ?? "Error"
         let header = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/octet-stream\r\nContent-Length: \(length)\r\nAccept-Ranges: bytes\r\n\(extra)Connection: close\r\n\r\n"
         return await write(connection, Data(header.utf8))
     }
