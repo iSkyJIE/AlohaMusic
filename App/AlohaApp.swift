@@ -377,6 +377,7 @@ private struct AlohaMainNavigation: View {
                                       rootBack: landscapeBackAction,
                                       settings: viewModel.settingsStore.settings)
         }
+        .overlay { AlohaWideTopChrome() }
         .overlay {
             if showsChromeBar {
                 // LandscapeChromeBar.sideInset verbatim

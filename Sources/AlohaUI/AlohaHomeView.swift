@@ -1040,6 +1040,7 @@ struct AlohaRootView: View {
             // derives the row from tab+path,
             // IOSMainWindow.swift:1008-1026).
             .overlay { AlohaCoverFlowRootOverlay(expected: coverFlowChrome.current, gated: true, settings: viewModel.settingsStore.settings) }
+            .overlay { AlohaWideTopChrome() }
             .overlay {
                 if orientation.isLandscape, miniBarStyle == .coda {
                     // Coda IOSMainWindow.swift:1028-1042
