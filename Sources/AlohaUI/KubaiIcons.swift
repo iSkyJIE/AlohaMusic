@@ -288,6 +288,31 @@ extension EnvironmentValues {
     }
 }
 
+/// Yingxia `LineIcon` (App/SourcesLibraryView.swift:
+/// 1723-1739): a chip's Kubai line glyph (`l-` artwork,
+/// template-tinted by the chip), or its plain SF Symbol
+/// in the system icon style (`IconStyle.symbol(for:)`,
+/// whose plainSymbols already map grid / cloud /
+/// user-round / music). Artwork loads from the owning
+/// bundle, as `KubaiGlyph`'s does.
+struct LineIcon: View {
+    let name: String
+    var size: CGFloat = 16
+    @AppStorage(IconStyle.key) private var style = IconStyle.kubai
+    var body: some View {
+        if style == .system, let symbol = IconStyle.symbol(for: name) {
+            Image(systemName: symbol).resizable().scaledToFit()
+                .fontWeight(.medium)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            IconStyle.image(name).renderingMode(.template).resizable().scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 /// Yingxia `GlyphTile` (App/SourcesLibraryView.swift:1827-1874).
 struct GlyphTile: View {
     @Environment(\.iconActive) private var active

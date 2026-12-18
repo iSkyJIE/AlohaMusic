@@ -117,6 +117,13 @@ struct AlohaDriveSection: View {
                 .padding(.top, 2)
                 .accessibilityIdentifier("sources.hideSignedOut")
             }
+            // Yingxia `LibraryNote.drives` footer
+            // (SourcesLibraryView.swift:989-999), the
+            // extras wording: Aloha supplies drive
+            // sign-ins to the sources it runs (Aliyun /
+            // Xunlei lend theirs), as Yingxia's extras
+            // plugins are supplied. Brand name only
+            // changed (Yingxia → Aloha).
             Text(L.string("drive.footer"))
                 .font(.footnote).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

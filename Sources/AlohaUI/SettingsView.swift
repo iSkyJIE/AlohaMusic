@@ -5312,21 +5312,41 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
 //   :214), tried/already-added links left alone, Telegram
 //   links never auto-added.
 
+/// The kinds the library's chips choose between (Yingxia
+/// `LibraryFilter`, SourcesLibraryView.swift:947-987, in
+/// its order). Aloha has the sections for all / drives /
+/// accounts / music; Yingxia's subscriptions / live /
+/// manga / novels have no Aloha section, so no chip is
+/// faked for them.
 private enum AlohaSourceFilter: String, CaseIterable, Identifiable {
-    case all, accounts, music
+    case all, drives, accounts, music
     var id: String { rawValue }
     var titleKey: String {
         switch self {
         case .all: "sources.filter.all"
+        case .drives: "sources.filter.drives"
         case .accounts: "sources.filter.accounts"
         case .music: "sources.filter.music"
         }
     }
+    /// Yingxia `LibraryFilter.symbol` (:962-973).
     var symbol: String {
         switch self {
         case .all: "square.grid.2x2"
+        case .drives: "externaldrive"
         case .accounts: "person.crop.circle"
         case .music: "music.note"
+        }
+    }
+    /// The chip's Kubai line glyph (Yingxia
+    /// `LibraryFilter.line`, :975-986); the `l-` artwork is
+    /// copied from Yingxia's Kubai assets.
+    var line: String {
+        switch self {
+        case .all: "l-grid"
+        case .drives: "l-cloud"
+        case .accounts: "l-user-round"
+        case .music: "l-music"
         }
     }
 }
@@ -5356,6 +5376,19 @@ struct AlohaSourcesAccountsView: View {
     @State private var query = ""
     @State private var filter: AlohaSourceFilter = .all
     @State private var adding = false
+
+    /// The kinds this library has, in the chips' order
+    /// (Yingxia `filters`, SourcesLibraryView.swift:
+    /// 306-314): Yingxia appends a kind only while its
+    /// section has something in it; Aloha's drives /
+    /// accounts / music sections are always on the page
+    /// (drive tiles, account cards, music kinds), so all
+    /// four kinds always have a chip.
+    private var filters: [AlohaSourceFilter] { AlohaSourceFilter.allCases }
+    /// Yingxia `shows(_:)` (:67).
+    private func shows(_ kind: AlohaSourceFilter) -> Bool {
+        filter == .all || filter == kind
+    }
 
     private var languageCode: String { AppLanguage.resolvedLanguage() }
     private var accent: Color { settingsStore.settings.themeAccent }
@@ -5413,19 +5446,22 @@ struct AlohaSourcesAccountsView: View {
             VStack(alignment: .leading, spacing: 30) {
                 hero
                 searchField
-                chips
-                // Yingxia section order (SourcesLibraryView
-                // .swift:169-179): subscriptions → drives →
-                // local files → accounts → live → music →
-                // manga → novels → manage. Aloha has accounts
-                // and music of those, so Local Files sits
-                // before Accounts (after the drives section
-                // another change adds) and Manage after Music.
-                if filter != .accounts { AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel, viewModel: viewModel) }
-                if filter != .accounts { localFilesSection }
-                if filter != .music { accountsSection }
-                if filter != .accounts { musicSection }
-                if filter != .accounts { manageSection }
+                // Yingxia `sections` (SourcesLibraryView
+                // .swift:168-179): chips while there are
+                // more than two kinds, then subscriptions →
+                // drives → local files (under drives) →
+                // accounts → live → music → manga → novels
+                // → manage (under subscriptions). Aloha has
+                // drives / local files / accounts / music of
+                // those and no subscriptions section, so
+                // Manage — Yingxia's subscriptions-kind
+                // section — shows only under All.
+                if filters.count > 2 { chips }
+                if shows(.drives) { AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel, viewModel: viewModel) }
+                if shows(.drives) { localFilesSection }
+                if shows(.accounts) { accountsSection }
+                if shows(.music) { musicSection }
+                if filter == .all { manageSection }
             }
             .padding(16)
             .frame(maxWidth: 1240)
@@ -5567,17 +5603,18 @@ struct AlohaSourcesAccountsView: View {
         .accessibilityIdentifier("sources.find")
     }
 
-    // filterChips + LibraryChip (SourcesLibraryView.swift:306-330,1370-1392)
+    // filterChips + LibraryChip (SourcesLibraryView.swift:316-341,1414-1432):
+    // the chip's icon is Yingxia's Kubai line glyph
+    // (`LineIcon`, :1723-1739), tinted by the chip.
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(AlohaSourceFilter.allCases) { kind in
+                ForEach(filters) { kind in
                     Button {
                         withAnimation(.smooth(duration: 0.3)) { filter = kind }
                     } label: {
                         HStack(spacing: 6) {
-                            GlyphTile(symbol: KubaiSymbols.artwork(kind.symbol, tint: accent) ?? kind.symbol,
-                                      tint: filter == kind ? accent : .secondary, size: 16)
+                            LineIcon(name: kind.line, size: 16)
                             Text(L.string(kind.titleKey))
                         }
                             .font(.subheadline.weight(.semibold))
@@ -5660,7 +5697,10 @@ struct AlohaSourcesAccountsView: View {
     }
 
     private var accountsSection: some View {
-        section(title: L.string("sources.filter.accounts"), count: accountCount) {
+        // Yingxia `accountSection` footer
+        // (SourcesLibraryView.swift:618-621), verbatim.
+        section(title: L.string("sources.filter.accounts"), count: accountCount,
+                footer: L.string("sources.accounts.footer")) {
             VStack(alignment: .leading, spacing: 12) {
                 // 账号管理 cards (Coda MusicAccountsSection /
                 // SwitcherCard): one per installed+enabled
@@ -6078,9 +6118,13 @@ private struct AlohaLocalFilesTiles: View {
                 }
             }
             // Yingxia footer: the error when there is one,
-            // else the explanation (:548, :584-586), music
-            // wording.
-            Text(localError ?? L.string("sources.local.footer"))
+            // else `localFooter` verbatim (:548, :584-586),
+            // its %@ the app's folder as Files names it
+            // (`appFolder`, :611-615). Aloha has no
+            // own-folder tile for that path to show under
+            // (the stated gap in this section's header);
+            // the wording is Yingxia's, not rewritten.
+            Text(localError ?? String(format: L.string("sources.local.footer"), Self.appFolder))
                 .font(.footnote).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
@@ -6152,6 +6196,19 @@ private struct AlohaLocalFilesTiles: View {
                 .navigationTitle(L.string("music.platform.local"))
                 .navigationBarTitleDisplayMode(.inline)
         }
+    }
+
+    /// The app's folder as Files names it: On My iPhone
+    /// › Aloha (Yingxia `appFolder` / `device`,
+    /// SourcesLibraryView.swift:611-619).
+    private static var appFolder: String {
+        let app = Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Aloha"
+        return device + " › " + app
+    }
+    private static var device: String {
+        UIDevice.current.userInterfaceIdiom == .pad
+            ? L.string("sources.local.onMyIPad") : L.string("sources.local.onMyIPhone")
     }
 
     /// Under a folder's name (Yingxia `place(of:)`,
@@ -6371,7 +6428,7 @@ private struct AlohaManageRows: View {
                     }
                     .settingsGlassPage(store: settingsStore)
                     .environment(\.editMode, .constant(.active))
-                    .navigationTitle(L.string("sources.playOrder.title"))
+                    .navigationTitle(L.string("sources.manage.customOrder"))
                     .navigationBarTitleDisplayMode(.inline)
                 } label: {
                     AlohaManageRowLabel(
@@ -6396,8 +6453,8 @@ private struct AlohaManageRows: View {
             }
             if matches(L.string("sources.manage.autoUpdate")) {
                 // Yingxia's menu-picker row (:787-809); Aloha
-                // has no interval, the choice is on or off
-                // (`AlohaSourceAutoUpdate`).
+                // has no interval, so the choice is Yingxia's
+                // On Launch or Off (`AlohaSourceAutoUpdate`).
                 Menu {
                     Picker(L.string("sources.manage.autoUpdate"), selection: $autoUpdate) {
                         Text(L.string("sources.manage.on")).tag(true)
@@ -6454,7 +6511,7 @@ private struct AlohaManageRows: View {
     }
 }
 
-/// Auto Update Sources (Yingxia `SubscriptionAutoUpdate`,
+/// Auto Update Subscriptions (Yingxia `SubscriptionAutoUpdate`,
 /// SourcesLibraryView.swift:787-809): Aloha has no
 /// subscription interval; the switch gates the two launch
 /// update checks Aloha already runs — LX sources
