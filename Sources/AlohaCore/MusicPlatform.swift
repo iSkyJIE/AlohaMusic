@@ -18,6 +18,9 @@ public enum MusicPlatform: String, Codable, Sendable, CaseIterable, Hashable {
     case kuwo
     /// Songs from music extensions the listener imported (Phase 4).
     case ext
+    /// Songs from the TVBox sources the listener marked music
+    /// (Yingxia `MusicPlatform.spider`, `MusicModels.swift:9-10`).
+    case spider
     /// Songs on the listener's own Subsonic-API servers (Wave 2;
     /// Yingxia `MusicPlatform.server`, `MusicOwnLibraries.swift:44,81`,
     /// 65b207d). Never a catalog: no search, no channel claims it.
@@ -36,6 +39,7 @@ public enum MusicPlatform: String, Codable, Sendable, CaseIterable, Hashable {
         case .migu: return "Migu Music"
         case .kuwo: return "Kuwo Music"
         case .ext: return "Music Extensions"
+        case .spider: return "Spider Sources"
         case .server: return "Music Server"
         case .local: return "Local Music"
         }

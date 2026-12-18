@@ -22,6 +22,10 @@ final class PluginSettingsStore: ObservableObject {
     /// 1.0.42: per-channel keys, by channel id (Yingxia renders
     /// a key field for every channel with `keyLabel != nil`).
     static let channelKeysKey = "aloha.channelKeys"
+    /// "Use Even If Lossy" marks (Yingxia
+    /// `musicLossyFirstProviders`, MusicModels.swift:471/:484;
+    /// Aloha key follows the `aloha.*` settings keys).
+    static let lossyFirstKey = "aloha.lossyFirstProviders"
     /// 1.0.9: glass tint (0...1), online TTML switch, TTML
     /// mirror template. Persisted like the rest so a restart
     /// never resets them.
@@ -82,6 +86,9 @@ final class PluginSettingsStore: ObservableObject {
         }
         if let keys = preferences.object(forKey: channelKeysKey) as? [String: String] {
             settings.channelKeys = keys
+        }
+        if let marked = preferences.object(forKey: lossyFirstKey) as? [String] {
+            settings.lossyFirstProviders = Set(marked)
         }
         // Migration (1.0.42): a HYW key saved before per-channel
         // keys existed moves into `channelKeys["hyw"]`; the old
@@ -151,6 +158,11 @@ final class PluginSettingsStore: ObservableObject {
         } else {
             preferences.set(settings.channelKeys, forKey: Self.channelKeysKey)
         }
+        if settings.lossyFirstProviders.isEmpty {
+            preferences.removeObject(forKey: Self.lossyFirstKey)
+        } else {
+            preferences.set(Array(settings.lossyFirstProviders).sorted(), forKey: Self.lossyFirstKey)
+        }
         preferences.set(NSNumber(value: settings.glassTintLight), forKey: Self.glassTintLightKey)
         preferences.set(NSNumber(value: settings.glassTintDark), forKey: Self.glassTintDarkKey)
         preferences.set(NSNumber(value: settings.lyricsAPIEnabled), forKey: Self.lyricsAPIEnabledKey)
@@ -194,6 +206,17 @@ final class PluginSettingsStore: ObservableObject {
     /// Whether a channel is switched on (not disabled).
     func isChannelEnabled(_ id: String) -> Bool {
         !settings.disabledChannels.contains(id)
+    }
+
+    /// "Use Even If Lossy" for one source id (Yingxia
+    /// `MusicLossyFirst.binding`, MusicSearchOrderView.swift:
+    /// 105-110).
+    func setLossyFirst(_ id: String, on: Bool) {
+        if on {
+            settings.lossyFirstProviders.insert(id)
+        } else {
+            settings.lossyFirstProviders.remove(id)
+        }
     }
 
     func setChannel(_ id: String, enabled: Bool) {

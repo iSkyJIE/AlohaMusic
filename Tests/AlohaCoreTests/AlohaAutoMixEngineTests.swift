@@ -231,3 +231,170 @@ final class AlohaAutoMixEngineTests: XCTestCase {
             incomingDuration: 240, analysis: nil))
     }
 }
+
+// MARK: - BeatNet decoder / merge / EQ envelope
+//
+// Synthetic activations only (the model itself runs in
+// AlohaUI on Apple platforms): a 120 BPM activation grid
+// must decode to 120 BPM with the downbeat phase on the
+// accented beats, and the EQ envelope must match Coda's
+// AutoMixEqualizerEnvelope values at its breakpoints.
+
+extension AlohaAutoMixEngineTests {
+    /// Beat activations spiking every `periodFrames`, downbeat
+    /// activations on every fourth beat starting at
+    /// `downbeatOffset` beats.
+    private func activations(periodFrames: Int, downbeatOffset: Int = 0,
+                             frames: Int = 1_600)
+        -> [(beat: Float, downbeat: Float)] {
+        (0..<frames).map { frame in
+            let beatIndex = frame / periodFrames
+            let onBeat = frame % periodFrames == 0
+            return (beat: onBeat ? 0.95 : 0.02,
+                    downbeat: onBeat && beatIndex % 4 == downbeatOffset
+                        ? 0.9 : 0.01)
+        }
+    }
+
+    private func decode(_ activations: [(beat: Float, downbeat: Float)],
+                        regionStart: Double = 0) -> AlohaAutoMixTrackAnalysis {
+        let frames = [Float](repeating: 0.5, count: activations.count)
+        return AlohaAutoMixBeatNetDecoder.decode(
+            activations: activations, energy: frames,
+            loudnessDecibels: frames, lowFrequencyRatios: frames,
+            midFrequencyRatios: frames, highFrequencyRatios: frames,
+            spectralNovelty: frames, regionStart: regionStart)
+    }
+
+    func testBeatNetDecoderFinds120BPMGrid() {
+        // 25 frames at 50 fps = 0.5 s = 120 BPM
+        // (AutoMixAudioAnalyzer.swift:1044-1090).
+        let analysis = decode(activations(periodFrames: 25))
+        XCTAssertEqual(analysis.bpm, 120, accuracy: 0.001)
+        XCTAssertGreaterThan(analysis.confidence, 0.42,
+                             "a clean grid clears the smart gate")
+        XCTAssertEqual(analysis.beats.first ?? -1, 0, accuracy: 0.001)
+        XCTAssertEqual(analysis.beats.count, 64)
+        // Downbeats every fourth beat from beat 0: 0, 2, 4... s.
+        XCTAssertEqual(analysis.downbeats.first ?? -1, 0, accuracy: 0.001)
+        XCTAssertEqual(analysis.downbeats.count, 16)
+        if analysis.downbeats.count > 1 {
+            XCTAssertEqual(analysis.downbeats[1], 2, accuracy: 0.001)
+        }
+    }
+
+    func testBeatNetDecoderDownbeatPhaseAndRegionStart() {
+        let analysis = decode(activations(periodFrames: 25, downbeatOffset: 2),
+                              regionStart: 32)
+        XCTAssertEqual(analysis.bpm, 120, accuracy: 0.001)
+        XCTAssertEqual(analysis.regionStart, 32)
+        // Beat 2 of the window is 1 s in; +32 s region start.
+        XCTAssertEqual(analysis.downbeats.first ?? -1, 33, accuracy: 0.001)
+        XCTAssertEqual(analysis.beats.first ?? -1, 32, accuracy: 0.001)
+    }
+
+    func testBeatNetDecoderFoldsDoubleTime() {
+        // Activations every 13 frames read as ~231 BPM; the
+        // corrected lag folds to 26 frames (~115 BPM) when
+        // the slower lag keeps 86% of the score
+        // (AutoMixAudioAnalyzer.swift:1144-1163). A grid
+        // whose alternate beats are weaker is the musical
+        // case: 115 BPM with eighth-note subdivisions.
+        var acts = activations(periodFrames: 26)
+        for frame in acts.indices where frame % 26 == 13 {
+            acts[frame].beat = 0.55
+        }
+        let analysis = decode(acts)
+        XCTAssertEqual(analysis.bpm, 3000.0 / 26, accuracy: 1)
+    }
+
+    func testBeatNetDecoderSilenceStaysUnderGate() {
+        let analysis = decode([(beat: Float, downbeat: Float)](
+            repeating: (beat: 0, downbeat: 0), count: 1_600))
+        XCTAssertLessThan(analysis.confidence, 0.42)
+    }
+
+    func testBeatNetMergeWeightsSegments() {
+        // Two 32 s windows of a 64 s track
+        // (AutoMixAudioAnalyzer.swift:448-614).
+        let first = decode(activations(periodFrames: 25))
+        var second = decode(activations(periodFrames: 25), regionStart: 32)
+        second.bpm = 124
+        let merged = AlohaAutoMixBeatNetDecoder.merge(
+            segments: [first, second], duration: 64)
+        XCTAssertEqual(merged.regionStart, 0)
+        XCTAssertEqual(merged.normalizedEnergy.count, 3_200)
+        // Beats from both windows, none duplicated at the seam.
+        XCTAssertEqual(merged.beats.count, 128)
+        XCTAssertEqual(merged.beats, merged.beats.sorted())
+        // Equal coverage + confidence: BPM is the plain mean.
+        XCTAssertEqual(merged.bpm, 122, accuracy: 0.001)
+        XCTAssertEqual(merged.confidence, first.confidence, accuracy: 0.001)
+    }
+
+    func testEqualizerEnvelopeBreakpoints() {
+        // AutoMixEqualizerEnvelope.swift:6-64.
+        let start = AlohaAutoMixEqualizer.adjustments(at: 0)
+        XCTAssertEqual(start.outgoing, AlohaAutoMixEQGains())
+        XCTAssertEqual(start.incoming.low, -12, accuracy: 1e-9)
+        XCTAssertEqual(start.incoming.mid, -2.5, accuracy: 1e-9)
+        XCTAssertEqual(start.incoming.high, -1, accuracy: 1e-9)
+
+        // Bass swap midpoint (0.24 + 0.52/2 = 0.5): both
+        // lows at -6 dB, outgoing exit not yet started,
+        // incoming entry done (0.5 > 0.48).
+        let middle = AlohaAutoMixEqualizer.adjustments(at: 0.5)
+        XCTAssertEqual(middle.outgoing.low, -6, accuracy: 1e-9)
+        XCTAssertEqual(middle.incoming.low, -6, accuracy: 1e-9)
+        XCTAssertEqual(middle.outgoing.mid, 0, accuracy: 1e-9)
+        XCTAssertEqual(middle.incoming.mid, 0, accuracy: 1e-9)
+
+        let end = AlohaAutoMixEqualizer.adjustments(at: 1)
+        XCTAssertEqual(end.outgoing.low, -12, accuracy: 1e-9)
+        XCTAssertEqual(end.outgoing.mid, -3.5, accuracy: 1e-9)
+        XCTAssertEqual(end.outgoing.high, -1.5, accuracy: 1e-9)
+        XCTAssertEqual(end.incoming, AlohaAutoMixEQGains())
+
+        // Clamped outside 0...1.
+        XCTAssertEqual(AlohaAutoMixEqualizer.adjustments(at: -1).incoming.low,
+                       -12, accuracy: 1e-9)
+        XCTAssertEqual(AlohaAutoMixEqualizer.adjustments(at: 2).outgoing.low,
+                       -12, accuracy: 1e-9)
+        // The swap is monotonic: outgoing low only falls,
+        // incoming low only rises.
+        var previous = AlohaAutoMixEqualizer.adjustments(at: 0)
+        for step in 1...20 {
+            let current = AlohaAutoMixEqualizer.adjustments(
+                at: Double(step) / 20)
+            XCTAssertLessThanOrEqual(current.outgoing.low,
+                                     previous.outgoing.low + 1e-9)
+            XCTAssertGreaterThanOrEqual(current.incoming.low,
+                                        previous.incoming.low - 1e-9)
+            previous = current
+        }
+    }
+
+    func testEqualizerBandOffsetsMatchCodaResponse() {
+        // Coda's 120 Hz / 1.4-octave parametric at -12 dB
+        // (AudioPlaybackDeck.swift:282-289) sampled at
+        // Aloha's octave centres: ~-11.9 dB at 125 Hz,
+        // ~-4.3 dB at 62.5 Hz, ~-1.1 dB at 31.25 Hz, and
+        // next to nothing at 8 kHz.
+        let offsets = AlohaAutoMixEqualizer.bandOffsets(
+            AlohaAutoMixEQGains(low: -12))
+        XCTAssertEqual(offsets.count, MusicEqualizerDesign.bandCount)
+        XCTAssertEqual(offsets[2], -11.9, accuracy: 0.2)   // 125 Hz
+        XCTAssertEqual(offsets[1], -4.3, accuracy: 0.2)    // 62.5 Hz
+        XCTAssertEqual(offsets[0], -1.1, accuracy: 0.2)    // 31.25 Hz
+        XCTAssertEqual(offsets[8], 0, accuracy: 0.05)      // 8 kHz
+        // Flat gains offset nothing.
+        XCTAssertTrue(AlohaAutoMixEqualizer.bandOffsets(AlohaAutoMixEQGains())
+            .allSatisfy { $0 == 0 })
+        // The mid band peaks near its 1500 Hz centre: the
+        // 2 kHz octave takes more than the 500 Hz octave.
+        let mid = AlohaAutoMixEqualizer.bandOffsets(
+            AlohaAutoMixEQGains(mid: -3.5))
+        XCTAssertLessThan(mid[6], mid[4])  // 2 kHz < 500 Hz
+        XCTAssertEqual(mid[6], -2.6, accuracy: 0.2)
+    }
+}

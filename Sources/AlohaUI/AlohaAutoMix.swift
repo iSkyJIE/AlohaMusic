@@ -6,10 +6,10 @@
 // settings Playback page (Jack 2026-12-16). Copy through
 // `L.string` in five languages; Coda's Chinese is the zh-Hans
 // text verbatim. The smart engine itself lives in
-// AlohaCore/AlohaAutoMixEngine.swift (planner/scorer/beat
-// tracking) + AlohaAutoMixPlanner.swift (decode/cache/API);
-// stated gaps there: no BeatNet model (onset autocorrelation
-// instead, for package size) and no equalizer bass-swap.
+// AlohaCore/AlohaAutoMixEngine.swift (planner/scorer/
+// BeatNet temporal decoder/EQ envelope) +
+// AlohaAutoMixPlanner.swift (decode/BeatNet model/cache/
+// API, onset analysis as the model-unavailable fallback).
 // `transitionSeconds` below remains the no-plan fallback
 // duration (fixed mode, or smart before/without a plan),
 // exactly the path Coda itself takes when analysis fails

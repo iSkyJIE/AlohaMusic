@@ -13,9 +13,10 @@ import SwiftUI
 // local music and extensions only play their own songs, so
 // they aren't listed (Yingxia :9); a plugin that only plays
 // its own songs (YouTube) is left out for the same reason.
-// Spider sources marked music will join once Aloha has a
-// spider runtime; today they have no route to order, so
-// listing them would be a dead row (stated gap).
+// Each spider source marked music is a row of its own
+// (Yingxia `MusicSearchOrderView.swift:4-9`); switched off
+// it is no longer asked for other songs, its own still
+// play (Yingxia `ownSongsOnly`, `MusicResolution.swift:424-425`).
 //
 // Nothing is saved until a row moves, so the recommended
 // order — the order `PlayerViewModel.resolver(for:)`
@@ -24,6 +25,63 @@ import SwiftUI
 // The saved order takes effect through
 // `MusicPlayOrder.arrangedOrder` at the resolver seam;
 // see that function's integration note.
+
+/// "Use Even If Lossy" (Yingxia `MusicLossyFirst`,
+/// App/MusicSearchOrderView.swift:96-148), per source: under
+/// Lossless First, a complete lossy stream from a marked
+/// source plays at its place in the play order, before
+/// lossless ones from sources below it. Off for every source
+/// by default. Ids are Aloha provider ids (`lx:<id>`,
+/// `plugin:<source>`, `channel:<id>`).
+@MainActor enum AlohaLossyFirst {
+    static func binding(_ id: String, store: PluginSettingsStore) -> Binding<Bool> {
+        Binding(get: { store.settings.isLossyFirst(id) },
+                set: { store.setLossyFirst(id, on: $0) })
+    }
+
+    /// The item in a source's context menu (Play Order, the
+    /// recommended channels list; Yingxia :112-119).
+    struct MenuItem: View {
+        let id: String
+        let store: PluginSettingsStore
+        var body: some View {
+            Toggle(isOn: AlohaLossyFirst.binding(id, store: store)) {
+                Label(L.string("sources.lossyFirst.title"), menuIcon: "pin")
+            }
+        }
+    }
+
+    /// The switch on a source's own page (Yingxia :121-139):
+    /// its own group, footer explaining the rule. The caller
+    /// applies the page's glass rows like its other sections.
+    struct SourceGroup: View {
+        let id: String
+        let store: PluginSettingsStore
+        var body: some View {
+            Section {
+                Toggle(isOn: AlohaLossyFirst.binding(id, store: store)) {
+                    SettingsFormLabel(symbol: "pin.fill", tint: .purple,
+                                      title: L.string("sources.lossyFirst.title"),
+                                      titleColor: .primary)
+                }
+                .accessibilityIdentifier("music.source.lossyFirst")
+            } footer: {
+                Text(L.string("sources.lossyFirst.footer"))
+            }
+        }
+    }
+
+    /// The mark after a marked source's name (Yingxia
+    /// :141-148).
+    struct Pin: View {
+        var body: some View {
+            Image(systemName: "pin.fill")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.purple)
+                .accessibilityLabel(L.string("sources.lossyFirst.title"))
+        }
+    }
+}
 
 /// One row of the Play Order list.
 struct AlohaPlayOrderEntry: Identifiable {
@@ -109,6 +167,13 @@ final class AlohaPlayOrderModel: ObservableObject {
                     ? MusicPlatform.allCases.filter { played.contains($0) }
                     : [.qq, .netease, .kuwo, .migu],
                 needsKey: official && needsOfficialKey))
+        }
+        for spider in MusicSpiderRegistry.shared.all {
+            result.append(AlohaPlayOrderEntry(
+                provider: spider.providerID,
+                name: spider.name,
+                kindTag: L.string("sources.playOrder.kind.spider"),
+                platforms: [.spider]))
         }
         return result
     }
@@ -262,11 +327,13 @@ struct AlohaPlayOrderSection: View {
                             entry: entry,
                             tags: model.tags(entry),
                             isOn: model.isOn(entry),
+                            pinned: settingsStore.settings.isLossyFirst(entry.provider),
                             indigo: settingsStore.settings.themeIndigo,
                             amber: settingsStore.settings.themeAmber)
                             .accessibilityIdentifier(
                                 "music.searchOrder." + entry.provider)
                             .contextMenu {
+                                AlohaLossyFirst.MenuItem(id: entry.provider, store: settingsStore)
                                 AlohaPlayOrderMoves(
                                     model: model, index: index,
                                     count: model.entries.count)
@@ -329,6 +396,9 @@ struct AlohaPlayOrderRow: View {
     let entry: AlohaPlayOrderEntry
     let tags: [String]
     let isOn: Binding<Bool>
+    /// Marked "Use Even If Lossy": a small pin after the
+    /// name (Yingxia MusicSearchOrderView.swift:174,245).
+    var pinned = false
     /// Yingxia `Brand.indigo` / `Brand.amber` for the
     /// monogram tile's tints (App/SitesView.swift:1442-1446).
     let indigo: Color
@@ -343,10 +413,13 @@ struct AlohaPlayOrderRow: View {
                                   size: 32, indigo: indigo, amber: amber)
                     .saturation(0.78)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.name)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(entry.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if pinned { AlohaLossyFirst.Pin() }
+                    }
                     AlohaPlayOrderTags(tags: tags, needsKey: entry.needsKey)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

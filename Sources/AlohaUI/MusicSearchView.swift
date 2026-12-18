@@ -678,7 +678,7 @@ struct MusicSearchView: View {
         switch source {
         case .youtube: return "YouTube"
         case .spotify: return "Spotify"
-        case .qq, .netease, .kuwo, .migu, .ext: return source.rawValue
+        case .qq, .netease, .kuwo, .migu, .ext, .spider: return source.rawValue
         }
     }
 
@@ -1251,6 +1251,7 @@ struct MusicSearchView: View {
             AlohaChannelPlugin.isAvailable($0)
         }.count
         return catalogs + (viewModel.extSources.catalogs().isEmpty ? 0 : 1)
+            + (MusicSpiderRegistry.shared.all.isEmpty ? 0 : 1)
             + AlohaGlobalPlugin.platforms.count
     }
 
@@ -1383,6 +1384,11 @@ struct MusicSearchView: View {
                                     if !viewModel.extSources.catalogs().isEmpty {
                                         filterCheckedItem(L.platformName(.ext), on: platformFilter == .catalog(.ext)) {
                                             setPlatformFilter(.catalog(.ext))
+                                        }
+                                    }
+                                    if !MusicSpiderRegistry.shared.all.isEmpty {
+                                        filterCheckedItem(L.platformName(.spider), on: platformFilter == .catalog(.spider)) {
+                                            setPlatformFilter(.catalog(.spider))
                                         }
                                     }
                                     if AlohaYouTubePlugin.isAvailable {
@@ -2030,6 +2036,12 @@ struct MusicSearchView: View {
             for catalog in extCatalogs {
                 group.addTask { (.ext, await Self.searchDeep(catalog, text, deep: deep)) }
             }
+            // Marked spider sources search too (Yingxia
+            // `MusicSpiderCatalog` in the search catalogs,
+            // `App/Store.swift:10-12`); none marked, no task.
+            if !MusicSpiderRegistry.shared.all.isEmpty {
+                group.addTask { (.spider, await Self.searchDeep(MusicSpiderCatalog(), text, deep: deep)) }
+            }
             var collected: [(MusicPlatform, Result<[PlaylistTrack], Error>)] = []
             for await item in group { collected.append(item) }
             return collected
@@ -2069,6 +2081,15 @@ struct MusicSearchView: View {
             mergedLists.append(contentsOf: extResults)
         } else if !extCatalogs.isEmpty, extFailed {
             failed.append(.ext)
+        }
+        for entry in perPlatform where entry.0 == MusicPlatform.spider {
+            switch entry.1 {
+            case .success(let tracks):
+                mergedLists.append(tracks)
+            case .failure(let error):
+                failed.append(.spider)
+                details[.spider] = error.localizedDescription
+            }
         }
         // Coda platform plugins switched on in 账号管理 search
         // globally too (Jack 2026-12-13), not only in 探索.

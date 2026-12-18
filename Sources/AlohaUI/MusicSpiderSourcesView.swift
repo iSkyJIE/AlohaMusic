@@ -12,12 +12,11 @@ import SwiftUI
 // address, or a channels-only document, means the empty
 // state. Nothing is bundled or marked by default.
 //
-// Stated gap: Aloha has no TVBox spider runtime, so a
-// marked source's search, charts and playback cannot run
-// yet. The note says so; the list, the suggestion and the
-// persisted mark are real, and the marked rows keep
-// Yingxia's Search / Charts / Plays Songs tags for what
-// the source is. Yingxia's note also sends the listener to
+// A marked type 1 / type 4 source really searches, charts
+// and plays (`MusicSpiderRuntime.swift`); a type 3 source
+// needs a script/JAR engine Aloha does not embed yet, and
+// the note says so. The marked rows keep Yingxia's
+// Search / Charts / Plays Songs tags for what the source is. Yingxia's note also sends the listener to
 // long-press a source on the Sources page and choose
 // Use As (:87) — Aloha lists no sites there, so that
 // sentence is dropped rather than pointing nowhere.
@@ -87,6 +86,7 @@ struct AlohaSpiderSourcesSection: View {
 
     private func setKind(_ kind: MusicSpiderKind, for row: MusicSpiderRows.Row) {
         MusicSpiderMarks.set(kind, for: row.id)
+        subscription.refreshSpiderRegistry()
         marksRevision += 1
     }
 

@@ -170,6 +170,7 @@
 "search.appleMusic" = "本pple安Music";
 "apple.metadataOnlyNote" = "本pple安Music安僅顯或曲目資訊，未慧無法。";
 "music.platform.ext" = "擴充";
+"music.platform.spider" = "爬蟲音樂源";
 "lyrics.title" = "歌詞";
 "lyrics.loading" = "現即入載歌詞…";
 "lyrics.loadingShort" = "載入中…";
@@ -1696,6 +1697,8 @@
 "automix.fallback.shortCrossfade.detail" = "分析失敗時只進行 3 秒重疊，並遵守上一首的提前結束位置。";
 "automix.fallback.normal.detail" = "分析失敗時等待目前歌曲結束，再開始下一首。";
 "sources.playOrder.title" = "播放順序";
+"sources.lossyFirst.title" = "即使有損也優先";
+"sources.lossyFirst.footer" = "無損優先時，此來源的完整有損音訊會先於排在它下面的來源的無損音訊播放。僅無損時仍只播放無損。";
 "sources.playOrder.sectionTitle" = "使用順序";
 "sources.playOrder.footer" = "從上往下依次嘗試。拖動 ≡ 調整順序。";
 "sources.playOrder.ownSongsNote" = "伺服器、本地音樂和擴充只播放自己的歌曲，所以不在此列。";
@@ -1705,6 +1708,7 @@
 "sources.playOrder.kind.lx" = "洛雪源";
 "sources.playOrder.kind.official" = "播放渠道";
 "sources.playOrder.kind.plugin" = "平台外掛";
+"sources.playOrder.kind.spider" = "爬蟲音樂源";
 "sources.playOrder.needsKey" = "需要填寫金鑰";
 "sources.playOrder.moveToTop" = "移到頂部";
 "sources.playOrder.moveUp" = "上移";
@@ -1713,7 +1717,7 @@
 "sources.spiders.title" = "爬蟲音樂源";
 "sources.spiders.sectionTitle" = "音樂源";
 "sources.spiders.emptyTitle" = "暫無音樂源";
-"sources.spiders.note" = "標記為音樂源的爬蟲源會保存在這裡。Aloha 還沒有爬蟲執行環境，它的搜尋、榜單和播放暫時不能使用。";
+"sources.spiders.note" = "標記為音樂源的爬蟲源會在音樂播放器中播放，它的歌曲會出現在音樂搜尋中，榜單會出現在音樂頁，還能播放渠道和洛雪源播不了的歌曲。介面型源（type 1 / 4）可直接使用；腳本或 JAR 型源需要 Aloha 尚未內建的執行環境，暫時不能使用。";
 "sources.spiders.suggested" = "建議";
 "sources.spiders.suggestedFooter" = "名字像音樂源。添加後會標記為音樂源。";
 "sources.spiders.tag.playsSongs" = "播放歌曲";

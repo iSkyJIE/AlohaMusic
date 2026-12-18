@@ -188,6 +188,7 @@
 
 /* Phase 4 (1.0.8): lyrics, extensions, source health, history, search filters, skins */
 "music.platform.ext" = "扩展";
+"music.platform.spider" = "爬虫音乐源";
 "lyrics.title" = "歌词";
 "lyrics.loading" = "正在加载歌词…";
 "lyrics.loadingShort" = "加载中…";
@@ -1723,6 +1724,8 @@
 "automix.fallback.shortCrossfade.detail" = "分析失败时只进行 3 秒重叠，并遵守上一首的提前结束位置。";
 "automix.fallback.normal.detail" = "分析失败时等待当前歌曲结束，再开始下一首。";
 "sources.playOrder.title" = "播放顺序";
+"sources.lossyFirst.title" = "即使有损也优先";
+"sources.lossyFirst.footer" = "无损优先时，此来源的完整有损音频会先于排在它下面的来源的无损音频播放。仅无损时仍只播放无损。";
 "sources.playOrder.sectionTitle" = "使用顺序";
 "sources.playOrder.footer" = "从上往下依次尝试。拖动 ≡ 调整顺序。";
 "sources.playOrder.ownSongsNote" = "服务器、本地音乐和扩展只播放自己的歌曲，所以不在此列。";
@@ -1732,6 +1735,7 @@
 "sources.playOrder.kind.lx" = "洛雪源";
 "sources.playOrder.kind.official" = "播放渠道";
 "sources.playOrder.kind.plugin" = "平台插件";
+"sources.playOrder.kind.spider" = "爬虫音乐源";
 "sources.playOrder.needsKey" = "需要填写密钥";
 "sources.playOrder.moveToTop" = "移到顶部";
 "sources.playOrder.moveUp" = "上移";
@@ -1740,7 +1744,7 @@
 "sources.spiders.title" = "爬虫音乐源";
 "sources.spiders.sectionTitle" = "音乐源";
 "sources.spiders.emptyTitle" = "暂无音乐源";
-"sources.spiders.note" = "标记为音乐源的爬虫源会保存在这里。Aloha 还没有爬虫运行时，它的搜索、榜单和播放暂时不能使用。";
+"sources.spiders.note" = "标记为音乐源的爬虫源会在音乐播放器中播放，它的歌曲会出现在音乐搜索中，榜单会出现在音乐页，还能播放渠道和洛雪源播不了的歌曲。接口型源（type 1 / 4）可直接使用；脚本或 JAR 型源需要 Aloha 尚未内置的运行时，暂时不能使用。";
 "sources.spiders.suggested" = "建议";
 "sources.spiders.suggestedFooter" = "名字像音乐源。添加后会标记为音乐源。";
 "sources.spiders.tag.playsSongs" = "播放歌曲";

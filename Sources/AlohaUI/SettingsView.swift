@@ -2139,18 +2139,11 @@ final class AlohaStorageModel: ObservableObject {
     func enforceMusicCacheLimit(megabytes: Int) async {
         guard let dir = musicCacheDirectory else { return }
         await Task.detached(priority: .utility) {
-            let limit = Int64(megabytes) * 1_000_000
-            let keys: [URLResourceKey] = [.contentModificationDateKey, .totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey]
-            var files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? [])
-                .filter { (try? $0.resourceValues(forKeys: Set(keys)))?.isRegularFile == true }
-            func bytes(_ u: URL) -> Int64 { let v = try? u.resourceValues(forKeys: Set(keys)); return Int64(v?.totalFileAllocatedSize ?? v?.fileSize ?? 0) }
-            var total = files.reduce(Int64(0)) { $0 + bytes($1) }
-            files.sort { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
-                < ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
-            for file in files where total > limit {
-                let size = bytes(file)
-                if (try? FileManager.default.removeItem(at: file)) != nil { total -= size }
-            }
+            // Folder-aware: HLS entries are folders of segments,
+            // counted and trimmed as units with their metadata,
+            // so the trim settles the same number the page shows.
+            SongCacheDirectoryTrim.trim(
+                directory: dir, limitBytes: Int64(megabytes) * 1_000_000)
         }.value
     }
 
@@ -6265,12 +6258,12 @@ private struct AlohaClipboardSources: ViewModifier {
 /// account-card switch (`aloha-original` aggregate guest
 /// state); removing clears only the subscription/channels
 /// (`removeOfficialSource`), user data stays.
-/// Gap, not faked: Yingxia's per-channel "Use Even If
-/// Lossy" pin/context/group (MusicSearchOrderView.swift:
-/// 174,177-180; MusicChannelsPage.swift:122) has no Aloha
-/// mechanism — channels resolve inside the 映匣 plugin,
-/// which takes no lossy-first preference — so no pin,
-/// context menu or toggle is drawn for it.
+/// Yingxia's per-channel "Use Even If Lossy"
+/// pin/context/group (MusicSearchOrderView.swift:174,
+/// 177-180; MusicChannelsPage.swift:122): the mark is
+/// stored as `channel:<id>` and handed to the 映匣 plugin
+/// at resolve time, which stops at a marked channel's
+/// lossy stream and keeps looking past an unmarked one.
 struct AlohaOfficialSourcePage: View {
     let settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
@@ -6506,8 +6499,14 @@ struct AlohaOfficialSourcePage: View {
         let needsKey = channel.keyLabel(languageCode: languageCode) != nil && key.isEmpty
         let isOn = settingsStore.isChannelEnabled(channel.id)
         return HStack(spacing: 12) {
-            AlohaPreservedSettingsLink(id: "official-channel-" + channel.id,
-                                       showsChevron: false) {
+            // Chevron before the switch (Jack 2026-12-17):
+            // Yingxia's row (App/MusicSearchOrderView.swift:
+            // 211-254) has none; style is Yingxia's settings
+            // row chevron (App/SettingsView.swift:1250,
+            // footnote semibold tertiary), drawn by
+            // AlohaPreservedSettingsLink. Tap opens detail,
+            // the switch beside it only toggles.
+            AlohaPreservedSettingsLink(id: "official-channel-" + channel.id) {
                 AlohaRecommendedChannelPage(settingsStore: settingsStore,
                                             subscription: subscription,
                                             channelID: channel.id)
@@ -6519,8 +6518,13 @@ struct AlohaOfficialSourcePage: View {
                                       amber: settingsStore.settings.themeAmber)
                         .saturation(0.78)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(name).font(.body.weight(.semibold))
-                            .foregroundStyle(.primary).lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(name).font(.body.weight(.semibold))
+                                .foregroundStyle(.primary).lineLimit(1)
+                            if settingsStore.settings.isLossyFirst("channel:" + channel.id) {
+                                AlohaLossyFirst.Pin()
+                            }
+                        }
                         AlohaPlayOrderTags(tags: tags, needsKey: needsKey)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -6536,6 +6540,9 @@ struct AlohaOfficialSourcePage: View {
                 .fixedSize()
         }
         .frame(minHeight: 44)
+        .contextMenu {
+            AlohaLossyFirst.MenuItem(id: "channel:" + channel.id, store: settingsStore)
+        }
     }
 
     /// 更新音源, like LX: re-fetch the source document
@@ -6570,8 +6577,8 @@ struct AlohaOfficialSourcePage: View {
 /// (`MusicSourceHeader`, App/MusicSourcePages.swift:
 /// 507-525), Catalogs, Use This Channel, Key, About
 /// (credit, budget, subscription notes naming it).
-/// Lossy-first group omitted — see the gap note on
-/// `AlohaOfficialSourcePage`; nothing is faked.
+/// Lossy-first group after Use This Channel, before Key
+/// (MusicChannelsPage.swift:122).
 struct AlohaRecommendedChannelPage: View {
     let settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
@@ -6632,6 +6639,9 @@ struct AlohaRecommendedChannelPage: View {
                     .accessibilityIdentifier("music.channel.enabled")
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
+
+                AlohaLossyFirst.SourceGroup(id: "channel:" + channel.id, store: settingsStore)
+                    .settingsGlassRows(store: settingsStore, glow: true)
 
                 if let label = channel.keyLabel(languageCode: languageCode) {
                     Section {

@@ -170,6 +170,7 @@
 "search.appleMusic" = "Apple Music";
 "apple.metadataOnlyNote" = "Apple Music は曲の情報のみを表示します。再生はできません。";
 "music.platform.ext" = "拡張機能";
+"music.platform.spider" = "スパイダーソース";
 "lyrics.title" = "歌詞";
 "lyrics.loading" = "歌詞を読み込んでいます…";
 "lyrics.loadingShort" = "読み込み中…";
@@ -1696,6 +1697,8 @@
 "automix.fallback.shortCrossfade.detail" = "解析に失敗した場合、3秒だけ重ねて再生し、早めの終了位置を守ります。";
 "automix.fallback.normal.detail" = "解析に失敗した場合、現在の曲が終わるまで待ってから次を開始します。";
 "sources.playOrder.title" = "再生順序";
+"sources.lossyFirst.title" = "非可逆でも優先";
+"sources.lossyFirst.footer" = "ロスレス優先のとき、このソースの完全な非可逆音声は、下にあるソースのロスレスより先に再生されます。ロスレスのみでは引き続きロスレスだけを再生します。";
 "sources.playOrder.sectionTitle" = "使う順番";
 "sources.playOrder.footer" = "上から順に試します。≡ をドラッグして順序を変更できます。";
 "sources.playOrder.ownSongsNote" = "サーバ、ローカルミュージック、拡張機能は自分の曲だけを再生するため、ここには表示されません。";
@@ -1705,6 +1708,7 @@
 "sources.playOrder.kind.lx" = "LX ソース";
 "sources.playOrder.kind.official" = "再生チャンネル";
 "sources.playOrder.kind.plugin" = "プラットフォームプラグイン";
+"sources.playOrder.kind.spider" = "スパイダーソース";
 "sources.playOrder.needsKey" = "キーが必要です";
 "sources.playOrder.moveToTop" = "先頭へ移動";
 "sources.playOrder.moveUp" = "上へ移動";
@@ -1713,7 +1717,7 @@
 "sources.spiders.title" = "スパイダー音楽ソース";
 "sources.spiders.sectionTitle" = "音楽ソース";
 "sources.spiders.emptyTitle" = "音楽ソースはまだありません";
-"sources.spiders.note" = "音楽ソースとしてマークしたスパイダーソースはここに保存されます。Aloha にはまだスパイダーランタイムがないため、検索・チャート・再生は今のところ使えません。";
+"sources.spiders.note" = "音楽ソースとしてマークしたソースは音楽プレーヤーで再生され、その曲は音楽検索に、チャートは音楽ページに表示され、チャンネルや LX ソースで再生できない曲も再生できます。API ソース（type 1 / 4）は今すぐ使えます。スクリプトや JAR のソースには、Aloha がまだ内蔵していないランタイムが必要です。";
 "sources.spiders.suggested" = "おすすめ";
 "sources.spiders.suggestedFooter" = "音楽ソースのような名前です。追加すると音楽ソースとしてマークされます。";
 "sources.spiders.tag.playsSongs" = "曲を再生";

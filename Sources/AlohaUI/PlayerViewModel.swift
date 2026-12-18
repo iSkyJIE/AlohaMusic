@@ -373,7 +373,12 @@ public final class PlayerViewModel {
     /// downloads directory's parent; the lease on the cached
     /// file now playing, released when the track changes.
     private var songCacheStore: SongCacheStore?
-    private var songCacheWriter: SongCacheWriter?
+    private let songCacheSettings = SongCacheSettings()
+    /// The playback tees still able to fetch, by item: the
+    /// current song, the crossfade incoming/tail and the audio
+    /// item kept under the video. Pruned at every mount; a
+    /// pruned tee cancels and discards its incomplete partial.
+    private var songCacheHandles: [ObjectIdentifier: SongCachePlaybackHandle] = [:]
     private var songCacheLease: UUID?
     /// The address now playing, for AutoMix analysis of the
     /// outgoing song (Coda analyzes the resolved stream).
@@ -1594,6 +1599,7 @@ public final class PlayerViewModel {
         sound.finish(player.currentItem)
         player.pause()
         player.replaceCurrentItem(with: nil)
+        pruneSongCacheHandles()
         isPlaying = false
         currentTrack = nil
         currentTime = 0
@@ -1652,6 +1658,7 @@ public final class PlayerViewModel {
         sound.finish(player.currentItem)
         player.pause()
         player.replaceCurrentItem(with: nil)
+        pruneSongCacheHandles()
         isPlaying = false
         currentTime = 0
         duration = 0
@@ -1868,6 +1875,7 @@ public final class PlayerViewModel {
         sound.finish(player.currentItem)
         player.pause()
         player.replaceCurrentItem(with: nil)
+        pruneSongCacheHandles()
         player = AVPlayer()
         configurePlayer()
         let resumeAt = at >= 1 ? at : nil
@@ -1878,12 +1886,17 @@ public final class PlayerViewModel {
         } else if let media = resolvedMedia, let track = currentTrack {
             // The same YouTube audio, on the new player, at the
             // same second.
-            let item = AVPlayerItem(url: media.audio.url)
+            let item = songCacheItem(
+                url: media.audio.url, isHLS: media.audio.isHLS,
+                track: track, requestedQuality: "standard",
+                servedQuality: nil, source: "youtube")
+                ?? AVPlayerItem(url: media.audio.url)
             observeItemStatus(item, run: run)
             let deferred = attachSound(to: item, track: track,
                                        duration: media.trueDurationSeconds ?? track.durationSeconds,
                                        url: media.audio.url, run: run)
             player.replaceCurrentItem(with: item)
+            pruneSongCacheHandles()
             trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
             currentTime = resumeAt ?? 0
             duration = trustedDuration ?? 0
@@ -2007,6 +2020,7 @@ public final class PlayerViewModel {
                     sound.finish(player.currentItem)
                     player.pause()
                     player.replaceCurrentItem(with: nil)
+                    pruneSongCacheHandles()
                     isPlaying = false
                     errorKey = "play.differentRecording"
                 }
@@ -2486,7 +2500,7 @@ public final class PlayerViewModel {
             if case .progressive(let url, _) = media.audio { return (.file(url: url, headers: [:]), candidate, nil) }
             if case .hls(let url) = media.audio { return (.hls(url: url, headers: [:]), candidate, nil) }
             throw PlaylistError.noAudioFormat
-        case .qq, .netease, .kuwo, .migu, .ext:
+        case .qq, .netease, .kuwo, .migu, .ext, .spider:
             // (1.0.100) LX sources asked and nothing to play —
             // Yingxia `resolve` (`Sources/TVCore/MusicDownloads.swift:242-262`,
             // #5175) catches `noChannels` where the resolver has
@@ -2673,6 +2687,7 @@ public final class PlayerViewModel {
         observeItemStatus(item, run: playGeneration)
         let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: url, run: playGeneration)
         player.replaceCurrentItem(with: item)
+        pruneSongCacheHandles()
         currentTime = 0
         duration = trustedDuration ?? 0
         if !deferred { player.play() }
@@ -2828,6 +2843,7 @@ public final class PlayerViewModel {
         observeItemStatus(item, run: run)
         let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: selection.url, run: run)
         player.replaceCurrentItem(with: item)
+        pruneSongCacheHandles()
         currentTime = 0
         duration = trustedDuration ?? 0
         if !deferred { player.play() }
@@ -2843,14 +2859,51 @@ public final class PlayerViewModel {
     /// directory's parent (Downloads sits in dataDirectory;
     /// the cache directory is dataDirectory/AudioCache, the
     /// one the storage page measures).
-    private func songCache() -> (store: SongCacheStore, writer: SongCacheWriter)? {
-        if let songCacheStore, let songCacheWriter { return (songCacheStore, songCacheWriter) }
+    private func songCache() -> SongCacheStore? {
+        if let songCacheStore { return songCacheStore }
         guard let downloadsStore else { return nil }
         let store = SongCacheStore(dataDirectory: downloadsStore.directory.deletingLastPathComponent())
-        let writer = SongCacheWriter(store: store)
         songCacheStore = store
-        songCacheWriter = writer
-        return (store, writer)
+        // Warm the HLS loopback proxy while this track resolves.
+        SongCachePlayback.warmHLSProxy()
+        return store
+    }
+
+    /// A player item whose playback fetch tees into the song
+    /// cache (边播边写）, or nil when the cache is off or the
+    /// address is not cacheable — the caller mounts its plain
+    /// item then, exactly as before.
+    private func songCacheItem(
+        url: URL, headers: [String: String] = [:], isHLS: Bool = false,
+        track: PlaylistTrack, requestedQuality: String,
+        servedQuality: String?, source: String?
+    ) -> AVPlayerItem? {
+        guard let store = songCache(),
+              let made = SongCachePlayback.makeAsset(
+                url: url, headers: headers, isHLS: isHLS,
+                trackKey: SongCacheKey.key(for: track),
+                requestedQuality: requestedQuality,
+                servedQuality: servedQuality, source: source,
+                store: store, settings: songCacheSettings)
+        else { return nil }
+        let item = AVPlayerItem(asset: made.asset)
+        songCacheHandles[ObjectIdentifier(item)] = made.handle
+        return item
+    }
+
+    /// Cancel every tee whose item can no longer fetch. Called
+    /// after a mount settles (current/incoming/tail/video-kept
+    /// items are the keepers), never mid-handoff.
+    private func pruneSongCacheHandles() {
+        var keep: Set<ObjectIdentifier> = []
+        if let item = player.currentItem { keep.insert(ObjectIdentifier(item)) }
+        if let item = incoming?.item { keep.insert(ObjectIdentifier(item)) }
+        if let item = tail?.currentItem { keep.insert(ObjectIdentifier(item)) }
+        if let item = audioItemBeforeVideo { keep.insert(ObjectIdentifier(item)) }
+        for (id, handle) in songCacheHandles where !keep.contains(id) {
+            handle.cancel()
+            songCacheHandles[id] = nil
+        }
     }
 
     private func releaseSongCacheLease() {
@@ -2883,6 +2936,7 @@ public final class PlayerViewModel {
         observeItemStatus(item, run: run)
         let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: url, run: run)
         player.replaceCurrentItem(with: item)
+        pruneSongCacheHandles()
         currentTime = 0
         duration = trustedDuration ?? 0
         if !deferred { player.play() }
@@ -3126,15 +3180,15 @@ public final class PlayerViewModel {
         // Song cache (Coda cache-first): a complete cached
         // copy at a serving quality plays locally, no resolve.
         // Own tracks keep their own branch below.
-        if !track.isOwn, SongCacheSettings().isEnabled, let cache = songCache() {
+        if !track.isOwn, songCacheSettings.isEnabled, let store = songCache() {
             let settings = settingsStore?.settings ?? PluginSettings()
             let requested = (track.effectiveSource == .youtube || track.effectiveSource == .spotify)
                 ? "standard"
                 : SongCacheQuality.tier(forRequested: effectiveQualityPreference(settings).requested)
-            if let hit = try? await cache.store.cachedFile(
+            if let hit = try? await store.cachedFile(
                 trackKey: SongCacheKey.key(for: track), requestedQuality: requested) {
                 guard playGeneration == run else {
-                    Task { try? await cache.store.release(hit.leaseID) }
+                    Task { try? await store.release(hit.leaseID) }
                     return
                 }
                 startCachedFile(url: hit.url, lease: hit.leaseID, track: track,
@@ -3201,6 +3255,7 @@ public final class PlayerViewModel {
                 observeItemStatus(item, run: run)
                 let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: stream.url, run: run)
                 player.replaceCurrentItem(with: item)
+                pruneSongCacheHandles()
                 currentTime = 0
                 duration = trustedDuration ?? 0
                 if !deferred { player.play() }
@@ -3242,15 +3297,15 @@ public final class PlayerViewModel {
                 trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
                 currentPlaybackURL = media.audio.url
                 currentPlaybackHeaders = [:]
-                // Song cache: the progressive copy, never HLS
-                // segments (Coda StreamingAudioCacheWriter).
-                if let cache = songCache(),
-                   let cacheURL = media.audio.isHLS ? media.progressiveAudioURL : media.audio.url {
-                    cache.writer.cacheInBackground(
-                        trackKey: SongCacheKey.key(for: track), url: cacheURL,
-                        requestedQuality: "standard", servedQuality: nil, source: "youtube")
-                }
-                let item = AVPlayerItem(url: media.audio.url)
+                // Song cache tee: the playing stream itself is
+                // written as it fetches — progressive through
+                // the resource loader, HLS segments through the
+                // loopback proxy. No second download.
+                let item = songCacheItem(
+                    url: media.audio.url, isHLS: media.audio.isHLS,
+                    track: track, requestedQuality: "standard",
+                    servedQuality: nil, source: "youtube")
+                    ?? AVPlayerItem(url: media.audio.url)
                 // (1.0.86) Watch this item's status and arm the
                 // start watchdog (see observeItemStatus /
                 // armStartWatch): a resolved-but-dead address must
@@ -3258,6 +3313,7 @@ public final class PlayerViewModel {
                 observeItemStatus(item, run: run)
                 let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: media.audio.url, run: run)
                 player.replaceCurrentItem(with: item)
+                pruneSongCacheHandles()
                 currentTime = 0
                 duration = trustedDuration ?? 0
                 if !deferred { player.play() }
@@ -3282,7 +3338,7 @@ public final class PlayerViewModel {
                 guard playGeneration == run else { return }
                 startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
               }
-            case .qq, .netease, .kuwo, .migu, .ext:
+            case .qq, .netease, .kuwo, .migu, .ext, .spider:
                 let resolved: ResolvedSource
                 if let ready = prepared.flatMap({ $0.usable(for: track.videoId) ? $0 : nil }),
                    let readySource = ready.source {
@@ -3387,21 +3443,18 @@ public final class PlayerViewModel {
         }
         currentPlaybackURL = stream.url
         currentPlaybackHeaders = stream.headers
-        // Song cache write (Coda StreamingAudioCacheWriter):
-        // background copy of the stream that just resolved;
-        // HLS/switch-off are refused inside the writer.
-        if let cache = songCache() {
-            let settings = settingsStore?.settings ?? PluginSettings()
-            cache.writer.cacheInBackground(
-                trackKey: SongCacheKey.key(for: track), url: stream.url,
-                headers: stream.headers,
-                requestedQuality: SongCacheQuality.tier(
-                    forRequested: effectiveQualityPreference(settings).requested),
-                servedQuality: SongCacheQuality.tier(forFormat: resolved.probe?.format)
-                    ?? SongCacheQuality.tier(forClaim: stream.claimedQuality),
-                source: stream.upstream)
-        }
-        let item = AVPlayerItem(asset: asset)
+        // Song cache tee: the stream AVPlayer fetches is the
+        // copy that lands in the cache (a `.m3u8` channel
+        // stream takes the HLS proxy path).
+        let settings = settingsStore?.settings ?? PluginSettings()
+        let item = songCacheItem(
+            url: stream.url, headers: stream.headers, track: track,
+            requestedQuality: SongCacheQuality.tier(
+                forRequested: effectiveQualityPreference(settings).requested),
+            servedQuality: SongCacheQuality.tier(forFormat: resolved.probe?.format)
+                ?? SongCacheQuality.tier(forClaim: stream.claimedQuality),
+            source: stream.upstream)
+            ?? AVPlayerItem(asset: asset)
         // (1.0.86) Watch this item's status and arm the
         // start watchdog (see observeItemStatus /
         // armStartWatch): a resolved-but-dead address must
@@ -3409,6 +3462,7 @@ public final class PlayerViewModel {
         observeItemStatus(item, run: run)
         let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: stream.url, run: run)
         player.replaceCurrentItem(with: item)
+        pruneSongCacheHandles()
         currentTime = 0
         duration = trustedDuration ?? 0
         if !deferred { player.play() }
@@ -3505,7 +3559,7 @@ public final class PlayerViewModel {
         guard let track = currentTrack,
               let stream = currentResolvedStream, !stream.url.isFileURL else { return false }
         switch track.effectiveSource {
-        case .qq, .netease, .kuwo, .migu, .ext: return true
+        case .qq, .netease, .kuwo, .migu, .ext, .spider: return true
         default: return false
         }
     }
@@ -3652,12 +3706,21 @@ public final class PlayerViewModel {
         } else {
             asset = AVURLAsset(url: stream.url)
         }
-        let item = AVPlayerItem(asset: asset)
+        let settings = settingsStore?.settings ?? PluginSettings()
+        let item = songCacheItem(
+            url: stream.url, headers: stream.headers, track: track,
+            requestedQuality: SongCacheQuality.tier(
+                forRequested: effectiveQualityPreference(settings).requested),
+            servedQuality: SongCacheQuality.tier(forFormat: resolved.probe?.format)
+                ?? SongCacheQuality.tier(forClaim: stream.claimedQuality),
+            source: stream.upstream)
+            ?? AVPlayerItem(asset: asset)
         observeItemStatus(item, run: run)
         let deferred = attachSound(to: item, track: track,
                                    duration: resolved.probe?.duration ?? track.durationSeconds,
                                    url: stream.url, run: run)
         player.replaceCurrentItem(with: item)
+        pruneSongCacheHandles()
         trustedDuration = resolved.probe?.duration ?? track.durationSeconds
         currentProbe = resolved.probe
         currentResolvedStream = stream
@@ -3707,7 +3770,14 @@ public final class PlayerViewModel {
         // ScriptAudioSource), on the `.ext` route after LX/ext.
         let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes(
             disabledChannels: settings.disabledChannels,
-            channelKeys: settings.channelKeys)
+            channelKeys: settings.channelKeys,
+            lossyFirstProviders: settings.lossyFirstProviders)
+        // Each source marked music is a channel of its own
+        // in the play order (Yingxia
+        // `MusicResolution.swift:418-419`), after the
+        // plugins: it plays its own songs and, through the
+        // companion catalog below, songs the others can't.
+        let spider = MusicSpiderRegistry.shared.providersAndRoutes()
         // Typed array + precomputed pieces: the untyped
         // 14-element literal is a type-checker timeout
         // candidate (Build #313).
@@ -3728,6 +3798,7 @@ public final class PlayerViewModel {
             ext.0.map(\.id).joined(separator: ","),
             ext.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             plugin.0.map(\.id).joined(separator: ","),
+            spider.0.map(\.id).joined(separator: ","),
             AlohaAggregateMode.shared.guestOffProviders.sorted().joined(separator: ","),
             // Signed-in card off / guest card on change the
             // foreign routes streamProvidersAndRoutes builds;
@@ -3737,6 +3808,7 @@ public final class PlayerViewModel {
             AlohaAggregateMode.shared.guestProviders.sorted().joined(separator: ","),
             channelKeysPart,
             settings.disabledChannels.sorted().joined(separator: ","),
+            settings.lossyFirstProviders.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key",
             settings.audioQuality.rawValue,
             MusicPlayOrder.fingerprintComponent()
@@ -3744,8 +3816,8 @@ public final class PlayerViewModel {
         let fingerprint = fingerprintParts.joined(separator: "|")
         if cachedResolver == nil || cachedResolverFingerprint != fingerprint {
             cachedResolver = subscription.makeResolver(
-                settings: settings, extraProviders: lx.0 + ext.0 + plugin.0,
-                extraOrder: MusicPlayOrder.arrangedOrder(lx.1 + ext.1 + plugin.1),
+                settings: settings, extraProviders: lx.0 + ext.0 + plugin.0 + spider.0,
+                extraOrder: MusicPlayOrder.arrangedOrder(lx.1 + ext.1 + plugin.1 + spider.1),
                 // Catalog companion lookup: channel plugin in
                 // use, else host Yingxia catalog behind the
                 // gate (Jack 2026-12-14 15:44 HST), plus the
@@ -3753,7 +3825,8 @@ public final class PlayerViewModel {
                 catalogs: [MusicPlatform.qq, .netease, .kuwo, .migu]
                     .filter { AlohaChannelPlugin.isAvailable($0) }
                     .map { AlohaChannelCatalog(platform: $0) as any MusicCatalogSource }
-                    + AlohaGlobalPlugin.catalogs,
+                    + AlohaGlobalPlugin.catalogs
+                    + (spider.0.isEmpty ? [] : [MusicSpiderCatalog() as any MusicCatalogSource]),
                 health: healthStore)
             cachedResolverFingerprint = fingerprint
         }
@@ -3777,6 +3850,7 @@ public final class PlayerViewModel {
         if let lx = lxSources, !lx.providersAndRoutes().0.isEmpty { return true }
         if let ext = extSources, !ext.providersAndRoutes().0.isEmpty { return true }
         if !AlohaPluginManager.shared.streamProvidersAndRoutes().0.isEmpty { return true }
+        if !MusicSpiderRegistry.shared.all.isEmpty { return true }
         return false
     }
 
@@ -3838,7 +3912,7 @@ public final class PlayerViewModel {
     public var showsMVAction: Bool {
         guard let track = currentTrack else { return false }
         switch track.effectiveSource {
-        case .qq, .netease, .kuwo, .migu, .ext: return true
+        case .qq, .netease, .kuwo, .migu, .ext, .spider: return true
         case .youtube, .spotify: return false
         }
     }
@@ -4051,13 +4125,29 @@ public final class PlayerViewModel {
                 ? AVURLAsset(url: source.stream.url)
                 : AVURLAsset(url: source.stream.url,
                              options: ["AVURLAssetHTTPHeaderFieldsKey": source.stream.headers])
-            item = AVPlayerItem(asset: asset)
+            // The crossfade buffers this item before it plays;
+            // the tee writes those same bytes, so the song is
+            // cached by the time it takes over.
+            let settings = settingsStore?.settings ?? PluginSettings()
+            item = songCacheItem(
+                url: source.stream.url, headers: source.stream.headers,
+                track: next,
+                requestedQuality: SongCacheQuality.tier(
+                    forRequested: effectiveQualityPreference(settings).requested),
+                servedQuality: SongCacheQuality.tier(forFormat: source.probe?.format)
+                    ?? SongCacheQuality.tier(forClaim: source.stream.claimedQuality),
+                source: source.stream.upstream)
+                ?? AVPlayerItem(asset: asset)
             url = source.stream.url
             duration = source.probe?.duration ?? next.durationSeconds
         } else if let ready = prepared.flatMap({ $0.usable(for: next.videoId) ? $0 : nil }),
                   let media = ready.media {
             payload = .media(media)
-            item = AVPlayerItem(url: media.audio.url)
+            item = songCacheItem(
+                url: media.audio.url, isHLS: media.audio.isHLS,
+                track: next, requestedQuality: "standard",
+                servedQuality: nil, source: "youtube")
+                ?? AVPlayerItem(url: media.audio.url)
             url = media.audio.url
             duration = media.trueDurationSeconds ?? next.durationSeconds
         } else { return }
@@ -4084,6 +4174,7 @@ public final class PlayerViewModel {
         // Set on its player it loads and buffers while paused;
         // the tap goes on before it plays.
         player.replaceCurrentItem(with: item)
+        pruneSongCacheHandles()
         handoff.task = Task { [weak self, weak handoff] in
             guard let self, let handoff else { return }
             // A stream the tap can't reach (HLS) can't fade in:
@@ -4098,6 +4189,7 @@ public final class PlayerViewModel {
     private func dropIncoming() {
         guard let handoff = incoming else { return }
         incoming = nil
+        pruneSongCacheHandles()
         handoff.task?.cancel()
         handoff.player.pause()
         handoff.player.replaceCurrentItem(with: nil)
@@ -4194,29 +4286,24 @@ public final class PlayerViewModel {
         currentPlaybackHeaders = [:]
         if case .source(let resolved) = handoff.payload {
             currentPlaybackHeaders = resolved.stream.headers
-            // Song cache write for the crossfaded song too.
-            if let cache = songCache() {
-                let settings = settingsStore?.settings ?? PluginSettings()
-                cache.writer.cacheInBackground(
-                    trackKey: SongCacheKey.key(for: track), url: resolved.stream.url,
-                    headers: resolved.stream.headers,
-                    requestedQuality: SongCacheQuality.tier(
-                        forRequested: effectiveQualityPreference(settings).requested),
-                    servedQuality: SongCacheQuality.tier(forFormat: resolved.probe?.format)
-                        ?? SongCacheQuality.tier(forClaim: resolved.stream.claimedQuality),
-                    source: resolved.stream.upstream)
-            }
+            // The tee rode in on the incoming item (makeIncoming);
+            // nothing extra to start here.
         }
         currentTime = handoff.autoMixPlan?.incomingStartTime ?? 0
         duration = trustedDuration ?? 0
         player.play()
         if let plan = handoff.autoMixPlan, handoff.fading > 0 {
-            autoMixRamp.start(plan: plan, outgoing: old, incoming: player)
+            // The EQ bass-swap rides both songs' tap
+            // processors (Coda AutoMixEqualizerEnvelope).
+            autoMixRamp.start(plan: plan, outgoing: old, incoming: player,
+                              outgoingProcessor: handoff.outgoing?.processor,
+                              incomingProcessor: handoff.tap.processor)
         }
         armStartWatch(run: run)
         isPlaying = true
         updateNowPlaying()
         fetchArtwork(for: track)
+        pruneSongCacheHandles()
         log("Playing \(track.videoId) (crossfade handoff over \(handoff.fading)s)")
     }
 
@@ -4315,7 +4402,7 @@ public final class PlayerViewModel {
                       let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
                       !Task.isCancelled else { return }
                 self.prepared = MusicPreparedSelection(trackID: next.videoId, source: nil, media: media, cache: nil)
-            case .qq, .netease, .kuwo, .migu, .ext:
+            case .qq, .netease, .kuwo, .migu, .ext, .spider:
                 guard let resolved = try? await resolveSourcedTrack(next),
                       !Task.isCancelled else { return }
                 self.prepared = MusicPreparedSelection(trackID: next.videoId, source: resolved, media: nil, cache: nil)
@@ -4889,6 +4976,7 @@ public final class PlayerViewModel {
             self.dropIncoming()
             let item = AVPlayerItem(url: masterURL)
             player.replaceCurrentItem(with: item)
+            pruneSongCacheHandles()
             hasSynthesizedEnd = false
             endStallTask?.cancel()
             endStallTask = nil
@@ -4914,6 +5002,7 @@ public final class PlayerViewModel {
             audioItemBeforeVideo = nil
             mvMedia = nil
             player.replaceCurrentItem(with: audioItem)
+            pruneSongCacheHandles()
             hasSynthesizedEnd = false
             endStallTask?.cancel()
             endStallTask = nil
@@ -4926,10 +5015,15 @@ public final class PlayerViewModel {
             return
         }
         guard let media = resolvedMedia, let track = currentTrack else { return }
-        let item = AVPlayerItem(url: media.audio.url)
+        let item = songCacheItem(
+            url: media.audio.url, isHLS: media.audio.isHLS,
+            track: track, requestedQuality: "standard",
+            servedQuality: nil, source: "youtube")
+            ?? AVPlayerItem(url: media.audio.url)
         observeItemStatus(item, run: playGeneration)
         let deferred = attachSound(to: item, track: track, duration: trustedDuration, url: media.audio.url, run: playGeneration)
         player.replaceCurrentItem(with: item)
+        pruneSongCacheHandles()
         hasSynthesizedEnd = false
         endStallTask?.cancel()
         endStallTask = nil

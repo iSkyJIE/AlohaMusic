@@ -362,6 +362,18 @@ if _pbx is not None:
     check(all(os.path.exists(os.path.join(ROOT, p)) for p in _app_src | _plugin_src),
           "every Sources-phase input exists on disk")
 
+# 1e. BeatNet model (AutoMix): the compiled model folder
+# must ship in BOTH products' Resources with its notice,
+# or smart analysis silently degrades to the onset
+# fallback everywhere.
+for _rel in ("Resources/BeatNet/BeatNetBDA.mlmodelc/weights/weight.bin",
+             "Resources/BeatNet/BeatNetBDA.mlmodelc/model.mil",
+             "Resources/BeatNet/BeatNetBDA.mlmodelc/metadata.json",
+             "Resources/BeatNet/BeatNet.md"):
+    check(os.path.exists(os.path.join(ROOT, _rel)), f"{_rel} exists on disk")
+check(pbxproj.count("BeatNet in Resources") >= 4,
+      "BeatNet folder is in both targets' Resources phases")
+
 # 2. localization keys
 # `L.string` keys are found by scanning to the call's matching
 # close paren, so a key chosen by a ternary

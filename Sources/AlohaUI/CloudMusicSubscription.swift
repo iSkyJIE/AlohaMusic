@@ -86,6 +86,26 @@ final class CloudMusicSubscription: ObservableObject {
     /// added address and no cached plugin copy. The origin
     /// is half of a site's mark id.
     @Published private(set) var spiderOrigin: URL?
+    /// The document's `parses` services, for a marked
+    /// source's web-page playback (Yingxia
+    /// `Subscription.parseServices`, `WebPlayback.swift:19-34`).
+    @Published private(set) var spiderParses: [MusicSpiderParseService] = []
+
+    /// The marked sources, refreshed into the shared
+    /// registry whenever the document or a mark changes
+    /// (Yingxia `Store.refreshMusicSpiders`,
+    /// `App/Store.swift:751-754`).
+    func refreshSpiderRegistry() {
+        MusicSpiderRegistry.shared.refresh(
+            sites: spiderSites, origin: spiderOrigin,
+            parses: spiderParses)
+    }
+
+    private func applySpiderDocument(_ data: Data) {
+        let document = MusicSpiderDocument.parse(data)
+        spiderSites = document.sites
+        spiderParses = document.parses
+    }
 
     private let dataDirectory: URL
     private let network: any AlohaNetworkMonitoring
@@ -127,8 +147,9 @@ final class CloudMusicSubscription: ObservableObject {
               url.scheme == "https" || url.scheme == "http" else { return }
         officialSourceURL = url
         guard let data = try? Data(contentsOf: cacheURL) else { return }
-        spiderSites = MusicSpiderSite.parse(data)
+        applySpiderDocument(data)
         spiderOrigin = url
+        refreshSpiderRegistry()
         guard let listing = try? CloudMusicListing.parse(data) else { return }
         self.listing = listing
     }
@@ -150,8 +171,9 @@ final class CloudMusicSubscription: ObservableObject {
         try? data.write(to: cacheURL, options: .atomic)
         officialSourceURL = url
         self.listing = listing
-        spiderSites = MusicSpiderSite.parse(data)
+        applySpiderDocument(data)
         spiderOrigin = url
+        refreshSpiderRegistry()
         lastRefresh = Date()
     }
 
@@ -167,6 +189,8 @@ final class CloudMusicSubscription: ObservableObject {
         pluginListing = .empty
         spiderSites = []
         spiderOrigin = nil
+        spiderParses = []
+        refreshSpiderRegistry()
         lastRefresh = nil
         try? FileManager.default.removeItem(at: sourceURLFile)
         try? FileManager.default.removeItem(at: cacheURL)
@@ -203,8 +227,9 @@ final class CloudMusicSubscription: ObservableObject {
            let cached = try? CloudMusicListing.parse(data) {
             pluginListing = cached
             if spiderOrigin == nil, let declared {
-                spiderSites = MusicSpiderSite.parse(data)
+                applySpiderDocument(data)
                 spiderOrigin = declared
+                refreshSpiderRegistry()
             }
         }
         guard let declared else { return }
@@ -216,8 +241,9 @@ final class CloudMusicSubscription: ObservableObject {
               let parsed = try? CloudMusicListing.parse(data),
               !parsed.channels.isEmpty else { return }
         pluginListing = parsed
-        spiderSites = MusicSpiderSite.parse(data)
+        applySpiderDocument(data)
         spiderOrigin = declared
+        refreshSpiderRegistry()
         try? FileManager.default.createDirectory(
             at: dataDirectory, withIntermediateDirectories: true)
         try? data.write(to: pluginCacheURL, options: .atomic)
@@ -241,8 +267,9 @@ final class CloudMusicSubscription: ObservableObject {
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let listing = try? CloudMusicListing.parse(data) else { return }
             self.listing = listing
-            self.spiderSites = MusicSpiderSite.parse(data)
+            self.applySpiderDocument(data)
             self.spiderOrigin = officialSourceURL
+            self.refreshSpiderRegistry()
             self.lastRefresh = Date()
             try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
             try? data.write(to: cacheURL, options: .atomic)
@@ -321,7 +348,8 @@ final class CloudMusicSubscription: ObservableObject {
             // ext/plugin routes stay serial fallbacks in
             // order, as they were behind the host channels.
             routes: MusicRoutes(order: extraOrder, primaries: 0),
-            prober: prober
+            prober: prober,
+            lossyFirstProviders: settings.lossyFirstProviders
         )
     }
 }

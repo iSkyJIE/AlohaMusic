@@ -76,6 +76,38 @@ enum IconStyle: String, CaseIterable, Identifiable {
     /// exactly as Yingxia (Jack 2026-12-17 15:07 correction:
     /// not continuously); artwork Yingxia itself ships
     /// static-only stays static.
+    ///
+    /// Re-audited 2026-12-17 against Yingxia
+    /// App/Assets.xcassets/Kubai (49 `-motion` strips) and
+    /// kubai087/kubai-icons: the other 40 k- artwork Aloha
+    /// draws have no Yingxia strip in any colour, but all
+    /// 40 have an upstream layered definition with hover
+    /// motion — 36 directly (app-window, arrow-up,
+    /// arrow-up-down x2, audio-lines, circle-check,
+    /// circle-dot, circle x2, circle-plus, cloud-upload,
+    /// copy x2, file-archive, file-code, file-text,
+    /// globe, hash, home, images, info, link, minimize,
+    /// moon, network, paintbrush, panel-bottom x2,
+    /// playlist, power, repeat, scroll, share, type,
+    /// user, wand) and 4 as badged variants
+    /// (calendar-clock is calendar+check badge artwork;
+    /// file-plus, file-search and playlist-plus are the
+    /// plus/search badge variants upstream lists on
+    /// icons/file.js and icons/playlist.js). A strip can
+    /// therefore be captured for each the way Yingxia
+    /// captured its own (SourcesLibraryView.swift:
+    /// 2283-2286: 31 frames at 30 fps in Chrome from the
+    /// kubai-icons package, in to the held pose and
+    /// back), then downscaled to Aloha's 138px palette
+    /// strip (4278x138), checking frame 0 against the
+    /// shipped static artwork (accent and badge colour).
+    /// That capture ran 2026-12-17 with Jack's
+    /// approval; all 62 k- artwork now ship a strip.
+    /// The 43 m- menu symbols are Yingxia's
+    /// KubaiMenu custom symbols byte for byte; menus are
+    /// UIKit-rendered with no press/hover hook, and
+    /// Yingxia ships them static (App/MenuIcons.swift),
+    /// so they stay static too.
     static let motionArtwork: Set<String> = [
         "k-music-pink", "k-compass-violet", "k-search-blue", "k-history-amber", "k-heart-rose",
         "k-download-teal", "k-settings-gray", "k-cloud-blue", "k-palette-purple", "k-puzzle-purple",
@@ -94,6 +126,28 @@ enum IconStyle: String, CaseIterable, Identifiable {
         // list k-list-blue (SettingsView.swift:698).
         "k-server-teal", "k-user-round-indigo", "k-package-purple",
         "k-hard-drive-gray", "k-list-blue",
+        // The other 40 k- artwork Aloha draws, captured
+        // 2026-12-17 from kubai087/kubai-icons the way
+        // Yingxia captured its own strips
+        // (SourcesLibraryView.swift:2283-2286), with
+        // Jack's approval to run the upstream package:
+        // each glyph rendered in Aloha's accent colour,
+        // 31 frames in to the held pose and back,
+        // 138px palette strips; the 4 badged variants
+        // (calendar-clock, file-plus, file-search,
+        // playlist-plus) composed with the upstream
+        // badge. Frame 0 checked against the shipped
+        // static artwork.
+        "k-app-window-gray", "k-arrow-up-blue", "k-arrow-up-down-indigo", "k-arrow-up-down-teal",
+        "k-audio-lines-pink", "k-calendar-clock-purple", "k-circle-check-green", "k-circle-dot-indigo",
+        "k-circle-gray", "k-circle-indigo", "k-circle-plus-green", "k-cloud-upload-blue",
+        "k-copy-blue", "k-copy-indigo", "k-file-archive-orange", "k-file-code-blue",
+        "k-file-plus-orange", "k-file-search-gray", "k-file-text-blue", "k-globe-mint",
+        "k-hash-gray", "k-home-green", "k-images-indigo", "k-info-blue",
+        "k-link-blue", "k-minimize-yellow", "k-moon-cyan", "k-network-indigo",
+        "k-paintbrush-purple", "k-panel-bottom-gray", "k-panel-bottom-mint", "k-playlist-indigo",
+        "k-playlist-plus-teal", "k-power-green", "k-repeat-gray", "k-scroll-blue",
+        "k-share-blue", "k-type-indigo", "k-user-gray", "k-wand-purple",
     ]
 
     static var bundle: Bundle {

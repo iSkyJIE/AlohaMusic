@@ -17,10 +17,9 @@ import Foundation
 // - a platform plugin that also answers foreign songs is
 //   `plugin:<provider>` (`AlohaPluginStreamProvider.id`,
 //   AlohaPluginBrowse.swift:457);
-// - a spider source marked music will be `spider:<mark id>`
-//   (`MusicSpiderSite.providerID`); Aloha has no spider
-//   runtime yet, so no such route exists today (stated gap,
-//   see MusicSpiderSources.swift).
+// - each spider source marked music is `spider:<mark id>`
+//   (`MusicSpiderSite.providerID`), one route on the
+//   `.spider` platform (`MusicSpiderRuntime.swift`).
 //
 // Extensions (`ext:<id>`), servers and local music only play
 // their own songs, so they are not listed and never saved

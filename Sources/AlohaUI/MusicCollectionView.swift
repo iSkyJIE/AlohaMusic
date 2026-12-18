@@ -605,6 +605,7 @@ struct MusicCollectionView: View {
         case .qq, .netease:
             return AlohaChannelPlugin.hostAvailable(collection.platform.rawValue)
                 ? AlohaChannelPlugin.hostCollectionSource(collection.platform) : nil
+        case .spider: return MusicSpiderCatalog()
         case .kuwo, .migu, .ext: return nil
         }
     }

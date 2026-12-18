@@ -25,13 +25,21 @@ public struct ResolvedSourceStream: Hashable, Sendable {
     /// and the stream is not cached — no provider sets this yet,
     /// 1.0.103).
     public var expiresAt: Date?
+    /// The provider says this stream came from a source marked
+    /// "Use Even If Lossy" inside it (one 推荐音源 channel in
+    /// the 映匣 plugin, which the host cannot address as its
+    /// own provider): under Lossless First the resolver treats
+    /// a complete lossy stream carrying this like one from a
+    /// marked provider (Yingxia MusicResolution.swift:511).
+    public var lossyFirstAccepted: Bool
 
-    public init(url: URL, headers: [String: String] = [:], claimedQuality: String? = nil, upstream: String? = nil, expiresAt: Date? = nil) {
+    public init(url: URL, headers: [String: String] = [:], claimedQuality: String? = nil, upstream: String? = nil, expiresAt: Date? = nil, lossyFirstAccepted: Bool = false) {
         self.url = url
         self.headers = headers
         self.claimedQuality = claimedQuality
         self.upstream = upstream
         self.expiresAt = expiresAt
+        self.lossyFirstAccepted = lossyFirstAccepted
     }
 }
 
@@ -47,12 +55,19 @@ public protocol MusicStreamProvider: Sendable {
     /// artist (LX Music sources). Providers that resolve by ID
     /// only use the default, which forwards to the base method.
     func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream
+    /// Whether this provider plays this song ID at all
+    /// (Yingxia `MusicStreamProvider.serves`,
+    /// `MusicResolution.swift:340-348`): a spider song
+    /// belongs to one marked source, so another source's
+    /// provider is never asked for it. Default: yes.
+    func serves(_ songID: String, platform: MusicPlatform) -> Bool
 }
 
 extension MusicStreamProvider {
     public func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
         try await resolve(songID, platform: platform, quality: quality, key: key)
     }
+    public func serves(_ songID: String, platform: MusicPlatform) -> Bool { true }
 }
 
 // MARK: - Shared HTTP
@@ -472,6 +487,11 @@ public actor SourceResolver {
     /// nothing the failure says what is missing rather than what
     /// the last source did (Yingxia `channelsListed`, #979).
     private let channelsListed: Bool
+    /// Sources marked "Use Even If Lossy" (Yingxia
+    /// `MusicResolver.lossyFirst`, MusicResolution.swift:388,
+    /// fed from preferences :426): under Lossless First their
+    /// complete lossy stream is wanted at its rank (:511).
+    private let lossyFirstProviders: Set<String>
 
     /// The last selection's candidates with their outcomes (the
     /// Channels sheet's rows): set when a selection starts
@@ -491,7 +511,8 @@ public actor SourceResolver {
         selectionTimeout: TimeInterval = 15,
         routes: MusicRoutes? = nil,
         prober: MusicStreamProbe? = nil,
-        channelsListed: Bool = true
+        channelsListed: Bool = true,
+        lossyFirstProviders: Set<String> = []
     ) {
         var byID: [String: any MusicStreamProvider] = [:]
         for provider in providers { byID[provider.id] = provider }
@@ -505,6 +526,7 @@ public actor SourceResolver {
         self.prober = prober
         self.health = health
         self.channelsListed = channelsListed
+        self.lossyFirstProviders = lossyFirstProviders
         self.timeout = selectionTimeout
     }
 
@@ -620,6 +642,16 @@ public actor SourceResolver {
     ) async throws -> ResolvedSource {
         let deadline = Date().addingTimeInterval(timeout)
         let quality = preference.requested
+        // A spider source switched off in the play order is
+        // no longer asked for other songs; its own still
+        // play (Yingxia `ownSongsOnly`,
+        // `MusicResolution.swift:424-425`).
+        var disabledProviders = disabledProviders
+        if let track, track.effectiveSource == .spider,
+           let songID = trackIDs[.spider],
+           let parts = MusicSpiderReference.decode(songID) {
+            disabledProviders.remove("spider:" + parts[1])
+        }
         // Usable routes, in subscription order: a provider that
         // exists, covers the platform, has an ID for it, and is
         // not disabled. A chosen channel goes first (the Channels
@@ -839,8 +871,18 @@ public actor SourceResolver {
                         let item = Found(candidate: candidate, stream: stream, probe: probe, order: order); order += 1
                         found.append(item)
                         // The wanted kind of audio, complete:
-                        // nothing left to compare.
-                        let wanted = preference.wantsLossless ? probe.format.isLossless : !probe.format.isLossless
+                        // nothing left to compare. A marked
+                        // "Use Even If Lossy" source's complete
+                        // lossy stream is wanted under Lossless
+                        // First only (Yingxia
+                        // MusicResolution.swift:511); Lossless
+                        // Only still takes only lossless.
+                        let marked = lossyFirstProviders.contains(candidate.provider)
+                            || stream.lossyFirstAccepted
+                        let wanted = preference.wantsLossless
+                            ? probe.format.isLossless
+                                || (preference == .losslessPreferred && marked)
+                            : !probe.format.isLossless
                         if wanted && probe.completeness == .complete { group.cancelAll(); return (item, alternateTrack) }
                     case .failure(let error):
                         askedIDs.insert(candidate.id)
@@ -887,7 +929,7 @@ public actor SourceResolver {
         }
         if Task.isCancelled { throw SourceError.cancelled }
         let usable = Self.usable(found, for: preference)
-        guard let best = usable.min(by: { Self.better($0, than: $1, preference: preference) }) else {
+        guard let best = usable.min(by: { better($0, than: $1, preference: preference) }) else {
             if !found.isEmpty { throw SourceError.notLossless }
             // A channel that only ran out of requests answers again
             // soon: say so, so the player waits rather than
@@ -941,7 +983,8 @@ public actor SourceResolver {
             guard !disabledProviders.contains(route.provider),
                   let songID = trackIDs[route.platform],
                   let provider = providers[route.provider],
-                  provider.platforms.contains(route.platform) else { continue }
+                  provider.platforms.contains(route.platform),
+                  provider.serves(songID, platform: route.platform) else { continue }
             listed.append(MusicCandidate(route: route, songID: songID))
         }
         return listed
@@ -1009,13 +1052,27 @@ public actor SourceResolver {
     /// Complete first, then the kind of audio asked for, then the
     /// best within it, then what answered first (Yingxia
     /// `MusicResolver.better`, `MusicResolution.swift:611-630`).
-    private static func better(_ a: Found, than b: Found, preference: MusicQualityPreference) -> Bool {
+    private func better(_ a: Found, than b: Found, preference: MusicQualityPreference) -> Bool {
         func key(_ found: Found) -> [Int] {
             let format = found.probe.format
             let complete = found.probe.completeness == .complete ? 0 : 1
             switch preference {
             case .losslessPreferred, .losslessOnly:
-                return [complete, format.isLossless ? 0 : 1,
+                // A marked source's complete lossy stream ranks
+                // with lossless at its play-order place under
+                // Lossless First (Yingxia :511; its `best()` is
+                // the highest-ranked wanted stream): when either
+                // side is such a stream, route rank decides
+                // before format. Unmarked, the key is unchanged.
+                let markedLossy = preference == .losslessPreferred
+                    && !format.isLossless && complete == 0
+                    && (lossyFirstProviders.contains(found.candidate.provider)
+                        || found.stream.lossyFirstAccepted)
+                let wantedKind = format.isLossless || markedLossy
+                let rank = order.firstIndex { $0.provider == found.candidate.provider && $0.platform == found.candidate.platform } ?? .max
+                return [complete, wantedKind ? 0 : 1,
+                        markedLossy || (format.isLossless && preference == .losslessPreferred && !lossyFirstProviders.isEmpty) ? rank : 0,
+                        format.isLossless ? 0 : 1,
                         -(format.bitDepth ?? 0), -(format.sampleRate ?? 0), -(format.bitrate ?? 0), found.order]
             case .high:
                 return [complete, format.isLossless ? 1 : 0,

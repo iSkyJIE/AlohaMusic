@@ -10,8 +10,9 @@ import XCTest
 // AlohaCore. New code with no old behaviour to fail against, so
 // these pin the contract: tier rank/serves, key, eligibility,
 // enforce choice, the store's write/commit/lookup/lease/clear
-// against a real temp directory, and the writer against a fake
-// fetch (never the network). `await` is never written inside an
+// against a real temp directory, the HLS folder entry, the
+// byte-range planner, the proxy playlist rewriting and the
+// storage-page trim. `await` is never written inside an
 // XCTAssert autoclosure: every awaited value is bound first.
 final class SongCacheTests: XCTestCase {
 
@@ -91,10 +92,17 @@ final class SongCacheTests: XCTestCase {
             url: URL(string: "https://cdn.example/song.mp3?sig=1")!))
         XCTAssertTrue(SongCacheEligibility.shouldCache(
             url: URL(string: "https://cdn.example/opaque?sig=1")!))
+        // HLS is not a whole file: it takes the proxy path.
         XCTAssertFalse(SongCacheEligibility.shouldCache(
             url: URL(string: "https://cdn.example/master.m3u8")!))
+        XCTAssertTrue(SongCacheEligibility.isHLSPlaylist(
+            url: URL(string: "https://cdn.example/master.m3u8?sig=1")!))
+        XCTAssertFalse(SongCacheEligibility.isHLSPlaylist(
+            url: URL(string: "https://cdn.example/song.mp3")!))
         XCTAssertFalse(SongCacheEligibility.shouldCache(
             url: URL(fileURLWithPath: "/tmp/song.mp3")))
+        XCTAssertFalse(SongCacheEligibility.isHLSPlaylist(
+            url: URL(fileURLWithPath: "/tmp/master.m3u8")))
     }
 
     func testFileExtensionFromURLThenMIME() {
@@ -375,128 +383,271 @@ final class SongCacheTests: XCTestCase {
         XCTAssertEqual(settings.effectiveSizeMB(cacheBytes: 0), 123)
     }
 
-    // MARK: Writer
+    // MARK: Byte ranges (the progressive tee's planner)
 
-    private actor FetchLog {
-        private(set) var requests: [URLRequest] = []
-        var result: Result<(byteCount: Int64, contentType: String?), Error>
-        var payload = Data(repeating: 9, count: 48)
-        init(result: Result<(byteCount: Int64, contentType: String?), Error>) {
-            self.result = result
+    func testByteRangesScheduleOnlyMissing() {
+        var planner = SongCacheByteRanges()
+        let first = planner.scheduleMissingRanges(in: 0..<100)
+        XCTAssertEqual(first.map(\.range), [0..<100])
+        // In flight counts as covered: a second ask for the same
+        // span schedules nothing (no repeat download).
+        XCTAssertEqual(planner.scheduleMissingRanges(in: 0..<100).count, 0)
+        planner.recordCached(0..<40)
+        planner.finish(first[0].id)
+        // A seek into the unwritten tail schedules only the gap.
+        let gap = planner.scheduleMissingRanges(in: 20..<100)
+        XCTAssertEqual(gap.map(\.range), [40..<100])
+        XCTAssertEqual(planner.cachedRange(containing: 39), 0..<40)
+        XCTAssertNil(planner.cachedRange(containing: 40))
+        XCTAssertFalse(planner.isComplete(contentLength: 100))
+        planner.recordCached(40..<100)
+        XCTAssertTrue(planner.isComplete(contentLength: 100))
+        XCTAssertEqual(planner.cachedRange(containing: 99), 0..<100)
+    }
+
+    func testByteRangesMergeAndSplitAroundHoles() {
+        var planner = SongCacheByteRanges()
+        planner.recordCached(0..<10)
+        planner.recordCached(30..<40)
+        planner.recordCached(10..<30)
+        XCTAssertEqual(planner.cachedRange(containing: 35), 0..<40)
+        let missing = planner.scheduleMissingRanges(in: 0..<60)
+        XCTAssertEqual(missing.map(\.range), [40..<60])
+    }
+
+    // MARK: HLS folder entries
+
+    /// Write one complete HLS entry straight through the store,
+    /// as the proxy does: parts first, playlist last, commit
+    /// with the folder's whole size.
+    private func commitHLS(_ store: SongCacheStore, key: String,
+                           requested: String = "standard",
+                           served: String? = nil,
+                           partBytes: [Int] = [32, 48],
+                           limitMB: Int = 500) async throws {
+        let session = try await store.beginHLSWrite(
+            trackKey: key, requestedQuality: requested, servedQuality: served,
+            source: "youtube", maximumSizeMB: limitMB)
+        XCTAssertTrue(session.isHLS)
+        var total: Int64 = 0
+        for (index, bytes) in partBytes.enumerated() {
+            let name = String(format: "parts/%05d.ts", index)
+            try Data(repeating: 3, count: bytes).write(
+                to: session.partialFileURL.appendingPathComponent(name))
+            total += Int64(bytes)
         }
-        func fetch(_ request: URLRequest, _ partial: URL, _ maximum: Int64)
-            async throws -> (byteCount: Int64, contentType: String?) {
-            requests.append(request)
-            let outcome = try result.get()
-            try payload.write(to: partial)
-            return outcome
+        let playlist = Data("#EXTM3U\n#EXT-X-ENDLIST\n".utf8)
+        try playlist.write(
+            to: session.partialFileURL.appendingPathComponent("index.m3u8"))
+        total += Int64(playlist.count)
+        let result = try await store.commitAndRetain(
+            session, byteCount: total,
+            contentType: "application/vnd.apple.mpegurl")
+        guard case .retained(_, let leaseID) = result else {
+            XCTFail("HLS commit was not retained")
+            return
         }
+        try await store.release(leaseID)
     }
 
-    private func writer(store: SongCacheStore, log: FetchLog,
-                        enabled: Bool = true, automatic: Bool = false,
-                        sizeMB: Int = 500) -> SongCacheWriter {
-        let suite = "SongCacheTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.set(enabled, forKey: SongCacheSettings.enableKey)
-        defaults.set(automatic, forKey: SongCacheSettings.automaticKey)
-        defaults.set(sizeMB, forKey: SongCacheSettings.sizeMBKey)
-        return SongCacheWriter(
-            store: store, settings: SongCacheSettings(defaults: defaults),
-            fetch: { request, partial, maximum in
-                try await log.fetch(request, partial, maximum)
-            })
-    }
-
-    func testWriterCachesWholeFileWithHeadersMinusRange() async throws {
+    func testHLSCommitLookupAndFolderSize() async throws {
         let dir = tempDir()
         defer { remove(dir) }
         let store = SongCacheStore(dataDirectory: dir)
-        let log = FetchLog(result: .success((byteCount: 48, contentType: "audio/mpeg")))
-        let writer = writer(store: store, log: log)
-        let cached = await writer.cache(
-            trackKey: "qq:a",
-            url: URL(string: "https://cdn.example/opaque?sig=1")!,
-            headers: ["Referer": "https://example/", "Range": "bytes=0-"],
-            requestedQuality: "lossless", servedQuality: "exhigh", source: "lx")
-        XCTAssertTrue(cached)
-        let requests = await log.requests
-        XCTAssertEqual(requests.count, 1)
-        XCTAssertEqual(requests.first?.value(forHTTPHeaderField: "Referer"),
-                       "https://example/")
-        XCTAssertNil(requests.first?.value(forHTTPHeaderField: "Range"))
-        let entry = try await store.storedEntry(trackKey: "qq:a")
-        XCTAssertEqual(entry?.metadata.byteCount, 48)
-        XCTAssertEqual(entry?.metadata.servedQuality, "exhigh")
-        XCTAssertEqual(entry?.fileURL.pathExtension, "mp3") // from MIME
-        let data = try Data(contentsOf: XCTUnwrap(entry).fileURL)
-        XCTAssertEqual(data.count, 48)
-    }
-
-    func testWriterGatesSwitchHLSAndBetterCopy() async throws {
-        let dir = tempDir()
-        defer { remove(dir) }
-        let store = SongCacheStore(dataDirectory: dir)
-        let log = FetchLog(result: .success((byteCount: 48, contentType: "audio/mpeg")))
-
-        let off = writer(store: store, log: log, enabled: false)
-        var cached = await off.cache(
-            trackKey: "qq:a", url: URL(string: "https://cdn.example/a.mp3")!,
-            requestedQuality: "exhigh", servedQuality: "exhigh")
-        XCTAssertFalse(cached)
-
-        let on = writer(store: store, log: log)
-        cached = await on.cache(
-            trackKey: "youtube:v", url: URL(string: "https://cdn.example/master.m3u8")!,
-            requestedQuality: "exhigh", servedQuality: "exhigh")
-        XCTAssertFalse(cached)
-        var requests = await log.requests
-        XCTAssertEqual(requests.count, 0)
-
-        // A better copy already stored: no fetch, counts as cached.
-        try await commit(store, key: "qq:a", requested: "lossless", served: "lossless")
-        cached = await on.cache(
-            trackKey: "qq:a", url: URL(string: "https://cdn.example/a.mp3")!,
-            requestedQuality: "exhigh", servedQuality: "exhigh")
-        XCTAssertTrue(cached)
-        requests = await log.requests
-        XCTAssertEqual(requests.count, 0)
-    }
-
-    func testWriterFailureDiscardsPartial() async throws {
-        let dir = tempDir()
-        defer { remove(dir) }
-        let store = SongCacheStore(dataDirectory: dir)
-        let log = FetchLog(result: .failure(URLError(.timedOut)))
-        let writer = writer(store: store, log: log)
-        let cached = await writer.cache(
-            trackKey: "qq:a", url: URL(string: "https://cdn.example/a.mp3")!,
-            requestedQuality: "exhigh", servedQuality: "exhigh")
-        XCTAssertFalse(cached)
+        try await commitHLS(store, key: "youtube:v")
+        let hit = try await store.cachedFile(
+            trackKey: "youtube:v", requestedQuality: "standard")
+        let url = try XCTUnwrap(hit).url
+        XCTAssertEqual(url.lastPathComponent, "index.m3u8")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: url.deletingLastPathComponent()
+                .appendingPathComponent("parts/00001.ts").path))
+        if let hit { try await store.release(hit.leaseID) }
+        let entry = try await store.storedEntry(trackKey: "youtube:v")
+        XCTAssertEqual(entry?.metadata.isHLS, true)
+        XCTAssertEqual(entry?.metadata.byteCount, 32 + 48 + 23)
+        let usage = try await store.usageBytes()
+        XCTAssertGreaterThan(usage, 103) // parts + playlist + metadata
+        // A segment deleted behind the store's back invalidates
+        // the entry whole — folder and metadata go together.
+        try FileManager.default.removeItem(
+            at: url.deletingLastPathComponent()
+                .appendingPathComponent("parts/00000.ts"))
+        let reread = try await store.storedEntry(trackKey: "youtube:v")
+        XCTAssertNil(reread)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: url.deletingLastPathComponent().path))
         let keys = try await store.cachedTrackKeys()
         XCTAssertEqual(keys, [])
-        let usage = try await store.usageBytes()
+    }
+
+    func testHLSEnforceAndClearRemoveWholeFolder() async throws {
+        let dir = tempDir()
+        defer { remove(dir) }
+        let store = SongCacheStore(dataDirectory: dir)
+        try await commitHLS(store, key: "youtube:a")
+        try await commit(store, key: "qq:b")
+        try await store.enforce(maximumSizeMB: 0)
+        var keys = try await store.cachedTrackKeys()
+        XCTAssertEqual(keys, [])
+        var usage = try await store.usageBytes()
+        XCTAssertEqual(usage, 0)
+        // Clear takes the folder too.
+        try await commitHLS(store, key: "youtube:a")
+        try await store.clear()
+        keys = try await store.cachedTrackKeys()
+        XCTAssertEqual(keys, [])
+        usage = try await store.usageBytes()
         XCTAssertEqual(usage, 0)
     }
 
-    func testWriterRefusesErrorPageAndUnknownFormat() async throws {
+    func testHLSOrphanFolderSweptWhenMetadataDeleted() async throws {
         let dir = tempDir()
         defer { remove(dir) }
         let store = SongCacheStore(dataDirectory: dir)
-        let html = FetchLog(result: .success((byteCount: 48, contentType: "text/html")))
-        var cached = await writer(store: store, log: html).cache(
-            trackKey: "qq:a", url: URL(string: "https://cdn.example/a.mp3")!,
-            requestedQuality: "exhigh", servedQuality: "exhigh")
-        XCTAssertFalse(cached)
-        let unknown = FetchLog(result: .success(
-            (byteCount: 48, contentType: "application/octet-stream")))
-        cached = await writer(store: store, log: unknown).cache(
-            trackKey: "qq:b", url: URL(string: "https://cdn.example/opaque")!,
-            requestedQuality: "exhigh", servedQuality: "exhigh")
-        XCTAssertFalse(cached)
+        try await commitHLS(store, key: "youtube:a")
+        let entry = try await store.storedEntry(trackKey: "youtube:a")
+        let folder = try XCTUnwrap(entry).fileURL.deletingLastPathComponent()
+        let metadataURL = store.directory.appendingPathComponent(
+            "\(SongCacheKey.fileStem(forKey: "youtube:a")).json")
+        try FileManager.default.removeItem(at: metadataURL)
         let keys = try await store.cachedTrackKeys()
         XCTAssertEqual(keys, [])
-        let usage = try await store.usageBytes()
-        XCTAssertEqual(usage, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testHLSReplacesFileAndFileReplacesHLS() async throws {
+        let dir = tempDir()
+        defer { remove(dir) }
+        let store = SongCacheStore(dataDirectory: dir)
+        try await commit(store, key: "youtube:v", requested: "standard",
+                         served: nil)
+        try await commitHLS(store, key: "youtube:v")
+        var entry = try await store.storedEntry(trackKey: "youtube:v")
+        XCTAssertEqual(entry?.metadata.isHLS, true)
+        try await commit(store, key: "youtube:v", requested: "standard",
+                         served: nil)
+        entry = try await store.storedEntry(trackKey: "youtube:v")
+        XCTAssertNil(entry?.metadata.isHLS)
+        let keys = try await store.cachedTrackKeys()
+        XCTAssertEqual(keys, ["youtube:v"])
+        // No orphan folder or file left beside the live entry.
+        let contents = try FileManager.default.contentsOfDirectory(
+            atPath: store.directory.path)
+        XCTAssertEqual(Set(contents).count, 3) // metadata, audio, partial/
+    }
+
+    func testOldMetadataWithoutHLSFlagDecodes() throws {
+        let json = """
+        {"trackKey":"qq:a","requestedQuality":"exhigh","servedQuality":"exhigh",
+         "source":"lx","contentType":"audio/mpeg","fileName":"stem-uuid.mp3",
+         "byteCount":64,"completedAt":42}
+        """
+        let metadata = try JSONDecoder().decode(
+            SongCacheMetadata.self, from: Data(json.utf8))
+        XCTAssertNil(metadata.isHLS)
+        XCTAssertEqual(metadata.byteCount, 64)
+    }
+
+    // MARK: HLS proxy rewriting (pure)
+
+    func testOriginEncodeDecodeRoundTripsSignedURL() {
+        let url = URL(string: "https://cdn.example/a/b.m3u8?sig=x+y/z=&exp=1")!
+        let token = SongCacheHLSRewrite.encodeOrigin(url)
+        XCTAssertFalse(token.contains("/"))
+        XCTAssertFalse(token.contains("+"))
+        XCTAssertFalse(token.contains("="))
+        XCTAssertEqual(SongCacheHLSRewrite.decodeOrigin(token), url)
+        XCTAssertNil(SongCacheHLSRewrite.decodeOrigin("not-base64!!"))
+        XCTAssertNil(SongCacheHLSRewrite.decodeOrigin(
+            SongCacheHLSRewrite.encodeOrigin(URL(fileURLWithPath: "/tmp/x"))))
+    }
+
+    func testRewriteOriginPlaylistPointsEveryFetchAtProxy() {
+        let text = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="audio/main.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=128000,AUDIO="a"
+        variant.m3u8
+        #EXT-X-KEY:METHOD=AES-128,URI="key.bin"
+        #EXTINF:6.0,
+        seg-1.ts
+        """
+        let rewritten = SongCacheHLSRewrite.rewriteOriginPlaylist(
+            text, baseURL: URL(string: "https://cdn.example/live/")!) { url in
+            "http://127.0.0.1:1/p/\(url.lastPathComponent)"
+        }
+        XCTAssertTrue(rewritten.contains(
+            "URI=\"http://127.0.0.1:1/p/main.m3u8\""))
+        XCTAssertTrue(rewritten.contains("\nhttp://127.0.0.1:1/p/variant.m3u8\n"))
+        XCTAssertTrue(rewritten.contains("URI=\"http://127.0.0.1:1/p/key.bin\""))
+        XCTAssertTrue(rewritten.hasSuffix("http://127.0.0.1:1/p/seg-1.ts"))
+        XCTAssertTrue(rewritten.contains("#EXTINF:6.0,"))
+    }
+
+    func testRewriteLocalizedPlaylistPointsPartsAtProxy() {
+        let text = """
+        #EXTM3U
+        #EXT-X-MAP:URI="parts/init-0.mp4"
+        #EXTINF:6.0,
+        parts/00000.m4s
+        #EXT-X-ENDLIST
+        """
+        let rewritten = SongCacheHLSRewrite.rewriteLocalizedPlaylist(text) { name in
+            "http://127.0.0.1:1/part/\(name)"
+        }
+        XCTAssertTrue(rewritten.contains(
+            "URI=\"http://127.0.0.1:1/part/parts/init-0.mp4\""))
+        XCTAssertTrue(rewritten.contains(
+            "\nhttp://127.0.0.1:1/part/parts/00000.m4s\n"))
+        XCTAssertTrue(rewritten.contains("#EXT-X-ENDLIST"))
+    }
+
+    func testProxyByteRangeParsing() {
+        XCTAssertEqual(SongCacheHLSRewrite.byteRange(
+            header: "bytes=10-19", totalLength: 100), 10..<20)
+        XCTAssertEqual(SongCacheHLSRewrite.byteRange(
+            header: "bytes=90-", totalLength: 100), 90..<100)
+        XCTAssertEqual(SongCacheHLSRewrite.byteRange(
+            header: "bytes=-25", totalLength: 100), 75..<100)
+        XCTAssertEqual(SongCacheHLSRewrite.byteRange(
+            header: "bytes=0-999", totalLength: 100), 0..<100)
+        XCTAssertNil(SongCacheHLSRewrite.byteRange(
+            header: "bytes=100-", totalLength: 100))
+        XCTAssertNil(SongCacheHLSRewrite.byteRange(
+            header: "bytes=0-9,20-29", totalLength: 100))
+        XCTAssertNil(SongCacheHLSRewrite.byteRange(
+            header: nil, totalLength: 100))
+        XCTAssertNil(SongCacheHLSRewrite.byteRange(
+            header: "items=0-9", totalLength: 100))
+    }
+
+    // MARK: Storage-page trim
+
+    func testDirectoryTrimCountsAndRemovesHLSFolderAsUnit() async throws {
+        let dir = tempDir()
+        defer { remove(dir) }
+        let store = SongCacheStore(dataDirectory: dir)
+        try await commitHLS(store, key: "youtube:old", partBytes: [4096, 4096])
+        try await commit(store, key: "qq:new", bytes: 4096)
+        // Backdate the HLS entry so it is the trim's first unit.
+        let old = try await store.storedEntry(trackKey: "youtube:old")
+        let oldFolder = try XCTUnwrap(old).fileURL.deletingLastPathComponent()
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-3600)],
+            ofItemAtPath: try XCTUnwrap(old).fileURL.path)
+        let before = try await store.usageBytes()
+        // A limit just under the total must take the whole HLS
+        // folder (segments included), not stop at its playlist.
+        let left = SongCacheDirectoryTrim.trim(
+            directory: store.directory, limitBytes: before - 1)
+        XCTAssertLessThan(left, before - 4096)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldFolder.path))
+        let keys = try await store.cachedTrackKeys()
+        XCTAssertEqual(keys, ["qq:new"])
+        // Under the limit nothing moves.
+        let again = SongCacheDirectoryTrim.trim(
+            directory: store.directory, limitBytes: Int64.max)
+        XCTAssertEqual(again, left)
     }
 }

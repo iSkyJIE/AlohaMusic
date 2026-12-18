@@ -126,6 +126,63 @@ final class QualityMappingTests: XCTestCase {
         }
     }
 
+    // MARK: - "Use Even If Lossy" (Yingxia MusicTests.swift:1495-1513)
+
+    struct DelayedProvider: MusicStreamProvider {
+        let id: String
+        let platforms: Set<MusicPlatform>
+        let stream: ResolvedSourceStream
+        var delay: Duration = .zero
+        func resolve(_ songID: String, platform: MusicPlatform, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
+            if delay != .zero { try await Task.sleep(for: delay) }
+            return stream
+        }
+    }
+
+    private static func lossyFirstResolver(marked: Set<String>) -> SourceResolver {
+        SourceResolver(
+            providers: [
+                DelayedProvider(id: "vkeys", platforms: [.qq], stream:
+                    ResolvedSourceStream(url: URL(string: "https://example.com/a.mp3")!, upstream: "vkeys")),
+                DelayedProvider(id: "gdstudio", platforms: [.netease], stream:
+                    ResolvedSourceStream(url: URL(string: "https://example.com/b.flac")!, upstream: "gdstudio"),
+                    delay: .milliseconds(300)),
+            ],
+            order: Self.order(),
+            prober: Self.probeByURL(),
+            lossyFirstProviders: marked)
+    }
+
+    func testMarkedLossyFirstBeatsLowerLossless() async throws {
+        let resolved = try await Self.lossyFirstResolver(marked: ["vkeys"]).select(
+            trackIDs: [.qq: "001", .netease: "123"], preference: .losslessPreferred, key: "")
+        XCTAssertEqual(resolved.stream.upstream, "vkeys")
+        XCTAssertTrue(resolved.degraded)
+    }
+
+    func testUnmarkedLossyLosesToLowerLossless() async throws {
+        let resolved = try await Self.lossyFirstResolver(marked: []).select(
+            trackIDs: [.qq: "001", .netease: "123"], preference: .losslessPreferred, key: "")
+        XCTAssertEqual(resolved.stream.upstream, "gdstudio")
+        XCTAssertFalse(resolved.degraded)
+    }
+
+    func testLosslessOnlyIgnoresLossyMark() async throws {
+        let resolved = try await Self.lossyFirstResolver(marked: ["vkeys"]).select(
+            trackIDs: [.qq: "001", .netease: "123"], preference: .losslessOnly, key: "")
+        XCTAssertEqual(resolved.stream.upstream, "gdstudio")
+    }
+
+    func testLossyFirstSettingsRoundTrip() throws {
+        var settings = PluginSettings()
+        XCTAssertTrue(settings.lossyFirstProviders.isEmpty)
+        settings.lossyFirstProviders = ["lx:a", "channel:vkeys"]
+        let decoded = try JSONDecoder().decode(
+            PluginSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(decoded.lossyFirstProviders, ["lx:a", "channel:vkeys"])
+        XCTAssertTrue(decoded.isLossyFirst("lx:a"))
+    }
+
     func testLosslessFirstStillAcceptsLossyFallback() async throws {
         // Default (`requiresLossless` off): the first channel's
         // lossy answer plays, exactly as before.

@@ -595,6 +595,14 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
     /// `channelKeys` before the call so every keyed
     /// channel, not only HYW, receives its key.
     var channelKeys: [String: String] = [:]
+    /// "Use Even If Lossy" channel ids inside this plugin
+    /// (settings `channel:<id>` marks, plus `*` when the whole
+    /// plugin is marked in Play Order); written to plugin
+    /// storage `lossyFirst` before the call so the plugin
+    /// stops at a marked channel's lossy stream and keeps
+    /// looking past an unmarked one (Yingxia
+    /// MusicResolution.swift:511, inside the plugin).
+    var lossyFirstChannels: Set<String> = []
     var id: String { "plugin:\(sourceID)" }
     var platforms: Set<MusicPlatform> { [.qq, .netease, .kuwo, .migu] }
 
@@ -609,6 +617,10 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
             withJSONObject: channelKeys))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         try? runtime.storage.set("channelKeys", .string(keysJSON))
+        let lossyJSON = (try? JSONSerialization.data(
+            withJSONObject: lossyFirstChannels.sorted()))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        try? runtime.storage.set("lossyFirst", .string(lossyJSON))
         let level = switch quality {
         case .lossless: "lossless"
         case .high: "exhigh"
@@ -634,7 +646,8 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
         return ResolvedSourceStream(
             url: url, headers: headers,
             claimedQuality: value["quality"]?.string,
-            upstream: value["upstream"]?.string)
+            upstream: value["upstream"]?.string,
+            lossyFirstAccepted: value["lossyFirst"]?.bool ?? false)
     }
 }
 
@@ -871,7 +884,7 @@ enum AlohaChannelPlugin {
         case .netease: NeteaseMusicCatalog()
         case .migu: MiguMusicCatalog()
         case .kuwo: KuwoMusicCatalog()
-        case .ext, .server, .local: nil
+        case .ext, .spider, .server, .local: nil
         }
     }
 
@@ -882,7 +895,7 @@ enum AlohaChannelPlugin {
         switch platform {
         case .qq: QQMusicCatalog()
         case .netease: NeteaseMusicCatalog()
-        case .migu, .kuwo, .ext, .server, .local: nil
+        case .migu, .kuwo, .ext, .spider, .server, .local: nil
         }
     }
 
@@ -1406,7 +1419,8 @@ extension AlohaPluginManager {
     @MainActor
     func streamProvidersAndRoutes(
         disabledChannels: Set<String> = [],
-        channelKeys: [String: String] = [:]
+        channelKeys: [String: String] = [:],
+        lossyFirstProviders: Set<String> = []
     ) -> ([any MusicStreamProvider], [MusicRoutes.Route]) {
         var providers: [any MusicStreamProvider] = []
         var routes: [MusicRoutes.Route] = []
@@ -1433,10 +1447,17 @@ extension AlohaPluginManager {
         // toggle (no-auth default on).
         for entry in foreignStreamSources
         where AlohaAggregateMode.shared.isUsingGuest(entry.source.id, noAuth: true) {
+            var lossyChannels = Set(lossyFirstProviders.compactMap {
+                $0.hasPrefix("channel:") ? String($0.dropFirst("channel:".count)) : nil
+            })
+            if lossyFirstProviders.contains("plugin:" + entry.source.id) {
+                lossyChannels.insert("*")
+            }
             let provider = AlohaForeignStreamProvider(
                 sourceID: entry.source.id, runtime: entry.runtime,
                 disabledChannels: disabledChannels,
-                channelKeys: channelKeys)
+                channelKeys: channelKeys,
+                lossyFirstChannels: lossyChannels)
             providers.append(provider)
             for platform in [MusicPlatform.qq, .netease, .kuwo, .migu] {
                 routes.append(MusicRoutes.Route(platform, provider.id))

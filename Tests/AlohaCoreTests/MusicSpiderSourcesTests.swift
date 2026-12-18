@@ -36,11 +36,16 @@ final class MusicSpiderSourcesTests: XCTestCase {
     }
 
     func testLooksLikeMusic() {
+        // Yingxia `AudioSources.looksLikeMusic`
+        // (`MusicSpiders.swift:332-336`): a music word and
+        // no video word.
         XCTAssertTrue(MusicSpiderSite.looksLikeMusic(name: "云音乐"))
         XCTAssertTrue(MusicSpiderSite.looksLikeMusic(name: "My Music Box"))
-        XCTAssertTrue(MusicSpiderSite.looksLikeMusic(name: "MP3 下载"))
-        XCTAssertTrue(MusicSpiderSite.looksLikeMusic(name: "网络电台"))
+        XCTAssertTrue(MusicSpiderSite.looksLikeMusic(name: "听歌吧"))
+        XCTAssertFalse(MusicSpiderSite.looksLikeMusic(name: "MP3 下载"))
+        XCTAssertFalse(MusicSpiderSite.looksLikeMusic(name: "网络电台"))
         XCTAssertFalse(MusicSpiderSite.looksLikeMusic(name: "电影天堂"))
+        XCTAssertFalse(MusicSpiderSite.looksLikeMusic(name: "音乐MV"))
         XCTAssertFalse(MusicSpiderSite.looksLikeMusic(name: "4K影视"))
     }
 

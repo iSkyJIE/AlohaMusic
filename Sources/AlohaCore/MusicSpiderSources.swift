@@ -19,30 +19,51 @@ import Foundation
 // - Marking a site music / video / automatic is persisted
 //   (`MusicSpiderMarks`), and names that look like music
 //   are suggested, exactly the Yingxia row split.
-// - Aloha has no TVBox spider runtime: a marked source's
-//   search, charts and playback cannot run yet. The page
-//   says so in its note instead of pretending; the mark,
-//   the list and the provider id (`spider:<mark id>`, ready
-//   for `MusicPlayOrder`) are real. Stated gap, not filled.
+// - The runtime is `MusicSpiderRuntime.swift`: a marked
+//   type 1 / type 4 source really searches, charts and
+//   plays (Yingxia `MusicSpiderCatalog` /
+//   `MusicSpiderProvider` over the native `CatalogClient`
+//   path); a type 3 source needs a script/JAR engine Aloha
+//   does not embed yet and fails naming it. See that file.
 
-/// One site of a tvbox subscription document (`sites[]`).
-/// Only the fields the Spider Sources page needs are kept;
-/// `api` is the spider entry the document declares (a jar
-/// class, a JS address, …) and is shown nowhere — it is
-/// kept so a future runtime has the document's own value.
+/// One site of a tvbox subscription document (`sites[]`),
+/// the fields the runtime and the page read (Yingxia `Site`,
+/// `Models.swift:193-205`): `api` is the spider entry the
+/// document declares (a CMS address, a jar class, a JS
+/// address, …), `ext` its extension value as text (a string
+/// as written, an object/array as JSON — what
+/// `CatalogClient.requestURL` sends as `extend`), `header`
+/// its request headers, `playUrl` its playback prefix, and
+/// `jar` its own spider archive address.
 public struct MusicSpiderSite: Hashable, Sendable, Identifiable {
     public var key: String
     public var name: String
     /// The document's site type (0 = XML, 1 = JSON,
-    /// 3 = spider), when it declares one.
+    /// 3 = spider, 4 = HTTP spider), when it declares one.
     public var type: Int?
     public var api: String?
+    public var ext: String?
+    public var header: [String: String]
+    public var playUrl: String?
+    public var jar: String?
+    /// A CatPawOpen bundle site (`catPawOpen` present,
+    /// Yingxia `Site.isCatPawOpen`, `Models.swift:232`).
+    public var isCatPawOpen: Bool
 
-    public init(key: String, name: String, type: Int? = nil, api: String? = nil) {
+    public init(key: String, name: String, type: Int? = nil,
+                api: String? = nil, ext: String? = nil,
+                header: [String: String] = [:],
+                playUrl: String? = nil, jar: String? = nil,
+                isCatPawOpen: Bool = false) {
         self.key = key
         self.name = name
         self.type = type
         self.api = api
+        self.ext = ext
+        self.header = header
+        self.playUrl = playUrl
+        self.jar = jar
+        self.isCatPawOpen = isCatPawOpen
     }
 
     public var id: String { key }
@@ -83,28 +104,46 @@ public struct MusicSpiderSite: Hashable, Sendable, Identifiable {
             seen.insert(key)
             let name = (item["name"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+            let ext: String?
+            if let text = item["ext"] as? String {
+                ext = text
+            } else if let value = item["ext"],
+                      JSONSerialization.isValidJSONObject(value),
+                      let data = try? JSONSerialization.data(
+                          withJSONObject: value, options: [.sortedKeys]) {
+                ext = String(decoding: data, as: UTF8.self)
+            } else {
+                ext = nil
+            }
             result.append(MusicSpiderSite(
                 key: key,
                 name: (name?.isEmpty == false) ? name! : key,
                 type: (item["type"] as? NSNumber)?.intValue,
-                api: item["api"] as? String))
+                api: item["api"] as? String,
+                ext: ext,
+                header: (item["header"] as? [String: Any])?
+                    .compactMapValues { $0 as? String } ?? [:],
+                playUrl: item["playUrl"] as? String,
+                jar: item["jar"] as? String,
+                isCatPawOpen: item["catPawOpen"] != nil))
         }
         return result
     }
 
     /// Whether a name says music, for the Suggested list
     /// (Yingxia `AudioSources.looksLikeMusic(name:)`,
-    /// MusicSourcePages.swift:74; that function is not in
-    /// the extracted source, so this keyword test is
-    /// Aloha's own and kept conservative — a plain
-    /// substring match over the lowercased name).
+    /// `MusicSpiders.swift:332-336`): a music word and no
+    /// video word (`AudioSources.videoWords`,
+    /// `AudioSources.swift:42`).
     public static func looksLikeMusic(name: String) -> Bool {
-        let lowered = name.lowercased()
-        let words = [
-            "music", "音乐", "音樂", "歌曲", "听歌", "聽歌",
-            "音频", "音頻", "电台", "電台", "mp3", "audio",
-        ]
-        return words.contains { lowered.contains($0) }
+        let videoWords = ["跳舞", "舞蹈", "教学", "戏曲", "视频",
+                          "MV", "KTV", "直播", "影视", "电影",
+                          "短剧", "动漫", "4K"]
+        let musicWords = ["音乐", "音樂", "听歌", "歌曲", "舞曲",
+                          "Music", "music", "MUSIC"]
+        return !videoWords.contains {
+                name.localizedCaseInsensitiveContains($0) }
+            && musicWords.contains { name.contains($0) }
     }
 }
 

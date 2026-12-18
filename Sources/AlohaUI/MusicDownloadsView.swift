@@ -713,6 +713,7 @@ fileprivate func playlistSource(for platform: MusicPlatform) -> PlaylistSource? 
     case .netease: return .netease
     case .kuwo: return .kuwo
     case .migu: return .migu
+    case .spider: return .spider
     case .ext, .server, .local: return nil
     }
 }

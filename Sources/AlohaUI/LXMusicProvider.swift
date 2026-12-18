@@ -100,7 +100,7 @@ struct LXMusicProvider: MusicStreamProvider {
         case .netease: return .netease
         case .kuwo: return .kuwo
         case .migu: return .migu
-        case .ext, .server, .local: return nil
+        case .ext, .spider, .server, .local: return nil
         }
     }
 }

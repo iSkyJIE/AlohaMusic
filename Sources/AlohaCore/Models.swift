@@ -38,6 +38,8 @@ public enum PlaylistSource: String, Codable, Sendable {
     case migu
     /// Songs from user-imported music extensions (Phase 4).
     case ext
+    /// Songs from a TVBox source marked music (spider runtime).
+    case spider
 }
 
 /// One video inside a YouTube playlist: the unit of playback.

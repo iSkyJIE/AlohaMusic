@@ -18,20 +18,20 @@
 //     AutoMixAudioAnalyzer.swift:20-115; decode rate/hop/window
 //     constants: BeatNetFeatureExtractor.swift:21-29
 //     (22050 Hz, hop 441 = 50 fps, FFT 2048, 32 s window)
-// Stated gaps (no source in Aloha, not invented around):
-//   - No BeatNet Core ML model (812K, CC BY 4.0,
-//     ThirdPartyNotices/BeatNet.md): Jack is size-sensitive
-//     and the package is already over its ~10.4 MB baseline,
-//     so beats/tempo come from onset-envelope autocorrelation
-//     + comb phase search below instead of model activations
-//     (AutoMixAudioAnalyzer.swift:1026+ temporal decoder).
-//     Confidence is therefore a periodicity score, not the
-//     model's; the same minimumAnalysisConfidence gate
-//     (Planner:115-129) still decides smart vs fallback.
-//   - No equalizer bass-swap envelope
-//     (AutoMixEqualizerEnvelope.swift:6-64): Aloha's tap
-//     exposes only the user's sound settings, no per-song
-//     transition EQ, so the swap is omitted, not faked.
+//   - BeatNet temporal decoder + full-track segment merge:
+//     AutoMixAudioAnalyzer.swift:1026-1285, :448-614 (below);
+//     the model + feature extraction live in AlohaUI
+//     (`AlohaAutoMixPlanner.swift`), the compiled model in
+//     Resources/BeatNet (CC BY 4.0, BeatNet.md beside it).
+//   - equalizer bass-swap envelope:
+//     AutoMixEqualizerEnvelope.swift:6-64 (below).
+// The onset-envelope autocorrelation analysis further down
+// is the fallback when the model cannot run (missing /
+// load or prediction failure — the compiled model needs
+// iOS 18 per its metadata, Aloha deploys to iOS 17); its
+// confidence is a periodicity score, not the model's, and
+// the same minimumAnalysisConfidence gate still decides
+// smart vs fallback either way.
 // Decoding (AVAssetReader) lives in AlohaUI
 // (`AlohaAutoMixPlanner.swift`); everything here is pure and
 // unit-tested on Linux.
@@ -174,6 +174,100 @@ public enum AlohaAutoMixTempo {
     static func clamped(_ value: Double) -> Double { min(max(value, 0), 1) }
 }
 
+
+// MARK: Equalizer bass-swap envelope
+
+/// One deck's three-band transition EQ gains, dB (Coda
+/// `AutoMixEqualizerEnvelope` adjustments tuple,
+/// AutoMixEqualizerEnvelope.swift:6-19).
+public struct AlohaAutoMixEQGains: Equatable, Sendable {
+    public var low: Double
+    public var mid: Double
+    public var high: Double
+    public init(low: Double = 0, mid: Double = 0, high: Double = 0) {
+        self.low = low; self.mid = mid; self.high = high
+    }
+}
+
+public enum AlohaAutoMixEqualizer {
+    /// Coda `AutoMixEqualizerEnvelope.adjustments`
+    /// (AutoMixEqualizerEnvelope.swift:6-64), value for
+    /// value: the bass swap runs over progress 0.24-0.76
+    /// (outgoing low 0 -> -12 dB, incoming -12 -> 0), the
+    /// outgoing mid/high ease out over the second half
+    /// (-3.5 / -1.5 dB), the incoming mid/high ease in over
+    /// the first 0.48 (-2.5 / -1 dB).
+    public static func adjustments(at rawProgress: Double)
+        -> (outgoing: AlohaAutoMixEQGains, incoming: AlohaAutoMixEQGains) {
+        let progress = min(max(rawProgress, 0), 1)
+        let bassSwap = AlohaAutoMixTempo.smoothstep((progress - 0.24) / 0.52)
+        let outgoingExit = AlohaAutoMixTempo.smoothstep((progress - 0.5) / 0.5)
+        let incomingEntry = AlohaAutoMixTempo.smoothstep(progress / 0.48)
+        return (
+            outgoing: AlohaAutoMixEQGains(
+                low: -12 * bassSwap,
+                mid: -3.5 * outgoingExit,
+                high: -1.5 * outgoingExit),
+            incoming: AlohaAutoMixEQGains(
+                low: -12 * (1 - bassSwap),
+                mid: -2.5 * (1 - incomingEntry),
+                high: -1 * (1 - incomingEntry)))
+    }
+
+    /// Coda's three parametric bands (120 / 1500 / 7000 Hz,
+    /// bandwidth 1.4 octaves, AudioPlaybackDeck.swift:
+    /// 282-289) expressed on Aloha's ten octave bands
+    /// (MusicSound.swift `MusicEqualizerDesign.frequencies`,
+    /// 31.25 Hz - 16 kHz): each Aloha band's offset is
+    /// Coda's three-band response in dB at that band's
+    /// centre, so the response matches Coda's at every
+    /// Aloha centre (between centres it is the octave
+    /// bells' own interpolation). The host-forced
+    /// difference, stated: Aloha has no per-deck
+    /// AVAudioUnitEQ — its tap kernel carries the user's
+    /// ten-band EQ — so the swap rides that EQ as offsets
+    /// on the user's curve instead of a separate processor.
+    public static func bandOffsets(_ gains: AlohaAutoMixEQGains,
+                                   sampleRate: Double = 48_000) -> [Double] {
+        MusicEqualizerDesign.frequencies.map { frequency in
+            parametricResponseDB(center: 120, gain: gains.low,
+                                 bandwidth: 1.4, sampleRate: sampleRate,
+                                 at: frequency)
+                + parametricResponseDB(center: 1_500, gain: gains.mid,
+                                       bandwidth: 1.4, sampleRate: sampleRate,
+                                       at: frequency)
+                + parametricResponseDB(center: 7_000, gain: gains.high,
+                                       bandwidth: 1.4, sampleRate: sampleRate,
+                                       at: frequency)
+        }
+    }
+
+    /// RBJ peaking-filter magnitude response, dB, for a
+    /// band of `gain` dB at `center` with `bandwidth`
+    /// octaves (the AVAudioUnitEQ parametric band's own
+    /// definition).
+    static func parametricResponseDB(center: Double, gain: Double,
+                                     bandwidth: Double, sampleRate: Double,
+                                     at frequency: Double) -> Double {
+        guard gain != 0, center > 0, frequency > 0, sampleRate > 0 else { return 0 }
+        let omega = 2 * Double.pi * center / sampleRate
+        let amplitude = pow(10, gain / 40)
+        let alpha = sin(omega) * sinh(log(2.0) / 2 * bandwidth * omega / sin(omega))
+        let b0 = 1 + alpha * amplitude, b1 = -2 * cos(omega), b2 = 1 - alpha * amplitude
+        let a0 = 1 + alpha / amplitude, a1 = -2 * cos(omega), a2 = 1 - alpha / amplitude
+        let theta = 2 * Double.pi * frequency / sampleRate
+        // |b0 + b1 z^-1 + b2 z^-2|^2 / |a0 + a1 z^-1 + a2 z^-2|^2
+        // with z^-1 = cos(theta) - i sin(theta).
+        func magnitudeSquared(_ c0: Double, _ c1: Double, _ c2: Double) -> Double {
+            let real = c0 + c1 * cos(theta) + c2 * cos(2 * theta)
+            let imaginary = -(c1 * sin(theta) + c2 * sin(2 * theta))
+            return real * real + imaginary * imaginary
+        }
+        let ratio = magnitudeSquared(b0, b1, b2) / magnitudeSquared(a0, a1, a2)
+        return 10 * log10(max(ratio, .leastNonzeroMagnitude))
+    }
+}
+
 // MARK: Track analysis (AutoMixAudioAnalyzer.swift:20-115)
 
 public struct AlohaAutoMixSpectralProfile: Equatable, Sendable {
@@ -187,8 +281,8 @@ public struct AlohaAutoMixSpectralProfile: Equatable, Sendable {
 
 /// One song's analysis: beat grid + 50 fps feature frames.
 /// Coda's model activations / feature statistics fields
-/// (AutoMixAudioAnalyzer.swift:31-36) have no counterpart
-/// without BeatNet and are omitted.
+/// (AutoMixAudioAnalyzer.swift:31-36) are omitted: nothing
+/// in the planner/scorer reads them.
 public struct AlohaAutoMixTrackAnalysis: Sendable {
     public var bpm: Double
     public var confidence: Double
@@ -257,9 +351,10 @@ public struct AlohaAutoMixPairAnalysis: Sendable {
     }
 }
 
-// MARK: Feature extraction + beat tracking (no model)
+// MARK: Onset feature extraction + beat tracking (fallback)
 //
-// Frame constants follow BeatNetFeatureExtractor.swift:21-29
+// The fallback when the BeatNet model cannot run. Frame
+// constants follow BeatNetFeatureExtractor.swift:21-29
 // (22050 Hz mono, hop 441 = 50 fps, FFT 2048). The mel
 // features + BeatNet activations are replaced by band ratios
 // + spectral flux, and the temporal decoder
@@ -475,8 +570,8 @@ public enum AlohaAutoMixFeatureExtractor {
     }
 
     /// Every fourth beat, offset chosen by accent (novelty +
-    /// energy) — the downbeat stand-in for BeatNet's
-    /// downbeat activations.
+    /// energy) — the fallback's downbeat stand-in for
+    /// BeatNet's downbeat activations.
     static func downbeatGrid(beats: [Double], novelty: [Float], energy: [Float]) -> [Double] {
         guard beats.count >= 4 else { return beats.first.map { [$0] } ?? [] }
         var bestOffset = 0, bestScore = -Double.infinity
@@ -984,5 +1079,277 @@ enum AlohaAutoMixScorer {
             + quietOutgoingPenalty * 0.05
             + overlapPenalty * 0.17
             + tempoPenalty * 0.04
+    }
+}
+
+// MARK: BeatNet temporal decoder + segment merge
+//
+// Coda `BeatNetTemporalDecoder`
+// (AutoMixAudioAnalyzer.swift:1026-1285) and
+// `mergeFullTrackSegments` (:448-614), adapted from MeloX
+// 8dc11423 (GPL-3.0-only) as Coda's are. The model
+// activations / feature statistics Coda carries through
+// (:31-36) are dropped — the planner/scorer never read
+// them. Everything else, constants included, is Coda's.
+
+public enum AlohaAutoMixBeatNetDecoder {
+    /// One 32 s window's activations + feature frames ->
+    /// that window's analysis (AutoMixAudioAnalyzer.swift:
+    /// 1029-1120). `activations` is the model's
+    /// 1 x 1600 x 2 output as (beat, downbeat) pairs.
+    public static func decode(
+        activations: [(beat: Float, downbeat: Float)],
+        energy: [Float],
+        loudnessDecibels: [Float],
+        lowFrequencyRatios: [Float],
+        midFrequencyRatios: [Float],
+        highFrequencyRatios: [Float],
+        spectralNovelty: [Float],
+        regionStart: Double
+    ) -> AlohaAutoMixTrackAnalysis {
+        let framesPerSecond = 50.0
+        let beatActivations = activations.map(\.beat)
+        let downbeatActivations = activations.map(\.downbeat)
+        let lagRange = 12...55
+        let correlationScores = lagRange.map { lag in
+            autocorrelation(values: beatActivations, lag: lag)
+        }
+        var bestLag = lagRange.lowerBound
+        var bestScore: Float = -.infinity
+        for (offset, score) in correlationScores.enumerated()
+        where score > bestScore {
+            bestScore = score
+            bestLag = lagRange.lowerBound + offset
+        }
+        bestLag = correctedLag(bestLag, scores: correlationScores,
+                               lagRange: lagRange)
+
+        let phase = strongestPhase(values: beatActivations, period: bestLag)
+        let beatFrames = refinedBeatFrames(values: beatActivations,
+                                           phase: phase, period: bestLag)
+        let downbeatPhase = strongestDownbeatPhase(
+            values: downbeatActivations, beatFrames: beatFrames)
+        let downbeatFrames = beatFrames.enumerated()
+            .compactMap { index, frame in
+                index % 4 == downbeatPhase ? frame : nil
+            }
+        let confidence = confidence(
+            beatActivations: beatActivations,
+            downbeatActivations: downbeatActivations,
+            beatFrames: beatFrames,
+            downbeatFrames: downbeatFrames,
+            correlationScore: bestScore)
+        return AlohaAutoMixTrackAnalysis(
+            bpm: framesPerSecond * 60 / Double(bestLag),
+            confidence: confidence,
+            beats: beatFrames.map { regionStart + Double($0) / framesPerSecond },
+            downbeats: downbeatFrames.map {
+                regionStart + Double($0) / framesPerSecond
+            },
+            regionStart: regionStart,
+            normalizedEnergy: energy,
+            loudnessDecibels: loudnessDecibels,
+            lowFrequencyRatios: lowFrequencyRatios,
+            midFrequencyRatios: midFrequencyRatios,
+            highFrequencyRatios: highFrequencyRatios,
+            spectralNovelty: spectralNovelty)
+    }
+
+    /// AutoMixAudioAnalyzer.swift:1122-1142.
+    static func autocorrelation(values: [Float], lag: Int) -> Float {
+        guard values.count > lag else { return 0 }
+        var numerator: Float = 0
+        var leftEnergy: Float = 0
+        var rightEnergy: Float = 0
+        for index in lag..<values.count {
+            let left = values[index]
+            let right = values[index - lag]
+            numerator += left * right
+            leftEnergy += left * left
+            rightEnergy += right * right
+        }
+        return numerator
+            / max(sqrt(leftEnergy * rightEnergy), .leastNonzeroMagnitude)
+    }
+
+    /// AutoMixAudioAnalyzer.swift:1144-1180: a >180 BPM
+    /// reading folds to half time when the slower lag keeps
+    /// 86% of the score; <75 BPM folds to double time at 90%.
+    static func correctedLag(_ lag: Int, scores: [Float],
+                             lagRange: ClosedRange<Int>) -> Int {
+        let bpm = 50.0 * 60 / Double(lag)
+        if bpm > 180 {
+            let slowerLag = lag * 2
+            if lagRange.contains(slowerLag),
+               score(for: slowerLag, scores: scores, lagRange: lagRange)
+                >= score(for: lag, scores: scores, lagRange: lagRange) * 0.86 {
+                return slowerLag
+            }
+        } else if bpm < 75 {
+            let fasterLag = lag / 2
+            if lagRange.contains(fasterLag),
+               score(for: fasterLag, scores: scores, lagRange: lagRange)
+                >= score(for: lag, scores: scores, lagRange: lagRange) * 0.9 {
+                return fasterLag
+            }
+        }
+        return lag
+    }
+
+    private static func score(for lag: Int, scores: [Float],
+                              lagRange: ClosedRange<Int>) -> Float {
+        scores[lag - lagRange.lowerBound]
+    }
+
+    /// AutoMixAudioAnalyzer.swift:1190-1209.
+    static func strongestPhase(values: [Float], period: Int) -> Int {
+        var bestPhase = 0
+        var bestScore: Float = -.infinity
+        for phase in 0..<period {
+            var score: Float = 0
+            var frame = phase
+            while frame < values.count {
+                score += values[frame]
+                frame += period
+            }
+            if score > bestScore {
+                bestScore = score
+                bestPhase = phase
+            }
+        }
+        return bestPhase
+    }
+
+    /// AutoMixAudioAnalyzer.swift:1211-1235: each nominal
+    /// beat snaps to the strongest activation within
+    /// +/- 2 frames.
+    static func refinedBeatFrames(values: [Float], phase: Int,
+                                  period: Int) -> [Int] {
+        var frames: [Int] = []
+        var nominalFrame = phase
+        while nominalFrame < values.count {
+            let lowerBound = max(nominalFrame - 2, 0)
+            let upperBound = min(nominalFrame + 2, values.count - 1)
+            let range = lowerBound...upperBound
+            if let frame = range.max(by: { values[$0] < values[$1] }),
+               frames.last != frame {
+                frames.append(frame)
+            }
+            nominalFrame += period
+        }
+        return frames
+    }
+
+    /// AutoMixAudioAnalyzer.swift:1237-1260.
+    static func strongestDownbeatPhase(values: [Float],
+                                       beatFrames: [Int]) -> Int {
+        guard !beatFrames.isEmpty else { return 0 }
+        return (0..<4).max { left, right in
+            let leftScore = stride(from: left, to: beatFrames.count, by: 4)
+                .reduce(Float.zero) { $0 + values[beatFrames[$1]] }
+            let rightScore = stride(from: right, to: beatFrames.count, by: 4)
+                .reduce(Float.zero) { $0 + values[beatFrames[$1]] }
+            return leftScore < rightScore
+        } ?? 0
+    }
+
+    /// AutoMixAudioAnalyzer.swift:1262-1284.
+    static func confidence(beatActivations: [Float],
+                           downbeatActivations: [Float],
+                           beatFrames: [Int],
+                           downbeatFrames: [Int],
+                           correlationScore: Float) -> Double {
+        let background = beatActivations.reduce(0, +)
+            / Float(max(beatActivations.count, 1))
+        let beatMean = beatFrames.reduce(Float.zero) {
+            $0 + beatActivations[$1]
+        } / Float(max(beatFrames.count, 1))
+        let downbeatMean = downbeatFrames.reduce(Float.zero) {
+            $0 + downbeatActivations[$1]
+        } / Float(max(downbeatFrames.count, 1))
+        let contrast = max(
+            (beatMean - background) / max(1 - background, 0.01), 0)
+        let value = contrast * 0.5
+            + max(correlationScore, 0) * 0.35
+            + downbeatMean * 0.15
+        return Double(min(max(value, 0), 1))
+    }
+
+    /// The per-window analyses folded into one full-track
+    /// analysis (AutoMixAudioAnalyzer.swift:448-614):
+    /// feature frames copied at each window's offset, beats
+    /// kept inside their window, BPM weighted by covered
+    /// duration x (0.25 + 0.75 confidence), confidence by
+    /// covered duration.
+    public static func merge(segments: [AlohaAutoMixTrackAnalysis],
+                             duration: Double) -> AlohaAutoMixTrackAnalysis {
+        let framesPerSecond = 50.0
+        let frameCount = max(Int(ceil(max(duration, 0.02) * framesPerSecond)), 1)
+        var energy = Array(repeating: Float.zero, count: frameCount)
+        var loudnessDecibels = Array(repeating: Float(-120), count: frameCount)
+        var lowFrequencyRatios = energy
+        var midFrequencyRatios = energy
+        var highFrequencyRatios = energy
+        var spectralNovelty = energy
+        var beats: [Double] = []
+        var downbeats: [Double] = []
+        var bpmWeightedSum = 0.0
+        var bpmWeight = 0.0
+        var confidenceWeightedSum = 0.0
+        var confidenceWeight = 0.0
+
+        for segment in segments {
+            let startFrame = Int((segment.regionStart * framesPerSecond).rounded())
+            copy(segment.normalizedEnergy, into: &energy, at: startFrame)
+            copy(segment.loudnessDecibels, into: &loudnessDecibels, at: startFrame)
+            copy(segment.lowFrequencyRatios, into: &lowFrequencyRatios, at: startFrame)
+            copy(segment.midFrequencyRatios, into: &midFrequencyRatios, at: startFrame)
+            copy(segment.highFrequencyRatios, into: &highFrequencyRatios, at: startFrame)
+            copy(segment.spectralNovelty, into: &spectralNovelty, at: startFrame)
+            let segmentEnd = min(
+                segment.regionStart + AlohaAutoMixFeatureExtractor.windowDuration,
+                duration)
+            beats.append(contentsOf: segment.beats.filter {
+                $0 >= segment.regionStart && $0 < segmentEnd
+            })
+            downbeats.append(contentsOf: segment.downbeats.filter {
+                $0 >= segment.regionStart && $0 < segmentEnd
+            })
+
+            let coveredDuration = max(segmentEnd - segment.regionStart, 0)
+            let confidence = min(max(segment.confidence, 0), 1)
+            let localBPMWeight = coveredDuration * (0.25 + confidence * 0.75)
+            bpmWeightedSum += segment.bpm * localBPMWeight
+            bpmWeight += localBPMWeight
+            confidenceWeightedSum += confidence * coveredDuration
+            confidenceWeight += coveredDuration
+        }
+
+        return AlohaAutoMixTrackAnalysis(
+            bpm: bpmWeight > 0 ? bpmWeightedSum / bpmWeight
+                : segments.first?.bpm ?? 120,
+            confidence: confidenceWeight > 0
+                ? confidenceWeightedSum / confidenceWeight
+                : segments.first?.confidence ?? 0,
+            beats: beats.sorted(),
+            downbeats: downbeats.sorted(),
+            regionStart: 0,
+            normalizedEnergy: energy,
+            loudnessDecibels: loudnessDecibels,
+            lowFrequencyRatios: lowFrequencyRatios,
+            midFrequencyRatios: midFrequencyRatios,
+            highFrequencyRatios: highFrequencyRatios,
+            spectralNovelty: spectralNovelty)
+    }
+
+    /// AutoMixAudioAnalyzer.swift:616-636.
+    private static func copy(_ source: [Float],
+                             into destination: inout [Float],
+                             at startIndex: Int) {
+        guard startIndex >= 0, startIndex < destination.count else { return }
+        let count = min(source.count, destination.count - startIndex)
+        guard count > 0 else { return }
+        destination.replaceSubrange(
+            startIndex..<(startIndex + count), with: source.prefix(count))
     }
 }

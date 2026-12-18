@@ -37,6 +37,16 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// label today, so only it has an entry — a future keyed
     /// channel needs no settings change, just a field.
     public var channelKeys: [String: String]
+    /// Sources marked "Use Even If Lossy" (Yingxia
+    /// `MusicPreferences.lossyFirst`, MusicModels.swift:451,
+    /// persisted :471/:484): under Lossless First a complete
+    /// lossy stream from a marked source plays at its place in
+    /// the play order, before lossless ones below it; Lossless
+    /// Only still plays only lossless (MusicResolution.swift:
+    /// 511). Aloha ids: `lx:<id>`, `plugin:<source>` and
+    /// `channel:<id>` for one 推荐音源 channel inside the
+    /// 映匣 plugin. Empty (all off) by default.
+    public var lossyFirstProviders: Set<String>
     /// Whether the Now Playing lyrics panel is available (Phase 4).
     /// Default true; when off, no lyric is loaded and the panel
     /// button is hidden.
@@ -96,6 +106,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         disabledChannels: [],
         hywKey: "",
         channelKeys: [:],
+        lossyFirstProviders: [],
         lyricsEnabled: true,
         resumePlayback: true,
         lyricsInNowPlaying: false,
@@ -116,6 +127,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         disabledChannels: Set<String> = [],
         hywKey: String = "",
         channelKeys: [String: String] = [:],
+        lossyFirstProviders: Set<String> = [],
         lyricsEnabled: Bool = true,
         resumePlayback: Bool = true,
         lyricsInNowPlaying: Bool = false,
@@ -134,6 +146,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         self.disabledChannels = disabledChannels
         self.hywKey = hywKey
         self.channelKeys = channelKeys
+        self.lossyFirstProviders = lossyFirstProviders
         self.lyricsEnabled = lyricsEnabled
         self.resumePlayback = resumePlayback
         self.lyricsInNowPlaying = lyricsInNowPlaying
@@ -168,6 +181,11 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// falling back to the legacy HYW key for "hyw" (migrated
     /// into `channelKeys` on load). Empty when the channel has
     /// no key.
+    /// Whether a source id is marked "Use Even If Lossy".
+    public func isLossyFirst(_ id: String) -> Bool {
+        lossyFirstProviders.contains(id)
+    }
+
     public func key(for channelID: String) -> String {
         channelKeys[channelID] ?? (channelID == "hyw" ? hywKey : "")
     }
@@ -218,7 +236,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     /// `glassTint` (1.0.102 migration, below) although no property
     /// carries that name any more.
     private enum CodingKeys: String, CodingKey {
-        case audioQuality, playerStyle, autoSyncMinutes, disabledChannels, hywKey, channelKeys
+        case audioQuality, playerStyle, autoSyncMinutes, disabledChannels, hywKey, channelKeys, lossyFirstProviders
         case lyricsEnabled, resumePlayback, lyricsInNowPlaying
         case glassTintLight, glassTintDark, glassTint
         case lyricsAPIEnabled, lyricsAPIAddress
@@ -243,6 +261,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         disabledChannels = (try? container.decode(Set<String>.self, forKey: .disabledChannels)) ?? []
         hywKey = (try? container.decode(String.self, forKey: .hywKey)) ?? ""
         channelKeys = (try? container.decode([String: String].self, forKey: .channelKeys)) ?? [:]
+        lossyFirstProviders = (try? container.decode(Set<String>.self, forKey: .lossyFirstProviders)) ?? []
         lyricsEnabled = (try? container.decode(Bool.self, forKey: .lyricsEnabled)) ?? true
         resumePlayback = (try? container.decode(Bool.self, forKey: .resumePlayback)) ?? true
         lyricsInNowPlaying = (try? container.decode(Bool.self, forKey: .lyricsInNowPlaying)) ?? false
@@ -286,6 +305,7 @@ public struct PluginSettings: Codable, Equatable, Sendable {
         try container.encode(disabledChannels, forKey: .disabledChannels)
         try container.encode(hywKey, forKey: .hywKey)
         try container.encode(channelKeys, forKey: .channelKeys)
+        try container.encode(lossyFirstProviders, forKey: .lossyFirstProviders)
         try container.encode(lyricsEnabled, forKey: .lyricsEnabled)
         try container.encode(resumePlayback, forKey: .resumePlayback)
         try container.encode(lyricsInNowPlaying, forKey: .lyricsInNowPlaying)

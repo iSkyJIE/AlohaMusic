@@ -17,8 +17,8 @@ import SwiftUI
 /// rule (@updateUrl, else import origin, else @homepage,
 /// else no row) where Yingxia shows origin only
 /// (:486-489); update shows whenever an update URL exists.
-/// Lossy-first group (:491) omitted — no Aloha mechanism,
-/// same gap as recommended channels; nothing faked.
+/// Lossy-first group (:491) after Use/Move/Update/Address,
+/// before Remove, as in Yingxia.
 struct AlohaLXSourcePage: View {
     let settingsStore: PluginSettingsStore
     @ObservedObject var store: LXSourceLibraryStore
@@ -137,6 +137,9 @@ struct AlohaLXSourcePage: View {
                 }
             }
             .settingsGlassRows(store: settingsStore, glow: true)
+
+            AlohaLossyFirst.SourceGroup(id: "lx:" + current.id, store: settingsStore)
+                .settingsGlassRows(store: settingsStore, glow: true)
 
             Section {
                 Button(role: .destructive) {
@@ -315,7 +318,14 @@ struct AlohaLXSourcesPageContent: View {
 
     private func card(_ source: LXSource, order: Int) -> some View {
         HStack(spacing: 12) {
-            AlohaPreservedSettingsLink(id: "lx-\(source.id)", showsChevron: false) {
+            // Chevron before the switch (Jack 2026-12-17):
+            // Yingxia's card (App/MusicSourcePages.swift:
+            // 403-429) has none; style is Yingxia's settings
+            // row chevron (App/SettingsView.swift:1250,
+            // footnote semibold tertiary), drawn by
+            // AlohaPreservedSettingsLink. Tap opens detail,
+            // the switch beside it only toggles.
+            AlohaPreservedSettingsLink(id: "lx-\(source.id)") {
                 AlohaLXSourcePage(settingsStore: settingsStore, store: store,
                                   sourceID: source.id, fallback: source)
             } label: {

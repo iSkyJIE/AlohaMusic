@@ -188,6 +188,7 @@
 
 /* Phase 4 (1.0.8): lyrics, extensions, source health, history, search filters, skins */
 "music.platform.ext" = "Extension";
+"music.platform.spider" = "Spider Sources";
 "lyrics.title" = "Lyrics";
 "lyrics.loading" = "Loading lyrics…";
 "lyrics.loadingShort" = "Loading…";
@@ -1723,6 +1724,8 @@
 "automix.fallback.shortCrossfade.detail" = "If analysis fails, overlaps for only 3 seconds, honoring the early-end position.";
 "automix.fallback.normal.detail" = "If analysis fails, waits for the current song to end before starting the next.";
 "sources.playOrder.title" = "Play Order";
+"sources.lossyFirst.title" = "Use Even If Lossy";
+"sources.lossyFirst.footer" = "With Lossless First, a complete lossy stream from this source plays before lossless ones from sources below it. Lossless Only still plays only lossless.";
 "sources.playOrder.sectionTitle" = "Order of Use";
 "sources.playOrder.footer" = "Tried from the top. Drag ≡ to change the order.";
 "sources.playOrder.ownSongsNote" = "Servers, Local Music and extensions play only their own songs, so they aren't listed.";
@@ -1732,6 +1735,7 @@
 "sources.playOrder.kind.lx" = "LX Source";
 "sources.playOrder.kind.official" = "Playback Channels";
 "sources.playOrder.kind.plugin" = "Platform Plugin";
+"sources.playOrder.kind.spider" = "Spider Sources";
 "sources.playOrder.needsKey" = "Needs a key";
 "sources.playOrder.moveToTop" = "Move to Top";
 "sources.playOrder.moveUp" = "Move Up";
@@ -1740,7 +1744,7 @@
 "sources.spiders.title" = "Spider Sources";
 "sources.spiders.sectionTitle" = "Music Sources";
 "sources.spiders.emptyTitle" = "No Music Sources Yet";
-"sources.spiders.note" = "Sources marked as music sources are kept here. Aloha has no spider runtime yet, so their search, charts and playback can't be used for now.";
+"sources.spiders.note" = "A source marked as a music source plays in the music player, its songs show in Music search and its charts on the Music page, and it plays songs the channels and LX Music sources can't. API sources (type 1 / 4) work now; script or JAR sources need a runtime Aloha does not embed yet.";
 "sources.spiders.suggested" = "Suggested";
 "sources.spiders.suggestedFooter" = "Named like music sources. Adding one marks it as a music source.";
 "sources.spiders.tag.playsSongs" = "Plays Songs";
