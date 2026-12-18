@@ -102,6 +102,6 @@ OUT="$BUILD_DIR/Aloha-${VERSION}.ipa"
 rm -rf "$BUILD_DIR/Payload" "$OUT"
 mkdir "$BUILD_DIR/Payload"
 cp -R "$APP" "$BUILD_DIR/Payload/"
-(cd "$BUILD_DIR" && zip -qry "Aloha-${VERSION}.ipa" Payload)
+(cd "$BUILD_DIR" && zip -q -9 -ry "Aloha-${VERSION}.ipa" Payload)
 rm -rf "$BUILD_DIR/Payload"
 echo "wrote $OUT"

@@ -737,6 +737,29 @@ check("pruneDeadFiles" not in store,
 check("removeDeadSavedFile" not in pvm,
       "no invented tap-time dead-file deletion in the player")
 
+
+# 8. Slim packaging (Jack 2026-12-18, 包越来越大): the shipped
+# plugin must not carry its compile-time interface again
+# (Modules/*.swiftmodule was 3.46 MB compressed), both packages
+# zip at -9, and Kubai motion strips stay at the 4278x138
+# palette form the other 62 strips already use (11 strips had
+# crept in at 5208x168 RGBA, 1.74 MB).
+_plugin_pkg = open(os.path.join(ROOT, "scripts/package-plugin.sh")).read()
+check('rm -rf "$PLUGIN_DIR/AlohaPlugin.framework/Modules"' in _plugin_pkg
+      and '"$PLUGIN_DIR/AlohaPlugin.framework/Headers"' in _plugin_pkg,
+      "package-plugin.sh strips Modules/Headers from the shipped plugin")
+check("zip -q -9 -r" in _plugin_pkg, "plugin zip uses -9")
+_ipa_pkg = open(os.path.join(ROOT, "scripts/package-ipa.sh")).read()
+check("zip -q -9 -ry" in _ipa_pkg, "ipa zip uses -9")
+import glob as _glob
+import struct as _struct
+for _png in _glob.glob(os.path.join(ROOT, "Resources/Kubai.xcassets/k-*.imageset/*.png")):
+    with open(_png, "rb") as _f:
+        _head = _f.read(24)
+    _w, _h = _struct.unpack(">II", _head[16:24])
+    check(_w <= 4278 and _h <= 138,
+          f"Kubai artwork within 4278x138: {os.path.relpath(_png, ROOT)} is {_w}x{_h}")
+
 print()
 if failures:
     print(f"{len(failures)} FAILURES")
