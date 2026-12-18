@@ -805,6 +805,22 @@ enum AlohaChannelPlugin {
     static func hostAvailable(_ id: String) -> Bool {
         hostEnabled && hostChannels.contains(id)
     }
+    /// Host catalog as a channel's fallback / union half:
+    /// the official-source gate above, OR a platform plugin
+    /// for that very channel is installed+enabled+used.
+    /// The plugin being there means the listener already
+    /// added that channel's source, so the host catalog
+    /// answering for it breaks no 无源无内容 rule — while
+    /// the gate alone blocked the fallback exactly when it
+    /// was needed (Jack 2026-12-17 真机： classic global
+    /// search 1/4 responded, Kuwo/Migu/NetEase 没有响应 —
+    /// their plugins failed, no tvbox address added / 映匣
+    /// card off, so `guard hostAvailable` rethrew the
+    /// plugin error and the live host catalogs never ran).
+    /// Nothing installed and no address: still not asked.
+    static func hostFallbackAvailable(_ id: String) -> Bool {
+        hostChannels.contains(id) && (hostEnabled || platform(id) != nil)
+    }
     static func isAvailable(_ id: String) -> Bool {
         platform(id) != nil || hostAvailable(id)
     }
@@ -852,7 +868,7 @@ enum AlohaChannelPlugin {
                 // MusicMiguKuwo.swift / MusicSearchModel.swift
                 // identical at 725ba9a7 — and all three host
                 // endpoints answer live).
-                guard hostAvailable(platform.rawValue) else { throw error }
+                guard hostFallbackAvailable(platform.rawValue) else { throw error }
             }
         }
         return try await hostSearchTracks(platform, query: query, limit: limit)
@@ -860,9 +876,13 @@ enum AlohaChannelPlugin {
 
     /// Host Yingxia catalog search (Yingxia MusicCatalog.swift /
     /// MusicMiguKuwo.swift): pages of 20 until the limit.
-    private static func hostSearchTracks(_ platform: MusicPlatform, query: String,
+    /// Internal for the 探索「综合」union (Jack 2026-12-17):
+    /// there the host catalog answers beside the platform
+    /// plugin, not only when the plugin is absent/fails as
+    /// `searchTracks` above does for the classic page.
+    static func hostSearchTracks(_ platform: MusicPlatform, query: String,
                                          limit: Int) async throws -> [PlaylistTrack] {
-        guard hostAvailable(platform.rawValue),
+        guard hostFallbackAvailable(platform.rawValue),
               let catalog = hostCatalog(platform) else { throw SourceError.noChannels }
         var tracks = try await catalog.search(query, page: 1)
         var page = 2
@@ -899,6 +919,47 @@ enum AlohaChannelPlugin {
         }
     }
 
+    /// Host-only collection search (QQ/NetEase albums +
+    /// playlists), behind the same official-source gate as
+    /// `searchCollections`' host branch below — the 探索
+    /// 「综合」union asks it beside the platform plugin
+    /// (Jack 2026-12-17), where `searchCollections` itself
+    /// would ask the plugin a second time.
+    static func hostSearchCollections(_ id: String, query: String,
+                                      kind: MusicCollection.Kind) async throws -> [MusicCollection] {
+        guard hostFallbackAvailable(id),
+              let musicPlatform = MusicPlatform(rawValue: id),
+              let source = hostCollectionSource(musicPlatform) else {
+            throw SourceError.noChannels
+        }
+        return try await source.searchCollections(query, kind: kind, page: 1)
+    }
+
+    /// Host-only artist search (NetEase / Apple), the host
+    /// branch of `searchArtists` below, for the same union.
+    static func hostSearchArtists(_ id: String, query: String) async throws -> [MusicArtist] {
+        guard hostFallbackAvailable(id) else { throw SourceError.noChannels }
+        if id == "netease" {
+            return try await NeteaseMusicCatalog().searchArtists(query, page: 1)
+        }
+        if id == "apple" {
+            return try await hostApple.searchArtists(query)
+        }
+        return []
+    }
+
+    /// Host-only Apple metadata (songs / albums), the host
+    /// branch of `appleSongs` / `appleAlbums` below.
+    static func hostAppleSongs(query: String) async throws -> [AppleMusicMetadata] {
+        guard hostFallbackAvailable("apple") else { throw SourceError.noChannels }
+        return try await hostApple.searchSongs(query)
+    }
+
+    static func hostAppleAlbums(query: String) async throws -> [AppleMusicMetadata] {
+        guard hostFallbackAvailable("apple") else { throw SourceError.noChannels }
+        return try await hostApple.searchAlbums(query)
+    }
+
     /// search@1.searchPlaylists as collections (qq/netease
     /// playlists; apple albums — its searchPlaylists returns
     /// albums). Kuwo/migu return none.
@@ -928,13 +989,14 @@ enum AlohaChannelPlugin {
             } catch {
                 if Task.isCancelled { throw error }
                 // Same no-response fallback as searchTracks:
-                // the host Yingxia catalog answers instead.
-                guard hostAvailable(id) else { throw error }
+                // the host Yingxia catalog answers instead,
+                // gate or this channel's own plugin alike.
+                guard hostFallbackAvailable(id) else { throw error }
             }
         }
         // Host catalog: QQ/NetEase collection search;
         // Apple albums as collections (metadata only).
-        guard hostAvailable(id) else { throw SourceError.noChannels }
+        guard hostFallbackAvailable(id) else { throw SourceError.noChannels }
         if id == "apple" {
             guard kind == .album else { return [] }
             return try await hostApple.searchAlbums(query).map {
@@ -1170,7 +1232,12 @@ enum AlohaChannelPlugin {
             guard hostAvailable("apple") else { throw SourceError.noChannels }
             return try await hostApple.searchSongs(query)
         }
-        return try await plugin.searchSongs(keyword: query, limit: 25).map {
+        // Plugin no-response/empty falls back to the host
+        // Apple catalog, same rule as searchTracks (the
+        // apple plugin being installed is the source added).
+        let found: [AppleMusicMetadata]
+        do {
+            found = try await plugin.searchSongs(keyword: query, limit: 25).map {
             AppleMusicMetadata(kind: .song, trackID: $0.id,
                                collectionID: $0.data["collectionId"]?.string,
                                title: $0.title,
@@ -1178,7 +1245,12 @@ enum AlohaChannelPlugin {
                                album: $0.album.isEmpty ? nil : $0.album,
                                artworkURLString: $0.coverURL?.absoluteString,
                                durationSeconds: $0.duration > 0 ? $0.duration : nil)
+            }
+        } catch {
+            if Task.isCancelled { throw error }
+            return try await hostAppleSongs(query: query)
         }
+        return found.isEmpty ? try await hostAppleSongs(query: query) : found
     }
 
     static func appleAlbums(query: String) async throws -> [AppleMusicMetadata] {
@@ -1186,14 +1258,21 @@ enum AlohaChannelPlugin {
             guard hostAvailable("apple") else { throw SourceError.noChannels }
             return try await hostApple.searchAlbums(query)
         }
-        let value = try await plugin.call("search@1", "searchPlaylists",
-                                          .string(query), .number(25), .number(0))
-        return AlohaPluginModels.playlists(value, provider: providerID("apple")).map {
-            AppleMusicMetadata(kind: .album, collectionID: $0.id, title: $0.title,
-                               artist: $0.data[AlohaPluginModels.creatorNameKey]?.string,
-                               artworkURLString: $0.coverURL?.absoluteString,
-                               trackCount: $0.trackCount > 0 ? $0.trackCount : nil)
+        let found: [AppleMusicMetadata]
+        do {
+            let value = try await plugin.call("search@1", "searchPlaylists",
+                                              .string(query), .number(25), .number(0))
+            found = AlohaPluginModels.playlists(value, provider: providerID("apple")).map {
+                AppleMusicMetadata(kind: .album, collectionID: $0.id, title: $0.title,
+                                   artist: $0.data[AlohaPluginModels.creatorNameKey]?.string,
+                                   artworkURLString: $0.coverURL?.absoluteString,
+                                   trackCount: $0.trackCount > 0 ? $0.trackCount : nil)
+            }
+        } catch {
+            if Task.isCancelled { throw error }
+            return try await hostAppleAlbums(query: query)
         }
+        return found.isEmpty ? try await hostAppleAlbums(query: query) : found
     }
 
     /// Host Apple metadata catalog, storefronts following
@@ -1221,13 +1300,17 @@ enum AlohaChannelPlugin {
     static func searchArtists(_ id: String, query: String) async -> [MusicArtist] {
         if let plugin = platform(id) {
             let found = (try? await plugin.searchArtists(keyword: query, limit: 10)) ?? []
-            return found.map {
-                MusicArtist(artistID: $0.id, name: $0.name,
-                            platform: MusicPlatform(rawValue: id),
-                            artworkURLString: $0.coverURL?.absoluteString)
+            if !found.isEmpty {
+                return found.map {
+                    MusicArtist(artistID: $0.id, name: $0.name,
+                                platform: MusicPlatform(rawValue: id),
+                                artworkURLString: $0.coverURL?.absoluteString)
+                }
             }
+            // Plugin no-response/empty: host catalog below,
+            // same fallback rule as searchTracks.
         }
-        guard hostAvailable(id) else { return [] }
+        guard hostFallbackAvailable(id) else { return [] }
         if id == "netease" {
             return (try? await NeteaseMusicCatalog().searchArtists(query, page: 1)) ?? []
         }
@@ -1243,16 +1326,18 @@ enum AlohaChannelPlugin {
             let artist = AlohaPluginArtist(
                 id: artistID, name: name, coverURL: nil, provider: "aloha-apple")
             let found = (try? await plugin.artistAlbums(artist, limit: 30)) ?? []
-            return found.map { album in
-                AppleMusicMetadata(
-                    kind: .album, collectionID: album.id,
-                    artistID: artistID, title: album.title,
-                    artist: album.artistName.isEmpty ? nil : album.artistName,
-                    artworkURLString: album.coverURL?.absoluteString,
-                    trackCount: album.trackCount)
+            if !found.isEmpty {
+                return found.map { album in
+                    AppleMusicMetadata(
+                        kind: .album, collectionID: album.id,
+                        artistID: artistID, title: album.title,
+                        artist: album.artistName.isEmpty ? nil : album.artistName,
+                        artworkURLString: album.coverURL?.absoluteString,
+                        trackCount: album.trackCount)
+                }
             }
         }
-        guard hostAvailable("apple") else { return [] }
+        guard hostFallbackAvailable("apple") else { return [] }
         return (try? await hostApple.artistAlbums(artistID: artistID)) ?? []
     }
 }
@@ -1587,6 +1672,15 @@ struct AlohaPluginPlaylistCard: View {
     var subtitle: String?
     var width: CGFloat? = 148
     var badgePlatform: AlohaScriptPlatform?
+    /// Host-catalog badge (探索「综合」宿主结果， Jack
+    /// 2026-12-17): no platform plugin object exists for a
+    /// host qq/netease/apple result, so the same
+    /// CoverPlatformMarks badge is drawn from the provider
+    /// id + label alone (AlohaPlatformMark takes exactly
+    /// those). Same ratios/capsule as badgePlatform below.
+    var badgeProvider: String?
+    var badgeLabel: String = ""
+    private var hasBadge: Bool { badgePlatform != nil || badgeProvider != nil }
     /// Play-count badge is Coda explore/recommend styling only;
     /// Aloha's own music page shelves keep their own card
     /// (no badge), so this defaults off there.
@@ -1604,7 +1698,7 @@ struct AlohaPluginPlaylistCard: View {
     var placeholderAccent: Color?
 
     private var radius: CGFloat {
-        badgePlatform != nil || codaCover ? 22 : width.map { max(4, $0 * 0.12) } ?? 12
+        hasBadge || codaCover ? 22 : width.map { max(4, $0 * 0.12) } ?? 12
     }
     /// Plugin playCount, kept in data by AlohaPluginModels
     /// (PluginModels.swift:63; Coda PlaylistSummary.playCount
@@ -1614,7 +1708,7 @@ struct AlohaPluginPlaylistCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: codaCover || badgePlatform != nil ? 8 : 7) {
+        VStack(alignment: .leading, spacing: codaCover || hasBadge ? 8 : 7) {
             Group {
                 if let cover = playlist.coverURL {
                     CachedCoverImage(url: cover) { image in
@@ -1640,7 +1734,7 @@ struct AlohaPluginPlaylistCard: View {
             // Hairline stroke sits under the badges
             // (CoverCardBody, HomeView.swift:282-368).
             .overlay {
-                if codaCover || badgePlatform != nil {
+                if codaCover || hasBadge {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                 }
@@ -1648,7 +1742,7 @@ struct AlohaPluginPlaylistCard: View {
             .overlay(alignment: .topTrailing) {
                 // CoverCardBody:307-312 + PlayCountBadge
                 // (Components.swift:155-205), padding small=8.
-                if playCount > 0, badgePlatform != nil || showsPlayCount {
+                if playCount > 0, hasBadge || showsPlayCount {
                     HStack(spacing: 4) {
                         Image(systemName: "play.fill")
                             .font(.system(size: 8, weight: .bold))
@@ -1666,13 +1760,13 @@ struct AlohaPluginPlaylistCard: View {
                 // CoverCardBody:313-320 → CoverPlatformMarks
                 // (PlatformMark.swift:185-237): ratios of cover
                 // side, white glyph on black 0.14 capsule.
-                if let badgePlatform {
+                if hasBadge {
                     GeometryReader { proxy in
                         let side = proxy.size.width
-                        AlohaPlatformMark(provider: badgePlatform.provider,
-                                          glyph: badgePlatform.descriptor.glyph,
-                                          shortName: badgePlatform.descriptor.shortName,
-                                          name: badgePlatform.descriptor.name,
+                        AlohaPlatformMark(provider: badgePlatform?.provider ?? badgeProvider ?? "",
+                                          glyph: badgePlatform?.descriptor.glyph,
+                                          shortName: badgePlatform?.descriptor.shortName ?? badgeLabel,
+                                          name: badgePlatform?.descriptor.name ?? badgeLabel,
                                           size: side * 0.116)
                             .foregroundStyle(.white)
                             .padding(side * (0.1413 - 0.116) / 2)
@@ -1684,9 +1778,9 @@ struct AlohaPluginPlaylistCard: View {
                     .allowsHitTesting(false)
                 }
             }
-            .shadow(color: .black.opacity(codaCover || badgePlatform != nil ? 0 : 0.12),
+            .shadow(color: .black.opacity(codaCover || hasBadge ? 0 : 0.12),
                     radius: 6, y: 3)
-            if badgePlatform != nil || codaCover {
+            if hasBadge || codaCover {
                 // CoverCardBody:333-338: body medium, 2 lines
                 // reserving space so double rows align.
                 Text(AlohaContentText.display(playlist.title)).font(.body.weight(.medium))
@@ -1786,6 +1880,12 @@ struct AlohaPluginSongRow: View {
     /// h control=12 / v small=8, subtitle subheadline
     /// "artist - album", duration footnote tertiary.
     var detail = false
+    /// 探索「综合」platform label (Jack 2026-12-17): the
+    /// merged shelf names each song's platform at the end
+    /// of the same subtitle line — no size change. Nil
+    /// everywhere else (single-platform scope, 推荐, detail
+    /// pages), so those rows are unchanged.
+    var platformLabel: String?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1810,7 +1910,7 @@ struct AlohaPluginSongRow: View {
             VStack(alignment: .leading, spacing: detail ? 4 : 2) {
                 Text(AlohaContentText.display(song.title)).font(.body.weight(.medium))
                     .foregroundStyle(isCurrent ? accent : Color.primary).lineLimit(1)
-                Text(AlohaContentText.display([song.artists, song.album].filter { !$0.isEmpty }
+                Text(AlohaContentText.display([song.artists, song.album, platformLabel ?? ""].filter { !$0.isEmpty }
                         .joined(separator: (dense || detail) ? " - " : " · ")))
                     .font((dense || detail) ? .subheadline : .caption)
                     .foregroundStyle(.secondary).lineLimit(1)
@@ -2252,6 +2352,16 @@ enum AlohaBrowseRoute: Hashable {
     case providerToplists(provider: String)
     case category(AlohaExploreCategory)
     case collection(MusicCollection)
+    /// 探索「综合」host results (Jack 2026-12-17): an Apple
+    /// album (or an Apple song's album, classic
+    /// `openAppleAlbum`, MusicSearchView.swift) opens the
+    /// classic Apple album page; a host NetEase/Apple
+    /// artist opens the classic artist page
+    /// (MusicArtistView, the page `artistDestination`
+    /// presents) — as stack values, so back returns one
+    /// level to the search page like every route here.
+    case appleAlbum(AppleMusicMetadata)
+    case hostArtist(MusicArtist)
     case aggregateGrid(AlohaAggregateGrid)
     case searchKind(kind: String, query: String, scope: String)
 }
@@ -2343,6 +2453,10 @@ private struct AlohaBrowseDestination: View {
             AlohaExploreCategoryView(category: category, viewModel: viewModel)
         case .collection(let collection):
             MusicCollectionView(collection: collection, viewModel: viewModel)
+        case .appleAlbum(let album):
+            AppleMusicAlbumView(metadata: album, viewModel: viewModel)
+        case .hostArtist(let artist):
+            MusicArtistView(name: artist.name, artist: artist, viewModel: viewModel)
         case .aggregateGrid(let grid):
             if let platform = platform(grid.provider) {
                 AlohaAggregateGridView(grid: grid, platform: platform, viewModel: viewModel)
@@ -3819,6 +3933,663 @@ struct AlohaSearchPlaylistHit: Identifiable {
     var id: String { playlist.provider + ":" + playlist.id }
 }
 
+/// 探索「综合」union hits (Jack 2026-12-17: 探索搜索有个
+/// 综合类，可以是全量）. The Coda form is unchanged
+/// (SearchView.swift:271-283 Scope.all, :524-548 picker,
+/// AggregateSearch.swift:104-123 per-kind aggregate); only
+/// the data widens: beside the installed browsing platform
+/// plugins, 综合 also asks everything the classic search
+/// asks (MusicSearchView.runSearch) — the host Yingxia
+/// catalogs behind their existing gate, extensions, marked
+/// spider sources, the YouTube plugin and Apple metadata.
+/// A single-platform scope never touches these: it stays
+/// that plugin alone. Plugin hits keep priority: dedupe is
+/// by canonical provider:id (an "aloha-qq" plugin song and
+/// the host QQ song with the same id are one hit, the
+/// plugin's), plugin results first, host results after in
+/// classic order.
+enum AlohaExploreUnion {
+    /// "aloha-qq" and "qq" are the same channel
+    /// (AlohaChannelPlugin.platform); likewise the other
+    /// channel ids, apple and youtube.
+    static func canonicalProvider(_ provider: String) -> String {
+        let channels = ["qq", "netease", "kuwo", "migu", "apple",
+                        "spotify", "kugou", "qishui", "youtube"]
+        if provider.hasPrefix("aloha-") {
+            let bare = String(provider.dropFirst("aloha-".count))
+            if channels.contains(bare) { return bare }
+        }
+        return provider
+    }
+}
+
+enum AlohaExploreSongHit: Identifiable {
+    case plugin(AlohaSearchSongHit)
+    /// A playable classic-search track: host channel
+    /// (qq/netease/kuwo/migu), extension, spider or
+    /// YouTube plugin. The track itself rides along
+    /// untouched, so its catalogIDs/source reach the
+    /// resolver exactly as classic search queues them
+    /// (MusicSearchView.playTracks).
+    case track(PlaylistTrack, provider: String, songID: String, label: String)
+    /// Apple metadata song: classic behaviour is metadata
+    /// only, tap opens its album (MusicSearchView
+    /// appleSongs section + openAppleAlbum) — it never
+    /// joins the play queue.
+    case appleSong(AppleMusicMetadata)
+
+    var provider: String {
+        switch self {
+        case .plugin(let hit): AlohaExploreUnion.canonicalProvider(hit.song.provider)
+        case .track(_, let provider, _, _): provider
+        case .appleSong: "apple"
+        }
+    }
+    var label: String {
+        switch self {
+        case .plugin(let hit): hit.platform.descriptor.shortName
+        case .track(_, _, _, let label): label
+        case .appleSong: "Apple Music"
+        }
+    }
+    var id: String {
+        switch self {
+        case .plugin(let hit): provider + ":" + hit.song.id
+        case .track(_, _, let songID, _): provider + ":" + songID
+        case .appleSong(let song): "apple:" + (song.trackID ?? song.collectionID ?? song.title)
+        }
+    }
+    var isPlugin: Bool { if case .plugin = self { true } else { false } }
+    /// The row's display song (AlohaPluginSongRow shape).
+    /// Display only for host tracks — playback queues
+    /// `queueTrack`, never this song's playlistTrack,
+    /// which would drop the host track's catalogIDs.
+    var displaySong: AlohaPluginSong {
+        switch self {
+        case .plugin(let hit):
+            hit.song
+        case .track(let track, let provider, let songID, _):
+            AlohaPluginSong(
+                id: songID, title: track.title,
+                artists: track.artist ?? "", album: track.album ?? "",
+                coverURL: track.coverURL,
+                duration: track.durationSeconds ?? 0, fee: 0,
+                data: [:], provider: provider)
+        case .appleSong(let song):
+            AlohaPluginSong(
+                id: song.trackID ?? song.collectionID ?? song.title,
+                title: song.title, artists: song.artist ?? "",
+                album: song.album ?? "", coverURL: song.artworkURL,
+                duration: song.durationSeconds ?? 0, fee: 0,
+                data: [:], provider: "apple")
+        }
+    }
+    var queueTrack: PlaylistTrack? {
+        switch self {
+        case .plugin(let hit): hit.song.playlistTrack
+        case .track(let track, _, _, _): track
+        case .appleSong: nil
+        }
+    }
+    /// An Apple song's album, synthesized as classic
+    /// `openAppleAlbum` does; nil without a collection id.
+    var appleAlbum: AppleMusicMetadata? {
+        guard case .appleSong(let song) = self,
+              let collectionID = song.collectionID else { return nil }
+        return AppleMusicMetadata(
+            kind: .album, collectionID: collectionID,
+            title: song.album ?? song.title, artist: song.artist,
+            artworkURLString: song.artworkURLString)
+    }
+}
+
+enum AlohaExploreArtistHit: Identifiable {
+    case plugin(AlohaSearchArtistHit)
+    /// Host NetEase/Apple artist (AlohaChannelPlugin
+    /// hostSearchArtists); opens MusicArtistView.
+    case host(MusicArtist, provider: String, label: String)
+
+    var provider: String {
+        switch self {
+        case .plugin(let hit): AlohaExploreUnion.canonicalProvider(hit.artist.provider)
+        case .host(_, let provider, _): provider
+        }
+    }
+    var label: String {
+        switch self {
+        case .plugin(let hit): hit.platform.descriptor.shortName
+        case .host(_, _, let label): label
+        }
+    }
+    var id: String {
+        switch self {
+        case .plugin(let hit): provider + ":" + hit.artist.id
+        case .host(let artist, _, _): provider + ":" + artist.artistID
+        }
+    }
+    var isPlugin: Bool { if case .plugin = self { true } else { false } }
+    var displayArtist: AlohaPluginArtist {
+        switch self {
+        case .plugin(let hit): hit.artist
+        case .host(let artist, let provider, _):
+            AlohaPluginArtist(id: artist.artistID, name: artist.name,
+                              coverURL: artist.artworkURL, provider: provider)
+        }
+    }
+    var route: AlohaBrowseRoute {
+        switch self {
+        case .plugin(let hit):
+            .artist(hit.artist, provider: hit.platform.provider)
+        case .host(let artist, _, _):
+            .hostArtist(artist)
+        }
+    }
+}
+
+enum AlohaExploreAlbumHit: Identifiable {
+    case plugin(AlohaSearchAlbumHit)
+    /// Host QQ/NetEase album collection; opens
+    /// MusicCollectionView via .collection, as classic
+    /// search's selectedCollection does.
+    case collection(MusicCollection, label: String)
+    /// Host Apple album; opens AppleMusicAlbumView, as
+    /// classic search's Apple section does.
+    case apple(AppleMusicMetadata)
+
+    var provider: String {
+        switch self {
+        case .plugin(let hit): AlohaExploreUnion.canonicalProvider(hit.album.provider)
+        case .collection(let collection, _): collection.platform.rawValue
+        case .apple: "apple"
+        }
+    }
+    var label: String {
+        switch self {
+        case .plugin(let hit): hit.platform.descriptor.shortName
+        case .collection(_, let label): label
+        case .apple: "Apple Music"
+        }
+    }
+    var id: String {
+        switch self {
+        case .plugin(let hit): provider + ":" + hit.album.id
+        case .collection(let collection, _): provider + ":" + collection.collectionID
+        case .apple(let album): "apple:" + (album.collectionID ?? album.title)
+        }
+    }
+    var isPlugin: Bool { if case .plugin = self { true } else { false } }
+    var badgePlatform: AlohaScriptPlatform? {
+        if case .plugin(let hit) = self { hit.platform } else { nil }
+    }
+    var cardPlaylist: AlohaPluginPlaylist {
+        switch self {
+        case .plugin(let hit):
+            AlohaPluginPlaylist(
+                id: hit.album.id, title: hit.album.title,
+                coverURL: hit.album.coverURL,
+                trackCount: hit.album.trackCount ?? 0,
+                ownerID: nil, isOwned: nil, isSubscribed: nil,
+                data: [:], provider: hit.album.provider)
+        case .collection(let collection, _):
+            AlohaPluginPlaylist(
+                id: collection.collectionID, title: collection.title,
+                coverURL: collection.artworkURL,
+                trackCount: collection.trackCount ?? 0,
+                ownerID: nil, isOwned: nil, isSubscribed: nil,
+                data: [:], provider: collection.platform.rawValue)
+        case .apple(let album):
+            AlohaPluginPlaylist(
+                id: album.collectionID ?? album.title, title: album.title,
+                coverURL: album.artworkURL,
+                trackCount: album.trackCount ?? 0,
+                ownerID: nil, isOwned: nil, isSubscribed: nil,
+                data: [:], provider: "apple")
+        }
+    }
+    var artistName: String {
+        switch self {
+        case .plugin(let hit): hit.album.artistName
+        case .collection(let collection, _): collection.subtitle ?? ""
+        case .apple(let album): album.artist ?? ""
+        }
+    }
+    var route: AlohaBrowseRoute {
+        switch self {
+        case .plugin(let hit):
+            .album(hit.album, provider: hit.platform.provider, current: .explore)
+        case .collection(let collection, _):
+            .collection(collection)
+        case .apple(let album):
+            .appleAlbum(album)
+        }
+    }
+}
+
+enum AlohaExplorePlaylistHit: Identifiable {
+    case plugin(AlohaSearchPlaylistHit)
+    case collection(MusicCollection, label: String)
+
+    var provider: String {
+        switch self {
+        case .plugin(let hit): AlohaExploreUnion.canonicalProvider(hit.playlist.provider)
+        case .collection(let collection, _): collection.platform.rawValue
+        }
+    }
+    var label: String {
+        switch self {
+        case .plugin(let hit): hit.platform.descriptor.shortName
+        case .collection(_, let label): label
+        }
+    }
+    var id: String {
+        switch self {
+        case .plugin(let hit): provider + ":" + hit.playlist.id
+        case .collection(let collection, _): provider + ":" + collection.collectionID
+        }
+    }
+    var isPlugin: Bool { if case .plugin = self { true } else { false } }
+    var badgePlatform: AlohaScriptPlatform? {
+        if case .plugin(let hit) = self { hit.platform } else { nil }
+    }
+    var cardPlaylist: AlohaPluginPlaylist {
+        switch self {
+        case .plugin(let hit): hit.playlist
+        case .collection(let collection, _):
+            AlohaPluginPlaylist(
+                id: collection.collectionID, title: collection.title,
+                coverURL: collection.artworkURL,
+                trackCount: collection.trackCount ?? 0,
+                ownerID: nil, isOwned: nil, isSubscribed: nil,
+                data: collection.subtitle.map {
+                    [AlohaPluginModels.creatorNameKey: .string($0)]
+                } ?? [:],
+                provider: collection.platform.rawValue)
+        }
+    }
+    var route: AlohaBrowseRoute {
+        switch self {
+        case .plugin(let hit):
+            .playlist(hit.playlist, provider: hit.platform.provider, current: .explore)
+        case .collection(let collection, _):
+            .collection(collection)
+        }
+    }
+}
+
+/// Plays the 综合 shelf from an index: the queue is every
+/// playable hit on the shelf (plugin + host + extension +
+/// spider + YouTube), Apple metadata songs excluded, in
+/// shelf order — classic playTracks' ephemeral playlist
+/// over the shown list, plugin songs remembered for the
+/// resolver as alohaPlayPluginSongs does.
+@MainActor
+func alohaPlayExploreSongs(_ hits: [AlohaExploreSongHit], at index: Int,
+                           title: String, viewModel: AlohaViewModel) {
+    guard hits.indices.contains(index), hits[index].queueTrack != nil else { return }
+    AlohaPluginSongRegistry.shared.remember(
+        hits.compactMap { if case .plugin(let hit) = $0 { hit.song } else { nil } })
+    var tracks: [PlaylistTrack] = []
+    var queueIndex = 0
+    for (offset, hit) in hits.enumerated() {
+        guard let track = hit.queueTrack else { continue }
+        if offset == index { queueIndex = tracks.count }
+        tracks.append(track)
+    }
+    let playlist = SavedPlaylist(
+        playlistId: "explore-\(title)", title: title, sourceInput: "",
+        isComplete: true, tracks: tracks, source: tracks.first?.source)
+    viewModel.player.play(playlist: playlist, at: queueIndex)
+}
+
+/// The 综合 song row's long-press menu: AlohaPluginSongMenu's
+/// items/order, over the union hit so host tracks queue,
+/// cache and collect as themselves; 查看专辑/歌手 keep the
+/// plugin song's credits, an Apple song offers its album.
+struct AlohaExploreSongMenu: View {
+    let hits: [AlohaExploreSongHit]
+    let index: Int
+    let title: String
+    @ObservedObject var viewModel: AlohaViewModel
+    var current: AlohaCoverFlowShortcut = .explore
+
+    private var hit: AlohaExploreSongHit { hits[index] }
+    private var pluginSong: AlohaPluginSong? {
+        if case .plugin(let pluginHit) = hit { pluginHit.song } else { nil }
+    }
+    private var album: AlohaPluginAlbum? {
+        guard let song = pluginSong,
+              let value = song.data[AlohaPluginModels.albumKey],
+              let id = value["id"]?.string, !id.isEmpty else { return nil }
+        return AlohaPluginAlbum(
+            id: id, title: value["name"]?.string ?? song.album,
+            artistName: song.artists, coverURL: song.coverURL,
+            trackCount: nil, releaseType: nil, releaseDateMS: nil,
+            provider: song.provider)
+    }
+    private var artists: [AlohaPluginArtist] {
+        guard let song = pluginSong else { return [] }
+        return (song.data[AlohaPluginModels.artistsKey]?.array ?? []).compactMap { credit in
+            guard let id = credit["id"]?.string, !id.isEmpty,
+                  let name = credit["name"]?.string, !name.isEmpty else { return nil }
+            return AlohaPluginArtist(id: id, name: name, coverURL: nil,
+                                     provider: song.provider)
+        }.prefix(3).map { $0 }
+    }
+    private var shareURL: URL? {
+        hit.queueTrack.flatMap { NowPlayingMoreMenu.shareURL(for: $0) }
+    }
+
+    var body: some View {
+        if hit.queueTrack != nil {
+            Button(L.string("player.play"), menuIcon: "play.fill") {
+                alohaPlayExploreSongs(hits, at: index, title: title, viewModel: viewModel)
+            }
+            Button(L.string("collection.download"), menuIcon: "arrow.down.to.line") {
+                if let song = pluginSong {
+                    AlohaPluginSongRegistry.shared.remember([song])
+                }
+                if let track = hit.queueTrack {
+                    Task { await viewModel.player.download(track: track) }
+                }
+            }
+            Button(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward") {
+                if let song = pluginSong {
+                    AlohaPluginSongRegistry.shared.remember([song])
+                }
+                if let track = hit.queueTrack {
+                    viewModel.player.enqueue(tracks: [track])
+                }
+            }
+            Divider()
+            Button(L.string("coda.songMenu.collect"), menuIcon: "text.badge.plus") {
+                if let song = pluginSong {
+                    AlohaPluginSongRegistry.shared.remember([song])
+                }
+                viewModel.addToPlaylistTrack = hit.queueTrack
+            }
+        }
+        if album != nil || !artists.isEmpty || hit.appleAlbum != nil {
+            if hit.queueTrack != nil { Divider() }
+            if let album, let song = pluginSong {
+                NavigationLink(value: AlohaBrowseRoute.album(
+                    album, provider: song.provider, current: current)) {
+                    Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
+                }
+            }
+            if let appleAlbum = hit.appleAlbum {
+                NavigationLink(value: AlohaBrowseRoute.appleAlbum(appleAlbum)) {
+                    Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
+                }
+            }
+            ForEach(artists) { artist in
+                NavigationLink(value: AlohaBrowseRoute.artist(
+                    artist, provider: pluginSong?.provider ?? artist.provider)) {
+                    Label(String(format: L.string("coda.songMenu.viewArtist"),
+                                 AlohaContentText.display(artist.name)), menuIcon: "music.mic")
+                }
+            }
+        }
+        if let shareURL {
+            Divider()
+            Button(L.string("coda.songMenu.copyLink"), menuIcon: "link") {
+                UIPasteboard.general.string = shareURL.absoluteString
+                AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
+            }
+            ShareLink(item: shareURL) { Label(L.string("coda.share"), menuIcon: "square.and.arrow.up") }
+        }
+    }
+}
+
+/// The host half of 综合： everything classic search asks
+/// besides the browsing platform plugins, in parallel,
+/// each source failing alone. Sources and gates are
+/// classic's (MusicSearchView.runSearch): the four host
+/// channels + QQ/NetEase collections + NetEase/Apple
+/// artists + Apple songs/albums only behind the added
+/// tvbox official source / 映匣 card
+/// (AlohaChannelPlugin.hostAvailable — no source added,
+/// no host content, nothing built in), extensions as
+/// enabled, spider sources as marked, YouTube only
+/// through its plugin. The browsing plugins themselves
+/// are performSearch's half; AlohaGlobalPlugin's global
+/// songs are those same plugins, already asked there, so
+/// they are not asked twice. YouTube is asked here only
+/// when it is not already a browsing platform: classic
+/// search reaches it through AlohaYouTubePlugin even with
+/// its guest card off, explore's plugin half does not.
+@MainActor
+enum AlohaHostAggregateSearch {
+    struct Failure {
+        let provider: String
+        let label: String
+        let message: String
+    }
+    struct Result {
+        var songs: [AlohaExploreSongHit] = []
+        var artists: [AlohaExploreArtistHit] = []
+        var albums: [AlohaExploreAlbumHit] = []
+        var playlists: [AlohaExplorePlaylistHit] = []
+        var failures: [Failure] = []
+        var attempted = 0
+        var failed = 0
+    }
+    private struct Partial {
+        let order: Int
+        var songs: [AlohaExploreSongHit] = []
+        var artists: [AlohaExploreArtistHit] = []
+        var albums: [AlohaExploreAlbumHit] = []
+        var playlists: [AlohaExplorePlaylistHit] = []
+        var failure: Failure?
+    }
+
+    /// kind nil = the mixed 综合 page (explore caps:
+    /// songs 28 / artists 10 / albums 10 / playlists 10
+    /// per source, as performSearch asks plugins);
+    /// a kind = that kind's full page, host first page
+    /// only (classic amounts: channels 30, collections
+    /// and cards 50, YouTube 20, Apple 25).
+    static func search(query: String, kind: String?,
+                       extCatalogs: [any MusicCatalogSource],
+                       browsingProviders: Set<String>) async -> Result {
+        let mixed = kind == nil
+        var jobs: [@MainActor () async -> Partial] = []
+        var order = 0
+        func nextOrder() -> Int { defer { order += 1 }; return order }
+
+        if mixed || kind == "songs" {
+            // Classic channel order QQ, NetEase, Migu, Kuwo
+            // (runSearch's merge order).
+            for platform in [MusicPlatform.qq, .netease, .migu, .kuwo]
+            where AlohaChannelPlugin.hostFallbackAvailable(platform.rawValue) {
+                let jobOrder = nextOrder()
+                let limit = mixed ? 28 : 30
+                jobs.append { @MainActor in
+                    do {
+                        let tracks = try await AlohaChannelPlugin.hostSearchTracks(
+                            platform, query: query, limit: limit)
+                        return Partial(order: jobOrder, songs: tracks.map {
+                            .track($0, provider: platform.rawValue,
+                                   songID: $0.catalogIDs?[platform] ?? $0.videoId,
+                                   label: L.platformName(platform))
+                        })
+                    } catch {
+                        return Partial(order: jobOrder, failure: Failure(
+                            provider: platform.rawValue,
+                            label: L.platformName(platform),
+                            message: error.localizedDescription))
+                    }
+                }
+            }
+            for catalog in extCatalogs {
+                let jobOrder = nextOrder()
+                let cap = mixed ? 28 : 100
+                jobs.append { @MainActor in
+                    do {
+                        let tracks = try await catalog.search(query, page: 1)
+                        return Partial(order: jobOrder, songs: tracks.prefix(cap).map {
+                            .track($0, provider: "ext",
+                                   songID: $0.catalogIDs?[.ext] ?? $0.videoId,
+                                   label: L.platformName(.ext))
+                        })
+                    } catch {
+                        return Partial(order: jobOrder, failure: Failure(
+                            provider: "ext", label: L.platformName(.ext),
+                            message: error.localizedDescription))
+                    }
+                }
+            }
+            if !MusicSpiderRegistry.shared.all.isEmpty {
+                let jobOrder = nextOrder()
+                let cap = mixed ? 28 : 100
+                jobs.append { @MainActor in
+                    do {
+                        let tracks = try await MusicSpiderCatalog().search(query, page: 1)
+                        return Partial(order: jobOrder, songs: tracks.prefix(cap).map {
+                            .track($0, provider: "spider",
+                                   songID: $0.catalogIDs?[.spider] ?? $0.videoId,
+                                   label: L.platformName(.spider))
+                        })
+                    } catch {
+                        return Partial(order: jobOrder, failure: Failure(
+                            provider: "spider", label: L.platformName(.spider),
+                            message: error.localizedDescription))
+                    }
+                }
+            }
+            if AlohaYouTubePlugin.isAvailable, !browsingProviders.contains("youtube") {
+                let jobOrder = nextOrder()
+                jobs.append { @MainActor in
+                    do {
+                        let tracks = try await AlohaYouTubePlugin.searchTracks(
+                            query: query, limit: 20)
+                        return Partial(order: jobOrder, songs: tracks.map {
+                            .track($0, provider: "youtube", songID: $0.videoId,
+                                   label: "YouTube")
+                        })
+                    } catch {
+                        return Partial(order: jobOrder, failure: Failure(
+                            provider: "youtube", label: "YouTube",
+                            message: error.localizedDescription))
+                    }
+                }
+            }
+            if AlohaChannelPlugin.hostFallbackAvailable("apple") {
+                let jobOrder = nextOrder()
+                jobs.append { @MainActor in
+                    do {
+                        let songs = try await AlohaChannelPlugin.hostAppleSongs(query: query)
+                        return Partial(order: jobOrder, songs: songs.map { .appleSong($0) })
+                    } catch {
+                        return Partial(order: jobOrder, failure: Failure(
+                            provider: "apple", label: "Apple Music",
+                            message: error.localizedDescription))
+                    }
+                }
+            }
+        }
+        if mixed || kind == "artists" {
+            for id in ["netease", "apple"]
+            where AlohaChannelPlugin.hostFallbackAvailable(id) {
+                let jobOrder = nextOrder()
+                let label = id == "apple" ? "Apple Music" : L.platformName(.netease)
+                jobs.append { @MainActor in
+                    do {
+                        let artists = try await AlohaChannelPlugin.hostSearchArtists(
+                            id, query: query)
+                        return Partial(order: jobOrder, artists: artists.prefix(10).map {
+                            .host($0, provider: id, label: label)
+                        })
+                    } catch {
+                        return Partial(order: jobOrder, failure: Failure(
+                            provider: id, label: label,
+                            message: error.localizedDescription))
+                    }
+                }
+            }
+        }
+        if mixed || kind == "albums" {
+            for id in ["qq", "netease"]
+            where AlohaChannelPlugin.hostFallbackAvailable(id) {
+                let jobOrder = nextOrder()
+                let cap = mixed ? 10 : 50
+                let label = L.platformName(MusicPlatform(rawValue: id) ?? .qq)
+                jobs.append { @MainActor in
+                    do {
+                        let collections = try await AlohaChannelPlugin.hostSearchCollections(
+                            id, query: query, kind: .album)
+                        return Partial(order: jobOrder, albums: collections.prefix(cap).map {
+                            .collection($0, label: label)
+                        })
+                    } catch {
+                        return Partial(order: jobOrder, failure: Failure(
+                            provider: id, label: label,
+                            message: error.localizedDescription))
+                    }
+                }
+            }
+            if AlohaChannelPlugin.hostFallbackAvailable("apple") {
+                let jobOrder = nextOrder()
+                let cap = mixed ? 10 : 25
+                jobs.append { @MainActor in
+                    do {
+                        let albums = try await AlohaChannelPlugin.hostAppleAlbums(query: query)
+                        return Partial(order: jobOrder, albums: albums.prefix(cap).map {
+                            .apple($0)
+                        })
+                    } catch {
+                        return Partial(order: jobOrder, failure: Failure(
+                            provider: "apple", label: "Apple Music",
+                            message: error.localizedDescription))
+                    }
+                }
+            }
+        }
+        if mixed || kind == "playlists" {
+            for id in ["qq", "netease"]
+            where AlohaChannelPlugin.hostFallbackAvailable(id) {
+                let jobOrder = nextOrder()
+                let cap = mixed ? 10 : 50
+                let label = L.platformName(MusicPlatform(rawValue: id) ?? .qq)
+                jobs.append { @MainActor in
+                    do {
+                        let collections = try await AlohaChannelPlugin.hostSearchCollections(
+                            id, query: query, kind: .playlist)
+                        return Partial(order: jobOrder, playlists: collections.prefix(cap).map {
+                            .collection($0, label: label)
+                        })
+                    } catch {
+                        return Partial(order: jobOrder, failure: Failure(
+                            provider: id, label: label,
+                            message: error.localizedDescription))
+                    }
+                }
+            }
+        }
+
+        var result = Result()
+        result.attempted = jobs.count
+        let partials = await withTaskGroup(of: Partial.self) { group in
+            for job in jobs {
+                group.addTask { @MainActor in await job() }
+            }
+            var collected: [Partial] = []
+            for await partial in group { collected.append(partial) }
+            return collected.sorted { $0.order < $1.order }
+        }
+        for partial in partials {
+            result.songs += partial.songs
+            result.artists += partial.artists
+            result.albums += partial.albums
+            result.playlists += partial.playlists
+            if let failure = partial.failure {
+                result.failures.append(failure)
+                result.failed += 1
+            }
+        }
+        return result
+    }
+}
+
 
 /// Explore page shell (SearchView.swift:325-501): search
 /// field, keyword chips, scope picker and mixed results over
@@ -3836,10 +4607,10 @@ final class AlohaExploreSearchState: ObservableObject {
     @Published var searchText = ""
     @Published var searchKeywords: [String] = []
     @Published var scopeProvider = ""
-    @Published var songHits: [AlohaSearchSongHit] = []
-    @Published var artistHits: [AlohaSearchArtistHit] = []
-    @Published var albumHits: [AlohaSearchAlbumHit] = []
-    @Published var playlistHits: [AlohaSearchPlaylistHit] = []
+    @Published var songHits: [AlohaExploreSongHit] = []
+    @Published var artistHits: [AlohaExploreArtistHit] = []
+    @Published var albumHits: [AlohaExploreAlbumHit] = []
+    @Published var playlistHits: [AlohaExplorePlaylistHit] = []
     @Published var failedNames: [String] = []
     @Published var searchError: String?
     @Published var searching = false
@@ -3919,16 +4690,16 @@ struct AlohaExploreView: View {
     private var scopeProvider: String {
         get { state.scopeProvider } nonmutating set { state.scopeProvider = newValue }
     }
-    private var songHits: [AlohaSearchSongHit] {
+    private var songHits: [AlohaExploreSongHit] {
         get { state.songHits } nonmutating set { state.songHits = newValue }
     }
-    private var artistHits: [AlohaSearchArtistHit] {
+    private var artistHits: [AlohaExploreArtistHit] {
         get { state.artistHits } nonmutating set { state.artistHits = newValue }
     }
-    private var albumHits: [AlohaSearchAlbumHit] {
+    private var albumHits: [AlohaExploreAlbumHit] {
         get { state.albumHits } nonmutating set { state.albumHits = newValue }
     }
-    private var playlistHits: [AlohaSearchPlaylistHit] {
+    private var playlistHits: [AlohaExplorePlaylistHit] {
         get { state.playlistHits } nonmutating set { state.playlistHits = newValue }
     }
     private var failedNames: [String] {
@@ -4264,10 +5035,11 @@ struct AlohaExploreView: View {
                             AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(artistHits) { hit in
-                                        NavigationLink(value: AlohaBrowseRoute.artist(
-                                            hit.artist, provider: hit.platform.provider)) {
-                                            AlohaExploreArtistCard(artist: hit.artist,
-                                                                   side: 128, accent: accent)
+                                        NavigationLink(value: hit.route) {
+                                            AlohaExploreArtistCard(
+                                                artist: hit.displayArtist,
+                                                side: 128, accent: accent,
+                                                subtitle: scopeProvider.isEmpty ? hit.label : nil)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
                                     }
@@ -4282,18 +5054,20 @@ struct AlohaExploreView: View {
                             AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(albumHits) { hit in
-                                        NavigationLink(value: AlohaBrowseRoute.album(
-                                            hit.album, provider: hit.platform.provider, current: .explore)) {
+                                        NavigationLink(value: hit.route) {
                                             AlohaPluginPlaylistCard(
-                                                playlist: AlohaPluginPlaylist(
-                                                    id: hit.album.id, title: hit.album.title,
-                                                    coverURL: hit.album.coverURL,
-                                                    trackCount: hit.album.trackCount ?? 0,
-                                                    ownerID: nil, isOwned: nil,
-                                                    isSubscribed: nil, data: [:],
-                                                    provider: hit.album.provider),
-                                                subtitle: hit.album.artistName,
-                                                width: 178, codaCover: true,
+                                                playlist: hit.cardPlaylist,
+                                                subtitle: scopeProvider.isEmpty
+                                                    ? [hit.artistName, hit.label]
+                                                        .filter { !$0.isEmpty }
+                                                        .joined(separator: " · ")
+                                                    : hit.artistName,
+                                                width: 178,
+                                                badgePlatform: scopeProvider.isEmpty ? hit.badgePlatform : nil,
+                                                badgeProvider: scopeProvider.isEmpty && hit.badgePlatform == nil
+                                                    ? hit.provider : nil,
+                                                badgeLabel: hit.label,
+                                                codaCover: true,
                                                 reservesTitleSpace: false, placeholderAccent: accent)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
@@ -4309,11 +5083,13 @@ struct AlohaExploreView: View {
                             AlohaExploreStrip {
                                 LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(playlistHits) { hit in
-                                        NavigationLink(value: AlohaBrowseRoute.playlist(
-                                            hit.playlist, provider: hit.platform.provider, current: .explore)) {
+                                        NavigationLink(value: hit.route) {
                                             AlohaPluginPlaylistCard(
-                                                playlist: hit.playlist, width: 178,
-                                                badgePlatform: scopeProvider.isEmpty ? hit.platform : nil,
+                                                playlist: hit.cardPlaylist, width: 178,
+                                                badgePlatform: scopeProvider.isEmpty ? hit.badgePlatform : nil,
+                                                badgeProvider: scopeProvider.isEmpty && hit.badgePlatform == nil
+                                                    ? hit.provider : nil,
+                                                badgeLabel: hit.label,
                                                 showsPlayCount: true, codaCover: scopeProvider.isEmpty ? false : true, placeholderAccent: accent)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
@@ -4326,6 +5102,15 @@ struct AlohaExploreView: View {
                 }
             }
         }
+    }
+
+    private func songRow(_ index: Int) -> some View {
+        AlohaPluginSongRow(
+            song: songHits[index].displaySong, accent: accent,
+            isCurrent: songHits[index].queueTrack != nil
+                && viewModel.player.currentTrack?.videoId == songHits[index].queueTrack?.videoId,
+            isPlaying: viewModel.player.isPlaying, dense: true,
+            platformLabel: scopeProvider.isEmpty ? songHits[index].label : nil)
     }
 
     /// Song results are a horizontal shelf, not a list
@@ -4348,15 +5133,26 @@ struct AlohaExploreView: View {
                         VStack(spacing: 1) {
                             ForEach(column * rows..<min(column * rows + rows, songHits.count),
                                     id: \.self) { index in
-                                Button {
-                                    alohaPlayPluginSongs(songHits.map(\.song), at: index,
-                                                         title: trimmedQuery, viewModel: viewModel)
-                                } label: {
-                                    AlohaPluginSongRow(song: songHits[index].song,
-                                                       accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == songHits[index].song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, dense: true)
+                                // Apple metadata song: tap opens
+                                // its album, classic behaviour;
+                                // every playable hit plays the
+                                // whole shelf queue.
+                                Group {
+                                    if let appleAlbum = songHits[index].appleAlbum {
+                                        NavigationLink(value: AlohaBrowseRoute.appleAlbum(appleAlbum)) {
+                                            songRow(index)
+                                        }
+                                    } else {
+                                        Button {
+                                            alohaPlayExploreSongs(songHits, at: index,
+                                                                  title: trimmedQuery, viewModel: viewModel)
+                                        } label: {
+                                            songRow(index)
+                                        }
+                                    }
                                 }
                                 .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
-                                .contextMenu { AlohaPluginSongMenu(song: songHits[index].song, songs: songHits.map(\.song), index: index, title: trimmedQuery, viewModel: viewModel, current: .explore) }
+                                .contextMenu { AlohaExploreSongMenu(hits: songHits, index: index, title: trimmedQuery, viewModel: viewModel, current: .explore) }
                             }
                         }
                         .frame(width: columnWidth)
@@ -4425,6 +5221,17 @@ struct AlohaExploreView: View {
     /// parallel, kinds only where the plugin offers them,
     /// dedupe provider:id, scope filters to one platform.
     /// Generation guard: a stale answer never overwrites.
+    /// 综合 (scope "") is the full union (Jack 2026-12-17):
+    /// the browsing plugins above plus the host half
+    /// (AlohaHostAggregateSearch — host Yingxia catalogs
+    /// behind their gate, extensions, spider, YouTube,
+    /// Apple), started in parallel with the plugins, merged
+    /// plugin-first with canonical provider:id dedupe, so
+    /// no plugin installed still searches the host, and a
+    /// platform scope stays that plugin alone. A failure is
+    /// named only when its provider contributed nothing
+    /// from either half; the error state needs every
+    /// attempted source failed and no results.
     private func performSearch() async {
         let keyword = trimmedQuery
         let scope = scopeProvider
@@ -4433,6 +5240,17 @@ struct AlohaExploreView: View {
         searching = true
         let targets = scope.isEmpty ? platforms
             : platforms.filter { $0.provider == scope }
+        let extCatalogs = scope.isEmpty ? viewModel.extSources.catalogs() : []
+        let browsingProviders = Set(platforms.map {
+            AlohaExploreUnion.canonicalProvider($0.provider)
+        })
+        let hostTask = Task { @MainActor in
+            scope.isEmpty
+                ? await AlohaHostAggregateSearch.search(
+                    query: keyword, kind: nil, extCatalogs: extCatalogs,
+                    browsingProviders: browsingProviders)
+                : AlohaHostAggregateSearch.Result()
+        }
         var byProvider: [String: PlatformSearchResult] = [:]
         await withTaskGroup(of: PlatformSearchResult.self) { group in
             for platform in targets {
@@ -4444,27 +5262,63 @@ struct AlohaExploreView: View {
                 byProvider[result.platform.provider] = result
             }
         }
+        let host = await hostTask.value
         guard generation == searchGeneration, keyword == trimmedQuery,
               scope == scopeProvider else { return }
         let ordered = targets.compactMap { byProvider[$0.provider] }
         var seenSongs = Set<String>()
-        songHits = ordered.flatMap(\.songs).filter { seenSongs.insert($0.id).inserted }
+        songHits = (ordered.flatMap { $0.songs.map(AlohaExploreSongHit.plugin) }
+                    + host.songs)
+            .filter { seenSongs.insert($0.id).inserted }
         var seenArtists = Set<String>()
-        artistHits = ordered.flatMap(\.artists).filter { seenArtists.insert($0.id).inserted }
+        artistHits = (ordered.flatMap { $0.artists.map(AlohaExploreArtistHit.plugin) }
+                      + host.artists)
+            .filter { seenArtists.insert($0.id).inserted }
         var seenAlbums = Set<String>()
-        albumHits = ordered.flatMap(\.albums).filter { seenAlbums.insert($0.id).inserted }
+        albumHits = (ordered.flatMap { $0.albums.map(AlohaExploreAlbumHit.plugin) }
+                     + host.albums)
+            .filter { seenAlbums.insert($0.id).inserted }
         var seenPlaylists = Set<String>()
-        playlistHits = ordered.flatMap(\.playlists).filter { seenPlaylists.insert($0.id).inserted }
-        let failed = ordered.filter { $0.attempted && $0.failed }
-        let attempted = ordered.filter(\.attempted)
-        if !attempted.isEmpty, failed.count == attempted.count, resultsEmpty {
-            searchError = failed.first?.message ?? L.string("coda.networkFailed")
+        playlistHits = (ordered.flatMap { $0.playlists.map(AlohaExplorePlaylistHit.plugin) }
+                        + host.playlists)
+            .filter { seenPlaylists.insert($0.id).inserted }
+        // Providers that contributed a hit from either half:
+        // their other half failing is not named (the union
+        // filled it), every other failure keeps the existing
+        // partial-failure banner (SearchView.swift:662-672).
+        let contributed = Set(songHits.map(\.provider)
+                              + artistHits.map(\.provider)
+                              + albumHits.map(\.provider)
+                              + playlistHits.map(\.provider))
+        var failureNames: [String] = []
+        var failureMessages: [String] = []
+        for result in ordered where result.attempted && result.failed {
+            let provider = AlohaExploreUnion.canonicalProvider(result.platform.provider)
+            if let message = result.message { failureMessages.append(message) }
+            if !contributed.contains(provider),
+               !failureNames.contains(result.platform.descriptor.shortName) {
+                failureNames.append(result.platform.descriptor.shortName)
+            }
+        }
+        for failure in host.failures {
+            failureMessages.append(failure.message)
+            if !contributed.contains(failure.provider),
+               !failureNames.contains(failure.label) {
+                failureNames.append(failure.label)
+            }
+        }
+        let attemptedCount = ordered.filter(\.attempted).count + host.attempted
+        let failedCount = ordered.filter { $0.attempted && $0.failed }.count
+            + host.failed
+        if attemptedCount > 0, failedCount == attemptedCount, resultsEmpty {
+            searchError = failureMessages.first ?? L.string("coda.networkFailed")
             failedNames = []
         } else {
             searchError = nil
-            failedNames = failed.map { $0.platform.descriptor.shortName }
+            failedNames = failureNames
         }
-        AlohaPluginSongRegistry.shared.remember(songHits.map(\.song))
+        AlohaPluginSongRegistry.shared.remember(
+            songHits.compactMap { if case .plugin(let hit) = $0 { hit.song } else { nil } })
         searching = false
         hasSearched = true
     }
@@ -4524,6 +5378,11 @@ private struct AlohaExploreArtistCard: View {
     let artist: AlohaPluginArtist
     let side: CGFloat
     var accent: Color = .secondary
+    /// 探索「综合」platform label under the name (Jack
+    /// 2026-12-17), caption secondary like the album
+    /// card's subtitle (CoverCardBody:339-346). Nil in a
+    /// single-platform scope, card unchanged there.
+    var subtitle: String?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -4546,7 +5405,12 @@ private struct AlohaExploreArtistCard: View {
             .frame(width: side, height: side)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text(AlohaContentText.display(artist.name)).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+            VStack(spacing: 2) {
+                Text(AlohaContentText.display(artist.name)).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
         }
         .frame(width: side)
         .contentShape(.rect)
@@ -5169,6 +6033,11 @@ private struct AlohaAggregateGridView: View {
 /// kind in full; songs 100/page with 加载更多, cards 50
 /// (SearchView.swift:147-161). Merged across browsing
 /// platforms unless scoped; badge only when merged.
+/// 综合 scope (Jack 2026-12-17) is the full union like
+/// the mixed page: host first page beside the plugins'
+/// first page, plugin paging after that, canonical
+/// provider:id dedupe with the plugin copy winning — a
+/// later plugin page replacing its host twin in place.
 struct AlohaSearchKindView: View {
     let kind: String
     let query: String
@@ -5180,14 +6049,15 @@ struct AlohaSearchKindView: View {
     private var accent: Color { settingsStore.settings.themeAccent }
     private var inset: CGFloat { AlohaExploreLayout.contentInset }
     @ObservedObject private var manager = AlohaPluginManager.shared
-    @State private var songs: [AlohaSearchSongHit] = []
-    @State private var artists: [AlohaSearchArtistHit] = []
-    @State private var albums: [AlohaSearchAlbumHit] = []
-    @State private var playlists: [AlohaSearchPlaylistHit] = []
+    @State private var songs: [AlohaExploreSongHit] = []
+    @State private var artists: [AlohaExploreArtistHit] = []
+    @State private var albums: [AlohaExploreAlbumHit] = []
+    @State private var playlists: [AlohaExplorePlaylistHit] = []
     @State private var offset = 0
     @State private var hasMore = false
     @State private var loading = true
     @State private var error: String?
+    @State private var loadGeneration = 0
 
     init(kind: String, query: String, scope: String, viewModel: AlohaViewModel) {
         self.kind = kind
@@ -5253,9 +6123,10 @@ struct AlohaSearchKindView: View {
         case "artists":
             AlohaExploreCardGrid {
                 ForEach(artists) { hit in
-                    NavigationLink(value: AlohaBrowseRoute.artist(
-                        hit.artist, provider: hit.platform.provider)) {
-                        AlohaExploreArtistCard(artist: hit.artist, side: 128, accent: accent)
+                    NavigationLink(value: hit.route) {
+                        AlohaExploreArtistCard(
+                            artist: hit.displayArtist, side: 128, accent: accent,
+                            subtitle: scope.isEmpty ? hit.label : nil)
                     }
                     .buttonStyle(AlohaExplorePressStyle())
                 }
@@ -5264,16 +6135,19 @@ struct AlohaSearchKindView: View {
         case "albums":
             AlohaExploreCardGrid {
                 ForEach(albums) { hit in
-                    NavigationLink(value: AlohaBrowseRoute.album(
-                        hit.album, provider: hit.platform.provider, current: .explore)) {
+                    NavigationLink(value: hit.route) {
                         AlohaPluginPlaylistCard(
-                            playlist: AlohaPluginPlaylist(
-                                id: hit.album.id, title: hit.album.title,
-                                coverURL: hit.album.coverURL,
-                                trackCount: hit.album.trackCount ?? 0,
-                                ownerID: nil, isOwned: nil, isSubscribed: nil,
-                                data: [:], provider: hit.album.provider),
-                            subtitle: hit.album.artistName, width: nil,
+                            playlist: hit.cardPlaylist,
+                            subtitle: scope.isEmpty
+                                ? [hit.artistName, hit.label]
+                                    .filter { !$0.isEmpty }
+                                    .joined(separator: " · ")
+                                : hit.artistName,
+                            width: nil,
+                            badgePlatform: scope.isEmpty ? hit.badgePlatform : nil,
+                            badgeProvider: scope.isEmpty && hit.badgePlatform == nil
+                                ? hit.provider : nil,
+                            badgeLabel: hit.label,
                             codaCover: true, reservesTitleSpace: false, placeholderAccent: accent)
                     }
                     .buttonStyle(AlohaExplorePressStyle())
@@ -5283,11 +6157,13 @@ struct AlohaSearchKindView: View {
         case "playlists":
             AlohaExploreCardGrid {
                 ForEach(playlists) { hit in
-                    NavigationLink(value: AlohaBrowseRoute.playlist(
-                        hit.playlist, provider: hit.platform.provider, current: .explore)) {
+                    NavigationLink(value: hit.route) {
                         AlohaPluginPlaylistCard(
-                            playlist: hit.playlist, width: nil,
-                            badgePlatform: scope.isEmpty ? hit.platform : nil,
+                            playlist: hit.cardPlaylist, width: nil,
+                            badgePlatform: scope.isEmpty ? hit.badgePlatform : nil,
+                            badgeProvider: scope.isEmpty && hit.badgePlatform == nil
+                                ? hit.provider : nil,
+                            badgeLabel: hit.label,
                             showsPlayCount: true,
                             codaCover: scope.isEmpty ? false : true, placeholderAccent: accent)
                     }
@@ -5298,77 +6174,167 @@ struct AlohaSearchKindView: View {
         default:
             VStack(spacing: 0) {
                 ForEach(Array(songs.enumerated()), id: \.element.id) { index, hit in
-                    Button {
-                        alohaPlayPluginSongs(songs.map(\.song), at: index,
-                                             title: query, viewModel: viewModel)
-                    } label: {
-                        AlohaPluginSongRow(song: hit.song, accent: accent, isCurrent: viewModel.player.currentTrack?.videoId == hit.song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying, detail: true)
+                    Group {
+                        if let appleAlbum = hit.appleAlbum {
+                            NavigationLink(value: AlohaBrowseRoute.appleAlbum(appleAlbum)) {
+                                songRow(hit)
+                            }
+                        } else {
+                            Button {
+                                alohaPlayExploreSongs(songs, at: index,
+                                                      title: query, viewModel: viewModel)
+                            } label: {
+                                songRow(hit)
+                            }
+                        }
                     }
                     .buttonStyle(AlohaExplorePressStyle(rowHighlight: true))
-                    .contextMenu { AlohaPluginSongMenu(song: hit.song, songs: songs.map(\.song), index: index, title: query, viewModel: viewModel, current: .explore) }
+                    .contextMenu { AlohaExploreSongMenu(hits: songs, index: index, title: query, viewModel: viewModel, current: .explore) }
                 }
             }
             .padding(.horizontal, inset - 12)
         }
     }
 
+    private func songRow(_ hit: AlohaExploreSongHit) -> some View {
+        AlohaPluginSongRow(
+            song: hit.displaySong, accent: accent,
+            isCurrent: hit.queueTrack != nil
+                && viewModel.player.currentTrack?.videoId == hit.queueTrack?.videoId,
+            isPlaying: viewModel.player.isPlaying, detail: true,
+            platformLabel: scope.isEmpty ? hit.label : nil)
+    }
+
+    private struct PlatformKindResult {
+        let order: Int
+        var songs: [AlohaExploreSongHit] = []
+        var artists: [AlohaExploreArtistHit] = []
+        var albums: [AlohaExploreAlbumHit] = []
+        var playlists: [AlohaExplorePlaylistHit] = []
+        var message: String?
+    }
+
+    /// Plugin-priority merge by canonical provider:id: a
+    /// new plugin hit replaces its host twin in place, any
+    /// other duplicate is dropped.
+    private static func merged<Hit: Identifiable>(
+        _ existing: [Hit], _ new: [Hit], isPlugin: (Hit) -> Bool
+    ) -> [Hit] where Hit.ID == String {
+        var result = existing
+        var indexByID: [String: Int] = [:]
+        for (index, hit) in result.enumerated() { indexByID[hit.id] = index }
+        for hit in new {
+            if let index = indexByID[hit.id] {
+                if isPlugin(hit), !isPlugin(result[index]) {
+                    result[index] = hit
+                }
+            } else {
+                indexByID[hit.id] = result.count
+                result.append(hit)
+            }
+        }
+        return result
+    }
+
     @MainActor
     private func load(reset: Bool) async {
-        if reset { offset = 0 }
+        if reset {
+            offset = 0
+            loadGeneration += 1
+        } else if loading {
+            return
+        }
+        let generation = loadGeneration
+        let pageOffset = offset
         loading = true
-        defer { loading = false }
+        defer { if generation == loadGeneration { loading = false } }
         let limit = kind == "songs" ? 100 : 50
         let targets = manager.browsingPlatforms.filter {
             scope.isEmpty || $0.provider == scope
         }
-        var newSongs: [AlohaSearchSongHit] = []
-        var newArtists: [AlohaSearchArtistHit] = []
-        var newAlbums: [AlohaSearchAlbumHit] = []
-        var newPlaylists: [AlohaSearchPlaylistHit] = []
-        var firstError: String?
-        for platform in targets {
-            do {
-                switch kind {
-                case "artists" where platform.has("search@1", "searchArtists"):
-                    newArtists += try await platform.searchArtists(
-                        keyword: query, offset: offset, limit: limit)
-                        .map { AlohaSearchArtistHit(artist: $0, platform: platform) }
-                case "albums" where platform.has("search@1", "searchAlbums"):
-                    newAlbums += try await platform.searchAlbums(
-                        keyword: query, offset: offset, limit: limit)
-                        .map { AlohaSearchAlbumHit(album: $0, platform: platform) }
-                case "playlists" where platform.has("search@1", "searchPlaylists"):
-                    newPlaylists += try await platform.searchPlaylists(
-                        keyword: query, offset: offset, limit: limit)
-                        .map { AlohaSearchPlaylistHit(playlist: $0, platform: platform) }
-                case "songs" where platform.has("search@1", "searchSongs"):
-                    newSongs += try await platform.searchSongs(
-                        keyword: query, offset: offset, limit: limit)
-                        .map { AlohaSearchSongHit(song: $0, platform: platform) }
-                default:
-                    break
-                }
-            } catch {
-                if firstError == nil { firstError = error.localizedDescription }
-            }
+        let browsingProviders = Set(manager.browsingPlatforms.map {
+            AlohaExploreUnion.canonicalProvider($0.provider)
+        })
+        // Host first page, 综合 reset only, in parallel with
+        // the plugins below.
+        let hostTask = Task { @MainActor in
+            reset && scope.isEmpty
+                ? await AlohaHostAggregateSearch.search(
+                    query: query, kind: kind,
+                    extCatalogs: viewModel.extSources.catalogs(),
+                    browsingProviders: browsingProviders)
+                : AlohaHostAggregateSearch.Result()
         }
-        let fetched = max(newSongs.count, newArtists.count,
-                          newAlbums.count, newPlaylists.count)
+        let kindName = kind
+        let keyword = query
+        let pluginResults = await withTaskGroup(of: PlatformKindResult.self) { group in
+            for (order, platform) in targets.enumerated() {
+                group.addTask { @MainActor in
+                    var result = PlatformKindResult(order: order)
+                    do {
+                        switch kindName {
+                        case "artists" where platform.has("search@1", "searchArtists"):
+                            result.artists = try await platform.searchArtists(
+                                keyword: keyword, offset: pageOffset, limit: limit)
+                                .map { .plugin(AlohaSearchArtistHit(artist: $0, platform: platform)) }
+                        case "albums" where platform.has("search@1", "searchAlbums"):
+                            result.albums = try await platform.searchAlbums(
+                                keyword: keyword, offset: pageOffset, limit: limit)
+                                .map { .plugin(AlohaSearchAlbumHit(album: $0, platform: platform)) }
+                        case "playlists" where platform.has("search@1", "searchPlaylists"):
+                            result.playlists = try await platform.searchPlaylists(
+                                keyword: keyword, offset: pageOffset, limit: limit)
+                                .map { .plugin(AlohaSearchPlaylistHit(playlist: $0, platform: platform)) }
+                        case "songs" where platform.has("search@1", "searchSongs"):
+                            result.songs = try await platform.searchSongs(
+                                keyword: keyword, offset: pageOffset, limit: limit)
+                                .map { .plugin(AlohaSearchSongHit(song: $0, platform: platform)) }
+                        default:
+                            break
+                        }
+                    } catch {
+                        result.message = error.localizedDescription
+                    }
+                    return result
+                }
+            }
+            var collected: [PlatformKindResult] = []
+            for await result in group { collected.append(result) }
+            return collected.sorted { $0.order < $1.order }
+        }
+        let host = await hostTask.value
+        guard generation == loadGeneration else { return }
+        let fetched = max(pluginResults.reduce(0) { $0 + $1.songs.count },
+                          pluginResults.reduce(0) { $0 + $1.artists.count },
+                          pluginResults.reduce(0) { $0 + $1.albums.count },
+                          pluginResults.reduce(0) { $0 + $1.playlists.count })
         if reset {
             songs = []; artists = []; albums = []; playlists = []
         }
-        var seen = Set(songs.map(\.id))
-        songs += newSongs.filter { seen.insert($0.id).inserted }
-        seen = Set(artists.map(\.id))
-        artists += newArtists.filter { seen.insert($0.id).inserted }
-        seen = Set(albums.map(\.id))
-        albums += newAlbums.filter { seen.insert($0.id).inserted }
-        seen = Set(playlists.map(\.id))
-        playlists += newPlaylists.filter { seen.insert($0.id).inserted }
+        songs = Self.merged(
+            songs,
+            pluginResults.flatMap(\.songs) + host.songs,
+            isPlugin: \.isPlugin)
+        artists = Self.merged(
+            artists,
+            pluginResults.flatMap(\.artists) + host.artists,
+            isPlugin: \.isPlugin)
+        albums = Self.merged(
+            albums,
+            pluginResults.flatMap(\.albums) + host.albums,
+            isPlugin: \.isPlugin)
+        playlists = Self.merged(
+            playlists,
+            pluginResults.flatMap(\.playlists) + host.playlists,
+            isPlugin: \.isPlugin)
         offset += limit
         hasMore = fetched >= limit
-        error = isEmpty ? firstError : nil
-        AlohaPluginSongRegistry.shared.remember(songs.map(\.song))
+        error = isEmpty
+            ? pluginResults.compactMap(\.message).first
+                ?? host.failures.first?.message
+            : nil
+        AlohaPluginSongRegistry.shared.remember(
+            songs.compactMap { if case .plugin(let hit) = $0 { hit.song } else { nil } })
     }
 }
 
