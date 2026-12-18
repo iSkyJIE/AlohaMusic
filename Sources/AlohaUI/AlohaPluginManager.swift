@@ -272,10 +272,14 @@ final class AlohaPluginManager: ObservableObject {
             for start in starts { await start.value }
             isBootstrapped = true
             // Refresh user-added indexes (and with them update
-            // offers) in the background on every launch.
-            Task { @MainActor in
-                await refreshIndexes()
-                await checkUpdateURLs()
+            // offers) in the background on every launch,
+            // unless Manage › Auto Update Sources is off
+            // (manual checks on the plugin page still run).
+            if AlohaSourceAutoUpdate.isOn {
+                Task { @MainActor in
+                    await refreshIndexes()
+                    await checkUpdateURLs()
+                }
             }
         }
         bootstrapTask = task

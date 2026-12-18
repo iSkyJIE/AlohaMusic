@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import Security
+import AVFoundation
+import PhotosUI
 
 // MARK: - Glass card settings (1.0.118, Yingxia SettingsDashboard)
 //
@@ -5412,8 +5414,18 @@ struct AlohaSourcesAccountsView: View {
                 hero
                 searchField
                 chips
+                // Yingxia section order (SourcesLibraryView
+                // .swift:169-179): subscriptions → drives →
+                // local files → accounts → live → music →
+                // manga → novels → manage. Aloha has accounts
+                // and music of those, so Local Files sits
+                // before Accounts (after the drives section
+                // another change adds) and Manage after Music.
+                if filter != .accounts { AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel, viewModel: viewModel) }
+                if filter != .accounts { localFilesSection }
                 if filter != .music { accountsSection }
                 if filter != .accounts { musicSection }
+                if filter != .accounts { manageSection }
             }
             .padding(16)
             .frame(maxWidth: 1240)
@@ -5829,7 +5841,1747 @@ struct AlohaSourcesAccountsView: View {
             }
         }
     }
+
+    /// Local Files (Yingxia `localSection`,
+    /// SourcesLibraryView.swift:548-586): before Accounts in
+    /// Yingxia's section order (:169-179). No count, as
+    /// Yingxia's section has none. Search matches the
+    /// section and tile titles and folder names, the same
+    /// `matches()` the other sections use.
+    @ViewBuilder private var localFilesSection: some View {
+        if matches(L.string("sources.local.title"))
+            || matches(L.string("sources.local.addFolder"))
+            || matches(L.string("sources.local.playFile"))
+            || matches(L.string("sources.local.fromPhotos"))
+            || (ownModel?.folders.contains(where: { matches($0.name) }) ?? false) {
+            section(title: L.string("sources.local.title"), count: 0) {
+                AlohaLocalFilesTiles(settingsStore: settingsStore,
+                                     ownModel: ownModel,
+                                     viewModel: viewModel,
+                                     query: query)
+            }
+        }
+    }
+
+    /// Manage (Yingxia `manageSection`,
+    /// SourcesLibraryView.swift:734-841): last, after Music
+    /// in Yingxia's section order (:169-179). No count, as
+    /// Yingxia's section has none.
+    /// Whether any Manage row both exists and matches the
+    /// search (the rows' own conditions, in
+    /// `AlohaManageRows`), so the section never heads an
+    /// empty grid.
+    private var manageVisible: Bool {
+        let channels = subscription.displayListing.channels.count
+        let lx = lxSources?.sources.count ?? 0
+        let ext = extSources?.extensions.count ?? 0
+        let hideShow = channels + subscription.spiderSites.count + lx + ext
+        let removable = lx + ext + markedSpiderCount
+        let title = matches(L.string("sources.manage.title"))
+        return (hideShow > 0 && (title || matches(L.string("sources.manage.hideShow"))))
+            || (markedSpiderCount > 0 && (title || matches(L.string("sources.manage.check"))))
+            || (channels + lx + markedSpiderCount > 1
+                && (title || matches(L.string("sources.manage.customOrder"))))
+            || (subscription.spiderSites.contains {
+                    MusicSpiderRuntime.of($0) == .javascript }
+                && (title || matches(L.string("sources.manage.variables"))))
+            || title || matches(L.string("sources.manage.autoUpdate"))
+            || (removable > 1 && (title || matches(L.string("sources.manage.removeBatch"))))
+            || (hideShow > 1 && (title || matches(L.string("sources.manage.turnBatch"))))
+    }
+
+    @ViewBuilder private var manageSection: some View {
+        if manageVisible {
+            section(title: L.string("sources.manage.title"), count: 0) {
+                AlohaManageRows(settingsStore: settingsStore,
+                                subscription: subscription,
+                                lxSources: lxSources,
+                                extSources: extSources,
+                                query: query)
+            }
+        }
+    }
 }
+
+// MARK: - Local Files + Manage (Yingxia SourcesLibraryView)
+
+/// One tile of Local Files (Yingxia `ConnectTile`,
+/// SourcesLibraryView.swift:1999-2051, iPhone form): icon,
+/// name over a status line, padding 16×0.8 / 16×0.7
+/// (`LibraryMetrics.padding` 16, :1083), surface radius 22
+/// (`cardRadius`, :1083). Aloha's surface is the library
+/// rows' `contentPanel` + white stroke, as `row` above.
+private struct AlohaConnectTile: View {
+    let artwork: String
+    let tint: Color
+    let title: String
+    var status: String = ""
+
+    var body: some View {
+        HStack(spacing: 10) {
+            GlyphTile(symbol: artwork, tint: tint, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary).lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if !status.isEmpty {
+                    Text(status).font(.caption)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12.8).padding(.vertical, 11.2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            Color.clear.contentPanel(cornerRadius: 22)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A Manage row (Yingxia `LibraryRow`,
+/// SourcesLibraryView.swift:2053-2085): the same shape as
+/// the music kind rows above, with the choice chevrons
+/// (`choice`, :2060) for the auto-update menu row.
+private struct AlohaManageRowLabel: View {
+    let artwork: String
+    let tint: Color
+    let title: String
+    var value: String? = nil
+    var choice = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            GlyphTile(symbol: artwork, tint: tint, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary).lineLimit(1)
+                if let value, !value.isEmpty {
+                    Text(value).font(.caption)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: choice ? "chevron.up.chevron.down" : "chevron.right")
+                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            Color.clear.contentPanel(cornerRadius: 22)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Local Files tiles (Yingxia `localSection`,
+/// SourcesLibraryView.swift:548-586): the added folders,
+/// Add Folder, Play a File, From Photos, in a tile grid
+/// (`tileColumns`: adaptive minimum 160, spacing 12,
+/// `LibraryMetrics` :1083-1091), footer under the grid.
+/// Music mapping: a folder tile opens the same local page
+/// the music kind row opens (`MusicLocalView`, all
+/// folders); Add Folder imports through
+/// `MusicOwnModel.addFolder` (bookmark persisted by
+/// `MusicLocalLibrary.add`, then scanned); Play a File and
+/// From Photos play through `PlayerViewModel.playLocalFile`.
+/// Yingxia's own-folder tile (bookmark nil, "On My
+/// iPhone", :553-554) has no Aloha counterpart: neither
+/// the plugin nor the IPA exposes a Files-visible own
+/// folder (the stated gap in `MusicLocalViews.swift`), so
+/// only added folders tile here.
+private struct AlohaLocalFilesTiles: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let ownModel: MusicOwnModel?
+    let viewModel: AlohaViewModel?
+    let query: String
+
+    @State private var picks = false
+    @State private var picksFolder = true
+    @State private var removingFolder: MusicLocalFolder?
+    @State private var localError: String?
+    @State private var photosItem: PhotosPickerItem?
+    @State private var copyingPhotos = false
+
+    private func matches(_ name: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
+    }
+
+    private var folders: [MusicLocalFolder] {
+        (ownModel?.folders ?? []).filter {
+            matches($0.name) || matches(L.string("sources.local.title"))
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12, alignment: .top)],
+                      alignment: .leading, spacing: 12) {
+                ForEach(folders) { folder in
+                    AlohaPreservedSettingsLink(id: "sources-local-" + folder.id,
+                                               showsChevron: false) {
+                        localPage
+                    } label: {
+                        AlohaConnectTile(artwork: "k-folder-blue", tint: .blue,
+                                         title: folder.name,
+                                         status: place(of: folder))
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .contextMenu {
+                        Button(L.string("sources.local.removeFolder"),
+                               systemImage: "trash", role: .destructive) {
+                            removingFolder = folder
+                        }
+                    }
+                    .accessibilityIdentifier("sources.local." + folder.name)
+                }
+                if matches(L.string("sources.local.addFolder"))
+                    || matches(L.string("sources.local.title")) {
+                    Button { picksFolder = true; picks = true } label: {
+                        AlohaConnectTile(artwork: "k-plus-square-gray", tint: .primary,
+                                         title: L.string("sources.local.addFolder"))
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.addFolder")
+                }
+                if matches(L.string("sources.local.playFile"))
+                    || matches(L.string("sources.local.title")) {
+                    Button { picksFolder = false; picks = true } label: {
+                        AlohaConnectTile(artwork: "k-play-cyan", tint: .cyan,
+                                         title: L.string("sources.local.playFile"))
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.playFile")
+                }
+                if matches(L.string("sources.local.fromPhotos"))
+                    || matches(L.string("sources.local.title")) {
+                    PhotosPicker(selection: $photosItem, matching: .videos,
+                                 preferredItemEncoding: .current) {
+                        AlohaConnectTile(
+                            artwork: "k-image-blue", tint: .blue,
+                            title: L.string("sources.local.fromPhotos"),
+                            status: copyingPhotos ? L.string("sources.local.copying") : "")
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .disabled(copyingPhotos)
+                    .accessibilityIdentifier("sources.playPhotos")
+                }
+            }
+            // Yingxia footer: the error when there is one,
+            // else the explanation (:548, :584-586), music
+            // wording.
+            Text(localError ?? L.string("sources.local.footer"))
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
+        // Yingxia's picker and removal dialog
+        // (SourcesLibraryView.swift:245-269): one importer
+        // for folder or file, removal keeps the files.
+        .fileImporter(isPresented: $picks,
+                      allowedContentTypes: picksFolder ? [.folder] : Self.audioTypes) { result in
+            switch result {
+            case .success(let url) where picksFolder:
+                do {
+                    try ownModel?.addFolder(url)
+                    localError = nil
+                } catch {
+                    localError = error.localizedDescription
+                }
+            case .success(let url):
+                playPickedFile(url)
+            case .failure(let failure):
+                localError = failure.localizedDescription
+            }
+        }
+        .confirmationDialog(
+            String(format: L.string("sources.local.removeConfirm"),
+                   removingFolder?.name ?? ""),
+            isPresented: Binding(get: { removingFolder != nil },
+                                 set: { if !$0 { removingFolder = nil } }),
+            titleVisibility: .visible, presenting: removingFolder) { folder in
+            Button(L.string("sources.local.removeFolder"), role: .destructive) {
+                ownModel?.removeFolder(folder.id)
+                localError = nil
+            }
+            Button(L.string("sources.cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(L.string("sources.local.removeMessage"))
+        }
+        .onChange(of: photosItem) { _, picked in
+            guard let picked else { return }
+            photosItem = nil
+            copyingPhotos = true
+            Task {
+                defer { copyingPhotos = false }
+                do {
+                    guard let video = try await picked.loadTransferable(
+                        type: AlohaPickedPhotosVideo.self) else {
+                        throw CocoaError(.fileReadNoSuchFile)
+                    }
+                    localError = nil
+                    playFile(at: video.url)
+                } catch {
+                    localError = String(
+                        format: L.string("sources.local.photosFailed"),
+                        error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// The local page a folder tile opens: the same page
+    /// for every folder (Aloha's local library is one
+    /// index), or the folders form without a view model.
+    @ViewBuilder private var localPage: some View {
+        if let viewModel {
+            MusicLocalView(viewModel: viewModel)
+        } else if let ownModel {
+            Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
+                .settingsGlassPage(store: settingsStore)
+                .navigationTitle(L.string("music.platform.local"))
+                .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    /// Under a folder's name (Yingxia `place(of:)`,
+    /// SourcesLibraryView.swift:596-605): iCloud Drive
+    /// keeps its name; a music folder also says how many
+    /// songs its last scan found.
+    private func place(of folder: MusicLocalFolder) -> String {
+        let songs = String(format: L.string("home.tracksCount"), folder.songs)
+        return folder.path.contains("/Mobile Documents/")
+            ? L.string("sources.local.icloud") + " · " + songs : songs
+    }
+
+    /// The audio types Play a File offers: the formats the
+    /// local index scans (`MusicLocalLibrary.audioExtensions`).
+    private static var audioTypes: [UTType] {
+        var types: [UTType] = [.audio]
+        for ext in MusicLocalLibrary.audioExtensions.sorted() {
+            if let type = UTType(filenameExtension: ext), !types.contains(type) {
+                types.append(type)
+            }
+        }
+        return types
+    }
+
+    /// Play a File (Yingxia `store.playLocalFile(url)`,
+    /// SourcesLibraryView.swift:265): the picker's
+    /// security-scoped access is kept while it plays, the
+    /// file is read where it is, nothing is copied.
+    private func playPickedFile(_ url: URL) {
+        AlohaPickedFileAccess.keep(url)
+        playFile(at: url)
+    }
+
+    private func playFile(at url: URL) {
+        guard let player = viewModel?.player else {
+            localError = L.string("sources.local.noPlayer")
+            return
+        }
+        Task {
+            let duration = try? await AVURLAsset(url: url).load(.duration)
+            let seconds = duration?.seconds
+            let name = (url.lastPathComponent as NSString).deletingPathExtension
+            let parts = name.components(separatedBy: " - ")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            let track = PlaylistTrack(
+                videoId: "picked-file:" + UUID().uuidString,
+                title: parts.count == 2 ? parts[1] : name,
+                artist: parts.count == 2 ? parts[0] : nil,
+                durationSeconds: (seconds?.isFinite == true && (seconds ?? 0) > 0)
+                    ? seconds : nil)
+            localError = nil
+            player.playLocalFile(url: url, track: track)
+        }
+    }
+}
+
+/// The picked file's security-scoped access, kept for the
+/// player and released when the next file is picked.
+@MainActor private enum AlohaPickedFileAccess {
+    private static var kept: (url: URL, scoped: Bool)?
+
+    static func keep(_ url: URL) {
+        if let kept, kept.scoped {
+            kept.url.stopAccessingSecurityScopedResource()
+        }
+        kept = (url, url.startAccessingSecurityScopedResource())
+    }
+}
+
+/// A video picked in Photos (Yingxia `PickedVideo`,
+/// PhotosVideo.swift:9-28): Photos hands over a copy that
+/// is gone once the pick is read, so it is kept in a
+/// temporary folder and its audio plays from there. Only
+/// the latest pick is kept.
+private struct AlohaPickedPhotosVideo: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            AlohaPickedPhotosVideo(url: try keep(received.file))
+        }
+    }
+
+    static func keep(_ file: URL) throws -> URL {
+        let folder = URL.temporaryDirectory
+            .appending(path: "PhotosVideos", directoryHint: .isDirectory)
+        let manager = FileManager.default
+        try? manager.removeItem(at: folder)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appending(path: file.lastPathComponent)
+        do { try manager.moveItem(at: file, to: copy) }
+        catch { try manager.copyItem(at: file, to: copy) }
+        return copy
+    }
+}
+
+
+/// Manage rows (Yingxia `manageSection`,
+/// SourcesLibraryView.swift:734-841), in Yingxia's row
+/// order, each row only when Aloha has the thing it acts
+/// on, as Yingxia's rows are conditional: Hide or Show
+/// Sources (:742-750), Check Sources (:751-755), Custom
+/// Search Order (:756-764), Source Variables (:772-779),
+/// Auto Update (:787-809), Remove several at once
+/// (:810-822), Turn several on or off (:824-838).
+/// Yingxia's Arrange Subscriptions (:766-771) and DNS
+/// over HTTPS (:780-786) have no Aloha counterpart —
+/// Aloha keeps one subscription document and no DoH
+/// providers — so those rows are absent, not faked.
+/// Row grid: `rowColumns` adaptive minimum 300,
+/// spacing 12 (`LibraryMetrics` :1083-1092).
+private struct AlohaManageRows: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
+    let extSources: ExtLibraryStore?
+    let query: String
+
+    @AppStorage(AlohaSourceAutoUpdate.key) private var autoUpdate = true
+    @AppStorage(AlohaCheckSourcesPage.summaryKey) private var checkSummary = ""
+    @State private var marksRevision = 0
+
+    private var languageCode: String { AppLanguage.resolvedLanguage() }
+
+    private func matches(_ name: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
+            || matchesTitle
+    }
+    private var matchesTitle: Bool {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        return !needle.isEmpty
+            && L.string("sources.manage.title").localizedCaseInsensitiveContains(needle)
+    }
+
+    private var channels: [CloudChannel] { subscription.displayListing.channels }
+    private var spiderRows: MusicSpiderRows {
+        _ = marksRevision
+        return MusicSpiderRows(sites: subscription.spiderSites,
+                               origin: subscription.spiderOrigin,
+                               marks: MusicSpiderMarks.all())
+    }
+    private var hiddenCount: Int {
+        let marks = MusicSpiderMarks.all()
+        let hiddenSpiders: Int
+        if let origin = subscription.spiderOrigin {
+            hiddenSpiders = subscription.spiderSites.filter {
+                marks[$0.markID(origin: origin)] == .video
+            }.count
+        } else {
+            hiddenSpiders = 0
+        }
+        return channels.filter { !settingsStore.isChannelEnabled($0.id) }.count
+            + hiddenSpiders
+            + (lxSources?.sources.filter { !$0.enabled }.count ?? 0)
+            + (extSources?.extensions.filter { !$0.enabled }.count ?? 0)
+    }
+    private var hideShowCount: Int {
+        channels.count + subscription.spiderSites.count
+            + (lxSources?.sources.count ?? 0)
+            + (extSources?.extensions.count ?? 0)
+    }
+    private var removableCount: Int {
+        (lxSources?.sources.count ?? 0)
+            + (extSources?.extensions.count ?? 0)
+            + spiderRows.marked.count
+    }
+    private var hasJSSpiders: Bool {
+        subscription.spiderSites.contains {
+            MusicSpiderRuntime.of($0) == .javascript
+        }
+    }
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)],
+                  alignment: .leading, spacing: 12) {
+            if hideShowCount > 0, matches(L.string("sources.manage.hideShow")) {
+                AlohaPreservedSettingsLink(id: "sources-hide-show", showsChevron: false) {
+                    AlohaHideShowSourcesPage(settingsStore: settingsStore,
+                                             subscription: subscription,
+                                             lxSources: lxSources,
+                                             extSources: extSources)
+                } label: {
+                    AlohaManageRowLabel(
+                        artwork: "k-eye-off-teal", tint: .teal,
+                        title: L.string("sources.manage.hideShow"),
+                        value: hiddenCount > 0
+                            ? String(format: L.string("sources.manage.hiddenCount"), hiddenCount)
+                            : L.string("sources.manage.allShown"))
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.hiddenSources")
+            }
+            if !spiderRows.marked.isEmpty, matches(L.string("sources.manage.check")) {
+                AlohaPreservedSettingsLink(id: "sources-check", showsChevron: false) {
+                    AlohaCheckSourcesPage(settingsStore: settingsStore,
+                                          subscription: subscription)
+                } label: {
+                    AlohaManageRowLabel(
+                        artwork: "k-circle-check-green", tint: .green,
+                        title: L.string("sources.manage.check"),
+                        value: checkSummary.isEmpty
+                            ? L.string("sources.manage.checkHint") : checkSummary)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.check")
+            }
+            if channels.count + (lxSources?.sources.count ?? 0)
+                + spiderRows.marked.count > 1,
+               matches(L.string("sources.manage.customOrder")) {
+                AlohaPreservedSettingsLink(id: "sources-manage-order", showsChevron: false) {
+                    Form {
+                        AlohaPlayOrderSection(settingsStore: settingsStore,
+                                              subscription: subscription,
+                                              lxSources: lxSources)
+                    }
+                    .settingsGlassPage(store: settingsStore)
+                    .environment(\.editMode, .constant(.active))
+                    .navigationTitle(L.string("sources.playOrder.title"))
+                    .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    AlohaManageRowLabel(
+                        artwork: "k-sort-indigo", tint: .indigo,
+                        title: L.string("sources.manage.customOrder"))
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.order")
+            }
+            if hasJSSpiders, matches(L.string("sources.manage.variables")) {
+                AlohaPreservedSettingsLink(id: "sources-variables", showsChevron: false) {
+                    AlohaSourceVariablesPage(settingsStore: settingsStore,
+                                             subscription: subscription)
+                } label: {
+                    AlohaManageRowLabel(
+                        artwork: "k-key-round-orange", tint: .orange,
+                        title: L.string("sources.manage.variables"),
+                        value: L.string("sources.manage.variablesValue"))
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.variables")
+            }
+            if matches(L.string("sources.manage.autoUpdate")) {
+                // Yingxia's menu-picker row (:787-809); Aloha
+                // has no interval, the choice is on or off
+                // (`AlohaSourceAutoUpdate`).
+                Menu {
+                    Picker(L.string("sources.manage.autoUpdate"), selection: $autoUpdate) {
+                        Text(L.string("sources.manage.on")).tag(true)
+                        Text(L.string("sources.manage.off")).tag(false)
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    AlohaManageRowLabel(
+                        artwork: "k-rotate-cw-green", tint: .green,
+                        title: L.string("sources.manage.autoUpdate"),
+                        value: L.string(autoUpdate
+                            ? "sources.manage.on" : "sources.manage.off"),
+                        choice: true)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("settings.autoUpdateSubscriptions")
+                .accessibilityValue(L.string(autoUpdate
+                    ? "sources.manage.on" : "sources.manage.off"))
+            }
+            if removableCount > 1, matches(L.string("sources.manage.removeBatch")) {
+                AlohaPreservedSettingsLink(id: "sources-remove-batch", showsChevron: false) {
+                    AlohaBatchSourcesPage(settingsStore: settingsStore,
+                                          subscription: subscription,
+                                          lxSources: lxSources,
+                                          extSources: extSources,
+                                          mode: .remove)
+                } label: {
+                    AlohaManageRowLabel(
+                        artwork: "k-trash-red", tint: .red,
+                        title: L.string("sources.manage.removeBatch"),
+                        value: L.string("sources.manage.removeBatchValue"))
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.removeSubscriptions")
+            }
+            if hideShowCount > 1, matches(L.string("sources.manage.turnBatch")) {
+                AlohaPreservedSettingsLink(id: "sources-turn-batch", showsChevron: false) {
+                    AlohaBatchSourcesPage(settingsStore: settingsStore,
+                                          subscription: subscription,
+                                          lxSources: lxSources,
+                                          extSources: extSources,
+                                          mode: .turn)
+                } label: {
+                    AlohaManageRowLabel(
+                        artwork: "k-toggle-green", tint: .green,
+                        title: L.string("sources.manage.turnBatch"),
+                        value: L.string("sources.manage.turnBatchValue"))
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.turnSubscriptions")
+            }
+        }
+        .onAppear { marksRevision += 1 }
+    }
+}
+
+/// Auto Update Sources (Yingxia `SubscriptionAutoUpdate`,
+/// SourcesLibraryView.swift:787-809): Aloha has no
+/// subscription interval; the switch gates the two launch
+/// update checks Aloha already runs — LX sources
+/// (`LXSourceLibraryStore.startupUpdateCheck`) and plugin
+/// indexes (`AlohaPluginManager.bootstrap`). Default on,
+/// the behaviour before the switch existed. Manual
+/// update-all and plugin update checks are untouched.
+enum AlohaSourceAutoUpdate {
+    static let key = "aloha.sources.autoUpdate"
+    static var isOn: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}
+
+
+/// Hide or Show Sources (Yingxia `HiddenSourcesEditor`,
+/// SitesView.swift:1775-1967, iPhone form): ticked sources
+/// are shown, group headers carry Show All / Hide All,
+/// Hide All Sources asks first, Done in the toolbar.
+/// Aloha's groups are its source kinds: recommended
+/// channels (the `disabledChannels` switch), spider
+/// sources (marked music is shown, marked video hidden,
+/// a suggested source ticks on to mark it music), LX
+/// sources and extensions (their enabled switches).
+private struct AlohaHideShowSourcesPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
+    let extSources: ExtLibraryStore?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmsHideAll = false
+    @State private var marksRevision = 0
+
+    private var languageCode: String { AppLanguage.resolvedLanguage() }
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var channels: [CloudChannel] { subscription.displayListing.channels }
+    private var marks: [String: MusicSpiderKind] {
+        _ = marksRevision
+        return MusicSpiderMarks.all()
+    }
+
+    private func spiderShown(_ site: MusicSpiderSite) -> Bool {
+        guard let origin = subscription.spiderOrigin else { return false }
+        return marks[site.markID(origin: origin)] == .music
+    }
+
+    private var shownCount: Int {
+        channels.filter { settingsStore.isChannelEnabled($0.id) }.count
+            + subscription.spiderSites.filter(spiderShown).count
+            + (lxSources?.sources.filter(\.enabled).count ?? 0)
+            + (extSources?.extensions.filter(\.enabled).count ?? 0)
+    }
+    private var hiddenCount: Int {
+        channels.filter { !settingsStore.isChannelEnabled($0.id) }.count
+            + subscription.spiderSites.filter {
+                guard let origin = subscription.spiderOrigin else { return false }
+                return marks[$0.markID(origin: origin)] == .video
+            }.count
+            + (lxSources?.sources.filter { !$0.enabled }.count ?? 0)
+            + (extSources?.extensions.filter { !$0.enabled }.count ?? 0)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Text(L.string("sources.hide.intro"))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } footer: {
+                Text(L.string("sources.hide.footer"))
+            }
+            .settingsGlassRows(store: settingsStore)
+
+            if !channels.isEmpty {
+                Section {
+                    ForEach(channels, id: \.id) { channel in
+                        tickRow(title: channel.displayName(languageCode: languageCode),
+                                shown: settingsStore.isChannelEnabled(channel.id),
+                                identifier: "sources.hidden.row." + channel.id) {
+                            settingsStore.setChannel(
+                                channel.id,
+                                enabled: !settingsStore.isChannelEnabled(channel.id))
+                        }
+                    }
+                } header: {
+                    groupHeader(L.string("sources.recommended.title"),
+                                showAll: { channels.forEach {
+                                    settingsStore.setChannel($0.id, enabled: true) } },
+                                hideAll: { channels.forEach {
+                                    settingsStore.setChannel($0.id, enabled: false) } })
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+
+            if !subscription.spiderSites.isEmpty {
+                Section {
+                    ForEach(subscription.spiderSites) { site in
+                        tickRow(title: site.name, shown: spiderShown(site),
+                                identifier: "sources.hidden.row." + site.key) {
+                            setSpider(site, shown: !spiderShown(site))
+                        }
+                    }
+                } header: {
+                    groupHeader(L.string("sources.spiders.title"),
+                                showAll: { subscription.spiderSites.forEach {
+                                    setSpider($0, shown: true) } },
+                                hideAll: { subscription.spiderSites.forEach {
+                                    setSpider($0, shown: false) } })
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+
+            if let lxSources, !lxSources.sources.isEmpty {
+                Section {
+                    ForEach(lxSources.sources) { source in
+                        tickRow(title: source.info.name, shown: source.enabled,
+                                identifier: "sources.hidden.row." + source.id) {
+                            Task { await lxSources.setEnabled(source, enabled: !source.enabled) }
+                        }
+                    }
+                } header: {
+                    groupHeader(L.string("lx.title109"),
+                                showAll: { setAllLX(true) },
+                                hideAll: { setAllLX(false) })
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+
+            if let extSources, !extSources.extensions.isEmpty {
+                Section {
+                    ForEach(extSources.extensions) { ext in
+                        tickRow(title: ext.name, shown: ext.enabled,
+                                identifier: "sources.hidden.row." + ext.id) {
+                            Task { await extSources.setEnabled(ext, enabled: !ext.enabled) }
+                        }
+                    }
+                } header: {
+                    groupHeader(L.string("ext.title"),
+                                showAll: { setAllExt(true) },
+                                hideAll: { setAllExt(false) })
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(L.string("sources.manage.hideShow"))
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            String(format: L.string("sources.hide.hideAllConfirm"), shownCount),
+            isPresented: $confirmsHideAll, titleVisibility: .visible) {
+            Button(L.string("sources.hide.hideAll"), role: .destructive) { setAll(false) }
+            Button(L.string("sources.cancel"), role: .cancel) {}
+        }
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(L.string("settings.done")) { dismiss() }
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("sources.hidden.done")
+            }
+            ToolbarItem(placement: .bottomBar) {
+                Button(L.string("sources.hide.showAll")) { setAll(true) }
+                    .disabled(hiddenCount == 0)
+            }
+            ToolbarItem(placement: .bottomBar) {
+                Button(L.string("sources.hide.hideAll")) { confirmsHideAll = true }
+                    .disabled(shownCount == 0)
+                    .accessibilityIdentifier("sources.hidden.hideAll")
+            }
+        }
+    }
+
+    /// One source (Yingxia `HiddenSourceRow`,
+    /// SitesView.swift:1969-1995): a tick while shown, the
+    /// name, "Hidden" at the trailing edge when not.
+    private func tickRow(title: String, shown: Bool, identifier: String,
+                         toggle: @escaping () -> Void) -> some View {
+        Button { withAnimation(.smooth) { toggle() } } label: {
+            HStack(spacing: 12) {
+                Image(systemName: shown ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(shown ? AnyShapeStyle(accent)
+                                     : AnyShapeStyle(.secondary))
+                Text(title).font(.body.weight(.medium)).lineLimit(1)
+                    .foregroundStyle(shown ? Color.primary : Color.secondary)
+                Spacer(minLength: 8)
+                if !shown {
+                    Text(L.string("sources.hide.hidden"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(shown ? [.isSelected] : [])
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func groupHeader(_ title: String,
+                             showAll: @escaping () -> Void,
+                             hideAll: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Text(title).lineLimit(1)
+            Spacer(minLength: 8)
+            Button(L.string("sources.hide.showAllShort")) { showAll() }
+            Button(L.string("sources.hide.hideAllShort")) { hideAll() }
+        }
+        .buttonStyle(.borderless)
+        .textCase(nil)
+    }
+
+    private func setSpider(_ site: MusicSpiderSite, shown: Bool) {
+        guard let origin = subscription.spiderOrigin else { return }
+        MusicSpiderMarks.set(shown ? .music : .video,
+                             for: site.markID(origin: origin))
+        subscription.refreshSpiderRegistry()
+        marksRevision += 1
+    }
+
+    private func setAllLX(_ enabled: Bool) {
+        guard let lxSources else { return }
+        Task {
+            for source in lxSources.sources where source.enabled != enabled {
+                await lxSources.setEnabled(source, enabled: enabled)
+            }
+        }
+    }
+
+    private func setAllExt(_ enabled: Bool) {
+        guard let extSources else { return }
+        Task {
+            for ext in extSources.extensions where ext.enabled != enabled {
+                await extSources.setEnabled(ext, enabled: enabled)
+            }
+        }
+    }
+
+    private func setAll(_ shown: Bool) {
+        channels.forEach { settingsStore.setChannel($0.id, enabled: shown) }
+        subscription.spiderSites.forEach { setSpider($0, shown: shown) }
+        setAllLX(shown)
+        setAllExt(shown)
+    }
+}
+
+
+/// Check Sources (Yingxia `SourceCheckView`,
+/// SourceCheckView.swift:70-260, iPhone form): progress,
+/// run/stop, respond-within picker (10/20/30,
+/// `SourceCheckDeadline` :7-20), not-responding list with
+/// Check These Again / Hide These / per-source Hide,
+/// response times. Aloha probes the marked spider
+/// sources' home pages (`MusicSpiderClient.home()`, the
+/// registry the player searches through), three at a
+/// time (`SourceCheck.width`, TVCore/SourceCheck.swift:24).
+/// Recommended channels parse inside the plugin and have
+/// no home page for the host to ask, so they are not
+/// probed; the footer says so.
+private struct AlohaCheckSourcesPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+
+    static let summaryKey = "aloha.sources.lastCheckSummary"
+
+    private enum Outcome: Equatable {
+        case working(Double)
+        case failed(String)
+        case timedOut
+    }
+    private struct Entry: Identifiable {
+        let source: MusicSpiderSource
+        var id: String { source.id }
+    }
+
+    @State private var outcomes: [String: Outcome] = [:]
+    @State private var asking: Set<String> = []
+    @State private var running = false
+    @State private var rechecking = false
+    @State private var finishedAt: Date?
+    @State private var total = 0
+    @State private var done = 0
+    @State private var confirmsHiding = false
+    @State private var marksRevision = 0
+    @State private var checkTask: Task<Void, Never>?
+    @AppStorage("aloha.sourceCheck.deadline") private var deadline = 20
+
+    /// The marked sources as the page opened: hiding one
+    /// here keeps it listed (sunk below the shown ones),
+    /// as Yingxia's check list does.
+    @State private var entries: [Entry] = []
+    private var failing: [Entry] {
+        entries.filter {
+            switch outcomes[$0.id] {
+            case .failed, .timedOut: true
+            default: false
+            }
+        }
+    }
+    private var responding: [(entry: Entry, seconds: Double)] {
+        entries.compactMap {
+            if case .working(let seconds) = outcomes[$0.id] {
+                return ($0, seconds)
+            }
+            return nil
+        }
+    }
+    private func isHidden(_ entry: Entry) -> Bool {
+        MusicSpiderMarks.kind(entry.id) == .video
+    }
+
+    var body: some View {
+        let failing = failing
+        let shown = failing.filter { !isHidden($0) }
+        let ordered = shown + failing.filter { isHidden($0) }
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        if running { ProgressView().controlSize(.small) }
+                        Text(status).font(.body.weight(.semibold))
+                    }
+                    Text(counts).font(.caption).foregroundStyle(.secondary)
+                    if running, total > 0 {
+                        ProgressView(value: Double(done), total: Double(total))
+                            .tint(settingsStore.settings.themeAccent)
+                    }
+                }
+                Button {
+                    if running { stop() } else { start(entries) }
+                } label: {
+                    Label(runTitle,
+                          systemImage: running ? "stop.circle" : "arrow.clockwise")
+                }
+                .accessibilityIdentifier("sourceCheck.run")
+                Picker(selection: $deadline) {
+                    ForEach([10, 20, 30], id: \.self) {
+                        Text(String(format: L.string("sources.check.seconds"),
+                                    "\($0)")).tag($0)
+                    }
+                } label: {
+                    Label(L.string("sources.check.respondWithin"),
+                          systemImage: "timer")
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("sourceCheck.deadline")
+            } footer: {
+                Text(String(format: L.string("sources.check.note"), 3))
+            }
+            .settingsGlassRows(store: settingsStore)
+
+            if !failing.isEmpty {
+                Section {
+                    Button {
+                        start(failing, again: true)
+                    } label: {
+                        HStack {
+                            Label(rechecking && running
+                                  ? L.string("sources.check.checkingPlain")
+                                  : L.string("sources.check.checkTheseAgain"),
+                                  systemImage: "arrow.clockwise")
+                            Spacer(minLength: 8)
+                            if rechecking && running {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(running)
+                    .accessibilityIdentifier("sourceCheck.recheck")
+                    Button(role: .destructive) {
+                        confirmsHiding = true
+                    } label: {
+                        Label(String(format: L.string("sources.check.hideThese"),
+                                     shown.count),
+                              systemImage: "eye.slash")
+                    }
+                    .disabled(running || shown.isEmpty)
+                    .accessibilityIdentifier("sourceCheck.hideAll")
+                    ForEach(ordered) { entry in row(entry) }
+                } header: {
+                    Text(L.string("sources.check.notResponding"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+
+            if !responding.isEmpty {
+                Section {
+                    ForEach(responding, id: \.entry.id) { item in
+                        HStack(spacing: 12) {
+                            Text(item.entry.source.name).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(String(format: L.string("sources.check.seconds"),
+                                        String(format: "%.1f", item.seconds)))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                } header: {
+                    Text(L.string("sources.check.responseTimes"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(L.string("sources.manage.check"))
+        .navigationBarTitleDisplayMode(.inline)
+        .animation(.smooth, value: failing.map(\.id))
+        .confirmationDialog(
+            String(format: L.string("sources.check.hideTheseConfirm"), shown.count),
+            isPresented: $confirmsHiding, titleVisibility: .visible) {
+            Button(L.string("sources.check.hideThesePlain")) { hide(shown) }
+            Button(L.string("sources.cancel"), role: .cancel) {}
+        } message: {
+            Text(L.string("sources.check.hideTheseMessage"))
+        }
+        .task {
+            if entries.isEmpty {
+                subscription.refreshSpiderRegistry()
+                entries = MusicSpiderRegistry.shared.all.map(Entry.init)
+            }
+            // Opening the page the first time starts a check
+            // (Yingxia SourceCheckView.swift:97-100).
+            if finishedAt == nil, !running, !entries.isEmpty {
+                start(entries)
+            }
+        }
+        .onDisappear { stop() }
+    }
+
+    private func row(_ entry: Entry) -> some View {
+        let hidden = isHidden(entry)
+        let isAsking = asking.contains(entry.id)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.source.name).lineLimit(1)
+                    .foregroundStyle(hidden ? .secondary : .primary)
+                Text(isAsking ? L.string("sources.check.checkingPlain")
+                     : reason(entry))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            ZStack {
+                Button(L.string(hidden ? "sources.check.unhide"
+                                : "sources.check.hide")) {
+                    setHidden(entry, !hidden)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .opacity(isAsking ? 0 : 1)
+                .disabled(isAsking)
+                .accessibilityIdentifier("sourceCheck.hide." + entry.id)
+                if isAsking { ProgressView().controlSize(.small) }
+            }
+        }
+    }
+
+    private var status: String {
+        if running {
+            return String(format: L.string(rechecking
+                ? "sources.check.checkingAgain" : "sources.check.checking"),
+                          done, total)
+        }
+        guard let finishedAt else { return L.string("sources.check.notChecked") }
+        return String(format: L.string("sources.check.lastChecked"),
+                      finishedAt.formatted(date: .omitted, time: .shortened))
+    }
+
+    private var counts: String {
+        String(format: L.string("sources.check.respondingCount"),
+               responding.count)
+            + " · "
+            + String(format: L.string("sources.check.notRespondingCount"),
+                     failing.count)
+    }
+
+    private var runTitle: String {
+        L.string(running ? "sources.check.stop"
+                 : finishedAt == nil ? "sources.check.checkNow"
+                 : "sources.check.checkAgain")
+    }
+
+    private func reason(_ entry: Entry) -> String {
+        switch outcomes[entry.id] {
+        case .timedOut:
+            String(format: L.string("sources.check.noAnswer"), deadline)
+        case .failed(let message):
+            message
+        default:
+            ""
+        }
+    }
+
+    private func setHidden(_ entry: Entry, _ hidden: Bool) {
+        MusicSpiderMarks.set(hidden ? .video : .music, for: entry.id)
+        subscription.refreshSpiderRegistry()
+        marksRevision += 1
+    }
+
+    private func hide(_ list: [Entry]) {
+        list.forEach { setHidden($0, true) }
+    }
+
+    private func stop() {
+        checkTask?.cancel()
+        checkTask = nil
+        running = false
+        rechecking = false
+        asking = []
+    }
+
+    /// Asks each source for its home page, three at a time
+    /// (Yingxia `SourceCheck.run` width), each against the
+    /// respond-within deadline.
+    private func start(_ list: [Entry], again: Bool = false) {
+        stop()
+        guard !list.isEmpty else { return }
+        running = true
+        rechecking = again
+        total = list.count
+        done = 0
+        if !again { outcomes = [:] }
+        let deadline = deadline
+        checkTask = Task {
+            var index = 0
+            await withTaskGroup(of: (String, Outcome).self) { group in
+                func addNext() {
+                    guard index < list.count else { return }
+                    let entry = list[index]
+                    index += 1
+                    asking.insert(entry.id)
+                    group.addTask {
+                        (entry.id, await Self.probe(entry.source,
+                                                    deadline: deadline))
+                    }
+                }
+                for _ in 0..<min(3, list.count) { addNext() }
+                for await (id, outcome) in group {
+                    if Task.isCancelled { break }
+                    outcomes[id] = outcome
+                    asking.remove(id)
+                    done += 1
+                    addNext()
+                }
+            }
+            guard !Task.isCancelled else { return }
+            running = false
+            rechecking = false
+            asking = []
+            finishedAt = Date()
+            let failingCount = failing.count
+            UserDefaults.standard.set(
+                failingCount == 0
+                    ? L.string("sources.check.allResponding")
+                    : String(format: L.string("sources.check.notRespondingCount"),
+                             failingCount),
+                forKey: Self.summaryKey)
+        }
+    }
+
+    private nonisolated static func probe(
+        _ source: MusicSpiderSource, deadline: Int
+    ) async -> Outcome {
+        let started = Date()
+        return await withCheckedContinuation { continuation in
+            let once = AlohaResumeOnce(continuation)
+            Task {
+                do {
+                    _ = try await source.client.home()
+                    once.resume(.working(Date().timeIntervalSince(started)))
+                } catch {
+                    once.resume(.failed(error.localizedDescription))
+                }
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(deadline))
+                once.resume(.timedOut)
+            }
+        }
+    }
+}
+
+/// Resumes a continuation once, from whichever of two
+/// racing tasks answers first; the loser (a source that
+/// answers after its deadline) is dropped.
+private final class AlohaResumeOnce<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+
+    init(_ continuation: CheckedContinuation<T, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: T) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
+    }
+}
+
+/// Source Variables (Yingxia `SourceVariablesView`,
+/// SourceVariablesView.swift:7-64): the viewer's own
+/// values a source reads, grouped, with an editor page
+/// (`SourceVariableEditor`, :184-260). Aloha mapping: a
+/// JS spider source reads `local.get(group, key)`, stored
+/// by `JSSpiderClient` under
+/// `aloha.jsspider.<site key>.<group>.<key>`
+/// (JSSpiderClient.swift:311-328, prelude :502-506) — those
+/// entries are listed per site and edited in place, and a
+/// new one can be added for any JS site, a site's cookie
+/// say. Yingxia's drive sign-ins through `ENV` have no
+/// Aloha counterpart (the JS prelude has no `ENV`), so no
+/// drive rows are shown.
+private struct AlohaSourceVariablesPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    @State private var revision = 0
+
+    private struct Variable: Identifiable, Hashable {
+        let siteKey: String
+        let siteName: String
+        let group: String
+        let key: String
+        var id: String { siteKey + "\u{1}" + group + "\u{1}" + key }
+        var defaultsKey: String {
+            "aloha.jsspider.\(siteKey).\(group).\(key)"
+        }
+        var value: String {
+            UserDefaults.standard.string(forKey: defaultsKey) ?? ""
+        }
+    }
+
+    private var jsSites: [MusicSpiderSite] {
+        subscription.spiderSites.filter {
+            MusicSpiderRuntime.of($0) == .javascript
+        }
+    }
+
+    private var variables: [Variable] {
+        _ = revision
+        let names = Dictionary(uniqueKeysWithValues:
+            subscription.spiderSites.map { ($0.key, $0.name) })
+        return UserDefaults.standard.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix("aloha.jsspider.") }
+            .compactMap { defaultsKey -> Variable? in
+                let rest = String(defaultsKey.dropFirst("aloha.jsspider.".count))
+                // Site keys may contain dots; the group and
+                // key are the last two components the client
+                // wrote, matched against the known sites.
+                for site in subscription.spiderSites
+                where rest.hasPrefix(site.key + ".") {
+                    let tail = String(rest.dropFirst(site.key.count + 1))
+                    guard let dot = tail.firstIndex(of: ".") else { return nil }
+                    return Variable(
+                        siteKey: site.key,
+                        siteName: names[site.key] ?? site.key,
+                        group: String(tail[..<dot]),
+                        key: String(tail[tail.index(after: dot)...]))
+                }
+                return nil
+            }
+            .sorted { ($0.siteName, $0.group, $0.key)
+                < ($1.siteName, $1.group, $1.key) }
+    }
+
+    var body: some View {
+        Form {
+            if variables.isEmpty {
+                Section {
+                    AlohaMusicSourceEmptyState(
+                        artwork: "k-key-round-orange", tint: .orange,
+                        title: L.string("sources.variables.empty"),
+                        message: L.string("sources.variables.emptyNote"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            } else {
+                ForEach(jsSites) { site in
+                    let siteVariables = variables.filter { $0.siteKey == site.key }
+                    if !siteVariables.isEmpty {
+                        Section {
+                            ForEach(siteVariables) { variable in
+                                AlohaPreservedSettingsLink(
+                                    id: "sources-variable-" + variable.id) {
+                                    AlohaSourceVariableEditor(
+                                        settingsStore: settingsStore,
+                                        sites: jsSites,
+                                        original: (variable.siteKey, variable.group,
+                                                   variable.key, variable.value)) {
+                                        revision += 1
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        GlyphTile(symbol: "k-key-round-orange",
+                                                  tint: .orange, size: 34)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(variable.key)
+                                                .foregroundStyle(.primary).lineLimit(1)
+                                            Text(variable.group + " · "
+                                                 + Self.masked(variable.value))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                }
+                                .accessibilityIdentifier(
+                                    "sourceVariables.custom." + variable.key)
+                            }
+                        } header: {
+                            Text(site.name)
+                        }
+                        .settingsGlassRows(store: settingsStore)
+                    }
+                }
+            }
+            Section {
+                AlohaPreservedSettingsLink(id: "sources-variable-add") {
+                    AlohaSourceVariableEditor(
+                        settingsStore: settingsStore, sites: jsSites,
+                        original: nil) {
+                        revision += 1
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        GlyphTile(symbol: "k-circle-plus-green",
+                                  tint: settingsStore.settings.themeAccent,
+                                  size: 34)
+                        Text(L.string("sources.variables.add"))
+                            .foregroundStyle(.primary)
+                    }
+                }
+                .accessibilityIdentifier("sourceVariables.add")
+            } footer: {
+                Text(L.string("sources.variables.footer"))
+            }
+            .settingsGlassRows(store: settingsStore)
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(L.string("sources.manage.variables"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { revision += 1 }
+    }
+
+    /// A value with only its head showing (Yingxia
+    /// `SourceVariables.masked`).
+    private static func masked(_ value: String) -> String {
+        value.count <= 4 ? "••••" : String(value.prefix(4)) + "…"
+    }
+}
+
+/// Adds or edits one variable (Yingxia
+/// `SourceVariableEditor`, SourceVariablesView.swift:
+/// 184-260): name and value groups, Save, Delete when
+/// editing. Aloha adds the site and group the JS client's
+/// `local.get(group, key)` reads.
+private struct AlohaSourceVariableEditor: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let sites: [MusicSpiderSite]
+    /// (site key, group, key, value) being edited; nil
+    /// while adding.
+    let original: (String, String, String, String)?
+    let changed: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var siteKey = ""
+    @State private var group = "localStorage"
+    @State private var key = ""
+    @State private var value = ""
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(L.string("sources.variables.site"), selection: $siteKey) {
+                    ForEach(sites) { site in
+                        Text(site.name).tag(site.key)
+                    }
+                }
+                .disabled(original != nil)
+                field(L.string("sources.variables.group"), text: $group,
+                      identifier: "sourceVariables.group")
+                    .disabled(original != nil)
+                field(L.string("sources.variables.name"), text: $key,
+                      identifier: "sourceVariables.key")
+                    .disabled(original != nil)
+            } header: {
+                Text(L.string("sources.variables.name"))
+            } footer: {
+                Text(L.string("sources.variables.nameFooter"))
+            }
+            .settingsGlassRows(store: settingsStore)
+
+            Section {
+                field(L.string("sources.variables.value"), text: $value,
+                      identifier: "sourceVariables.value", long: true)
+            } header: {
+                Text(L.string("sources.variables.value"))
+            }
+            .settingsGlassRows(store: settingsStore)
+
+            Section {
+                Button(L.string("own.save"), action: save)
+                    .disabled(!canSave)
+                    .accessibilityIdentifier("sourceVariables.save")
+                if original != nil {
+                    Button(L.string("sources.variables.delete"),
+                           role: .destructive, action: delete)
+                        .accessibilityIdentifier("sourceVariables.delete")
+                }
+            }
+            .settingsGlassRows(store: settingsStore)
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(original?.2 ?? L.string("sources.variables.add"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if let original {
+                siteKey = original.0
+                group = original.1
+                key = original.2
+                value = original.3
+            } else if siteKey.isEmpty {
+                siteKey = sites.first?.key ?? ""
+            }
+        }
+    }
+
+    @ViewBuilder private func field(_ title: String, text: Binding<String>,
+                                    identifier: String,
+                                    long: Bool = false) -> some View {
+        Group {
+            if long {
+                TextField(title, text: text, axis: .vertical).lineLimit(3...8)
+            } else {
+                TextField(title, text: text)
+            }
+        }
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var canSave: Bool {
+        !siteKey.isEmpty
+            && !group.trimmingCharacters(in: .whitespaces).isEmpty
+            && !key.trimmingCharacters(in: .whitespaces).isEmpty
+            && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var defaultsKey: String {
+        "aloha.jsspider.\(siteKey).\(group.trimmingCharacters(in: .whitespaces)).\(key.trimmingCharacters(in: .whitespaces))"
+    }
+
+    private func save() {
+        UserDefaults.standard.set(value, forKey: defaultsKey)
+        changed()
+        dismiss()
+    }
+
+    private func delete() {
+        UserDefaults.standard.removeObject(forKey: defaultsKey)
+        changed()
+        dismiss()
+    }
+}
+
+
+/// Batch remove / batch turn on or off (Yingxia
+/// `RemoveSubscriptionsView` SettingsView.swift:3595-3650
+/// and `TurnSubscriptionsView` :3527-3593): select all /
+/// select turned-off (and turned-on, for turning), tick
+/// rows, one action button with the count, removal asks
+/// first. Aloha's entries are its source kinds: LX
+/// sources, extensions and marked spider sources can be
+/// removed (a spider's mark goes back to automatic);
+/// turning also covers recommended channels and spider
+/// marks (music on, video off).
+private struct AlohaBatchSourcesPage: View {
+    enum Mode { case remove, turn }
+
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    let lxSources: LXSourceLibraryStore?
+    let extSources: ExtLibraryStore?
+    let mode: Mode
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: Set<String> = []
+    @State private var confirmsRemoval = false
+    @State private var marksRevision = 0
+
+    private var languageCode: String { AppLanguage.resolvedLanguage() }
+    private var accent: Color { settingsStore.settings.themeAccent }
+    private var channels: [CloudChannel] {
+        mode == .turn ? subscription.displayListing.channels : []
+    }
+    private var markedSpiders: [MusicSpiderRows.Row] {
+        _ = marksRevision
+        return MusicSpiderRows(sites: subscription.spiderSites,
+                               origin: subscription.spiderOrigin,
+                               marks: MusicSpiderMarks.all()).marked
+    }
+    private var spiderEntries: [MusicSpiderRows.Row] {
+        // Turning covers every spider site (on = marked
+        // music); removing only the marked ones.
+        guard mode == .turn, let origin = subscription.spiderOrigin else {
+            return markedSpiders
+        }
+        return subscription.spiderSites.map {
+            MusicSpiderRows.Row(site: $0, origin: origin)
+        }
+    }
+
+    private func channelID(_ channel: CloudChannel) -> String {
+        "channel:" + channel.id
+    }
+    private func spiderID(_ row: MusicSpiderRows.Row) -> String {
+        "spider:" + row.id
+    }
+    private func lxID(_ source: LXSource) -> String { "lx:" + source.id }
+    private func extID(_ ext: MusicExtension) -> String { "ext:" + ext.id }
+
+    private var allIDs: [String] {
+        channels.map(channelID) + spiderEntries.map(spiderID)
+            + (lxSources?.sources.map(lxID) ?? [])
+            + (extSources?.extensions.map(extID) ?? [])
+    }
+    private func isOn(_ id: String) -> Bool {
+        if id.hasPrefix("channel:") {
+            return settingsStore.isChannelEnabled(String(id.dropFirst(8)))
+        }
+        if id.hasPrefix("spider:") {
+            return MusicSpiderMarks.kind(String(id.dropFirst(7))) == .music
+        }
+        if id.hasPrefix("lx:") {
+            return lxSources?.sources.first { $0.id == String(id.dropFirst(3)) }?
+                .enabled ?? false
+        }
+        if id.hasPrefix("ext:") {
+            return extSources?.extensions.first { $0.id == String(id.dropFirst(4)) }?
+                .enabled ?? false
+        }
+        return false
+    }
+    private var count: Int { allIDs.filter(selection.contains).count }
+
+    var body: some View {
+        let all = !allIDs.isEmpty && count == allIDs.count
+        let off = allIDs.filter { !isOn($0) }
+        let on = allIDs.filter { isOn($0) }
+        Form {
+            Section {
+                Button {
+                    selection = all ? [] : Set(allIDs)
+                } label: {
+                    Label(L.string(all ? "sources.batch.deselectAll"
+                                   : "sources.batch.selectAll"),
+                          systemImage: all ? "circle" : "checkmark.circle")
+                }
+                if !off.isEmpty {
+                    Button { selection = Set(off) } label: {
+                        Label(L.string("sources.batch.selectOff"),
+                              systemImage: "pause.circle")
+                    }
+                }
+                if mode == .turn, !on.isEmpty {
+                    Button { selection = Set(on) } label: {
+                        Label(L.string("sources.batch.selectOn"),
+                              systemImage: "play.circle")
+                    }
+                }
+            }
+            .settingsGlassRows(store: settingsStore)
+
+            if !channels.isEmpty {
+                Section {
+                    ForEach(channels, id: \.id) { channel in
+                        row(id: channelID(channel),
+                            title: channel.displayName(languageCode: languageCode),
+                            value: L.string(settingsStore.isChannelEnabled(channel.id)
+                                ? "sources.manage.on" : "sources.manage.off"))
+                    }
+                } header: { Text(L.string("sources.recommended.title")) }
+                .settingsGlassRows(store: settingsStore)
+            }
+            if !spiderEntries.isEmpty {
+                Section {
+                    ForEach(spiderEntries) { entry in
+                        row(id: spiderID(entry), title: entry.site.name,
+                            value: L.string(isOn(spiderID(entry))
+                                ? "sources.batch.marked" : "sources.hide.hidden"))
+                    }
+                } header: { Text(L.string("sources.spiders.title")) }
+                .settingsGlassRows(store: settingsStore)
+            }
+            if let lxSources, !lxSources.sources.isEmpty {
+                Section {
+                    ForEach(lxSources.sources) { source in
+                        row(id: lxID(source), title: source.info.name,
+                            value: L.string(source.enabled
+                                ? "sources.manage.on" : "sources.manage.off"))
+                    }
+                } header: { Text(L.string("lx.title109")) }
+                .settingsGlassRows(store: settingsStore)
+            }
+            if let extSources, !extSources.extensions.isEmpty {
+                Section {
+                    ForEach(extSources.extensions) { ext in
+                        row(id: extID(ext), title: ext.name,
+                            value: L.string(ext.enabled
+                                ? "sources.manage.on" : "sources.manage.off"))
+                    }
+                } header: { Text(L.string("ext.title")) }
+                .settingsGlassRows(store: settingsStore)
+            }
+
+            Section {
+                if mode == .remove {
+                    Button(role: .destructive) {
+                        confirmsRemoval = true
+                    } label: {
+                        Label(String(format: L.string("sources.batch.removeCount"),
+                                     count),
+                              systemImage: "trash")
+                    }
+                    .disabled(count == 0)
+                } else {
+                    Button { turn(false) } label: {
+                        Label(String(format: L.string("sources.batch.turnOffCount"),
+                                     count),
+                              systemImage: "pause.circle")
+                    }
+                    .disabled(count == 0)
+                    Button { turn(true) } label: {
+                        Label(String(format: L.string("sources.batch.turnOnCount"),
+                                     count),
+                              systemImage: "play.circle")
+                    }
+                    .disabled(count == 0)
+                }
+            }
+            .settingsGlassRows(store: settingsStore)
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(L.string(mode == .remove
+            ? "sources.manage.removeBatch" : "sources.manage.turnBatch"))
+        .navigationBarTitleDisplayMode(.inline)
+        .alert(String(format: L.string("sources.batch.removeConfirm"), count),
+               isPresented: $confirmsRemoval) {
+            Button(L.string("plugin.sources.remove"), role: .destructive) {
+                remove()
+            }
+            Button(L.string("sources.cancel"), role: .cancel) {}
+        }
+    }
+
+    private func row(id: String, title: String, value: String) -> some View {
+        let selected = selection.contains(id)
+        return Button {
+            if selected { selection.remove(id) } else { selection.insert(id) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected
+                        ? AnyShapeStyle(mode == .remove ? Color.red : accent)
+                        : AnyShapeStyle(.secondary))
+                Text(title).lineLimit(1).foregroundStyle(.primary)
+                Spacer(minLength: 6)
+                Text(value).lineLimit(1).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityIdentifier("settings.subscription." + id)
+    }
+
+    private func turn(_ enabled: Bool) {
+        let chosen = selection
+        for channel in channels where chosen.contains(channelID(channel)) {
+            settingsStore.setChannel(channel.id, enabled: enabled)
+        }
+        for entry in spiderEntries where chosen.contains(spiderID(entry)) {
+            MusicSpiderMarks.set(enabled ? .music : .video, for: entry.id)
+        }
+        subscription.refreshSpiderRegistry()
+        marksRevision += 1
+        Task {
+            if let lxSources {
+                for source in lxSources.sources
+                where chosen.contains(lxID(source)) {
+                    await lxSources.setEnabled(source, enabled: enabled)
+                }
+            }
+            if let extSources {
+                for ext in extSources.extensions
+                where chosen.contains(extID(ext)) {
+                    await extSources.setEnabled(ext, enabled: enabled)
+                }
+            }
+        }
+    }
+
+    private func remove() {
+        let chosen = selection
+        for entry in markedSpiders where chosen.contains(spiderID(entry)) {
+            MusicSpiderMarks.set(.automatic, for: entry.id)
+        }
+        subscription.refreshSpiderRegistry()
+        Task {
+            if let lxSources {
+                for source in lxSources.sources
+                where chosen.contains(lxID(source)) {
+                    await lxSources.remove(source)
+                }
+            }
+            if let extSources {
+                for ext in extSources.extensions
+                where chosen.contains(extID(ext)) {
+                    await extSources.remove(ext)
+                }
+            }
+            dismiss()
+        }
+    }
+}
+
+
 
 /// Add a Source (Yingxia AddSourceSheet,
 /// SourcesLibraryView.swift:2319-2558), music kinds only:

@@ -442,6 +442,9 @@ final class LXSourceLibraryStore: ObservableObject {
     /// `refresh()` at startup. Later calls are no-ops — the user
     /// can always run "Update All" from settings.
     func startupUpdateCheck() async {
+        // Manage › Auto Update Sources off: no launch
+        // check (manual Update All still runs).
+        guard AlohaSourceAutoUpdate.isOn else { return }
         guard !didRunStartupUpdateCheck else { return }
         didRunStartupUpdateCheck = true
         _ = await checkForUpdates()

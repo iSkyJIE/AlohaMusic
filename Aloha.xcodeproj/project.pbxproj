@@ -56,21 +56,24 @@
 		20000000000000000000012E /* PlaybackStartWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000012E /* PlaybackStartWatch.swift */; };
 		20000000000000000000012F /* CoverImageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000012F /* CoverImageCache.swift */; };
 		200000000000000000000130 /* MusicServers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000130 /* MusicServers.swift */; };
-		200000000000000000000131 /* MusicServerLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000131 /* MusicServerLibrary.swift */; };
-		200000000000000000000132 /* MusicLocalLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000132 /* MusicLocalLibrary.swift */; };
-		200000000000000000000133 /* MusicPlaylistImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000133 /* MusicPlaylistImport.swift */; };
-		200000000000000000000134 /* MusicPlaylistReaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000134 /* MusicPlaylistReaders.swift */; };
-		200000000000000000000135 /* MusicPlaylistMatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000135 /* MusicPlaylistMatching.swift */; };
-		200000000000000000000136 /* MusicSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000136 /* MusicSound.swift */; };
-		200000000000000000000137 /* MusicLevelling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000137 /* MusicLevelling.swift */; };
-		200000000000000000000138 /* LookupDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000138 /* LookupDatabase.swift */; };
-		200000000000000000000139 /* MusicLikedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000139 /* MusicLikedLibrary.swift */; };
-		20000000000000000000013A /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013A /* SettingsBackup.swift */; };
-		20000000000000000000013B /* MusicPlayOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013B /* MusicPlayOrder.swift */; };
-		20000000000000000000013C /* MusicSpiderSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013C /* MusicSpiderSources.swift */; };
-		20000000000000000000013D /* MusicSpiderRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013D /* MusicSpiderRuntime.swift */; };
-		20000000000000000000013E /* AlohaAutoMixEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013E /* AlohaAutoMixEngine.swift */; };
-		20000000000000000000013F /* SongCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013F /* SongCache.swift */; };
+		200000000000000000000131 /* AlohaDriveCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000131 /* AlohaDriveCore.swift */; };
+		200000000000000000000132 /* AlohaDriveClients.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000132 /* AlohaDriveClients.swift */; };
+		200000000000000000000133 /* AlohaDriveLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000133 /* AlohaDriveLogin.swift */; };
+		200000000000000000000134 /* MusicServerLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000134 /* MusicServerLibrary.swift */; };
+		200000000000000000000135 /* MusicLocalLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000135 /* MusicLocalLibrary.swift */; };
+		200000000000000000000136 /* MusicPlaylistImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000136 /* MusicPlaylistImport.swift */; };
+		200000000000000000000137 /* MusicPlaylistReaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000137 /* MusicPlaylistReaders.swift */; };
+		200000000000000000000138 /* MusicPlaylistMatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000138 /* MusicPlaylistMatching.swift */; };
+		200000000000000000000139 /* MusicSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000139 /* MusicSound.swift */; };
+		20000000000000000000013A /* MusicLevelling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013A /* MusicLevelling.swift */; };
+		20000000000000000000013B /* LookupDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013B /* LookupDatabase.swift */; };
+		20000000000000000000013C /* MusicLikedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013C /* MusicLikedLibrary.swift */; };
+		20000000000000000000013D /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013D /* SettingsBackup.swift */; };
+		20000000000000000000013E /* MusicPlayOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013E /* MusicPlayOrder.swift */; };
+		20000000000000000000013F /* MusicSpiderSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013F /* MusicSpiderSources.swift */; };
+		200000000000000000000140 /* MusicSpiderRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000140 /* MusicSpiderRuntime.swift */; };
+		200000000000000000000141 /* AlohaAutoMixEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000141 /* AlohaAutoMixEngine.swift */; };
+		200000000000000000000142 /* SongCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000142 /* SongCache.swift */; };
 		200000000000000000000800 /* AlohaPluginEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000800 /* AlohaPluginEntry.swift */; };
 		200000000000000000000801 /* AlohaPluginWebPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000801 /* AlohaPluginWebPage.swift */; };
 		200000000000000000000802 /* AlohaModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000802 /* AlohaModule.swift */; };
@@ -123,41 +126,42 @@
 		200000000000000000000831 /* MusicLocalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000831 /* MusicLocalViews.swift */; };
 		200000000000000000000832 /* MusicOwnQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000832 /* MusicOwnQA.swift */; };
 		200000000000000000000833 /* MusicOwnViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000833 /* MusicOwnViews.swift */; };
-		200000000000000000000834 /* MusicOwnSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000834 /* MusicOwnSettings.swift */; };
-		200000000000000000000835 /* MusicSongPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000835 /* MusicSongPicker.swift */; };
-		200000000000000000000836 /* MusicPlaylistArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000836 /* MusicPlaylistArtwork.swift */; };
-		200000000000000000000837 /* MusicPlaylistPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000837 /* MusicPlaylistPrompt.swift */; };
-		200000000000000000000838 /* HeroDots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000838 /* HeroDots.swift */; };
-		200000000000000000000839 /* LiquidGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000839 /* LiquidGlass.swift */; };
-		20000000000000000000083A /* MusicAudioTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083A /* MusicAudioTap.swift */; };
-		20000000000000000000083B /* MusicLevellingMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083B /* MusicLevellingMedia.swift */; };
-		20000000000000000000083C /* MusicSoundController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083C /* MusicSoundController.swift */; };
-		20000000000000000000083D /* MusicSoundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083D /* MusicSoundView.swift */; };
-		20000000000000000000083E /* MusicFloatingLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083E /* MusicFloatingLyrics.swift */; };
-		20000000000000000000083F /* MusicLikedArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083F /* MusicLikedArtistsView.swift */; };
-		200000000000000000000840 /* KubaiIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000840 /* KubaiIcons.swift */; };
-		200000000000000000000841 /* AlohaDisclaimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000841 /* AlohaDisclaimer.swift */; };
-		200000000000000000000842 /* AlohaAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000842 /* AlohaAccounts.swift */; };
-		200000000000000000000843 /* AlohaPluginInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000843 /* AlohaPluginInstall.swift */; };
-		200000000000000000000844 /* AlohaPluginManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000844 /* AlohaPluginManifest.swift */; };
-		200000000000000000000845 /* AlohaPluginArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000845 /* AlohaPluginArchive.swift */; };
-		200000000000000000000846 /* AlohaPluginCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000846 /* AlohaPluginCrypto.swift */; };
-		200000000000000000000847 /* AlohaPluginHostPreload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000847 /* AlohaPluginHostPreload.swift */; };
-		200000000000000000000848 /* AlohaPluginStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000848 /* AlohaPluginStores.swift */; };
-		200000000000000000000849 /* AlohaPluginDecrypt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000849 /* AlohaPluginDecrypt.swift */; };
-		20000000000000000000084A /* AlohaPluginRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084A /* AlohaPluginRuntime.swift */; };
-		20000000000000000000084B /* AlohaPluginModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084B /* AlohaPluginModels.swift */; };
-		20000000000000000000084C /* AlohaScriptPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084C /* AlohaScriptPlatform.swift */; };
-		20000000000000000000084D /* AlohaPluginManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084D /* AlohaPluginManager.swift */; };
-		20000000000000000000084E /* AlohaPluginInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084E /* AlohaPluginInterface.swift */; };
-		20000000000000000000084F /* AlohaPlatformMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084F /* AlohaPlatformMark.swift */; };
-		200000000000000000000850 /* AlohaPluginBrowse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000850 /* AlohaPluginBrowse.swift */; };
-		200000000000000000000851 /* AlohaListeningReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000851 /* AlohaListeningReport.swift */; };
-		200000000000000000000852 /* AlohaLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000852 /* AlohaLibraryView.swift */; };
-		200000000000000000000853 /* AlohaCodaPlayerSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000853 /* AlohaCodaPlayerSkin.swift */; };
-		200000000000000000000854 /* AlohaCoverFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000854 /* AlohaCoverFlow.swift */; };
-		200000000000000000000855 /* AlohaLiquidGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000855 /* AlohaLiquidGlassTabBar.swift */; };
-		200000000000000000000856 /* SongCachePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000856 /* SongCachePlayback.swift */; };
+		200000000000000000000834 /* AlohaDrivePages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000834 /* AlohaDrivePages.swift */; };
+		200000000000000000000835 /* MusicOwnSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000835 /* MusicOwnSettings.swift */; };
+		200000000000000000000836 /* MusicSongPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000836 /* MusicSongPicker.swift */; };
+		200000000000000000000837 /* MusicPlaylistArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000837 /* MusicPlaylistArtwork.swift */; };
+		200000000000000000000838 /* MusicPlaylistPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000838 /* MusicPlaylistPrompt.swift */; };
+		200000000000000000000839 /* HeroDots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000839 /* HeroDots.swift */; };
+		20000000000000000000083A /* LiquidGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083A /* LiquidGlass.swift */; };
+		20000000000000000000083B /* MusicAudioTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083B /* MusicAudioTap.swift */; };
+		20000000000000000000083C /* MusicLevellingMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083C /* MusicLevellingMedia.swift */; };
+		20000000000000000000083D /* MusicSoundController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083D /* MusicSoundController.swift */; };
+		20000000000000000000083E /* MusicSoundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083E /* MusicSoundView.swift */; };
+		20000000000000000000083F /* MusicFloatingLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083F /* MusicFloatingLyrics.swift */; };
+		200000000000000000000840 /* MusicLikedArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000840 /* MusicLikedArtistsView.swift */; };
+		200000000000000000000841 /* KubaiIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000841 /* KubaiIcons.swift */; };
+		200000000000000000000842 /* AlohaDisclaimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000842 /* AlohaDisclaimer.swift */; };
+		200000000000000000000843 /* AlohaAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000843 /* AlohaAccounts.swift */; };
+		200000000000000000000844 /* AlohaPluginInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000844 /* AlohaPluginInstall.swift */; };
+		200000000000000000000845 /* AlohaPluginManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000845 /* AlohaPluginManifest.swift */; };
+		200000000000000000000846 /* AlohaPluginArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000846 /* AlohaPluginArchive.swift */; };
+		200000000000000000000847 /* AlohaPluginCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000847 /* AlohaPluginCrypto.swift */; };
+		200000000000000000000848 /* AlohaPluginHostPreload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000848 /* AlohaPluginHostPreload.swift */; };
+		200000000000000000000849 /* AlohaPluginStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000849 /* AlohaPluginStores.swift */; };
+		20000000000000000000084A /* AlohaPluginDecrypt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084A /* AlohaPluginDecrypt.swift */; };
+		20000000000000000000084B /* AlohaPluginRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084B /* AlohaPluginRuntime.swift */; };
+		20000000000000000000084C /* AlohaPluginModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084C /* AlohaPluginModels.swift */; };
+		20000000000000000000084D /* AlohaScriptPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084D /* AlohaScriptPlatform.swift */; };
+		20000000000000000000084E /* AlohaPluginManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084E /* AlohaPluginManager.swift */; };
+		20000000000000000000084F /* AlohaPluginInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084F /* AlohaPluginInterface.swift */; };
+		200000000000000000000850 /* AlohaPlatformMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000850 /* AlohaPlatformMark.swift */; };
+		200000000000000000000851 /* AlohaPluginBrowse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000851 /* AlohaPluginBrowse.swift */; };
+		200000000000000000000852 /* AlohaListeningReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000852 /* AlohaListeningReport.swift */; };
+		200000000000000000000853 /* AlohaLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000853 /* AlohaLibraryView.swift */; };
+		200000000000000000000854 /* AlohaCodaPlayerSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000854 /* AlohaCodaPlayerSkin.swift */; };
+		200000000000000000000855 /* AlohaCoverFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000855 /* AlohaCoverFlow.swift */; };
+		200000000000000000000856 /* AlohaLiquidGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000856 /* AlohaLiquidGlassTabBar.swift */; };
+		200000000000000000000857 /* SongCachePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000857 /* SongCachePlayback.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000000C00 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -224,106 +228,110 @@
 		20000000000000000000202E /* PlaybackStartWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000012E /* PlaybackStartWatch.swift */; };
 		20000000000000000000202F /* CoverImageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000012F /* CoverImageCache.swift */; };
 		200000000000000000002030 /* MusicServers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000130 /* MusicServers.swift */; };
-		200000000000000000002031 /* MusicServerLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000131 /* MusicServerLibrary.swift */; };
-		200000000000000000002032 /* MusicLocalLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000132 /* MusicLocalLibrary.swift */; };
-		200000000000000000002033 /* MusicPlaylistImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000133 /* MusicPlaylistImport.swift */; };
-		200000000000000000002034 /* MusicPlaylistReaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000134 /* MusicPlaylistReaders.swift */; };
-		200000000000000000002035 /* MusicPlaylistMatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000135 /* MusicPlaylistMatching.swift */; };
-		200000000000000000002036 /* MusicSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000136 /* MusicSound.swift */; };
-		200000000000000000002037 /* MusicLevelling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000137 /* MusicLevelling.swift */; };
-		200000000000000000002038 /* LookupDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000138 /* LookupDatabase.swift */; };
-		200000000000000000002039 /* MusicLikedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000139 /* MusicLikedLibrary.swift */; };
-		20000000000000000000203A /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013A /* SettingsBackup.swift */; };
-		20000000000000000000203B /* MusicPlayOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013B /* MusicPlayOrder.swift */; };
-		20000000000000000000203C /* MusicSpiderSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013C /* MusicSpiderSources.swift */; };
-		20000000000000000000203D /* MusicSpiderRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013D /* MusicSpiderRuntime.swift */; };
-		20000000000000000000203E /* AlohaAutoMixEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013E /* AlohaAutoMixEngine.swift */; };
-		20000000000000000000203F /* SongCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013F /* SongCache.swift */; };
-		200000000000000000002040 /* AlohaPluginWebPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000801 /* AlohaPluginWebPage.swift */; };
-		200000000000000000002041 /* AlohaContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000803 /* AlohaContext.swift */; };
-		200000000000000000002042 /* AlohaHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000804 /* AlohaHomeView.swift */; };
-		200000000000000000002043 /* PlayerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000805 /* PlayerViewModel.swift */; };
-		200000000000000000002044 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000806 /* Localization.swift */; };
-		200000000000000000002045 /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000807 /* NowPlayingView.swift */; };
-		200000000000000000002046 /* VideoPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000808 /* VideoPlayerView.swift */; };
-		200000000000000000002047 /* PluginSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000809 /* PluginSettingsStore.swift */; };
-		200000000000000000002048 /* CloudMusicSubscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080A /* CloudMusicSubscription.swift */; };
-		200000000000000000002049 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080B /* SettingsView.swift */; };
-		20000000000000000000204A /* AlohaAutoMix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080C /* AlohaAutoMix.swift */; };
-		20000000000000000000204B /* AlohaAutoMixPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080D /* AlohaAutoMixPlanner.swift */; };
-		20000000000000000000204C /* MusicPlayOrderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080E /* MusicPlayOrderView.swift */; };
-		20000000000000000000204D /* MusicSpiderSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080F /* MusicSpiderSourcesView.swift */; };
-		20000000000000000000204E /* MusicSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000810 /* MusicSearchView.swift */; };
-		20000000000000000000204F /* LXHostAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000811 /* LXHostAPI.swift */; };
-		200000000000000000002050 /* JSCSourceRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000812 /* JSCSourceRuntime.swift */; };
-		200000000000000000002051 /* JSSpiderClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000813 /* JSSpiderClient.swift */; };
-		200000000000000000002052 /* LXMusicProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000814 /* LXMusicProvider.swift */; };
-		200000000000000000002053 /* LXSourceLibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000815 /* LXSourceLibraryStore.swift */; };
-		200000000000000000002054 /* MusicProbeInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000816 /* MusicProbeInspector.swift */; };
-		200000000000000000002055 /* LXSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000817 /* LXSourcesView.swift */; };
-		200000000000000000002056 /* MusicBrowseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000818 /* MusicBrowseView.swift */; };
-		200000000000000000002057 /* MusicCollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000819 /* MusicCollectionView.swift */; };
-		200000000000000000002058 /* MusicArtistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081A /* MusicArtistView.swift */; };
-		200000000000000000002059 /* AppleMusicAlbumView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081B /* AppleMusicAlbumView.swift */; };
-		20000000000000000000205A /* FavoritesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081C /* FavoritesView.swift */; };
-		20000000000000000000205B /* ExtHostAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081D /* ExtHostAPI.swift */; };
-		20000000000000000000205C /* ExtRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081E /* ExtRuntime.swift */; };
-		20000000000000000000205D /* ExtLXBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081F /* ExtLXBridge.swift */; };
-		20000000000000000000205E /* ExtProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000820 /* ExtProvider.swift */; };
-		20000000000000000000205F /* ExtLibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000821 /* ExtLibraryStore.swift */; };
-		200000000000000000002060 /* ExtSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000822 /* ExtSourcesView.swift */; };
-		200000000000000000002061 /* LyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000823 /* LyricsView.swift */; };
-		200000000000000000002062 /* LyricsAppearanceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000824 /* LyricsAppearanceView.swift */; };
-		200000000000000000002063 /* LyricsPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000825 /* LyricsPickerView.swift */; };
-		200000000000000000002064 /* SavedCoverImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000826 /* SavedCoverImage.swift */; };
-		200000000000000000002065 /* RecentSearches.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000827 /* RecentSearches.swift */; };
-		200000000000000000002066 /* MusicDownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000828 /* MusicDownloadsView.swift */; };
-		200000000000000000002067 /* MusicPlayerSkins.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000829 /* MusicPlayerSkins.swift */; };
-		200000000000000000002068 /* GlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082A /* GlassKit.swift */; };
-		200000000000000000002069 /* LiveScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082B /* LiveScene.swift */; };
-		20000000000000000000206A /* TurntableStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082C /* TurntableStage.swift */; };
-		20000000000000000000206B /* ColorThemes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082D /* ColorThemes.swift */; };
-		20000000000000000000206C /* CachedCoverImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082E /* CachedCoverImage.swift */; };
-		20000000000000000000206D /* MusicPlaylistImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082F /* MusicPlaylistImportView.swift */; };
-		20000000000000000000206E /* MusicServerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000830 /* MusicServerViews.swift */; };
-		20000000000000000000206F /* MusicLocalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000831 /* MusicLocalViews.swift */; };
-		200000000000000000002070 /* MusicOwnQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000832 /* MusicOwnQA.swift */; };
-		200000000000000000002071 /* MusicOwnViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000833 /* MusicOwnViews.swift */; };
-		200000000000000000002072 /* MusicOwnSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000834 /* MusicOwnSettings.swift */; };
-		200000000000000000002073 /* MusicSongPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000835 /* MusicSongPicker.swift */; };
-		200000000000000000002074 /* MusicPlaylistArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000836 /* MusicPlaylistArtwork.swift */; };
-		200000000000000000002075 /* MusicPlaylistPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000837 /* MusicPlaylistPrompt.swift */; };
-		200000000000000000002076 /* HeroDots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000838 /* HeroDots.swift */; };
-		200000000000000000002077 /* LiquidGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000839 /* LiquidGlass.swift */; };
-		200000000000000000002078 /* MusicAudioTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083A /* MusicAudioTap.swift */; };
-		200000000000000000002079 /* MusicLevellingMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083B /* MusicLevellingMedia.swift */; };
-		20000000000000000000207A /* MusicSoundController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083C /* MusicSoundController.swift */; };
-		20000000000000000000207B /* MusicSoundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083D /* MusicSoundView.swift */; };
-		20000000000000000000207C /* MusicFloatingLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083E /* MusicFloatingLyrics.swift */; };
-		20000000000000000000207D /* MusicLikedArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083F /* MusicLikedArtistsView.swift */; };
-		20000000000000000000207E /* KubaiIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000840 /* KubaiIcons.swift */; };
-		20000000000000000000207F /* AlohaDisclaimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000841 /* AlohaDisclaimer.swift */; };
-		200000000000000000002080 /* AlohaAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000842 /* AlohaAccounts.swift */; };
-		200000000000000000002081 /* AlohaPluginInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000843 /* AlohaPluginInstall.swift */; };
-		200000000000000000002082 /* AlohaPluginManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000844 /* AlohaPluginManifest.swift */; };
-		200000000000000000002083 /* AlohaPluginArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000845 /* AlohaPluginArchive.swift */; };
-		200000000000000000002084 /* AlohaPluginCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000846 /* AlohaPluginCrypto.swift */; };
-		200000000000000000002085 /* AlohaPluginHostPreload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000847 /* AlohaPluginHostPreload.swift */; };
-		200000000000000000002086 /* AlohaPluginStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000848 /* AlohaPluginStores.swift */; };
-		200000000000000000002087 /* AlohaPluginDecrypt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000849 /* AlohaPluginDecrypt.swift */; };
-		200000000000000000002088 /* AlohaPluginRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084A /* AlohaPluginRuntime.swift */; };
-		200000000000000000002089 /* AlohaPluginModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084B /* AlohaPluginModels.swift */; };
-		20000000000000000000208A /* AlohaScriptPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084C /* AlohaScriptPlatform.swift */; };
-		20000000000000000000208B /* AlohaPluginManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084D /* AlohaPluginManager.swift */; };
-		20000000000000000000208C /* AlohaPluginInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084E /* AlohaPluginInterface.swift */; };
-		20000000000000000000208D /* AlohaPlatformMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084F /* AlohaPlatformMark.swift */; };
-		20000000000000000000208E /* AlohaPluginBrowse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000850 /* AlohaPluginBrowse.swift */; };
-		20000000000000000000208F /* AlohaListeningReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000851 /* AlohaListeningReport.swift */; };
-		200000000000000000002090 /* AlohaLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000852 /* AlohaLibraryView.swift */; };
-		200000000000000000002091 /* AlohaCodaPlayerSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000853 /* AlohaCodaPlayerSkin.swift */; };
-		200000000000000000002092 /* AlohaCoverFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000854 /* AlohaCoverFlow.swift */; };
-		200000000000000000002093 /* AlohaLiquidGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000855 /* AlohaLiquidGlassTabBar.swift */; };
-		200000000000000000002094 /* SongCachePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000856 /* SongCachePlayback.swift */; };
+		200000000000000000002031 /* AlohaDriveCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000131 /* AlohaDriveCore.swift */; };
+		200000000000000000002032 /* AlohaDriveClients.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000132 /* AlohaDriveClients.swift */; };
+		200000000000000000002033 /* AlohaDriveLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000133 /* AlohaDriveLogin.swift */; };
+		200000000000000000002034 /* MusicServerLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000134 /* MusicServerLibrary.swift */; };
+		200000000000000000002035 /* MusicLocalLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000135 /* MusicLocalLibrary.swift */; };
+		200000000000000000002036 /* MusicPlaylistImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000136 /* MusicPlaylistImport.swift */; };
+		200000000000000000002037 /* MusicPlaylistReaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000137 /* MusicPlaylistReaders.swift */; };
+		200000000000000000002038 /* MusicPlaylistMatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000138 /* MusicPlaylistMatching.swift */; };
+		200000000000000000002039 /* MusicSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000139 /* MusicSound.swift */; };
+		20000000000000000000203A /* MusicLevelling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013A /* MusicLevelling.swift */; };
+		20000000000000000000203B /* LookupDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013B /* LookupDatabase.swift */; };
+		20000000000000000000203C /* MusicLikedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013C /* MusicLikedLibrary.swift */; };
+		20000000000000000000203D /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013D /* SettingsBackup.swift */; };
+		20000000000000000000203E /* MusicPlayOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013E /* MusicPlayOrder.swift */; };
+		20000000000000000000203F /* MusicSpiderSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000013F /* MusicSpiderSources.swift */; };
+		200000000000000000002040 /* MusicSpiderRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000140 /* MusicSpiderRuntime.swift */; };
+		200000000000000000002041 /* AlohaAutoMixEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000141 /* AlohaAutoMixEngine.swift */; };
+		200000000000000000002042 /* SongCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000142 /* SongCache.swift */; };
+		200000000000000000002043 /* AlohaPluginWebPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000801 /* AlohaPluginWebPage.swift */; };
+		200000000000000000002044 /* AlohaContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000803 /* AlohaContext.swift */; };
+		200000000000000000002045 /* AlohaHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000804 /* AlohaHomeView.swift */; };
+		200000000000000000002046 /* PlayerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000805 /* PlayerViewModel.swift */; };
+		200000000000000000002047 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000806 /* Localization.swift */; };
+		200000000000000000002048 /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000807 /* NowPlayingView.swift */; };
+		200000000000000000002049 /* VideoPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000808 /* VideoPlayerView.swift */; };
+		20000000000000000000204A /* PluginSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000809 /* PluginSettingsStore.swift */; };
+		20000000000000000000204B /* CloudMusicSubscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080A /* CloudMusicSubscription.swift */; };
+		20000000000000000000204C /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080B /* SettingsView.swift */; };
+		20000000000000000000204D /* AlohaAutoMix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080C /* AlohaAutoMix.swift */; };
+		20000000000000000000204E /* AlohaAutoMixPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080D /* AlohaAutoMixPlanner.swift */; };
+		20000000000000000000204F /* MusicPlayOrderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080E /* MusicPlayOrderView.swift */; };
+		200000000000000000002050 /* MusicSpiderSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000080F /* MusicSpiderSourcesView.swift */; };
+		200000000000000000002051 /* MusicSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000810 /* MusicSearchView.swift */; };
+		200000000000000000002052 /* LXHostAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000811 /* LXHostAPI.swift */; };
+		200000000000000000002053 /* JSCSourceRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000812 /* JSCSourceRuntime.swift */; };
+		200000000000000000002054 /* JSSpiderClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000813 /* JSSpiderClient.swift */; };
+		200000000000000000002055 /* LXMusicProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000814 /* LXMusicProvider.swift */; };
+		200000000000000000002056 /* LXSourceLibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000815 /* LXSourceLibraryStore.swift */; };
+		200000000000000000002057 /* MusicProbeInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000816 /* MusicProbeInspector.swift */; };
+		200000000000000000002058 /* LXSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000817 /* LXSourcesView.swift */; };
+		200000000000000000002059 /* MusicBrowseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000818 /* MusicBrowseView.swift */; };
+		20000000000000000000205A /* MusicCollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000819 /* MusicCollectionView.swift */; };
+		20000000000000000000205B /* MusicArtistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081A /* MusicArtistView.swift */; };
+		20000000000000000000205C /* AppleMusicAlbumView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081B /* AppleMusicAlbumView.swift */; };
+		20000000000000000000205D /* FavoritesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081C /* FavoritesView.swift */; };
+		20000000000000000000205E /* ExtHostAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081D /* ExtHostAPI.swift */; };
+		20000000000000000000205F /* ExtRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081E /* ExtRuntime.swift */; };
+		200000000000000000002060 /* ExtLXBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000081F /* ExtLXBridge.swift */; };
+		200000000000000000002061 /* ExtProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000820 /* ExtProvider.swift */; };
+		200000000000000000002062 /* ExtLibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000821 /* ExtLibraryStore.swift */; };
+		200000000000000000002063 /* ExtSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000822 /* ExtSourcesView.swift */; };
+		200000000000000000002064 /* LyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000823 /* LyricsView.swift */; };
+		200000000000000000002065 /* LyricsAppearanceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000824 /* LyricsAppearanceView.swift */; };
+		200000000000000000002066 /* LyricsPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000825 /* LyricsPickerView.swift */; };
+		200000000000000000002067 /* SavedCoverImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000826 /* SavedCoverImage.swift */; };
+		200000000000000000002068 /* RecentSearches.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000827 /* RecentSearches.swift */; };
+		200000000000000000002069 /* MusicDownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000828 /* MusicDownloadsView.swift */; };
+		20000000000000000000206A /* MusicPlayerSkins.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000829 /* MusicPlayerSkins.swift */; };
+		20000000000000000000206B /* GlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082A /* GlassKit.swift */; };
+		20000000000000000000206C /* LiveScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082B /* LiveScene.swift */; };
+		20000000000000000000206D /* TurntableStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082C /* TurntableStage.swift */; };
+		20000000000000000000206E /* ColorThemes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082D /* ColorThemes.swift */; };
+		20000000000000000000206F /* CachedCoverImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082E /* CachedCoverImage.swift */; };
+		200000000000000000002070 /* MusicPlaylistImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000082F /* MusicPlaylistImportView.swift */; };
+		200000000000000000002071 /* MusicServerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000830 /* MusicServerViews.swift */; };
+		200000000000000000002072 /* MusicLocalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000831 /* MusicLocalViews.swift */; };
+		200000000000000000002073 /* MusicOwnQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000832 /* MusicOwnQA.swift */; };
+		200000000000000000002074 /* MusicOwnViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000833 /* MusicOwnViews.swift */; };
+		200000000000000000002075 /* AlohaDrivePages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000834 /* AlohaDrivePages.swift */; };
+		200000000000000000002076 /* MusicOwnSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000835 /* MusicOwnSettings.swift */; };
+		200000000000000000002077 /* MusicSongPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000836 /* MusicSongPicker.swift */; };
+		200000000000000000002078 /* MusicPlaylistArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000837 /* MusicPlaylistArtwork.swift */; };
+		200000000000000000002079 /* MusicPlaylistPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000838 /* MusicPlaylistPrompt.swift */; };
+		20000000000000000000207A /* HeroDots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000839 /* HeroDots.swift */; };
+		20000000000000000000207B /* LiquidGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083A /* LiquidGlass.swift */; };
+		20000000000000000000207C /* MusicAudioTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083B /* MusicAudioTap.swift */; };
+		20000000000000000000207D /* MusicLevellingMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083C /* MusicLevellingMedia.swift */; };
+		20000000000000000000207E /* MusicSoundController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083D /* MusicSoundController.swift */; };
+		20000000000000000000207F /* MusicSoundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083E /* MusicSoundView.swift */; };
+		200000000000000000002080 /* MusicFloatingLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000083F /* MusicFloatingLyrics.swift */; };
+		200000000000000000002081 /* MusicLikedArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000840 /* MusicLikedArtistsView.swift */; };
+		200000000000000000002082 /* KubaiIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000841 /* KubaiIcons.swift */; };
+		200000000000000000002083 /* AlohaDisclaimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000842 /* AlohaDisclaimer.swift */; };
+		200000000000000000002084 /* AlohaAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000843 /* AlohaAccounts.swift */; };
+		200000000000000000002085 /* AlohaPluginInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000844 /* AlohaPluginInstall.swift */; };
+		200000000000000000002086 /* AlohaPluginManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000845 /* AlohaPluginManifest.swift */; };
+		200000000000000000002087 /* AlohaPluginArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000846 /* AlohaPluginArchive.swift */; };
+		200000000000000000002088 /* AlohaPluginCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000847 /* AlohaPluginCrypto.swift */; };
+		200000000000000000002089 /* AlohaPluginHostPreload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000848 /* AlohaPluginHostPreload.swift */; };
+		20000000000000000000208A /* AlohaPluginStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000849 /* AlohaPluginStores.swift */; };
+		20000000000000000000208B /* AlohaPluginDecrypt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084A /* AlohaPluginDecrypt.swift */; };
+		20000000000000000000208C /* AlohaPluginRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084B /* AlohaPluginRuntime.swift */; };
+		20000000000000000000208D /* AlohaPluginModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084C /* AlohaPluginModels.swift */; };
+		20000000000000000000208E /* AlohaScriptPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084D /* AlohaScriptPlatform.swift */; };
+		20000000000000000000208F /* AlohaPluginManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084E /* AlohaPluginManager.swift */; };
+		200000000000000000002090 /* AlohaPluginInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30000000000000000000084F /* AlohaPluginInterface.swift */; };
+		200000000000000000002091 /* AlohaPlatformMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000850 /* AlohaPlatformMark.swift */; };
+		200000000000000000002092 /* AlohaPluginBrowse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000851 /* AlohaPluginBrowse.swift */; };
+		200000000000000000002093 /* AlohaListeningReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000852 /* AlohaListeningReport.swift */; };
+		200000000000000000002094 /* AlohaLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000853 /* AlohaLibraryView.swift */; };
+		200000000000000000002095 /* AlohaCodaPlayerSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000854 /* AlohaCodaPlayerSkin.swift */; };
+		200000000000000000002096 /* AlohaCoverFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000855 /* AlohaCoverFlow.swift */; };
+		200000000000000000002097 /* AlohaLiquidGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000856 /* AlohaLiquidGlassTabBar.swift */; };
+		200000000000000000002098 /* SongCachePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000857 /* SongCachePlayback.swift */; };
 		200000000000000000002F00 /* MusicSound.c in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000400 /* MusicSound.c */; };
 		200000000000000000002F01 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000002F10 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
@@ -393,21 +401,24 @@
 		30000000000000000000012E /* PlaybackStartWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackStartWatch.swift; sourceTree = "<group>"; };
 		30000000000000000000012F /* CoverImageCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverImageCache.swift; sourceTree = "<group>"; };
 		300000000000000000000130 /* MusicServers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicServers.swift; sourceTree = "<group>"; };
-		300000000000000000000131 /* MusicServerLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicServerLibrary.swift; sourceTree = "<group>"; };
-		300000000000000000000132 /* MusicLocalLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLocalLibrary.swift; sourceTree = "<group>"; };
-		300000000000000000000133 /* MusicPlaylistImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistImport.swift; sourceTree = "<group>"; };
-		300000000000000000000134 /* MusicPlaylistReaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistReaders.swift; sourceTree = "<group>"; };
-		300000000000000000000135 /* MusicPlaylistMatching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistMatching.swift; sourceTree = "<group>"; };
-		300000000000000000000136 /* MusicSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSound.swift; sourceTree = "<group>"; };
-		300000000000000000000137 /* MusicLevelling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLevelling.swift; sourceTree = "<group>"; };
-		300000000000000000000138 /* LookupDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookupDatabase.swift; sourceTree = "<group>"; };
-		300000000000000000000139 /* MusicLikedLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLikedLibrary.swift; sourceTree = "<group>"; };
-		30000000000000000000013A /* SettingsBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackup.swift; sourceTree = "<group>"; };
-		30000000000000000000013B /* MusicPlayOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayOrder.swift; sourceTree = "<group>"; };
-		30000000000000000000013C /* MusicSpiderSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSpiderSources.swift; sourceTree = "<group>"; };
-		30000000000000000000013D /* MusicSpiderRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSpiderRuntime.swift; sourceTree = "<group>"; };
-		30000000000000000000013E /* AlohaAutoMixEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaAutoMixEngine.swift; sourceTree = "<group>"; };
-		30000000000000000000013F /* SongCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongCache.swift; sourceTree = "<group>"; };
+		300000000000000000000131 /* AlohaDriveCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaDriveCore.swift; sourceTree = "<group>"; };
+		300000000000000000000132 /* AlohaDriveClients.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaDriveClients.swift; sourceTree = "<group>"; };
+		300000000000000000000133 /* AlohaDriveLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaDriveLogin.swift; sourceTree = "<group>"; };
+		300000000000000000000134 /* MusicServerLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicServerLibrary.swift; sourceTree = "<group>"; };
+		300000000000000000000135 /* MusicLocalLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLocalLibrary.swift; sourceTree = "<group>"; };
+		300000000000000000000136 /* MusicPlaylistImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistImport.swift; sourceTree = "<group>"; };
+		300000000000000000000137 /* MusicPlaylistReaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistReaders.swift; sourceTree = "<group>"; };
+		300000000000000000000138 /* MusicPlaylistMatching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistMatching.swift; sourceTree = "<group>"; };
+		300000000000000000000139 /* MusicSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSound.swift; sourceTree = "<group>"; };
+		30000000000000000000013A /* MusicLevelling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLevelling.swift; sourceTree = "<group>"; };
+		30000000000000000000013B /* LookupDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookupDatabase.swift; sourceTree = "<group>"; };
+		30000000000000000000013C /* MusicLikedLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLikedLibrary.swift; sourceTree = "<group>"; };
+		30000000000000000000013D /* SettingsBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackup.swift; sourceTree = "<group>"; };
+		30000000000000000000013E /* MusicPlayOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayOrder.swift; sourceTree = "<group>"; };
+		30000000000000000000013F /* MusicSpiderSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSpiderSources.swift; sourceTree = "<group>"; };
+		300000000000000000000140 /* MusicSpiderRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSpiderRuntime.swift; sourceTree = "<group>"; };
+		300000000000000000000141 /* AlohaAutoMixEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaAutoMixEngine.swift; sourceTree = "<group>"; };
+		300000000000000000000142 /* SongCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongCache.swift; sourceTree = "<group>"; };
 		300000000000000000000800 /* AlohaPluginEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginEntry.swift; sourceTree = "<group>"; };
 		300000000000000000000801 /* AlohaPluginWebPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginWebPage.swift; sourceTree = "<group>"; };
 		300000000000000000000802 /* AlohaModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaModule.swift; sourceTree = "<group>"; };
@@ -460,41 +471,42 @@
 		300000000000000000000831 /* MusicLocalViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLocalViews.swift; sourceTree = "<group>"; };
 		300000000000000000000832 /* MusicOwnQA.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicOwnQA.swift; sourceTree = "<group>"; };
 		300000000000000000000833 /* MusicOwnViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicOwnViews.swift; sourceTree = "<group>"; };
-		300000000000000000000834 /* MusicOwnSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicOwnSettings.swift; sourceTree = "<group>"; };
-		300000000000000000000835 /* MusicSongPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSongPicker.swift; sourceTree = "<group>"; };
-		300000000000000000000836 /* MusicPlaylistArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistArtwork.swift; sourceTree = "<group>"; };
-		300000000000000000000837 /* MusicPlaylistPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistPrompt.swift; sourceTree = "<group>"; };
-		300000000000000000000838 /* HeroDots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeroDots.swift; sourceTree = "<group>"; };
-		300000000000000000000839 /* LiquidGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlass.swift; sourceTree = "<group>"; };
-		30000000000000000000083A /* MusicAudioTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicAudioTap.swift; sourceTree = "<group>"; };
-		30000000000000000000083B /* MusicLevellingMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLevellingMedia.swift; sourceTree = "<group>"; };
-		30000000000000000000083C /* MusicSoundController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSoundController.swift; sourceTree = "<group>"; };
-		30000000000000000000083D /* MusicSoundView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSoundView.swift; sourceTree = "<group>"; };
-		30000000000000000000083E /* MusicFloatingLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicFloatingLyrics.swift; sourceTree = "<group>"; };
-		30000000000000000000083F /* MusicLikedArtistsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLikedArtistsView.swift; sourceTree = "<group>"; };
-		300000000000000000000840 /* KubaiIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KubaiIcons.swift; sourceTree = "<group>"; };
-		300000000000000000000841 /* AlohaDisclaimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaDisclaimer.swift; sourceTree = "<group>"; };
-		300000000000000000000842 /* AlohaAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaAccounts.swift; sourceTree = "<group>"; };
-		300000000000000000000843 /* AlohaPluginInstall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginInstall.swift; sourceTree = "<group>"; };
-		300000000000000000000844 /* AlohaPluginManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginManifest.swift; sourceTree = "<group>"; };
-		300000000000000000000845 /* AlohaPluginArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginArchive.swift; sourceTree = "<group>"; };
-		300000000000000000000846 /* AlohaPluginCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginCrypto.swift; sourceTree = "<group>"; };
-		300000000000000000000847 /* AlohaPluginHostPreload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginHostPreload.swift; sourceTree = "<group>"; };
-		300000000000000000000848 /* AlohaPluginStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginStores.swift; sourceTree = "<group>"; };
-		300000000000000000000849 /* AlohaPluginDecrypt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginDecrypt.swift; sourceTree = "<group>"; };
-		30000000000000000000084A /* AlohaPluginRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginRuntime.swift; sourceTree = "<group>"; };
-		30000000000000000000084B /* AlohaPluginModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginModels.swift; sourceTree = "<group>"; };
-		30000000000000000000084C /* AlohaScriptPlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaScriptPlatform.swift; sourceTree = "<group>"; };
-		30000000000000000000084D /* AlohaPluginManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginManager.swift; sourceTree = "<group>"; };
-		30000000000000000000084E /* AlohaPluginInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginInterface.swift; sourceTree = "<group>"; };
-		30000000000000000000084F /* AlohaPlatformMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPlatformMark.swift; sourceTree = "<group>"; };
-		300000000000000000000850 /* AlohaPluginBrowse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginBrowse.swift; sourceTree = "<group>"; };
-		300000000000000000000851 /* AlohaListeningReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaListeningReport.swift; sourceTree = "<group>"; };
-		300000000000000000000852 /* AlohaLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaLibraryView.swift; sourceTree = "<group>"; };
-		300000000000000000000853 /* AlohaCodaPlayerSkin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaCodaPlayerSkin.swift; sourceTree = "<group>"; };
-		300000000000000000000854 /* AlohaCoverFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaCoverFlow.swift; sourceTree = "<group>"; };
-		300000000000000000000855 /* AlohaLiquidGlassTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaLiquidGlassTabBar.swift; sourceTree = "<group>"; };
-		300000000000000000000856 /* SongCachePlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongCachePlayback.swift; sourceTree = "<group>"; };
+		300000000000000000000834 /* AlohaDrivePages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaDrivePages.swift; sourceTree = "<group>"; };
+		300000000000000000000835 /* MusicOwnSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicOwnSettings.swift; sourceTree = "<group>"; };
+		300000000000000000000836 /* MusicSongPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSongPicker.swift; sourceTree = "<group>"; };
+		300000000000000000000837 /* MusicPlaylistArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistArtwork.swift; sourceTree = "<group>"; };
+		300000000000000000000838 /* MusicPlaylistPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistPrompt.swift; sourceTree = "<group>"; };
+		300000000000000000000839 /* HeroDots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeroDots.swift; sourceTree = "<group>"; };
+		30000000000000000000083A /* LiquidGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlass.swift; sourceTree = "<group>"; };
+		30000000000000000000083B /* MusicAudioTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicAudioTap.swift; sourceTree = "<group>"; };
+		30000000000000000000083C /* MusicLevellingMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLevellingMedia.swift; sourceTree = "<group>"; };
+		30000000000000000000083D /* MusicSoundController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSoundController.swift; sourceTree = "<group>"; };
+		30000000000000000000083E /* MusicSoundView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSoundView.swift; sourceTree = "<group>"; };
+		30000000000000000000083F /* MusicFloatingLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicFloatingLyrics.swift; sourceTree = "<group>"; };
+		300000000000000000000840 /* MusicLikedArtistsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLikedArtistsView.swift; sourceTree = "<group>"; };
+		300000000000000000000841 /* KubaiIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KubaiIcons.swift; sourceTree = "<group>"; };
+		300000000000000000000842 /* AlohaDisclaimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaDisclaimer.swift; sourceTree = "<group>"; };
+		300000000000000000000843 /* AlohaAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaAccounts.swift; sourceTree = "<group>"; };
+		300000000000000000000844 /* AlohaPluginInstall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginInstall.swift; sourceTree = "<group>"; };
+		300000000000000000000845 /* AlohaPluginManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginManifest.swift; sourceTree = "<group>"; };
+		300000000000000000000846 /* AlohaPluginArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginArchive.swift; sourceTree = "<group>"; };
+		300000000000000000000847 /* AlohaPluginCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginCrypto.swift; sourceTree = "<group>"; };
+		300000000000000000000848 /* AlohaPluginHostPreload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginHostPreload.swift; sourceTree = "<group>"; };
+		300000000000000000000849 /* AlohaPluginStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginStores.swift; sourceTree = "<group>"; };
+		30000000000000000000084A /* AlohaPluginDecrypt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginDecrypt.swift; sourceTree = "<group>"; };
+		30000000000000000000084B /* AlohaPluginRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginRuntime.swift; sourceTree = "<group>"; };
+		30000000000000000000084C /* AlohaPluginModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginModels.swift; sourceTree = "<group>"; };
+		30000000000000000000084D /* AlohaScriptPlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaScriptPlatform.swift; sourceTree = "<group>"; };
+		30000000000000000000084E /* AlohaPluginManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginManager.swift; sourceTree = "<group>"; };
+		30000000000000000000084F /* AlohaPluginInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginInterface.swift; sourceTree = "<group>"; };
+		300000000000000000000850 /* AlohaPlatformMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPlatformMark.swift; sourceTree = "<group>"; };
+		300000000000000000000851 /* AlohaPluginBrowse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPluginBrowse.swift; sourceTree = "<group>"; };
+		300000000000000000000852 /* AlohaListeningReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaListeningReport.swift; sourceTree = "<group>"; };
+		300000000000000000000853 /* AlohaLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaLibraryView.swift; sourceTree = "<group>"; };
+		300000000000000000000854 /* AlohaCodaPlayerSkin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaCodaPlayerSkin.swift; sourceTree = "<group>"; };
+		300000000000000000000855 /* AlohaCoverFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaCoverFlow.swift; sourceTree = "<group>"; };
+		300000000000000000000856 /* AlohaLiquidGlassTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaLiquidGlassTabBar.swift; sourceTree = "<group>"; };
+		300000000000000000000857 /* SongCachePlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongCachePlayback.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000030 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
@@ -621,21 +633,24 @@
 				30000000000000000000012E /* PlaybackStartWatch.swift */,
 				30000000000000000000012F /* CoverImageCache.swift */,
 				300000000000000000000130 /* MusicServers.swift */,
-				300000000000000000000131 /* MusicServerLibrary.swift */,
-				300000000000000000000132 /* MusicLocalLibrary.swift */,
-				300000000000000000000133 /* MusicPlaylistImport.swift */,
-				300000000000000000000134 /* MusicPlaylistReaders.swift */,
-				300000000000000000000135 /* MusicPlaylistMatching.swift */,
-				300000000000000000000136 /* MusicSound.swift */,
-				300000000000000000000137 /* MusicLevelling.swift */,
-				300000000000000000000138 /* LookupDatabase.swift */,
-				300000000000000000000139 /* MusicLikedLibrary.swift */,
-				30000000000000000000013A /* SettingsBackup.swift */,
-				30000000000000000000013B /* MusicPlayOrder.swift */,
-				30000000000000000000013C /* MusicSpiderSources.swift */,
-				30000000000000000000013D /* MusicSpiderRuntime.swift */,
-				30000000000000000000013E /* AlohaAutoMixEngine.swift */,
-				30000000000000000000013F /* SongCache.swift */
+				300000000000000000000131 /* AlohaDriveCore.swift */,
+				300000000000000000000132 /* AlohaDriveClients.swift */,
+				300000000000000000000133 /* AlohaDriveLogin.swift */,
+				300000000000000000000134 /* MusicServerLibrary.swift */,
+				300000000000000000000135 /* MusicLocalLibrary.swift */,
+				300000000000000000000136 /* MusicPlaylistImport.swift */,
+				300000000000000000000137 /* MusicPlaylistReaders.swift */,
+				300000000000000000000138 /* MusicPlaylistMatching.swift */,
+				300000000000000000000139 /* MusicSound.swift */,
+				30000000000000000000013A /* MusicLevelling.swift */,
+				30000000000000000000013B /* LookupDatabase.swift */,
+				30000000000000000000013C /* MusicLikedLibrary.swift */,
+				30000000000000000000013D /* SettingsBackup.swift */,
+				30000000000000000000013E /* MusicPlayOrder.swift */,
+				30000000000000000000013F /* MusicSpiderSources.swift */,
+				300000000000000000000140 /* MusicSpiderRuntime.swift */,
+				300000000000000000000141 /* AlohaAutoMixEngine.swift */,
+				300000000000000000000142 /* SongCache.swift */
 			);
 			path = AlohaCore;
 			sourceTree = "<group>";
@@ -695,41 +710,42 @@
 				300000000000000000000831 /* MusicLocalViews.swift */,
 				300000000000000000000832 /* MusicOwnQA.swift */,
 				300000000000000000000833 /* MusicOwnViews.swift */,
-				300000000000000000000834 /* MusicOwnSettings.swift */,
-				300000000000000000000835 /* MusicSongPicker.swift */,
-				300000000000000000000836 /* MusicPlaylistArtwork.swift */,
-				300000000000000000000837 /* MusicPlaylistPrompt.swift */,
-				300000000000000000000838 /* HeroDots.swift */,
-				300000000000000000000839 /* LiquidGlass.swift */,
-				30000000000000000000083A /* MusicAudioTap.swift */,
-				30000000000000000000083B /* MusicLevellingMedia.swift */,
-				30000000000000000000083C /* MusicSoundController.swift */,
-				30000000000000000000083D /* MusicSoundView.swift */,
-				30000000000000000000083E /* MusicFloatingLyrics.swift */,
-				30000000000000000000083F /* MusicLikedArtistsView.swift */,
-				300000000000000000000840 /* KubaiIcons.swift */,
-				300000000000000000000841 /* AlohaDisclaimer.swift */,
-				300000000000000000000842 /* AlohaAccounts.swift */,
-				300000000000000000000843 /* AlohaPluginInstall.swift */,
-				300000000000000000000844 /* AlohaPluginManifest.swift */,
-				300000000000000000000845 /* AlohaPluginArchive.swift */,
-				300000000000000000000846 /* AlohaPluginCrypto.swift */,
-				300000000000000000000847 /* AlohaPluginHostPreload.swift */,
-				300000000000000000000848 /* AlohaPluginStores.swift */,
-				300000000000000000000849 /* AlohaPluginDecrypt.swift */,
-				30000000000000000000084A /* AlohaPluginRuntime.swift */,
-				30000000000000000000084B /* AlohaPluginModels.swift */,
-				30000000000000000000084C /* AlohaScriptPlatform.swift */,
-				30000000000000000000084D /* AlohaPluginManager.swift */,
-				30000000000000000000084E /* AlohaPluginInterface.swift */,
-				30000000000000000000084F /* AlohaPlatformMark.swift */,
-				300000000000000000000850 /* AlohaPluginBrowse.swift */,
-				300000000000000000000851 /* AlohaListeningReport.swift */,
-				300000000000000000000852 /* AlohaLibraryView.swift */,
-				300000000000000000000853 /* AlohaCodaPlayerSkin.swift */,
-				300000000000000000000854 /* AlohaCoverFlow.swift */,
-				300000000000000000000855 /* AlohaLiquidGlassTabBar.swift */,
-				300000000000000000000856 /* SongCachePlayback.swift */
+				300000000000000000000834 /* AlohaDrivePages.swift */,
+				300000000000000000000835 /* MusicOwnSettings.swift */,
+				300000000000000000000836 /* MusicSongPicker.swift */,
+				300000000000000000000837 /* MusicPlaylistArtwork.swift */,
+				300000000000000000000838 /* MusicPlaylistPrompt.swift */,
+				300000000000000000000839 /* HeroDots.swift */,
+				30000000000000000000083A /* LiquidGlass.swift */,
+				30000000000000000000083B /* MusicAudioTap.swift */,
+				30000000000000000000083C /* MusicLevellingMedia.swift */,
+				30000000000000000000083D /* MusicSoundController.swift */,
+				30000000000000000000083E /* MusicSoundView.swift */,
+				30000000000000000000083F /* MusicFloatingLyrics.swift */,
+				300000000000000000000840 /* MusicLikedArtistsView.swift */,
+				300000000000000000000841 /* KubaiIcons.swift */,
+				300000000000000000000842 /* AlohaDisclaimer.swift */,
+				300000000000000000000843 /* AlohaAccounts.swift */,
+				300000000000000000000844 /* AlohaPluginInstall.swift */,
+				300000000000000000000845 /* AlohaPluginManifest.swift */,
+				300000000000000000000846 /* AlohaPluginArchive.swift */,
+				300000000000000000000847 /* AlohaPluginCrypto.swift */,
+				300000000000000000000848 /* AlohaPluginHostPreload.swift */,
+				300000000000000000000849 /* AlohaPluginStores.swift */,
+				30000000000000000000084A /* AlohaPluginDecrypt.swift */,
+				30000000000000000000084B /* AlohaPluginRuntime.swift */,
+				30000000000000000000084C /* AlohaPluginModels.swift */,
+				30000000000000000000084D /* AlohaScriptPlatform.swift */,
+				30000000000000000000084E /* AlohaPluginManager.swift */,
+				30000000000000000000084F /* AlohaPluginInterface.swift */,
+				300000000000000000000850 /* AlohaPlatformMark.swift */,
+				300000000000000000000851 /* AlohaPluginBrowse.swift */,
+				300000000000000000000852 /* AlohaListeningReport.swift */,
+				300000000000000000000853 /* AlohaLibraryView.swift */,
+				300000000000000000000854 /* AlohaCodaPlayerSkin.swift */,
+				300000000000000000000855 /* AlohaCoverFlow.swift */,
+				300000000000000000000856 /* AlohaLiquidGlassTabBar.swift */,
+				300000000000000000000857 /* SongCachePlayback.swift */
 			);
 			path = AlohaUI;
 			sourceTree = "<group>";
@@ -967,21 +983,24 @@
 				20000000000000000000012E /* PlaybackStartWatch.swift in Sources */,
 				20000000000000000000012F /* CoverImageCache.swift in Sources */,
 				200000000000000000000130 /* MusicServers.swift in Sources */,
-				200000000000000000000131 /* MusicServerLibrary.swift in Sources */,
-				200000000000000000000132 /* MusicLocalLibrary.swift in Sources */,
-				200000000000000000000133 /* MusicPlaylistImport.swift in Sources */,
-				200000000000000000000134 /* MusicPlaylistReaders.swift in Sources */,
-				200000000000000000000135 /* MusicPlaylistMatching.swift in Sources */,
-				200000000000000000000136 /* MusicSound.swift in Sources */,
-				200000000000000000000137 /* MusicLevelling.swift in Sources */,
-				200000000000000000000138 /* LookupDatabase.swift in Sources */,
-				200000000000000000000139 /* MusicLikedLibrary.swift in Sources */,
-				20000000000000000000013A /* SettingsBackup.swift in Sources */,
-				20000000000000000000013B /* MusicPlayOrder.swift in Sources */,
-				20000000000000000000013C /* MusicSpiderSources.swift in Sources */,
-				20000000000000000000013D /* MusicSpiderRuntime.swift in Sources */,
-				20000000000000000000013E /* AlohaAutoMixEngine.swift in Sources */,
-				20000000000000000000013F /* SongCache.swift in Sources */,
+				200000000000000000000131 /* AlohaDriveCore.swift in Sources */,
+				200000000000000000000132 /* AlohaDriveClients.swift in Sources */,
+				200000000000000000000133 /* AlohaDriveLogin.swift in Sources */,
+				200000000000000000000134 /* MusicServerLibrary.swift in Sources */,
+				200000000000000000000135 /* MusicLocalLibrary.swift in Sources */,
+				200000000000000000000136 /* MusicPlaylistImport.swift in Sources */,
+				200000000000000000000137 /* MusicPlaylistReaders.swift in Sources */,
+				200000000000000000000138 /* MusicPlaylistMatching.swift in Sources */,
+				200000000000000000000139 /* MusicSound.swift in Sources */,
+				20000000000000000000013A /* MusicLevelling.swift in Sources */,
+				20000000000000000000013B /* LookupDatabase.swift in Sources */,
+				20000000000000000000013C /* MusicLikedLibrary.swift in Sources */,
+				20000000000000000000013D /* SettingsBackup.swift in Sources */,
+				20000000000000000000013E /* MusicPlayOrder.swift in Sources */,
+				20000000000000000000013F /* MusicSpiderSources.swift in Sources */,
+				200000000000000000000140 /* MusicSpiderRuntime.swift in Sources */,
+				200000000000000000000141 /* AlohaAutoMixEngine.swift in Sources */,
+				200000000000000000000142 /* SongCache.swift in Sources */,
 				200000000000000000000800 /* AlohaPluginEntry.swift in Sources */,
 				200000000000000000000801 /* AlohaPluginWebPage.swift in Sources */,
 				200000000000000000000802 /* AlohaModule.swift in Sources */,
@@ -1034,41 +1053,42 @@
 				200000000000000000000831 /* MusicLocalViews.swift in Sources */,
 				200000000000000000000832 /* MusicOwnQA.swift in Sources */,
 				200000000000000000000833 /* MusicOwnViews.swift in Sources */,
-				200000000000000000000834 /* MusicOwnSettings.swift in Sources */,
-				200000000000000000000835 /* MusicSongPicker.swift in Sources */,
-				200000000000000000000836 /* MusicPlaylistArtwork.swift in Sources */,
-				200000000000000000000837 /* MusicPlaylistPrompt.swift in Sources */,
-				200000000000000000000838 /* HeroDots.swift in Sources */,
-				200000000000000000000839 /* LiquidGlass.swift in Sources */,
-				20000000000000000000083A /* MusicAudioTap.swift in Sources */,
-				20000000000000000000083B /* MusicLevellingMedia.swift in Sources */,
-				20000000000000000000083C /* MusicSoundController.swift in Sources */,
-				20000000000000000000083D /* MusicSoundView.swift in Sources */,
-				20000000000000000000083E /* MusicFloatingLyrics.swift in Sources */,
-				20000000000000000000083F /* MusicLikedArtistsView.swift in Sources */,
-				200000000000000000000840 /* KubaiIcons.swift in Sources */,
-				200000000000000000000841 /* AlohaDisclaimer.swift in Sources */,
-				200000000000000000000842 /* AlohaAccounts.swift in Sources */,
-				200000000000000000000843 /* AlohaPluginInstall.swift in Sources */,
-				200000000000000000000844 /* AlohaPluginManifest.swift in Sources */,
-				200000000000000000000845 /* AlohaPluginArchive.swift in Sources */,
-				200000000000000000000846 /* AlohaPluginCrypto.swift in Sources */,
-				200000000000000000000847 /* AlohaPluginHostPreload.swift in Sources */,
-				200000000000000000000848 /* AlohaPluginStores.swift in Sources */,
-				200000000000000000000849 /* AlohaPluginDecrypt.swift in Sources */,
-				20000000000000000000084A /* AlohaPluginRuntime.swift in Sources */,
-				20000000000000000000084B /* AlohaPluginModels.swift in Sources */,
-				20000000000000000000084C /* AlohaScriptPlatform.swift in Sources */,
-				20000000000000000000084D /* AlohaPluginManager.swift in Sources */,
-				20000000000000000000084E /* AlohaPluginInterface.swift in Sources */,
-				20000000000000000000084F /* AlohaPlatformMark.swift in Sources */,
-				200000000000000000000850 /* AlohaPluginBrowse.swift in Sources */,
-				200000000000000000000851 /* AlohaListeningReport.swift in Sources */,
-				200000000000000000000852 /* AlohaLibraryView.swift in Sources */,
-				200000000000000000000853 /* AlohaCodaPlayerSkin.swift in Sources */,
-				200000000000000000000854 /* AlohaCoverFlow.swift in Sources */,
-				200000000000000000000855 /* AlohaLiquidGlassTabBar.swift in Sources */,
-				200000000000000000000856 /* SongCachePlayback.swift in Sources */,
+				200000000000000000000834 /* AlohaDrivePages.swift in Sources */,
+				200000000000000000000835 /* MusicOwnSettings.swift in Sources */,
+				200000000000000000000836 /* MusicSongPicker.swift in Sources */,
+				200000000000000000000837 /* MusicPlaylistArtwork.swift in Sources */,
+				200000000000000000000838 /* MusicPlaylistPrompt.swift in Sources */,
+				200000000000000000000839 /* HeroDots.swift in Sources */,
+				20000000000000000000083A /* LiquidGlass.swift in Sources */,
+				20000000000000000000083B /* MusicAudioTap.swift in Sources */,
+				20000000000000000000083C /* MusicLevellingMedia.swift in Sources */,
+				20000000000000000000083D /* MusicSoundController.swift in Sources */,
+				20000000000000000000083E /* MusicSoundView.swift in Sources */,
+				20000000000000000000083F /* MusicFloatingLyrics.swift in Sources */,
+				200000000000000000000840 /* MusicLikedArtistsView.swift in Sources */,
+				200000000000000000000841 /* KubaiIcons.swift in Sources */,
+				200000000000000000000842 /* AlohaDisclaimer.swift in Sources */,
+				200000000000000000000843 /* AlohaAccounts.swift in Sources */,
+				200000000000000000000844 /* AlohaPluginInstall.swift in Sources */,
+				200000000000000000000845 /* AlohaPluginManifest.swift in Sources */,
+				200000000000000000000846 /* AlohaPluginArchive.swift in Sources */,
+				200000000000000000000847 /* AlohaPluginCrypto.swift in Sources */,
+				200000000000000000000848 /* AlohaPluginHostPreload.swift in Sources */,
+				200000000000000000000849 /* AlohaPluginStores.swift in Sources */,
+				20000000000000000000084A /* AlohaPluginDecrypt.swift in Sources */,
+				20000000000000000000084B /* AlohaPluginRuntime.swift in Sources */,
+				20000000000000000000084C /* AlohaPluginModels.swift in Sources */,
+				20000000000000000000084D /* AlohaScriptPlatform.swift in Sources */,
+				20000000000000000000084E /* AlohaPluginManager.swift in Sources */,
+				20000000000000000000084F /* AlohaPluginInterface.swift in Sources */,
+				200000000000000000000850 /* AlohaPlatformMark.swift in Sources */,
+				200000000000000000000851 /* AlohaPluginBrowse.swift in Sources */,
+				200000000000000000000852 /* AlohaListeningReport.swift in Sources */,
+				200000000000000000000853 /* AlohaLibraryView.swift in Sources */,
+				200000000000000000000854 /* AlohaCodaPlayerSkin.swift in Sources */,
+				200000000000000000000855 /* AlohaCoverFlow.swift in Sources */,
+				200000000000000000000856 /* AlohaLiquidGlassTabBar.swift in Sources */,
+				200000000000000000000857 /* SongCachePlayback.swift in Sources */,
 				200000000000000000000400 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1129,106 +1149,110 @@
 				20000000000000000000202E /* PlaybackStartWatch.swift in Sources */,
 				20000000000000000000202F /* CoverImageCache.swift in Sources */,
 				200000000000000000002030 /* MusicServers.swift in Sources */,
-				200000000000000000002031 /* MusicServerLibrary.swift in Sources */,
-				200000000000000000002032 /* MusicLocalLibrary.swift in Sources */,
-				200000000000000000002033 /* MusicPlaylistImport.swift in Sources */,
-				200000000000000000002034 /* MusicPlaylistReaders.swift in Sources */,
-				200000000000000000002035 /* MusicPlaylistMatching.swift in Sources */,
-				200000000000000000002036 /* MusicSound.swift in Sources */,
-				200000000000000000002037 /* MusicLevelling.swift in Sources */,
-				200000000000000000002038 /* LookupDatabase.swift in Sources */,
-				200000000000000000002039 /* MusicLikedLibrary.swift in Sources */,
-				20000000000000000000203A /* SettingsBackup.swift in Sources */,
-				20000000000000000000203B /* MusicPlayOrder.swift in Sources */,
-				20000000000000000000203C /* MusicSpiderSources.swift in Sources */,
-				20000000000000000000203D /* MusicSpiderRuntime.swift in Sources */,
-				20000000000000000000203E /* AlohaAutoMixEngine.swift in Sources */,
-				20000000000000000000203F /* SongCache.swift in Sources */,
-				200000000000000000002040 /* AlohaPluginWebPage.swift in Sources */,
-				200000000000000000002041 /* AlohaContext.swift in Sources */,
-				200000000000000000002042 /* AlohaHomeView.swift in Sources */,
-				200000000000000000002043 /* PlayerViewModel.swift in Sources */,
-				200000000000000000002044 /* Localization.swift in Sources */,
-				200000000000000000002045 /* NowPlayingView.swift in Sources */,
-				200000000000000000002046 /* VideoPlayerView.swift in Sources */,
-				200000000000000000002047 /* PluginSettingsStore.swift in Sources */,
-				200000000000000000002048 /* CloudMusicSubscription.swift in Sources */,
-				200000000000000000002049 /* SettingsView.swift in Sources */,
-				20000000000000000000204A /* AlohaAutoMix.swift in Sources */,
-				20000000000000000000204B /* AlohaAutoMixPlanner.swift in Sources */,
-				20000000000000000000204C /* MusicPlayOrderView.swift in Sources */,
-				20000000000000000000204D /* MusicSpiderSourcesView.swift in Sources */,
-				20000000000000000000204E /* MusicSearchView.swift in Sources */,
-				20000000000000000000204F /* LXHostAPI.swift in Sources */,
-				200000000000000000002050 /* JSCSourceRuntime.swift in Sources */,
-				200000000000000000002051 /* JSSpiderClient.swift in Sources */,
-				200000000000000000002052 /* LXMusicProvider.swift in Sources */,
-				200000000000000000002053 /* LXSourceLibraryStore.swift in Sources */,
-				200000000000000000002054 /* MusicProbeInspector.swift in Sources */,
-				200000000000000000002055 /* LXSourcesView.swift in Sources */,
-				200000000000000000002056 /* MusicBrowseView.swift in Sources */,
-				200000000000000000002057 /* MusicCollectionView.swift in Sources */,
-				200000000000000000002058 /* MusicArtistView.swift in Sources */,
-				200000000000000000002059 /* AppleMusicAlbumView.swift in Sources */,
-				20000000000000000000205A /* FavoritesView.swift in Sources */,
-				20000000000000000000205B /* ExtHostAPI.swift in Sources */,
-				20000000000000000000205C /* ExtRuntime.swift in Sources */,
-				20000000000000000000205D /* ExtLXBridge.swift in Sources */,
-				20000000000000000000205E /* ExtProvider.swift in Sources */,
-				20000000000000000000205F /* ExtLibraryStore.swift in Sources */,
-				200000000000000000002060 /* ExtSourcesView.swift in Sources */,
-				200000000000000000002061 /* LyricsView.swift in Sources */,
-				200000000000000000002062 /* LyricsAppearanceView.swift in Sources */,
-				200000000000000000002063 /* LyricsPickerView.swift in Sources */,
-				200000000000000000002064 /* SavedCoverImage.swift in Sources */,
-				200000000000000000002065 /* RecentSearches.swift in Sources */,
-				200000000000000000002066 /* MusicDownloadsView.swift in Sources */,
-				200000000000000000002067 /* MusicPlayerSkins.swift in Sources */,
-				200000000000000000002068 /* GlassKit.swift in Sources */,
-				200000000000000000002069 /* LiveScene.swift in Sources */,
-				20000000000000000000206A /* TurntableStage.swift in Sources */,
-				20000000000000000000206B /* ColorThemes.swift in Sources */,
-				20000000000000000000206C /* CachedCoverImage.swift in Sources */,
-				20000000000000000000206D /* MusicPlaylistImportView.swift in Sources */,
-				20000000000000000000206E /* MusicServerViews.swift in Sources */,
-				20000000000000000000206F /* MusicLocalViews.swift in Sources */,
-				200000000000000000002070 /* MusicOwnQA.swift in Sources */,
-				200000000000000000002071 /* MusicOwnViews.swift in Sources */,
-				200000000000000000002072 /* MusicOwnSettings.swift in Sources */,
-				200000000000000000002073 /* MusicSongPicker.swift in Sources */,
-				200000000000000000002074 /* MusicPlaylistArtwork.swift in Sources */,
-				200000000000000000002075 /* MusicPlaylistPrompt.swift in Sources */,
-				200000000000000000002076 /* HeroDots.swift in Sources */,
-				200000000000000000002077 /* LiquidGlass.swift in Sources */,
-				200000000000000000002078 /* MusicAudioTap.swift in Sources */,
-				200000000000000000002079 /* MusicLevellingMedia.swift in Sources */,
-				20000000000000000000207A /* MusicSoundController.swift in Sources */,
-				20000000000000000000207B /* MusicSoundView.swift in Sources */,
-				20000000000000000000207C /* MusicFloatingLyrics.swift in Sources */,
-				20000000000000000000207D /* MusicLikedArtistsView.swift in Sources */,
-				20000000000000000000207E /* KubaiIcons.swift in Sources */,
-				20000000000000000000207F /* AlohaDisclaimer.swift in Sources */,
-				200000000000000000002080 /* AlohaAccounts.swift in Sources */,
-				200000000000000000002081 /* AlohaPluginInstall.swift in Sources */,
-				200000000000000000002082 /* AlohaPluginManifest.swift in Sources */,
-				200000000000000000002083 /* AlohaPluginArchive.swift in Sources */,
-				200000000000000000002084 /* AlohaPluginCrypto.swift in Sources */,
-				200000000000000000002085 /* AlohaPluginHostPreload.swift in Sources */,
-				200000000000000000002086 /* AlohaPluginStores.swift in Sources */,
-				200000000000000000002087 /* AlohaPluginDecrypt.swift in Sources */,
-				200000000000000000002088 /* AlohaPluginRuntime.swift in Sources */,
-				200000000000000000002089 /* AlohaPluginModels.swift in Sources */,
-				20000000000000000000208A /* AlohaScriptPlatform.swift in Sources */,
-				20000000000000000000208B /* AlohaPluginManager.swift in Sources */,
-				20000000000000000000208C /* AlohaPluginInterface.swift in Sources */,
-				20000000000000000000208D /* AlohaPlatformMark.swift in Sources */,
-				20000000000000000000208E /* AlohaPluginBrowse.swift in Sources */,
-				20000000000000000000208F /* AlohaListeningReport.swift in Sources */,
-				200000000000000000002090 /* AlohaLibraryView.swift in Sources */,
-				200000000000000000002091 /* AlohaCodaPlayerSkin.swift in Sources */,
-				200000000000000000002092 /* AlohaCoverFlow.swift in Sources */,
-				200000000000000000002093 /* AlohaLiquidGlassTabBar.swift in Sources */,
-				200000000000000000002094 /* SongCachePlayback.swift in Sources */,
+				200000000000000000002031 /* AlohaDriveCore.swift in Sources */,
+				200000000000000000002032 /* AlohaDriveClients.swift in Sources */,
+				200000000000000000002033 /* AlohaDriveLogin.swift in Sources */,
+				200000000000000000002034 /* MusicServerLibrary.swift in Sources */,
+				200000000000000000002035 /* MusicLocalLibrary.swift in Sources */,
+				200000000000000000002036 /* MusicPlaylistImport.swift in Sources */,
+				200000000000000000002037 /* MusicPlaylistReaders.swift in Sources */,
+				200000000000000000002038 /* MusicPlaylistMatching.swift in Sources */,
+				200000000000000000002039 /* MusicSound.swift in Sources */,
+				20000000000000000000203A /* MusicLevelling.swift in Sources */,
+				20000000000000000000203B /* LookupDatabase.swift in Sources */,
+				20000000000000000000203C /* MusicLikedLibrary.swift in Sources */,
+				20000000000000000000203D /* SettingsBackup.swift in Sources */,
+				20000000000000000000203E /* MusicPlayOrder.swift in Sources */,
+				20000000000000000000203F /* MusicSpiderSources.swift in Sources */,
+				200000000000000000002040 /* MusicSpiderRuntime.swift in Sources */,
+				200000000000000000002041 /* AlohaAutoMixEngine.swift in Sources */,
+				200000000000000000002042 /* SongCache.swift in Sources */,
+				200000000000000000002043 /* AlohaPluginWebPage.swift in Sources */,
+				200000000000000000002044 /* AlohaContext.swift in Sources */,
+				200000000000000000002045 /* AlohaHomeView.swift in Sources */,
+				200000000000000000002046 /* PlayerViewModel.swift in Sources */,
+				200000000000000000002047 /* Localization.swift in Sources */,
+				200000000000000000002048 /* NowPlayingView.swift in Sources */,
+				200000000000000000002049 /* VideoPlayerView.swift in Sources */,
+				20000000000000000000204A /* PluginSettingsStore.swift in Sources */,
+				20000000000000000000204B /* CloudMusicSubscription.swift in Sources */,
+				20000000000000000000204C /* SettingsView.swift in Sources */,
+				20000000000000000000204D /* AlohaAutoMix.swift in Sources */,
+				20000000000000000000204E /* AlohaAutoMixPlanner.swift in Sources */,
+				20000000000000000000204F /* MusicPlayOrderView.swift in Sources */,
+				200000000000000000002050 /* MusicSpiderSourcesView.swift in Sources */,
+				200000000000000000002051 /* MusicSearchView.swift in Sources */,
+				200000000000000000002052 /* LXHostAPI.swift in Sources */,
+				200000000000000000002053 /* JSCSourceRuntime.swift in Sources */,
+				200000000000000000002054 /* JSSpiderClient.swift in Sources */,
+				200000000000000000002055 /* LXMusicProvider.swift in Sources */,
+				200000000000000000002056 /* LXSourceLibraryStore.swift in Sources */,
+				200000000000000000002057 /* MusicProbeInspector.swift in Sources */,
+				200000000000000000002058 /* LXSourcesView.swift in Sources */,
+				200000000000000000002059 /* MusicBrowseView.swift in Sources */,
+				20000000000000000000205A /* MusicCollectionView.swift in Sources */,
+				20000000000000000000205B /* MusicArtistView.swift in Sources */,
+				20000000000000000000205C /* AppleMusicAlbumView.swift in Sources */,
+				20000000000000000000205D /* FavoritesView.swift in Sources */,
+				20000000000000000000205E /* ExtHostAPI.swift in Sources */,
+				20000000000000000000205F /* ExtRuntime.swift in Sources */,
+				200000000000000000002060 /* ExtLXBridge.swift in Sources */,
+				200000000000000000002061 /* ExtProvider.swift in Sources */,
+				200000000000000000002062 /* ExtLibraryStore.swift in Sources */,
+				200000000000000000002063 /* ExtSourcesView.swift in Sources */,
+				200000000000000000002064 /* LyricsView.swift in Sources */,
+				200000000000000000002065 /* LyricsAppearanceView.swift in Sources */,
+				200000000000000000002066 /* LyricsPickerView.swift in Sources */,
+				200000000000000000002067 /* SavedCoverImage.swift in Sources */,
+				200000000000000000002068 /* RecentSearches.swift in Sources */,
+				200000000000000000002069 /* MusicDownloadsView.swift in Sources */,
+				20000000000000000000206A /* MusicPlayerSkins.swift in Sources */,
+				20000000000000000000206B /* GlassKit.swift in Sources */,
+				20000000000000000000206C /* LiveScene.swift in Sources */,
+				20000000000000000000206D /* TurntableStage.swift in Sources */,
+				20000000000000000000206E /* ColorThemes.swift in Sources */,
+				20000000000000000000206F /* CachedCoverImage.swift in Sources */,
+				200000000000000000002070 /* MusicPlaylistImportView.swift in Sources */,
+				200000000000000000002071 /* MusicServerViews.swift in Sources */,
+				200000000000000000002072 /* MusicLocalViews.swift in Sources */,
+				200000000000000000002073 /* MusicOwnQA.swift in Sources */,
+				200000000000000000002074 /* MusicOwnViews.swift in Sources */,
+				200000000000000000002075 /* AlohaDrivePages.swift in Sources */,
+				200000000000000000002076 /* MusicOwnSettings.swift in Sources */,
+				200000000000000000002077 /* MusicSongPicker.swift in Sources */,
+				200000000000000000002078 /* MusicPlaylistArtwork.swift in Sources */,
+				200000000000000000002079 /* MusicPlaylistPrompt.swift in Sources */,
+				20000000000000000000207A /* HeroDots.swift in Sources */,
+				20000000000000000000207B /* LiquidGlass.swift in Sources */,
+				20000000000000000000207C /* MusicAudioTap.swift in Sources */,
+				20000000000000000000207D /* MusicLevellingMedia.swift in Sources */,
+				20000000000000000000207E /* MusicSoundController.swift in Sources */,
+				20000000000000000000207F /* MusicSoundView.swift in Sources */,
+				200000000000000000002080 /* MusicFloatingLyrics.swift in Sources */,
+				200000000000000000002081 /* MusicLikedArtistsView.swift in Sources */,
+				200000000000000000002082 /* KubaiIcons.swift in Sources */,
+				200000000000000000002083 /* AlohaDisclaimer.swift in Sources */,
+				200000000000000000002084 /* AlohaAccounts.swift in Sources */,
+				200000000000000000002085 /* AlohaPluginInstall.swift in Sources */,
+				200000000000000000002086 /* AlohaPluginManifest.swift in Sources */,
+				200000000000000000002087 /* AlohaPluginArchive.swift in Sources */,
+				200000000000000000002088 /* AlohaPluginCrypto.swift in Sources */,
+				200000000000000000002089 /* AlohaPluginHostPreload.swift in Sources */,
+				20000000000000000000208A /* AlohaPluginStores.swift in Sources */,
+				20000000000000000000208B /* AlohaPluginDecrypt.swift in Sources */,
+				20000000000000000000208C /* AlohaPluginRuntime.swift in Sources */,
+				20000000000000000000208D /* AlohaPluginModels.swift in Sources */,
+				20000000000000000000208E /* AlohaScriptPlatform.swift in Sources */,
+				20000000000000000000208F /* AlohaPluginManager.swift in Sources */,
+				200000000000000000002090 /* AlohaPluginInterface.swift in Sources */,
+				200000000000000000002091 /* AlohaPlatformMark.swift in Sources */,
+				200000000000000000002092 /* AlohaPluginBrowse.swift in Sources */,
+				200000000000000000002093 /* AlohaListeningReport.swift in Sources */,
+				200000000000000000002094 /* AlohaLibraryView.swift in Sources */,
+				200000000000000000002095 /* AlohaCodaPlayerSkin.swift in Sources */,
+				200000000000000000002096 /* AlohaCoverFlow.swift in Sources */,
+				200000000000000000002097 /* AlohaLiquidGlassTabBar.swift in Sources */,
+				200000000000000000002098 /* SongCachePlayback.swift in Sources */,
 				200000000000000000002F00 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;

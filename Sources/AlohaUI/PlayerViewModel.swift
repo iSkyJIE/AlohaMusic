@@ -3247,7 +3247,7 @@ public final class PlayerViewModel {
                 trustedDuration = track.durationSeconds
                 currentPlaybackURL = stream.url
                 currentPlaybackHeaders = [:]
-                let item = AVPlayerItem(asset: AVURLAsset(url: stream.url))
+                let item = AVPlayerItem(asset: stream.headers.isEmpty ? AVURLAsset(url: stream.url) : AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]))
                 // (1.0.86) Watch this item's status and arm the
                 // start watchdog (see observeItemStatus /
                 // armStartWatch): a resolved-but-dead address must
