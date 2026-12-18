@@ -7139,6 +7139,7 @@ struct AlohaUpdaterSheet: View {
                 Text(L.string("about.update.installHint"))
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 primaryButton(L.string("about.update.autoInstall")) {
                     updater.installViaTrollStore(release)
                 }
