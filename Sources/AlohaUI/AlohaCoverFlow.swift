@@ -2248,82 +2248,120 @@ struct AlohaLandscapeChromeBar: View {
 /// Settings button beside it (GlassTabBar.swift:
 /// 745-758, gearshape, label 设置）; the root passes
 /// its own settings entry (app tab / plugin sheet).
-/// Scroll-follow visibility for the wide top chrome
-/// (Jack 2026-12-18: the two top-trailing buttons hide
-/// while scrolling down, return scrolling up). No
-/// global scroll-offset publisher exists in Aloha, so
-/// a non-swallowing window pan observer (the
-/// KubaiPressObserver pattern) follows the drag
-/// direction; vertical-dominant drags only, so Cover
-/// Flow's horizontal swipes never toggle it.
+/// Title-follow visibility for the wide top chrome
+/// (Jack 2026-12-18: the two top-trailing buttons
+/// follow the page large title as it slides — hidden
+/// once the title has collapsed to the small title,
+/// back when scrolled to the top and the large title
+/// returns; not drag direction). The large title
+/// collapses over the first ~52pt of scroll past the
+/// resting offset (UINavigationBar large-title height;
+/// Coda pageTitle largeTitle.bold rows are the same
+/// order), so progress is that fraction, applied
+/// continuously to opacity/offset — the buttons move
+/// in sync with the title, no spring of their own.
+/// No global scroll-offset publisher exists in Aloha,
+/// so a window observer finds the page's main vertical
+/// scroll view (largest visible, vertically scrollable;
+/// horizontal shelves and Cover Flow never qualify, so
+/// with no large title to follow the buttons stay),
+/// KVOs its contentOffset, and rescans on a timer so
+/// page changes / rotation rebind to the new page.
 final class AlohaWideChromeScrollState: ObservableObject {
     static let shared = AlohaWideChromeScrollState()
-    @Published var hidden = false
+    /// 0 = large title fully shown, 1 = collapsed.
+    @Published var titleProgress: Double = 0
 }
 
 #if os(iOS)
 private struct AlohaWideChromeScrollObserver: UIViewRepresentable {
-    final class ObserverView: UIView, UIGestureRecognizerDelegate {
+    final class ObserverView: UIView {
         private weak var observedWindow: UIWindow?
-        private var anchorY: CGFloat = 0
-        private lazy var observer: UIPanGestureRecognizer = {
-            let gesture = UIPanGestureRecognizer(
-                target: self, action: #selector(panChanged(_:)))
-            gesture.cancelsTouchesInView = false
-            gesture.delaysTouchesBegan = false
-            gesture.delaysTouchesEnded = false
-            gesture.delegate = self
-            return gesture
-        }()
+        private weak var observedScroll: UIScrollView?
+        private var offsetObservation: NSKeyValueObservation?
+        private var rescanTimer: Timer?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            observedWindow?.removeGestureRecognizer(observer)
-            observedWindow = nil
-            if let window {
-                window.addGestureRecognizer(observer)
-                observedWindow = window
+            rescanTimer?.invalidate()
+            rescanTimer = nil
+            observedWindow = window
+            if window != nil {
+                rescan()
+                let timer = Timer(timeInterval: 0.3, repeats: true) {
+                    [weak self] _ in self?.rescan()
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                rescanTimer = timer
+            } else {
+                bind(to: nil)
             }
         }
 
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldReceive touch: UITouch) -> Bool {
-            // Drags starting on the buttons themselves
-            // never hide them.
-            guard window != nil else { return false }
-            return !bounds.insetBy(dx: -8, dy: -8)
-                .contains(touch.location(in: self))
+        private func rescan() {
+            guard let window = observedWindow, window === self.window
+            else { return }
+            bind(to: mainScrollView(in: window))
+            publishProgress()
         }
 
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-        ) -> Bool { true }
+        private func bind(to scroll: UIScrollView?) {
+            guard scroll !== observedScroll else { return }
+            offsetObservation?.invalidate()
+            offsetObservation = nil
+            observedScroll = scroll
+            if let scroll {
+                offsetObservation = scroll.observe(\.contentOffset) {
+                    [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.publishProgress() }
+                }
+            }
+        }
 
-        @objc private func panChanged(_ gesture: UIPanGestureRecognizer) {
-            let translation = gesture.translation(in: window)
-            switch gesture.state {
-            case .began:
-                anchorY = 0
-            case .changed:
-                guard abs(translation.y) > abs(translation.x) else { return }
-                let delta = translation.y - anchorY
-                if delta < -24 {
-                    // Finger moving up: page scrolling
-                    // down, chrome hides.
-                    anchorY = translation.y
-                    if !AlohaWideChromeScrollState.shared.hidden {
-                        AlohaWideChromeScrollState.shared.hidden = true
-                    }
-                } else if delta > 24 {
-                    anchorY = translation.y
-                    if AlohaWideChromeScrollState.shared.hidden {
-                        AlohaWideChromeScrollState.shared.hidden = false
+        private func publishProgress() {
+            var progress: Double = 0
+            if let scroll = observedScroll, scroll.window != nil {
+                let resting = -scroll.adjustedContentInset.top
+                let scrolled = scroll.contentOffset.y - resting
+                progress = Double(min(max(scrolled / 52, 0), 1))
+            }
+            let state = AlohaWideChromeScrollState.shared
+            if abs(state.titleProgress - progress) > 0.001 {
+                state.titleProgress = progress
+            }
+        }
+
+        /// The page's main vertical scroller: largest
+        /// visible area among scroll views spanning most
+        /// of the window with vertical range to scroll.
+        private func mainScrollView(in window: UIWindow) -> UIScrollView? {
+            var best: UIScrollView?
+            var bestArea: CGFloat = 0
+            func visit(_ view: UIView, depth: Int) {
+                guard depth <= 14, !view.isHidden, view.alpha > 0.01
+                else { return }
+                if let scroll = view as? UIScrollView,
+                   !(scroll is UITextView) {
+                    let frame = scroll.convert(scroll.bounds, to: window)
+                    let visible = frame.intersection(window.bounds)
+                    let range = scroll.contentSize.height
+                        + scroll.adjustedContentInset.top
+                        + scroll.adjustedContentInset.bottom
+                        - scroll.bounds.height
+                    if frame.width >= window.bounds.width * 0.5,
+                       frame.height >= window.bounds.height * 0.35,
+                       range > 10 {
+                        let area = visible.width * visible.height
+                        if area > bestArea {
+                            bestArea = area
+                            best = scroll
+                        }
                     }
                 }
-            default:
-                break
+                for child in view.subviews { visit(child, depth: depth + 1) }
             }
+            visit(window, depth: 0)
+            return best
         }
     }
 
@@ -2384,13 +2422,14 @@ struct AlohaWideTopChrome: View {
                 AlohaWideChromeScrollObserver()
                 #endif
             }
-            .opacity(scrollState.hidden ? 0 : 1)
-            .offset(y: scrollState.hidden ? -16 : 0)
-            .allowsHitTesting(!scrollState.hidden)
-            .animation(.spring(response: 0.35, dampingFraction: 0.9),
-                       value: scrollState.hidden)
+            // In sync with the large title's collapse:
+            // fade and slide up by the same progress, no
+            // separate animation.
+            .opacity(1 - scrollState.titleProgress)
+            .offset(y: -16 * scrollState.titleProgress)
+            .allowsHitTesting(scrollState.titleProgress < 0.5)
             .onChange(of: orientation.isWideScreen) { _, _ in
-                scrollState.hidden = false
+                scrollState.titleProgress = 0
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: .topTrailing)
@@ -2672,7 +2711,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 if more {
                     if let viewModel, player.currentTrack != nil {
                         NowPlayingMoreMenu(player: player, viewModel: viewModel,
-                                           labelStyle: .coda, menuSheet: $menuSheet) {
+                                           labelStyle: .codaBar, menuSheet: $menuSheet) {
                             panel = .lyrics
                         }
                         .equatable()
