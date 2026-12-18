@@ -714,28 +714,6 @@ func lxPlatformsInYingxiaOrder(_ source: LXSource) -> [MusicPlatform] {
     return order.filter { source.platforms.contains($0) }
 }
 
-/// Yingxia `MusicSourceTags` (App/MusicSourcePages.swift:
-/// 181-195): tinted catalog capsules, first four + "+N".
-struct AlohaMusicSourceTags: View {
-    let tags: [String]
-    var tint: Color = .pink
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(tags.prefix(4), id: \.self) { tag in
-                Text(tag).font(.caption2.weight(.semibold))
-                    .foregroundStyle(tint).lineLimit(1)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(tint.opacity(0.14), in: Capsule())
-            }
-            if tags.count > 4 {
-                Text("+\(tags.count - 4)")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
 /// Yingxia `MusicSourceAddSheet` (App/MusicSourcePages
 /// .swift:240-335) for LX: address field with paste
 /// button, Add, Choose File (multiple files, each imported
