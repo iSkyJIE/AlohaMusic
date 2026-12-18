@@ -1182,7 +1182,7 @@ enum AlohaCollectionDownloadState {
         }
     }
 
-    static func state(tracks: [PlaylistTrack],
+    @MainActor static func state(tracks: [PlaylistTrack],
                       isSaved: (PlaylistTrack) -> Bool,
                       queue: DownloadQueue?,
                       removal: AlohaCollectionDownloadState)
