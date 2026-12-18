@@ -2395,11 +2395,28 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 }
             }
         }
-        .modifier(AlohaMiniGlass(draws: true))
+        // Glass as background only, never on the
+        // content: the … Menu lives inside this
+        // capsule, and a Menu presented from inside
+        // interactive glass morphs the whole capsule
+        // into the menu — the mini player vanished
+        // while the menu was up (Jack 2026-12-18).
+        // Background glass keeps the capsule drawn
+        // under the menu; content stays put.
+        .background {
+            Capsule().fill(Color.clear)
+                .modifier(AlohaMiniGlassSurface(shadow: .black.opacity(0.18)))
+                .accessibilityHidden(true)
+        }
         .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
+        // Panel open: swipes inside the lyrics/queue
+        // panel scroll the panel only; the capsule
+        // swipe-up must not open Now Playing through
+        // the overlay (Jack 2026-12-18).
         .simultaneousGesture(
             DragGesture(minimumDistance: 8).onEnded { value in
-                guard value.translation.height < -24
+                guard panel == nil,
+                      value.translation.height < -24
                         || value.predictedEndTranslation.height < -60,
                       player.currentTrack != nil else { return }
                 player.openNowPlaying()
@@ -2792,7 +2809,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             if let current = player.currentTrack {
                 sectionLabel(L.string("nowplaying.playingNow"))
                 queueRow(track: current, isCurrent: true, upcomingIndex: nil)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 12)
                 if !queueRows.isEmpty {
                     sectionLabel(L.string("nowplaying.upNext"))
                         .padding(.top, 10)
@@ -2801,7 +2818,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                     ForEach(Array(queueRows.enumerated()), id: \.element.id) { offset, item in
                         queueRow(track: item.track, isCurrent: false,
                                  upcomingIndex: offset)
-                            .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+                            .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 28))
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing) {
@@ -2854,7 +2871,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         Text(text)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(.tertiary)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 20)
             .padding(.vertical, 4)
     }
 
@@ -2933,7 +2950,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             }
             .frame(width: 36)
         }
-        .padding(.horizontal, 6).padding(.vertical, 4)
+        .padding(.horizontal, 8).padding(.vertical, 4)
         .contentShape(Rectangle())
         .contextMenu {
             if let upcomingIndex {

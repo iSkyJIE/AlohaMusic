@@ -1845,7 +1845,7 @@
 "drive.signOutTitle" = "登出 %@？";
 "drive.signedIn" = "已登入";
 "drive.notSignedIn" = "未登入";
-"drive.hideSignedOut" = "隱藏未登入網盤";
+"drive.hideSignedOut" = "隱藏未登入的網盤";
 "drive.addServer" = "新增伺服器";
 "drive.editServer" = "編輯伺服器";
 "drive.removeServer" = "刪除伺服器";

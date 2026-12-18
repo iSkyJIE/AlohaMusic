@@ -1872,7 +1872,7 @@
 "drive.signOutTitle" = "退出 %@？";
 "drive.signedIn" = "已登录";
 "drive.notSignedIn" = "未登录";
-"drive.hideSignedOut" = "隐藏未登录网盘";
+"drive.hideSignedOut" = "隐藏未登录的网盘";
 "drive.addServer" = "添加服务器";
 "drive.editServer" = "编辑服务器";
 "drive.removeServer" = "删除服务器";

@@ -1845,7 +1845,7 @@
 "drive.signOutTitle" = "%@ からサインアウトしますか？";
 "drive.signedIn" = "サインイン済み";
 "drive.notSignedIn" = "未サインイン";
-"drive.hideSignedOut" = "未サインインのドライブを隠す";
+"drive.hideSignedOut" = "未ログインのクラウドドライブを非表示";
 "drive.addServer" = "サーバーを追加";
 "drive.editServer" = "サーバーを編集";
 "drive.removeServer" = "サーバーを削除";

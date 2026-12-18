@@ -1845,7 +1845,7 @@
 "drive.signOutTitle" = "%@에서 로그아웃할까요?";
 "drive.signedIn" = "로그인됨";
 "drive.notSignedIn" = "로그인 안 됨";
-"drive.hideSignedOut" = "로그인하지 않은 드라이브 숨기기";
+"drive.hideSignedOut" = "로그인하지 않은 클라우드 숨기기";
 "drive.addServer" = "서버 추가";
 "drive.editServer" = "서버 편집";
 "drive.removeServer" = "서버 삭제";

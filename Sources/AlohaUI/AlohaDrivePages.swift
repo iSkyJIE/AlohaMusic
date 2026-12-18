@@ -22,8 +22,8 @@ import WebKit
 // (App/CloudDriveView.swift:422), signed-in tiles open files,
 // signed-out tiles sign in, long-press offers Sign In Again /
 // Sign Out (or Sign In), then AList server tiles, the Add
-// Server tile, and the Hide Signed-Out Drives switch when some
-// but not all are connected. Tiles are Yingxia `DriveTile` /
+// Server tile, and the Hide Signed-Out Drives switch
+// (always shown, Jack 2026-12-18; Yingxia gates it). Tiles are Yingxia `DriveTile` /
 // `ConnectTile` (SourcesLibraryView.swift:1964-2051) with the
 // Kubai artwork of `CloudProvider.kubai`
 // (SourcesLibraryView.swift:1931-1949) through Aloha's
@@ -113,15 +113,19 @@ struct AlohaDriveSection: View {
                 .buttonStyle(KubaiRowButtonStyle())
                 .accessibilityIdentifier("sources.addServer")
             }
-            if connected > 0, connected < providers.count {
-                Toggle(isOn: $hidesSignedOut) {
-                    Text(L.string("drive.hideSignedOut")).font(.footnote)
-                }
-                .toggleStyle(.switch)
-                .tint(accent)
-                .padding(.top, 2)
-                .accessibilityIdentifier("sources.hideSignedOut")
+            // Yingxia gates this switch on some-but-not-all
+            // connected (SourcesLibraryView.swift:529-538);
+            // Jack 2026-12-18 asked for the item itself, so it
+            // always shows. With none connected the tiles all
+            // stay (shownDrives above, Yingxia :474-476), so
+            // there is still a drive to sign in to.
+            Toggle(isOn: $hidesSignedOut) {
+                Text(L.string("drive.hideSignedOut")).font(.footnote)
             }
+            .toggleStyle(.switch)
+            .tint(accent)
+            .padding(.top, 2)
+            .accessibilityIdentifier("sources.hideSignedOut")
             // Subscription access (CloudDriveView.swift:368-369,
             // DriveAccessViews.swift:43-76): answers a source was
             // given for drive sign-ins, revocable here.

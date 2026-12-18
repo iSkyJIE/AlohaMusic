@@ -377,7 +377,11 @@ private struct AlohaMainNavigation: View {
                                       rootBack: landscapeBackAction,
                                       settings: viewModel.settingsStore.settings)
         }
-        .overlay { AlohaWideTopChrome(onOpenSettings: { selection = .settings }) }
+        // Gear (Coda WideTopChromeTrailing): settings
+        // overflow into More on the wide bar, so a plain
+        // `selection = .settings` showed the More list —
+        // openSection pushes it folded / selects its tab.
+        .overlay { AlohaWideTopChrome(onOpenSettings: { openSection(.settings) }) }
         .overlay {
             if showsChromeBar {
                 // LandscapeChromeBar.sideInset verbatim
