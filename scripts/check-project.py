@@ -240,7 +240,7 @@ if _pbx is not None:
 # 1. pbxproj <-> disk
 pbxproj = open(os.path.join(ROOT, "Aloha.xcodeproj", "project.pbxproj")).read()
 disk_swift = set()
-for sub in ("Sources/AlohaCore", "Sources/AlohaUI", "App"):
+for sub in ("Sources/AlohaCore", "Sources/AlohaUI", "App", "Widgets/Extension", "Widgets/Shared"):
     for name in os.listdir(os.path.join(ROOT, sub)):
         if name.endswith(".swift"):
             disk_swift.add(name)
@@ -354,6 +354,39 @@ if _pbx is not None:
           {os.path.join("App", n) for n in os.listdir(os.path.join(ROOT, "App"))
            if n.endswith(".swift")},
           "app target compiles exactly the App/*.swift files")
+    # Widgets (Yingxia project.yml:80-102 shape): the app compiles
+    # Widgets/Shared (publisher channel) and embeds the appex;
+    # the extension compiles Extension + Shared; the plugin
+    # compiles neither.
+    _widget_src = _target_sources("AlohaWidgets")
+    check(_widget_src == {"Widgets/Extension/AlohaWidgets.swift",
+                          "Widgets/Shared/AlohaWidgetShared.swift"},
+          "widget target compiles Extension + Shared")
+    check("Widgets/Shared/AlohaWidgetShared.swift" in _app_src,
+          "app target compiles Widgets/Shared")
+    check(not {p for p in _plugin_src if p.startswith("Widgets/")},
+          "plugin target excludes Widgets/*")
+    check("com.aloha.music.widgets" in pbxproj, "widget bundle id com.aloha.music.widgets")
+    check("com.apple.product-type.app-extension" in pbxproj, "widget is an app-extension")
+    check("Embed App Extensions" in pbxproj and "AlohaWidgets.appex" in pbxproj,
+          "app embeds AlohaWidgets.appex")
+    check("APPLICATION_EXTENSION_API_ONLY = YES" in pbxproj,
+          "widget is APPLICATION_EXTENSION_API_ONLY")
+    for _rel in ("Widgets/Extension/Info.plist", "Widgets/Extension/AlohaWidgets.entitlements",
+                 "App/WidgetPublisher.swift"):
+        check(os.path.exists(os.path.join(ROOT, _rel)), f"{_rel} exists on disk")
+    _winfo = open(os.path.join(ROOT, "Widgets/Extension/Info.plist")).read()
+    check("com.apple.widgetkit-extension" in _winfo, "widget Info.plist NSExtensionPointIdentifier")
+    for _ent in ("App/Aloha.entitlements", "Widgets/Extension/AlohaWidgets.entitlements"):
+        check("group.com.aloha.music" in open(os.path.join(ROOT, _ent)).read(),
+              f"{_ent} carries the App Group")
+    _wkeys = None
+    for _lang in ("en", "zh-Hans", "zh-Hant", "ja", "ko"):
+        _path = os.path.join(ROOT, "Widgets/Resources", f"{_lang}.lproj", "Localizable.strings")
+        _defined = set(re.findall(r'^"([^"]+)" =', open(_path).read(), re.M))
+        if _wkeys is None:
+            _wkeys = _defined
+        check(_defined == _wkeys, f"widget strings parity ({_lang}: {len(_defined)} keys)")
     check(not {p for p in _plugin_src if p.startswith("App/")},
           "plugin target excludes App/*")
     check({"Sources/AlohaUI/AlohaPluginEntry.swift",

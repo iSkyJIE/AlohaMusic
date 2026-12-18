@@ -31,6 +31,13 @@ if [[ ! -d "$APP" ]]; then
   exit 1
 fi
 
+# The widget extension rides in the app (Embed App Extensions);
+# fail loudly rather than ship an IPA without widgets.
+if [[ ! -d "$APP/PlugIns/AlohaWidgets.appex" ]]; then
+  echo "error: AlohaWidgets.appex not embedded in Aloha.app" >&2
+  exit 1
+fi
+
 OUT="$BUILD_DIR/Aloha-${VERSION}.ipa"
 rm -rf "$BUILD_DIR/Payload" "$OUT"
 mkdir "$BUILD_DIR/Payload"

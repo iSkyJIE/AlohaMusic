@@ -1,0 +1,9 @@
+/* Aloha widgets */
+"widget.nowPlaying.name" = "재생 중";
+"widget.nowPlaying.description" = "Aloha에서 재생 중인 곡입니다. 재생/일시정지도 할 수 있습니다.";
+"widget.cover.name" = "재생 중 커버";
+"widget.cover.description" = "재생 중인 곡의 커버를 전체 화면으로 표시합니다. 재생/일시정지도 할 수 있습니다.";
+"widget.notPlaying" = "재생 중이 아님";
+"widget.toggle" = "재생 또는 일시정지";
+"widget.next" = "다음 곡";
+"widget.previous" = "이전 곡";

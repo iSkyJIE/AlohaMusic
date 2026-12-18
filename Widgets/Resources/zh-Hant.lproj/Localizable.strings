@@ -1,0 +1,9 @@
+/* Aloha widgets */
+"widget.nowPlaying.name" = "正在播放";
+"widget.nowPlaying.description" = "Aloha 正在播放的歌曲，可直接播放/暫停。";
+"widget.cover.name" = "正在播放封面";
+"widget.cover.description" = "正在播放歌曲的封面全幅顯示，可直接播放/暫停。";
+"widget.notPlaying" = "未在播放";
+"widget.toggle" = "播放或暫停";
+"widget.next" = "下一首";
+"widget.previous" = "上一首";

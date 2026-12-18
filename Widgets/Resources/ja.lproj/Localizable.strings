@@ -1,0 +1,9 @@
+/* Aloha widgets */
+"widget.nowPlaying.name" = "再生中";
+"widget.nowPlaying.description" = "Alohaで再生中の曲。再生/一時停止もできます。";
+"widget.cover.name" = "再生中カバー";
+"widget.cover.description" = "再生中の曲のカバーを全面表示。再生/一時停止もできます。";
+"widget.notPlaying" = "再生していません";
+"widget.toggle" = "再生または一時停止";
+"widget.next" = "次の曲";
+"widget.previous" = "前の曲";

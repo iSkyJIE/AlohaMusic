@@ -45,6 +45,13 @@ struct AlohaApp: App {
             // Platform plugins (Coda 0.1.6 PluginManager):
             // load the registry and start enabled plugins.
             .task { await AlohaPluginManager.shared.bootstrap() }
+            // Widget tap (aloha://nowplaying): open the full
+            // player when a track is loaded.
+            .onOpenURL { url in
+                guard url.scheme == "aloha", url.host == "nowplaying",
+                      model.viewModel.player.currentTrack != nil else { return }
+                model.viewModel.player.nowPlayingPresented = true
+            }
         }
     }
 }

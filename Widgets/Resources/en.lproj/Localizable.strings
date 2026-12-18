@@ -1,0 +1,9 @@
+/* Aloha widgets */
+"widget.nowPlaying.name" = "Now Playing";
+"widget.nowPlaying.description" = "The song playing in Aloha, with play controls.";
+"widget.cover.name" = "Now Playing Cover";
+"widget.cover.description" = "The playing song's cover, full-bleed, with play controls.";
+"widget.notPlaying" = "Nothing playing";
+"widget.toggle" = "Play or Pause";
+"widget.next" = "Next Track";
+"widget.previous" = "Previous Track";

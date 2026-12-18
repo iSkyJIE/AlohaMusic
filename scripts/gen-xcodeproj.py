@@ -284,6 +284,7 @@ APP_FILES = [
     "AlohaApp.swift",
     "AppModel.swift",
     "AppEnvironment.swift",
+    "WidgetPublisher.swift",
 ]
 PLUGIN_LAYER = {"AlohaPluginEntry.swift", "AlohaModule.swift"}
 APP_SHARED = CORE_FILES + [f for f in PLUGIN_FILES if f not in PLUGIN_LAYER]
@@ -391,6 +392,19 @@ build_files += (
 build_files += (
     "\n\t\t%s /* Kubai.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = %s /* Kubai.xcassets */; };"
     % (APP_KUBAI_BUILD, KUBAI_REF))
+# Widget extension (Yingxia project.yml:80-102 shape): the
+# AlohaWidgets app-extension compiles Widgets/Extension +
+# Widgets/Shared + Widgets/Resources; the app compiles the
+# shared file too (publisher + command channel) and embeds the
+# appex. Ids in the 003xxx band, clear of every other band.
+WIDGET_BUILD_FILES = (
+    "\n\t\t200000000000000000003000 /* AlohaWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000003000 /* AlohaWidgets.swift */; };"
+    "\n\t\t200000000000000000003001 /* AlohaWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000003001 /* AlohaWidgetShared.swift */; };"
+    "\n\t\t200000000000000000003002 /* AlohaWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000003001 /* AlohaWidgetShared.swift */; };"
+    "\n\t\t200000000000000000003010 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000003010 /* Localizable.strings */; };"
+    "\n\t\t200000000000000000003020 /* AlohaWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 10000000000000000000020D /* AlohaWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };"
+)
+build_files += WIDGET_BUILD_FILES
 
 file_refs = "\n".join(
     "\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = %s; sourceTree = \"<group>\"; };"
@@ -440,6 +454,18 @@ for _lang, _id in (("zh-Hant", INFOPLIST_HANT), ("ja", INFOPLIST_JA), ("ko", INF
     file_refs += (
         "\n\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = \"%s\"; path = \"%s.lproj/InfoPlist.strings\"; sourceTree = \"<group>\"; };"
         % (_id, _lang, _lang, _lang))
+file_refs += (
+    "\n\t\t300000000000000000003000 /* AlohaWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaWidgets.swift; sourceTree = \"<group>\"; };"
+    "\n\t\t300000000000000000003001 /* AlohaWidgetShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaWidgetShared.swift; sourceTree = \"<group>\"; };"
+    "\n\t\t300000000000000000003002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; };"
+    "\n\t\t300000000000000000003003 /* AlohaWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AlohaWidgets.entitlements; sourceTree = \"<group>\"; };"
+)
+for _lang, _id in (("zh-Hans", "300000000000000000003011"), ("en", "300000000000000000003012"),
+                   ("zh-Hant", "300000000000000000003013"), ("ja", "300000000000000000003014"),
+                   ("ko", "300000000000000000003015")):
+    file_refs += (
+        "\n\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = \"%s\"; path = \"%s.lproj/Localizable.strings\"; sourceTree = \"<group>\"; };"
+        % (_id, _lang, _lang, _lang))
 
 app_children = ",\n".join(
     ["\t\t\t\t%s /* %s */" % (app_refs[f], f) for f in APP_FILES] +
@@ -447,6 +473,7 @@ app_children = ",\n".join(
      "\t\t\t\t%s /* Info.plist */" % APP_PLIST_REF])
 app_sources_files = ",\n".join(
     ["\t\t\t\t%s /* %s in Sources */" % (app_builds[f], f) for f in APP_FILES] +
+    ["\t\t\t\t200000000000000000003002 /* AlohaWidgetShared.swift in Sources */"] +
     ["\t\t\t\t%s /* %s in Sources */" % (app_shared_builds[f], f) for f in APP_SHARED] +
     ["\t\t\t\t%s /* MusicSound.c in Sources */" % APP_C_BUILD])
 app_resources_files = ",\n".join(
@@ -500,6 +527,7 @@ pbxproj = """// !$*UTF8*$!
 /* Begin PBXFileReference section */
 \t\t%s /* AlohaPlugin.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = AlohaPlugin.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 \t\t10000000000000000000010D /* Aloha.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Aloha.app; sourceTree = BUILT_PRODUCTS_DIR; };
+\t\t10000000000000000000020D /* AlohaWidgets.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = AlohaWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 %s
 /* End PBXFileReference section */
 
@@ -519,13 +547,45 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t);
 \t\t\trunOnlyForDeploymentPostprocessing = 0;
 \t\t};
+\t\t100000000000000000000204 /* Frameworks */ = {
+\t\t\tisa = PBXFrameworksBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+\t\t\t);
+\t\t\trunOnlyForDeploymentPostprocessing = 0;
+\t\t};
 /* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+\t\t100000000000000000000207 /* PBXContainerItemProxy */ = {
+\t\t\tisa = PBXContainerItemProxy;
+\t\t\tcontainerPortal = 100000000000000000000001 /* Project object */;
+\t\t\tproxyType = 1;
+\t\t\tremoteGlobalIDString = 100000000000000000000202;
+\t\t\tremoteInfo = AlohaWidgets;
+\t\t};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+\t\t100000000000000000000206 /* Embed App Extensions */ = {
+\t\t\tisa = PBXCopyFilesBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tdstPath = "";
+\t\t\tdstSubfolderSpec = 13;
+\t\t\tfiles = (
+\t\t\t\t200000000000000000003020 /* AlohaWidgets.appex in Embed App Extensions */,
+\t\t\t);
+\t\t\tname = "Embed App Extensions";
+\t\t\trunOnlyForDeploymentPostprocessing = 0;
+\t\t};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXGroup section */
 \t\t100000000000000000000006 = {
 \t\t\tisa = PBXGroup;
 \t\t\tchildren = (
 \t\t\t\t100000000000000000000106 /* App */,
+\t\t\t\t100000000000000000000220 /* Widgets */,
 \t\t\t\t100000000000000000000007 /* Sources */,
 \t\t\t\t10000000000000000000000A /* Resources */,
 \t\t\t\t10000000000000000000000B /* Frameworks */,
@@ -576,6 +636,42 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tpath = App;
 \t\t\tsourceTree = "<group>";
 \t\t};
+\t\t100000000000000000000220 /* Widgets */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t100000000000000000000221 /* Extension */,
+\t\t\t\t100000000000000000000222 /* Shared */,
+\t\t\t\t100000000000000000000223 /* Resources */,
+\t\t\t);
+\t\t\tpath = Widgets;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t100000000000000000000221 /* Extension */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t300000000000000000003000 /* AlohaWidgets.swift */,
+\t\t\t\t300000000000000000003002 /* Info.plist */,
+\t\t\t\t300000000000000000003003 /* AlohaWidgets.entitlements */,
+\t\t\t);
+\t\t\tpath = Extension;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t100000000000000000000222 /* Shared */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t300000000000000000003001 /* AlohaWidgetShared.swift */,
+\t\t\t);
+\t\t\tpath = Shared;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t100000000000000000000223 /* Resources */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t300000000000000000003010 /* Localizable.strings */,
+\t\t\t);
+\t\t\tpath = Resources;
+\t\t\tsourceTree = "<group>";
+\t\t};
 \t\t10000000000000000000000A /* Resources */ = {
 \t\t\tisa = PBXGroup;
 \t\t\tchildren = (
@@ -598,6 +694,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tchildren = (
 \t\t\t\t%s /* AlohaPlugin.framework */,
 \t\t\t\t10000000000000000000010D /* Aloha.app */,
+\t\t\t\t10000000000000000000020D /* AlohaWidgets.appex */,
 \t\t\t);
 \t\t\tname = Products;
 \t\t\tsourceTree = "<group>";
@@ -629,17 +726,44 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t100000000000000000000103 /* Sources */,
 \t\t\t\t100000000000000000000104 /* Frameworks */,
 \t\t\t\t100000000000000000000105 /* Resources */,
+\t\t\t\t100000000000000000000206 /* Embed App Extensions */,
 \t\t\t);
 \t\t\tbuildRules = (
 \t\t\t);
 \t\t\tdependencies = (
+\t\t\t\t100000000000000000000208 /* PBXTargetDependency */,
 \t\t\t);
 \t\t\tname = Aloha;
 \t\t\tproductName = Aloha;
 \t\t\tproductReference = 10000000000000000000010D /* Aloha.app */;
 \t\t\tproductType = "com.apple.product-type.application";
 \t\t};
+\t\t100000000000000000000202 /* AlohaWidgets */ = {
+\t\t\tisa = PBXNativeTarget;
+\t\t\tbuildConfigurationList = 100000000000000000000210 /* Build configuration list for PBXNativeTarget "AlohaWidgets" */;
+\t\t\tbuildPhases = (
+\t\t\t\t100000000000000000000203 /* Sources */,
+\t\t\t\t100000000000000000000204 /* Frameworks */,
+\t\t\t\t100000000000000000000205 /* Resources */,
+\t\t\t);
+\t\t\tbuildRules = (
+\t\t\t);
+\t\t\tdependencies = (
+\t\t\t);
+\t\t\tname = AlohaWidgets;
+\t\t\tproductName = AlohaWidgets;
+\t\t\tproductReference = 10000000000000000000020D /* AlohaWidgets.appex */;
+\t\t\tproductType = "com.apple.product-type.app-extension";
+\t\t};
 /* End PBXNativeTarget section */
+
+/* Begin PBXTargetDependency section */
+\t\t100000000000000000000208 /* PBXTargetDependency */ = {
+\t\t\tisa = PBXTargetDependency;
+\t\t\ttarget = 100000000000000000000202 /* AlohaWidgets */;
+\t\t\ttargetProxy = 100000000000000000000207 /* PBXContainerItemProxy */;
+\t\t};
+/* End PBXTargetDependency section */
 
 /* Begin PBXProject section */
 \t\t100000000000000000000001 /* Project object */ = {
@@ -652,6 +776,9 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t\tCreatedOnToolsVersion = 15.0;
 \t\t\t\t\t};
 \t\t\t\t\t100000000000000000000102 /* Aloha */ = {
+\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;
+\t\t\t\t\t};
+\t\t\t\t\t100000000000000000000202 /* AlohaWidgets */ = {
 \t\t\t\t\t\tCreatedOnToolsVersion = 15.0;
 \t\t\t\t\t};
 \t\t\t\t};
@@ -675,6 +802,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\ttargets = (
 \t\t\t\t100000000000000000000002 /* AlohaPlugin */,
 \t\t\t\t100000000000000000000102 /* Aloha */,
+\t\t\t\t100000000000000000000202 /* AlohaWidgets */,
 \t\t\t);
 \t\t};
 /* End PBXProject section */
@@ -696,6 +824,14 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t);
 \t\t\trunOnlyForDeploymentPostprocessing = 0;
 \t\t};
+\t\t100000000000000000000205 /* Resources */ = {
+\t\t\tisa = PBXResourcesBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+\t\t\t\t200000000000000000003010 /* Localizable.strings in Resources */,
+\t\t\t);
+\t\t\trunOnlyForDeploymentPostprocessing = 0;
+\t\t};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -712,6 +848,15 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tbuildActionMask = 2147483647;
 \t\t\tfiles = (
 %s
+\t\t\t);
+\t\t\trunOnlyForDeploymentPostprocessing = 0;
+\t\t};
+\t\t100000000000000000000203 /* Sources */ = {
+\t\t\tisa = PBXSourcesBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+\t\t\t\t200000000000000000003000 /* AlohaWidgets.swift in Sources */,
+\t\t\t\t200000000000000000003001 /* AlohaWidgetShared.swift in Sources */,
 \t\t\t);
 \t\t\trunOnlyForDeploymentPostprocessing = 0;
 \t\t};
@@ -740,6 +885,18 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t%s /* ko */,
 \t\t\t);
 \t\t\tname = InfoPlist.strings;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t300000000000000000003010 /* Localizable.strings */ = {
+\t\t\tisa = PBXVariantGroup;
+\t\t\tchildren = (
+\t\t\t\t300000000000000000003011 /* zh-Hans */,
+\t\t\t\t300000000000000000003012 /* en */,
+\t\t\t\t300000000000000000003013 /* zh-Hant */,
+\t\t\t\t300000000000000000003014 /* ja */,
+\t\t\t\t300000000000000000003015 /* ko */,
+\t\t\t);
+\t\t\tname = Localizable.strings;
 \t\t\tsourceTree = "<group>";
 \t\t};
 /* End PBXVariantGroup section */
@@ -974,6 +1131,68 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t};
 \t\t\tname = Release;
 \t\t};
+\t\t100000000000000000000214 /* Debug */ = {
+\t\t\tisa = XCBuildConfiguration;
+\t\t\tbuildSettings = {
+\t\t\t\tAPPLICATION_EXTENSION_API_ONLY = YES;
+\t\t\t\tCODE_SIGN_ENTITLEMENTS = "Widgets/Extension/AlohaWidgets.entitlements";
+\t\t\t\tCODE_SIGNING_ALLOWED = NO;
+\t\t\t\tCODE_SIGNING_REQUIRED = NO;
+\t\t\t\tCURRENT_PROJECT_VERSION = 1;
+\t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;
+\t\t\t\tGENERATE_INFOPLIST_FILE = NO;
+\t\t\t\tINFOPLIST_FILE = "Widgets/Extension/Info.plist";
+\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 17.0;
+\t\t\t\tLD_RUNPATH_SEARCH_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"@executable_path/Frameworks",
+\t\t\t\t\t"@executable_path/../../Frameworks",
+\t\t\t\t);
+\t\t\t\tMARKETING_VERSION = 1.0.142;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.aloha.music.widgets;
+\t\t\t\tPRODUCT_NAME = AlohaWidgets;
+\t\t\t\tSDKROOT = iphoneos;
+\t\t\t\tSKIP_INSTALL = YES;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Onone";
+\t\t\t\tSWIFT_VERSION = 5.0;
+\t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
+\t\t\t};
+\t\t\tname = Debug;
+\t\t};
+\t\t100000000000000000000215 /* Release */ = {
+\t\t\tisa = XCBuildConfiguration;
+\t\t\tbuildSettings = {
+\t\t\t\tAPPLICATION_EXTENSION_API_ONLY = YES;
+\t\t\t\tCODE_SIGN_ENTITLEMENTS = "Widgets/Extension/AlohaWidgets.entitlements";
+\t\t\t\tCODE_SIGNING_ALLOWED = NO;
+\t\t\t\tCODE_SIGNING_REQUIRED = NO;
+\t\t\t\tCURRENT_PROJECT_VERSION = 1;
+\t\t\t\tDEAD_CODE_STRIPPING = YES;
+\t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+\t\t\t\tDEPLOYMENT_POSTPROCESSING = YES;
+\t\t\t\tGENERATE_INFOPLIST_FILE = NO;
+\t\t\t\tINFOPLIST_FILE = "Widgets/Extension/Info.plist";
+\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 17.0;
+\t\t\t\tLD_RUNPATH_SEARCH_PATHS = (
+\t\t\t\t\t"$(inherited)",
+\t\t\t\t\t"@executable_path/Frameworks",
+\t\t\t\t\t"@executable_path/../../Frameworks",
+\t\t\t\t);
+\t\t\t\tMARKETING_VERSION = 1.0.142;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.aloha.music.widgets;
+\t\t\t\tPRODUCT_NAME = AlohaWidgets;
+\t\t\t\tSDKROOT = iphoneos;
+\t\t\t\tSKIP_INSTALL = YES;
+\t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;
+\t\t\t\tSTRIP_STYLE = all;
+\t\t\t\tSTRIP_SWIFT_SYMBOLS = YES;
+\t\t\t\tSWIFT_COMPILATION_MODE = wholemodule;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";
+\t\t\t\tSWIFT_VERSION = 5.0;
+\t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
+\t\t\t};
+\t\t\tname = Release;
+\t\t};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1000,6 +1219,15 @@ pbxproj = """// !$*UTF8*$!
 \t\t\tbuildConfigurations = (
 \t\t\t\t100000000000000000000114 /* Debug */,
 \t\t\t\t100000000000000000000115 /* Release */,
+\t\t\t);
+\t\t\tdefaultConfigurationIsVisible = 0;
+\t\t\tdefaultConfigurationName = Release;
+\t\t};
+\t\t100000000000000000000210 /* Build configuration list for PBXNativeTarget "AlohaWidgets" */ = {
+\t\t\tisa = XCConfigurationList;
+\t\t\tbuildConfigurations = (
+\t\t\t\t100000000000000000000214 /* Debug */,
+\t\t\t\t100000000000000000000215 /* Release */,
 \t\t\t);
 \t\t\tdefaultConfigurationIsVisible = 0;
 \t\t\tdefaultConfigurationName = Release;
