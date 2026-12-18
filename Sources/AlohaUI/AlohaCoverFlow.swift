@@ -2592,6 +2592,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
 
     private func queueRow(index: Int, track: PlaylistTrack, isCurrent: Bool) -> some View {
         let numberText: String = String(index + 1)
+        let artistText: String = track.displayArtist ?? L.string("player.unknownArtist")
         let titleColor: Color = isCurrent ? accent : .primary
         let rowBackground: Color = isCurrent ? accent.opacity(0.12) : .clear
         return Button { player.playTrack(at: index) } label: {
@@ -2608,7 +2609,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                     Text(track.title).font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(titleColor)
                         .lineLimit(1)
-                    Text(track.displayArtist).font(.system(size: 11.5))
+                    Text(artistText).font(.system(size: 11.5))
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
