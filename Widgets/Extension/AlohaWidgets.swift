@@ -239,36 +239,30 @@ struct AlohaNowPlayingWidgetView: View {
                 .padding(contentMargins)
             case .systemLarge:
                 // One inset on all four sides and the same value
-                // between artwork / text / transport (Jack
-                // 2026-12-18: 上下左右间距不一). The system margin
-                // plus a centred, aspect-capped artwork stacked
-                // extra side gaps on top of the margin, and the
-                // Spacer made the bottom gap larger than the rest.
-                // Now the artwork takes the full inner width and
-                // whatever height is left after the fixed text
-                // block, transport row and two gaps, so the tile
-                // is filled exactly: inset == gap everywhere.
+                // between artwork and the bottom row (Jack
+                // 2026-12-18: 上下左右间距不一). Text sits at the
+                // bottom leading corner with the transport buttons
+                // to its right on the same row (Jack 2026-12-18:
+                // 文案在左下，控制按钮在文案右侧，封面就可以大点),
+                // so the artwork takes the full inner width and
+                // all height left after that one bottom row.
                 GeometryReader { geo in
                     let inset: CGFloat = 16
-                    let textHeight: CGFloat = 68
-                    let transportHeight: CGFloat = 44
+                    let bottomHeight: CGFloat = 68
                     let artworkHeight = max(80, geo.size.height
-                        - inset * 2 - textHeight - transportHeight - inset * 2)
+                        - inset * 2 - bottomHeight - inset)
                     VStack(alignment: .leading, spacing: inset) {
                         ArtworkView(entry: entry, cornerRadius: inset)
                             .frame(width: geo.size.width - inset * 2,
                                    height: artworkHeight)
                             .clipShape(RoundedRectangle(cornerRadius: inset, style: .continuous))
-                        TrackText(entry: entry, titleFont: .title3.weight(.semibold),
-                                  showsCollection: true, titleLineLimit: 1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .frame(height: textHeight, alignment: .topLeading)
-                        HStack {
-                            Spacer()
+                        HStack(alignment: .center, spacing: inset) {
+                            TrackText(entry: entry, titleFont: .title3.weight(.semibold),
+                                      showsCollection: true, titleLineLimit: 1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             TransportButtons(entry: entry, compact: false)
-                            Spacer()
                         }
-                        .frame(height: transportHeight)
+                        .frame(height: bottomHeight)
                     }
                     .padding(inset)
                     .frame(width: geo.size.width, height: geo.size.height)
