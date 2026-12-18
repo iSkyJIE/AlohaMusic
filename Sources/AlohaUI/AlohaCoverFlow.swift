@@ -1,3 +1,4 @@
+import AVKit
 import QuartzCore
 import SwiftUI
 #if os(iOS)
@@ -2276,14 +2277,19 @@ struct AlohaWideTopChrome: View {
 /// centre width >= 420, full transport (shuffle/
 /// repeat) >= 520, panel buttons >= 480, slim
 /// progress scrubber along the capsule bottom
-/// (:143-214). Aloha has no lyrics/queue panel in
-/// the mini bar, so those two buttons open Now
-/// Playing (where both live); no FM mode, so no
-/// trash button. Glass/zoom/swipe-up as the phone
+/// (:143-214). Panel buttons toggle the right-side
+/// lyrics/queue panel in place (PlayerBar.swift:
+/// 289-326, Navigation.swift:97-122, Panels.swift:
+/// 5-30 width 320 glass); AirPlay is the system
+/// route picker (CurrentPlaybackDeviceButton).
+/// No FM mode, so no trash button. Glass/zoom/
+/// swipe-up as the phone
 /// mini player (AlohaMiniGlass + zoom source).
 private struct AlohaAdaptiveCapsulePlayer: View {
     let player: PlayerViewModel
     let accent: Color
+    @State private var panel: Panel?
+    private enum Panel { case lyrics, queue }
 
     var body: some View {
         GeometryReader { proxy in
@@ -2309,6 +2315,15 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             .frame(width: width, height: 52)
         }
         .frame(height: 52)
+        .overlay(alignment: .bottomTrailing) {
+            if let panel {
+                panelView(panel)
+                    .offset(y: -64)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(2)
+            }
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: panel)
         .modifier(AlohaMiniGlass(draws: true))
         .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
         .simultaneousGesture(
@@ -2480,13 +2495,140 @@ private struct AlohaAdaptiveCapsulePlayer: View {
     private func rightUtility(panels: Bool) -> some View {
         HStack(spacing: 4) {
             if panels {
-                pill("quote.bubble", label: L.string("coda.openNowPlayingHint"),
-                     size: 16.5) { player.openNowPlaying() }
-                pill("list.bullet", label: L.string("coda.openNowPlayingHint"),
-                     size: 16.5) { player.openNowPlaying() }
+                pill("quote.bubble", label: L.string("lyrics.title"),
+                     size: 16.5, active: panel == .lyrics) {
+                    panel = panel == .lyrics ? nil : .lyrics
+                }
+                pill("list.bullet", label: L.string("coda.player.queueSplit"),
+                     size: 16.5, active: panel == .queue) {
+                    panel = panel == .queue ? nil : .queue
+                }
             }
+            AlohaWideRoutePicker(accent: accent)
+                .frame(width: 32, height: 36)
         }
         .frame(height: 52)
+    }
+
+    @ViewBuilder
+    private func panelView(_ panel: Panel) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(L.string(panel == .lyrics ? "lyrics.title" : "coda.player.queueSplit"))
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button { self.panel = nil } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            Divider().opacity(0.3)
+            if panel == .lyrics { lyricsPanel } else { queuePanel }
+        }
+        .frame(width: 320, height: 440)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
+    }
+
+    private var lyricsPanel: some View {
+        Group {
+            if let lyrics = player.lyricsStore?.lyrics, !lyrics.lines.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            Color.clear.frame(height: 120)
+                            ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
+                                Text(line.text)
+                                    .font(.system(size: index == activeLyricIndex ? 17 : 15,
+                                                  weight: index == activeLyricIndex ? .bold : .regular))
+                                    .foregroundStyle(index == activeLyricIndex ? accent : .primary.opacity(0.65))
+                                    .id(index)
+                                    .onTapGesture { player.seek(to: line.time) }
+                            }
+                            Color.clear.frame(height: 160)
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .onChange(of: activeLyricIndex) { index in
+                        guard let index else { return }
+                        withAnimation(.spring(response: 0.7, dampingFraction: 0.85)) {
+                            proxy.scrollTo(index, anchor: .center)
+                        }
+                    }
+                }
+            } else {
+                Text(L.string(player.lyricsStore?.isLoading == true ? "lyrics.loading" : "lyrics.none"))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private var activeLyricIndex: Int? {
+        guard let lyrics = player.lyricsStore?.lyrics, lyrics.synced else { return nil }
+        return lyrics.lineIndex(at: player.currentTime + (player.lyricsStore?.timeOffset ?? 0))
+    }
+
+    private var queuePanel: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(spacing: 2) {
+                ForEach(Array((player.queue?.tracks ?? []).enumerated()), id: \.offset) { index, track in
+                    Button { player.playTrack(at: index) } label: {
+                        HStack(spacing: 10) {
+                            if index == player.queue?.currentIndex {
+                                Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(accent).frame(width: 16)
+                            } else {
+                                Text("\(index + 1)").font(.system(size: 12))
+                                    .foregroundStyle(.secondary).frame(width: 16)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(track.title).font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(index == player.queue?.currentIndex ? accent : .primary)
+                                    .lineLimit(1)
+                                Text(track.displayArtist).font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(index == player.queue?.currentIndex
+                            ? accent.opacity(0.12) : .clear,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(8)
+        }
+    }
+}
+
+/// System AirPlay route picker (Coda
+/// CurrentPlaybackDeviceButton, PlayerBar.swift:
+/// 310-317): shows the current output device state,
+/// tap opens the system route list.
+private struct AlohaWideRoutePicker: UIViewRepresentable {
+    let accent: Color
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = .label
+        view.activeTintColor = UIColor(accent)
+        view.prioritizesVideoDevices = false
+        return view
+    }
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.activeTintColor = UIColor(accent)
     }
 }
 
