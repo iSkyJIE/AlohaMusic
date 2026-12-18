@@ -1157,7 +1157,7 @@ struct AlohaDriveFolderView: View {
     /// Yingxia's kind tabs (CloudFilesView.swift:166-188): All
     /// plus the kinds this folder holds, folders first.
     @ViewBuilder private var kindTabs: some View {
-        let kinds = AlohaDriveFile.Kind.allCases.filter { tab in
+        let kinds: [AlohaDriveFile.Kind] = [.folder, .video, .audio, .image, .subtitle, .other].filter { tab in
             (files ?? []).contains { $0.kind == tab }
         }
         if kinds.count > 1 {
@@ -1235,15 +1235,14 @@ struct AlohaDriveFolderView: View {
             return
         }
         let queue = shown.filter { target.plays($0) }
-        let tracks = queue.map { AlohaDrivePlayback.track(target: target, file: $0) }
+        let tracks = queue.map { AlohaDrivePlayback.track($0, in: target) }
         let start = queue.firstIndex(of: file) ?? 0
-        MusicOwnPlayButtons.play(tracks: tracks, start: start, source: .server, player: player)
+        MusicOwnPlayButtons.play(tracks, start: start, source: target.englishName, player: player)
     }
 
     private func load(password: String? = nil) async {
         do {
             files = try await AlohaDriveFiles.list(target, folder: folder, password: password)
-                .arranged
             failure = nil
         } catch AlohaDriveError.passwordRequired {
             askingPassword = true
@@ -1434,7 +1433,7 @@ struct AlohaAListServerForm: View {
         defer { checking = false }
         var candidate = server
         candidate.address = candidate.address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let address = AlohaDriveWebAddress.server(candidate.address) else {
+        guard let address = try? AlohaDriveWebAddress.server(typed: candidate.address) else {
             error = L.string("drive.serverNoAnswer")
             return
         }
@@ -1443,15 +1442,15 @@ struct AlohaAListServerForm: View {
             candidate.name = address.host ?? candidate.address
         }
         do {
-            guard try await AlohaAList.probe(candidate) else {
+            guard await AlohaAList.probe(address) != nil else {
                 error = L.string("drive.serverNoAnswer")
                 return
             }
-            try await AlohaAList.check(candidate)
+            try await AlohaAList.shared.check(candidate)
             if AlohaAListServers.load().contains(where: { $0.id == candidate.id }) {
                 try AlohaAListServers.update(candidate)
             } else {
-                try AlohaAListServers.add(candidate)
+                try AlohaAListServers.add([candidate])
             }
             saved()
             dismiss()
