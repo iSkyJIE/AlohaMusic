@@ -470,6 +470,11 @@ struct AlohaPreservedSettingsLink<Destination: View, Label: View>: View {
     var showsChevron = true
     @ViewBuilder var destination: () -> Destination
     @ViewBuilder var label: () -> Label
+    /// Row-wide press for the label's Kubai artwork:
+    /// Form/List NavigationLinks do not drive a custom
+    /// ButtonStyle's isPressed, so publish iconActive
+    /// from a simultaneous gesture too (Jack 2026-12-17).
+    @State private var pressing = false
 
     var body: some View {
         NavigationLink(value: AlohaSettingsSubrouteID(id: id)) {
@@ -486,7 +491,16 @@ struct AlohaPreservedSettingsLink<Destination: View, Label: View>: View {
                 label()
             }
         }
-        .buttonStyle(.plain)
+        // KubaiRowButtonStyle, not .plain: plain here
+        // overrode the caller's row style and published
+        // no iconActive, so kind-row artwork never played
+        // on tap/press (Jack 2026-12-17, dev322).
+        .buttonStyle(KubaiRowButtonStyle())
+        .environment(\.iconActive, pressing)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in pressing = true }
+                .onEnded { _ in pressing = false })
         .navigationLinkIndicatorVisibility(.hidden)
         .onAppear {
             AlohaSettingsSubrouteStore.shared.register(id: id) { AnyView(destination()) }

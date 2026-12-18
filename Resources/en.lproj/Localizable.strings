@@ -1580,6 +1580,22 @@
 "coda.menu.removeDownload" = "Remove Download";
 "coda.menu.downloadEllipsis" = "Download…";
 "coda.menu.goToArtist" = "Go to Artist";
+"coda.menu.switchPlatform" = "Switch Platform";
+"coda.menu.switchPlatformSwitching" = "Switch Platform (Switching…)";
+"coda.menu.platformMissingAlbum" = "%@ (Album Not Available)";
+"coda.menu.downloadAll" = "Download All";
+"coda.menu.stopDownload" = "Stop Download";
+"coda.menu.pauseDownload" = "Pause Download";
+"coda.menu.removeAlbumDownload" = "Remove Album Download";
+"coda.menu.removePlaylistDownload" = "Remove Playlist Download";
+"coda.menu.removeAlbumDownloadConfirm" = "Remove all downloads for this album?";
+"coda.menu.removePlaylistDownloadConfirm" = "Remove all downloads for this playlist?";
+"coda.menu.removeDownloadMessage" = "The same songs in other playlists will also have their downloads removed.";
+"coda.menu.qualityWithDefault" = "%@ (Default)";
+"coda.savedAlbum" = "Album saved";
+"coda.unsavedAlbum" = "Removed from saved";
+"coda.followedArtist" = "Artist followed";
+"coda.unfollowedArtist" = "Unfollowed";
 "coda.comments.sent" = "Comment sent";
 "coda.search.titleFormat" = "Search: %@";
 "coda.search.all" = "All";
@@ -1750,3 +1766,10 @@
 "sources.spiders.tag.playsSongs" = "Plays Songs";
 "sources.spiders.useAsVideo" = "Use As Video Source";
 "sources.spiders.removeFromMusic" = "Remove from Music";
+
+/* Coda collection … menu download states + album saved toast. */
+"coda.downloadAll" = "Download All";
+"coda.stopDownload" = "Stop Downloading";
+"coda.removeAlbumDownload" = "Remove Album Download";
+"coda.removePlaylistDownload" = "Remove Playlist Download";
+"coda.albumSaved" = "Album Saved";

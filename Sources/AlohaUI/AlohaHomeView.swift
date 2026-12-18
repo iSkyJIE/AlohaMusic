@@ -1320,7 +1320,7 @@ private struct AlohaPluginNavigationPage: View {
                     LazyVStack(spacing: 2) {
                         ForEach(sections) { tab in
                             NavigationLink(value: tab) { row(tab) }
-                                .buttonStyle(.plain)
+                                .buttonStyle(KubaiRowButtonStyle())
                         }
                     }
                     .padding(.horizontal, 2)
@@ -1331,7 +1331,7 @@ private struct AlohaPluginNavigationPage: View {
                             HStack(spacing: 12) {
                                 ForEach(pair) { tab in
                                     NavigationLink(value: tab) { tile(tab) }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(KubaiRowButtonStyle())
                                 }
                             }
                             .fixedSize(horizontal: false, vertical: true)
@@ -3822,6 +3822,10 @@ struct TrackListView: View {
     /// `App/MusicPlaylistViews.swift:235-237`, HEAD c54e6c7,
     /// #5795), as Liked Songs does.
     @State private var filter = ""
+    /// 沉浸 … menu sort (Coda PlaylistTrackSort.swift:
+    /// 3-9); classic keeps the saved order.
+    @State private var sortOrder: AlohaCollectionSort = .addedNewestFirst
+    @State private var confirmsRemoveDownloads = false
     @Environment(\.dismiss) private var dismiss
     /// 沉浸: Coda playlist interface (Jack 2026-12-16);
     /// 经典 keeps Yingxia's playlist page.
@@ -3843,6 +3847,14 @@ struct TrackListView: View {
         viewModel.playlists.first(where: { $0.playlistId == playlist.playlistId }) ?? playlist
     }
 
+    /// 沉浸 queue order: Coda orderedTracks =
+    /// sortOrder.sorted(tracks) (PlaylistContent.swift:
+    /// 9-14), unfiltered; classic is the saved order.
+    private var orderedTracks: [PlaylistTrack] {
+        immersive ? sortOrder.sorted(currentPlaylist.tracks)
+            : currentPlaylist.tracks
+    }
+
     /// The songs the filter leaves showing (1.0.116, Yingxia
     /// `shown`, `App/MusicPlaylistViews.swift:255-256`): every
     /// word of the query must appear in the title, the album or
@@ -3850,7 +3862,7 @@ struct TrackListView: View {
     /// `Sources/TVCore/MusicModels.swift:94-100`), spelled with
     /// the same normalising the liked page uses.
     private var shownTracks: [PlaylistTrack] {
-        let tracks = currentPlaylist.tracks
+        let tracks = orderedTracks
         let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return tracks }
         let words = SourcedSearch.normalize(text).split(separator: " ").map(String.init)
@@ -3938,9 +3950,7 @@ struct TrackListView: View {
             isDetail: true, allowsEmpty: true,
             onPlay: { shownIndex in
                 guard shownTracks.indices.contains(shownIndex) else { return }
-                let track = shownTracks[shownIndex]
-                let index = currentPlaylist.tracks.firstIndex(where: { $0.id == track.id }) ?? 0
-                player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
+                playShown(shownTracks[shownIndex])
             })
         // (1.0.116) The filter field (Yingxia
         // `.musicOwnSearch(text:prompt:)`,
@@ -3976,6 +3986,15 @@ struct TrackListView: View {
                 viewModel.delete(currentPlaylist)
                 dismiss()
             }
+            Button(L.string("home.renameCancel"), role: .cancel) {}
+        }
+        // Coda removal confirm (DownloadedMusicView.swift:
+        // 524-529) for the complete-download menu state.
+        .confirmationDialog(currentPlaylist.displayTitle,
+                            isPresented: $confirmsRemoveDownloads,
+                            titleVisibility: .visible) {
+            Button(L.string("coda.removePlaylistDownload"),
+                   role: .destructive) { removeDownloads() }
             Button(L.string("home.renameCancel"), role: .cancel) {}
         }
         // The playlist's own photo (G1, Yingxia `MusicPlaylistView`,
@@ -4323,7 +4342,6 @@ struct TrackListView: View {
             // in the playlist, so the play index is looked up in
             // the full list.
             ForEach(shownTracks) { track in
-                let index = currentPlaylist.tracks.firstIndex(where: { $0.id == track.id }) ?? 0
                 // (1.0.99) The shared row (G3, Yingxia `MusicPlaylistView`,
                 // `MusicPlaylistViews.swift:287-289`, HEAD 1e1ac37): the row itself is the
                 // Button — a tap picks while the edit mode is on, and plays otherwise —
@@ -4334,14 +4352,14 @@ struct TrackListView: View {
                               picker: picker, pickable: shownTracks,
                               codaDetail: immersive,
                               codaDivider: track.id != shownTracks.last?.id) {
-                    player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
+                    playShown(track)
                 }
                     .contentShape(Rectangle())
                     .contextMenu {
                         TrackRowMenu(
                             viewModel: viewModel,
                             track: track,
-                            play: { player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist) },
+                            play: { playShown(track) },
                             removeFromPlaylist: {
                                 Task { await viewModel.removeTrack(track, from: currentPlaylist) }
                             }
@@ -4362,12 +4380,73 @@ struct TrackListView: View {
         }
     }
 
+    /// Play a shown song. 沉浸 queues the sorted list
+    /// (Coda playable = orderedTracks, PlaylistDetailView
+    /// .swift:402), so sort reaches the queue; classic
+    /// queues the whole playlist from the song, as before.
+    private func playShown(_ track: PlaylistTrack) {
+        if immersive {
+            let queue = SavedPlaylist(
+                playlistId: currentPlaylist.playlistId,
+                title: currentPlaylist.title,
+                customTitle: currentPlaylist.customTitle,
+                sourceInput: currentPlaylist.sourceInput,
+                isComplete: currentPlaylist.isComplete,
+                tracks: orderedTracks,
+                source: currentPlaylist.source)
+            let index = orderedTracks.firstIndex(where: { $0.id == track.id }) ?? 0
+            player.play(playlist: queue, at: index,
+                        savedPlaylist: currentPlaylist)
+        } else {
+            let index = currentPlaylist.tracks
+                .firstIndex(where: { $0.id == track.id }) ?? 0
+            player.play(playlist: currentPlaylist, at: index,
+                        savedPlaylist: currentPlaylist)
+        }
+    }
+
+    /// … menu download state (Coda DownloadCollection
+    /// Button, DownloadedMusicView.swift:478-483).
+    private var downloadMenuState: AlohaCollectionDownloadState {
+        AlohaCollectionDownloadState.state(
+            tracks: currentPlaylist.tracks, isSaved: isSaved,
+            queue: player.downloadQueue, removal: .removePlaylist)
+    }
+
+    private func downloadMenuAction() {
+        switch downloadMenuState {
+        case .downloadAll, .resume:
+            downloadAll()
+        case .stop:
+            player.downloadQueue?
+                .remove(currentPlaylist.tracks.map(\.videoId))
+        case .removeAlbum, .removePlaylist:
+            confirmsRemoveDownloads = true
+        }
+    }
+
+    private func removeDownloads() {
+        let ids = currentPlaylist.tracks.map(\.videoId)
+        player.downloadQueue?.remove(ids)
+        for trackID in ids {
+            if let saved = downloadsStore.tracks
+                .first(where: { $0.id == trackID }) {
+                try? downloadsStore.delete(saved)
+            }
+        }
+        downloadsStore.refresh()
+    }
+
     /// 沉浸 header (Coda PlaylistDetailView.swift:321-346
-    /// PlaylistHeader + PlaylistPrimaryActions; own list
-    /// star is the checkmark, disabled :337). Shuffle /
-    /// enqueue / cache / rename / photo / delete / select
-    /// live in the … menu; nothing Yingxia's header had
-    /// is lost.
+    /// PlaylistHeader + PlaylistPrimaryActions). Own
+    /// playlist star: isSaved true, canSave false —
+    /// Coda isSaved = subscribed || isOwnPlaylist and
+    /// canSubscribe excludes own (:337-338, 421-424), so
+    /// the checkmark shows and does not tap. … menu per
+    /// Coda own playlist (:362-386): 重命名歌单 (no icon)
+    /// / 删除歌单 destructive / 排序方式 / 下载全部.
+    /// Shuffle/enqueue/select/photo are Yingxia's and
+    /// stay classic-only.
     private var codaHeaderSection: some View {
         Section {
             AlohaCodaCollectionHeader(
@@ -4387,45 +4466,25 @@ struct TrackListView: View {
                 isSaved: true, canSave: false,
                 canPlay: !shownTracks.isEmpty,
                 onPlay: {
-                    guard let first = shownTracks.first else { return }
-                    let index = currentPlaylist.tracks.firstIndex(where: { $0.id == first.id }) ?? 0
-                    player.play(playlist: currentPlaylist, at: index, savedPlaylist: currentPlaylist)
+                    guard let first = orderedTracks.first else { return }
+                    playShown(first)
                 },
-                accent: viewModel.settingsStore.settings.themeAccent
+                // Coda checkmark is .primary, no accent
+                // tint (PlaylistDetailHero.swift:514).
+                accent: .primary
             ) {
-                Button {
-                    player.playShuffled(playlist: currentPlaylist, savedPlaylist: currentPlaylist)
-                } label: { Label(L.string("collection.shuffle"), menuIcon: "shuffle") }
+                Button(L.string("coda.renamePlaylist")) {
+                    viewModel.playlistPrompt =
+                        MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))
+                }
+                Button(L.string("coda.deletePlaylist"),
+                       role: .destructive) { deleting = true }
+                AlohaCollectionSortMenu(sort: $sortOrder)
+                Button { downloadMenuAction() } label: {
+                    Label(L.string(downloadMenuState.labelKey),
+                          menuIcon: downloadMenuState.icon)
+                }
                 .disabled(currentPlaylist.tracks.isEmpty)
-                Button {
-                    player.enqueue(tracks: currentPlaylist.tracks)
-                } label: { Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward") }
-                .disabled(currentPlaylist.tracks.isEmpty)
-                Button { downloadAll() } label: {
-                    Label(downloadButton.label, menuIcon: downloadButton.systemImage)
-                }
-                .disabled(downloadButton.disabled)
-                if !currentPlaylist.tracks.isEmpty, !picker.active {
-                    MusicSelectButton(picker: picker)
-                }
-                Divider()
-                Button {
-                    viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))
-                } label: { Label(L.string("home.rename"), menuIcon: "pencil") }
-                Button { choosingPhoto = true } label: {
-                    Label(L.string(hasCustomPhoto ? "playlist.changeImage" : "playlist.chooseImage"), menuIcon: "photo")
-                }
-                if hasCustomPhoto {
-                    Button(role: .destructive) {
-                        MusicPlaylistArtwork.remove(id: currentPlaylist.playlistId, directory: viewModel.context.dataDirectory)
-                        artworkRevision += 1
-                        viewModel.artworkRevision += 1
-                    } label: { Label(L.string("playlist.removeImage"), menuIcon: "trash") }
-                }
-                Divider()
-                Button(role: .destructive) { deleting = true } label: {
-                    Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
-                }
             }
             .padding(.bottom, 12)
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))

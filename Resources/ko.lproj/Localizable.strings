@@ -1553,6 +1553,22 @@
 "coda.menu.removeDownload" = "다운로드 제거";
 "coda.menu.downloadEllipsis" = "다운로드…";
 "coda.menu.goToArtist" = "아티스트로 이동";
+"coda.menu.switchPlatform" = "플랫폼 전환";
+"coda.menu.switchPlatformSwitching" = "플랫폼 전환(전환 중…)";
+"coda.menu.platformMissingAlbum" = "%@(이 앨범 없음)";
+"coda.menu.downloadAll" = "모두 다운로드";
+"coda.menu.stopDownload" = "다운로드 중지";
+"coda.menu.pauseDownload" = "다운로드 일시 정지";
+"coda.menu.removeAlbumDownload" = "앨범 다운로드 제거";
+"coda.menu.removePlaylistDownload" = "재생목록 다운로드 제거";
+"coda.menu.removeAlbumDownloadConfirm" = "이 앨범의 모든 다운로드를 제거하시겠습니까?";
+"coda.menu.removePlaylistDownloadConfirm" = "이 재생목록의 모든 다운로드를 제거하시겠습니까?";
+"coda.menu.removeDownloadMessage" = "다른 재생목록에 있는 같은 노래의 다운로드도 제거됩니다.";
+"coda.menu.qualityWithDefault" = "%@(기본값)";
+"coda.savedAlbum" = "앨범을 저장했습니다";
+"coda.unsavedAlbum" = "저장을 취소했습니다";
+"coda.followedArtist" = "아티스트를 팔로우했습니다";
+"coda.unfollowedArtist" = "팔로우를 취소했습니다";
 "coda.comments.sent" = "댓글을 보냈습니다";
 "coda.search.titleFormat" = "검색: %@";
 "coda.search.all" = "종합";
@@ -1723,3 +1739,10 @@
 "sources.spiders.tag.playsSongs" = "곡 재생";
 "sources.spiders.useAsVideo" = "동영상 소스로 사용";
 "sources.spiders.removeFromMusic" = "음악에서 제거";
+
+/* Coda collection … menu download states + album saved toast. */
+"coda.downloadAll" = "모두 다운로드";
+"coda.stopDownload" = "다운로드 중지";
+"coda.removeAlbumDownload" = "앨범 다운로드 제거";
+"coda.removePlaylistDownload" = "플레이리스트 다운로드 제거";
+"coda.albumSaved" = "앨범을 저장했습니다";

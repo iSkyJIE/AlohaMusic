@@ -794,6 +794,9 @@ private struct MusicDownloadedCollectionView: View {
     /// Remove Download asks first — Yingxia `:238-243`.
     @State private var confirmsRemove = false
     @State private var filter = ""
+    /// 沉浸 … menu sort (Coda PlaylistTrackSort.swift:
+    /// 3-9); classic keeps the record order.
+    @State private var sortOrder: AlohaCollectionSort = .addedNewestFirst
     /// 沉浸: Coda downloaded-collection interface (Jack
     /// 2026-12-16); 经典 keeps Yingxia's page.
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
@@ -820,10 +823,16 @@ private struct MusicDownloadedCollectionView: View {
         }.map { playlistTrack(for: $0) }
     }
 
+    /// 沉浸 queue order (Coda orderedTracks); classic is
+    /// the record order.
+    private var orderedTracks: [PlaylistTrack] {
+        immersive ? sortOrder.sorted(savedTracks) : savedTracks
+    }
+
     private var displayedTracks: [PlaylistTrack] {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard immersive, !query.isEmpty else { return savedTracks }
-        return savedTracks.filter {
+        guard immersive, !query.isEmpty else { return orderedTracks }
+        return orderedTracks.filter {
             $0.title.localizedCaseInsensitiveContains(query)
                 || ($0.displayArtist ?? "").localizedCaseInsensitiveContains(query)
                 || ($0.album ?? "").localizedCaseInsensitiveContains(query)
@@ -849,17 +858,28 @@ private struct MusicDownloadedCollectionView: View {
                             metadata: downloadsSongsCount(savedTracks.count),
                             filter: $filter,
                             searchPlaceholderKey: collection.kind == .album ? "coda.searchInAlbum" : "coda.searchInPlaylist",
-                            isSaved: true, canSave: false,
+                            // No star: Coda's downloaded page
+                            // is a MusicLibraryHeader with
+                            // showsSaveButton: false
+                            // (TrackListScrollView.swift:
+                            // 614-617, DownloadedMusicView
+                            // .swift:34).
                             canPlay: !displayedTracks.isEmpty,
                             onPlay: { player.playLocalTracks(displayedTracks, at: 0) },
-                            accent: player.themeAccent
+                            accent: .primary
                         ) {
-                            Button { player.playLocalTracksShuffled(displayedTracks) } label: {
-                                Label(L.string("collection.shuffle"), menuIcon: "shuffle")
-                            }
-                            .disabled(displayedTracks.isEmpty)
+                            // Coda downloaded collection:
+                            // 排序方式 + the complete-state
+                            // 移除专辑/歌单下载 (Downloaded
+                            // MusicView.swift:478-483,
+                            // checkmark.circle). Shuffle is
+                            // Yingxia's, classic-only.
+                            AlohaCollectionSortMenu(sort: $sortOrder)
                             Button(role: .destructive) { confirmsRemove = true } label: {
-                                Label(L.string("downloads.removeFromCache"), menuIcon: "trash")
+                                Label(L.string(collection.kind == .album
+                                               ? "coda.removeAlbumDownload"
+                                               : "coda.removePlaylistDownload"),
+                                      menuIcon: "checkmark.circle")
                             }
                         }
                         .padding(.bottom, 12)
@@ -937,7 +957,7 @@ private struct MusicDownloadedCollectionView: View {
             // as the row tap does.
             .alohaPhoneCoverFlow(
                 title: collection.title,
-                items: savedTracks.enumerated().map { index, track in
+                items: orderedTracks.enumerated().map { index, track in
                     AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
                                        coverURL: downloadsStore.localArtworkURL(for: track)
                                            ?? track.coverURLString.flatMap(URL.init(string:)),
@@ -948,7 +968,7 @@ private struct MusicDownloadedCollectionView: View {
                 player: player, current: .downloaded,
                 isDetail: true,
                 allowsEmpty: true,
-                onPlay: { player.playLocalTracks(savedTracks, at: $0) })
+                onPlay: { player.playLocalTracks(orderedTracks, at: $0) })
             // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
             .alohaPlayerInset(player: player, contentGap: 16)
             .toolbar {
@@ -962,7 +982,12 @@ private struct MusicDownloadedCollectionView: View {
             // from Cache" that removes the collection and pops
             // the page.
             .confirmationDialog(collection.title, isPresented: $confirmsRemove, titleVisibility: .visible) {
-                Button(L.string("downloads.removeFromCache"), role: .destructive) { removeCollection() }
+                Button(L.string(immersive
+                                ? (collection.kind == .album
+                                   ? "coda.removeAlbumDownload"
+                                   : "coda.removePlaylistDownload")
+                                : "downloads.removeFromCache"),
+                       role: .destructive) { removeCollection() }
             }
             .sheet(item: $preparedExport) { export in
                 ShareSheet(url: export.url)

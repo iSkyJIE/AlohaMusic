@@ -1607,11 +1607,12 @@ struct AlohaPluginSectionHeader: View {
     var body: some View {
         // AggregateSectionHeader's outer HStack is centre-aligned
         // (AggregateHomeView.swift:421-429: no alignment argument,
-        // spacing small=8, mark 24, minHeight 36); firstTextBaseline
-        // here lifted the mark above the title (Jack 2026-12-14
-        // screenshot). The title+chevron pair inside keeps
+        // spacing small=8, mark 24, minHeight 36). Centre in both
+        // styles: firstTextBaseline on the own music page lifted
+        // the mark above the title (Jack 2026-12-17 screenshot,
+        // 推荐歌单/近期热播). The title+chevron pair inside keeps
         // SectionHeader's own layout (Components.swift:121-130).
-        HStack(alignment: codaStyle ? .center : .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             AlohaPlatformMark(provider: platform.provider, glyph: platform.descriptor.glyph,
                               shortName: platform.descriptor.shortName,
                               name: platform.descriptor.name, size: 24)
@@ -3912,24 +3913,51 @@ final class AlohaToplistsModel: ObservableObject {
 struct AlohaSearchSongHit: Identifiable {
     let song: AlohaPluginSong
     let platform: AlohaScriptPlatform
+    /// Captured at construction (MainActor): the union
+    /// hits' nonisolated `label` cannot read the platform's
+    /// main actor-isolated `descriptor`.
+    let platformShortName: String
+    @MainActor init(song: AlohaPluginSong, platform: AlohaScriptPlatform) {
+        self.song = song
+        self.platform = platform
+        self.platformShortName = platform.descriptor.shortName
+    }
     var id: String { song.provider + ":" + song.id }
 }
 
 struct AlohaSearchArtistHit: Identifiable {
     let artist: AlohaPluginArtist
     let platform: AlohaScriptPlatform
+    let platformShortName: String
+    @MainActor init(artist: AlohaPluginArtist, platform: AlohaScriptPlatform) {
+        self.artist = artist
+        self.platform = platform
+        self.platformShortName = platform.descriptor.shortName
+    }
     var id: String { artist.provider + ":" + artist.id }
 }
 
 struct AlohaSearchAlbumHit: Identifiable {
     let album: AlohaPluginAlbum
     let platform: AlohaScriptPlatform
+    let platformShortName: String
+    @MainActor init(album: AlohaPluginAlbum, platform: AlohaScriptPlatform) {
+        self.album = album
+        self.platform = platform
+        self.platformShortName = platform.descriptor.shortName
+    }
     var id: String { album.provider + ":" + album.id }
 }
 
 struct AlohaSearchPlaylistHit: Identifiable {
     let playlist: AlohaPluginPlaylist
     let platform: AlohaScriptPlatform
+    let platformShortName: String
+    @MainActor init(playlist: AlohaPluginPlaylist, platform: AlohaScriptPlatform) {
+        self.playlist = playlist
+        self.platform = platform
+        self.platformShortName = platform.descriptor.shortName
+    }
     var id: String { playlist.provider + ":" + playlist.id }
 }
 
@@ -3987,7 +4015,7 @@ enum AlohaExploreSongHit: Identifiable {
     }
     var label: String {
         switch self {
-        case .plugin(let hit): hit.platform.descriptor.shortName
+        case .plugin(let hit): hit.platformShortName
         case .track(_, _, _, let label): label
         case .appleSong: "Apple Music"
         }
@@ -4057,7 +4085,7 @@ enum AlohaExploreArtistHit: Identifiable {
     }
     var label: String {
         switch self {
-        case .plugin(let hit): hit.platform.descriptor.shortName
+        case .plugin(let hit): hit.platformShortName
         case .host(_, _, let label): label
         }
     }
@@ -4105,7 +4133,7 @@ enum AlohaExploreAlbumHit: Identifiable {
     }
     var label: String {
         switch self {
-        case .plugin(let hit): hit.platform.descriptor.shortName
+        case .plugin(let hit): hit.platformShortName
         case .collection(_, let label): label
         case .apple: "Apple Music"
         }
@@ -4177,7 +4205,7 @@ enum AlohaExplorePlaylistHit: Identifiable {
     }
     var label: String {
         switch self {
-        case .plugin(let hit): hit.platform.descriptor.shortName
+        case .plugin(let hit): hit.platformShortName
         case .collection(_, let label): label
         }
     }
@@ -4621,10 +4649,13 @@ final class AlohaExploreSearchState: ObservableObject {
 }
 
 /// Global search page, split by mini-bar style (Jack
-/// 2026-12-17): 沉浸 uses the Coda 探索 search page whole
-/// (SearchView.swift:328-482 — inline field, keyword
-/// chips, scope picker, mixed results; empty query shows
-/// ExploreShelves), 经典 keeps the Yingxia global search
+/// 2026-12-17): 沉浸 uses a standalone search page built
+/// from the Coda 探索 search elements (SearchView.swift:
+/// 328-482 — inline field, keyword chips, scope picker,
+/// mixed results) without the explore shelves: an empty
+/// query shows only the field and hot keywords, never
+/// ExploreShelves (Jack 2026-12-17 17:26). The 探索 page
+/// itself keeps its shelves. 经典 keeps the Yingxia global search
 /// page (GlobalSearchView, DiscoveryView.swift:121, as
 /// MusicSearchView globalSearch). Style switches apply
 /// at once through the shared AppStorage key. Used by
@@ -4638,7 +4669,7 @@ struct AlohaGlobalSearchPage: View {
 
     var body: some View {
         if miniBarStyle == .coda {
-            AlohaExploreView(viewModel: viewModel)
+            AlohaExploreView(viewModel: viewModel, searchOnly: true)
         } else {
             MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken, globalSearch: true)
                 .navigationTitle(L.string("more.globalSearch"))
@@ -4658,6 +4689,14 @@ struct AlohaExploreView: View {
     /// own inline field and title and mirrors the home
     /// query both ways (keyword chips write back).
     var embeddedQuery: Binding<String>? = nil
+    /// Standalone search page (沉浸 global search, Jack
+    /// 2026-12-17 17:26): same Coda search elements, but an
+    /// empty query shows no ExploreShelves （排行榜/货架） —
+    /// only the field and hot keywords. Coda has no separate
+    /// search-page title (SearchView.swift:357-359 titles the
+    /// empty state 探索）, so the empty title uses the existing
+    /// five-language 全局搜索 copy.
+    var searchOnly = false
     /// Observed directly so a colour-theme change recolours
     /// this page at once (Jack 2026-12-13), like 音乐库.
     @ObservedObject private var settingsStore: PluginSettingsStore
@@ -4670,9 +4709,11 @@ struct AlohaExploreView: View {
     /// Theme.Layout.trackListInset: inset - row inset 12.
     private var trackInset: CGFloat { inset - 12 }
 
-    init(viewModel: AlohaViewModel, embeddedQuery: Binding<String>? = nil) {
+    init(viewModel: AlohaViewModel, embeddedQuery: Binding<String>? = nil,
+         searchOnly: Bool = false) {
         self.viewModel = viewModel
         self.embeddedQuery = embeddedQuery
+        self.searchOnly = searchOnly
         _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
     }
     @ObservedObject private var manager = AlohaPluginManager.shared
@@ -4757,7 +4798,7 @@ struct AlohaExploreView: View {
                 if !trimmedQuery.isEmpty {
                     if !platforms.isEmpty { scopePicker }
                     searchResults
-                } else if platforms.isEmpty {
+                } else if platforms.isEmpty || searchOnly {
                     EmptyView()
                 } else {
                     // ExploreShelves (ExploreShelves.swift:5-22):
@@ -4786,11 +4827,12 @@ struct AlohaExploreView: View {
         .navigationTitle(embeddedQuery != nil
                          ? L.string("plugin.title")
                          : trimmedQuery.isEmpty
-                         ? L.string("coda.explore")
+                         ? L.string(searchOnly ? "more.globalSearch" : "coda.explore")
                          : String(format: L.string("coda.search.titleFormat"), searchText))
         .navigationBarTitleDisplayMode(.large)
         .alohaPlayerInset(player: viewModel.player)
         .task(id: platformsKey) {
+            guard !searchOnly else { return }
             // ExploreCatalog.load (AggregateExplore.swift:64-77):
             // dynamic shelves arrive per platform; categories
             // recompute from browsingPlatforms, no page rebuild.
@@ -6819,10 +6861,31 @@ private struct AlohaPluginSongListPage: View {
     /// and primary elements stay primary in 沉浸.
     private var highlight: Color { settingsStore.settings.themeAccent }
     @State private var filter = ""
+    /// 经典 picker (Yingxia MusicCollectionView.picker,
+    /// MusicView.swift:1037): select songs together.
+    @State private var picker = MusicSongPicker(.list)
     @State private var sortOrder: AlohaDetailSort = .addedNewestFirst
     @State private var showDescription = false
     @State private var subscribed: Bool?
+    /// Which page/account `subscribed` belongs to, so a
+    /// reload's saved-state pass cannot overwrite the state
+    /// a star tap just set with the stale detail answer
+    /// (Coda keeps `model.detail.subscribed` /
+    /// `isSubscribed` as the page's own state,
+    /// PlaylistDetailView.swift:436, AlbumDetailView.swift:291).
+    @State private var subscribedIdentity: String?
     @State private var loadingSavedState = false
+    /// 切换平台 preload (PlatformPages.prepare,
+    /// PlatformPages.swift:72-80): the same album found on
+    /// another browsing platform, by provider; providers
+    /// that answered without it; the album identity the
+    /// preload ran for; a provider being looked up again
+    /// after a failed preload (PlatformPageMenu's
+    /// 切换中… state, PlatformPageSwitching.swift:52).
+    @State private var platformMatches: [String: AlohaPluginAlbum] = [:]
+    @State private var platformMissing: Set<String> = []
+    @State private var platformLookupIdentity: String?
+    @State private var platformSwitching: String?
     @State private var saving = false
     @State private var renaming = false
     @State private var deleting = false
@@ -6914,7 +6977,16 @@ private struct AlohaPluginSongListPage: View {
         return count
     }
 
+    /// 经典 album/playlist detail is Yingxia's page
+    /// (Jack 2026-12-17); 沉浸 keeps Coda's. Artist and
+    /// plain lists keep the Coda page in both styles.
+    private var classicDetail: Bool { !immersive && (album != nil || playlist != nil) }
+
     var body: some View {
+        Group {
+            if classicDetail {
+                classicPage
+            } else {
         // SongCollectionSplitPage phone: one scroll, VStack
         // spacing section=20, player clearance at the end.
         ScrollView {
@@ -6925,6 +6997,10 @@ private struct AlohaPluginSongListPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+            }
+        }
+        .musicPickerBar(picker, tracks: songs.map(\.playlistTrack),
+                        viewModel: viewModel, player: viewModel.player)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await reload?() }
         .sheet(isPresented: $showDescription) { descriptionSheet }
@@ -6933,12 +7009,31 @@ private struct AlohaPluginSongListPage: View {
             Button(L.string("coda.save")) { renamePlaylist() }
             Button(L.string("coda.cancel"), role: .cancel) {}
         }
-        .confirmationDialog(L.string("downloads.removeFromCache"),
-                            isPresented: $confirmRemoveCache, titleVisibility: .visible) {
-            Button(L.string("downloads.removeFromCache"), role: .destructive) { removeCache() }
+        // 沉浸 removal confirmation is Coda's
+        // (DownloadedMusicView.swift:464-470, :516-521):
+        // 要移除此专辑/歌单的所有下载吗？+ 其他歌单中的
+        // 相同歌曲也会移除下载。+ 移除下载/取消. The
+        // classic page keeps its cache wording untouched.
+        .confirmationDialog(
+            L.string(immersive ? downloadRemovalConfirmKey
+                     : "downloads.removeFromCache"),
+            isPresented: $confirmRemoveCache, titleVisibility: .visible) {
+            Button(L.string(immersive ? "coda.menu.removeDownload"
+                            : "downloads.removeFromCache"),
+                   role: .destructive) { removeCache() }
             Button(L.string("coda.cancel"), role: .cancel) {}
+        } message: {
+            if immersive { Text(L.string("coda.menu.removeDownloadMessage")) }
         }
         .task(id: saveStateIdentity) { await loadSavedState() }
+        // preparesPlatforms (PlatformPageSwitching.swift:
+        // 72-78): find this album on the other platforms
+        // once the page has stayed open a moment, so the
+        // … menu already knows. 沉浸 only — the classic
+        // menu has no 切换平台 item.
+        .task(id: "\(immersive):\(platform?.provider ?? ""):\(album?.id ?? "")") {
+            await preparePlatformMatches()
+        }
         .confirmationDialog(L.string("coda.deletePlaylistConfirm"),
                             isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(L.string("coda.deletePlaylist"), role: .destructive) { deletePlaylist() }
@@ -6980,6 +7075,205 @@ private struct AlohaPluginSongListPage: View {
             allowsEmpty: album != nil || playlist != nil,
             hasRow: artist == nil,
             onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })
+    }
+
+
+    // MARK: 经典 Yingxia detail (MusicCollectionView,
+    // MusicView.swift:1029-1145): ScrollView + LazyVStack
+    // spacing rowSpacing=2, pageContainer padding 16 /
+    // maxWidth 1240, header VStack spacing 18 (150 cover
+    // r18, kind word caption semibold accent, title
+    // title2 bold 2 lines, details subheadline secondary
+    // 3 lines, gap 19.6, text spacing 8), button row
+    // spacing 10 fixedSize: Play prominent / Shuffle /
+    // Download iconOnly / Like heart iconOnly / Select
+    // iconOnly; numbered MusicTrackRow rows; loading
+    // bare spinner padding vertical 60. The … menu stays
+    // as a trailing iconOnly glass button for platform
+    // functions Yingxia's host page has no element for
+    // (简介/重命名/删除/心动/排序) — stated gap.
+    private var classicDetails: String {
+        var parts: [String] = []
+        if !subtitle.isEmpty { parts.append(AlohaContentText.display(subtitle)) }
+        let count = playlist?.trackCount ?? album?.trackCount ?? (songs.isEmpty ? nil : songs.count)
+        if let count { parts.append(String(format: L.string("home.tracksCount"), count)) }
+        if let ms = album?.releaseDateMS, ms > 0 {
+            parts.append(String(Calendar.current.component(
+                .year, from: Date(timeIntervalSince1970: Double(ms) / 1000))))
+        }
+        if let platform { parts.append(platform.descriptor.name) }
+        return parts.joined(separator: " · ")
+    }
+
+    private var classicPage: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(alignment: .center, spacing: 19.6) {
+                        Group {
+                            if let coverURL {
+                                CachedCoverImage(url: coverURL) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: { artworkPlaceholder }
+                            } else { artworkPlaceholder }
+                        }
+                        .frame(width: 150, height: 150)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(L.string(album != nil ? "collection.album" : "collection.playlist"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(highlight)
+                            Text(AlohaContentText.display(title))
+                                .font(.title2.bold()).lineLimit(2)
+                            Text(classicDetails)
+                                .font(.subheadline).foregroundStyle(.secondary)
+                                .lineLimit(3)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Button {
+                            alohaPlayPluginSongs(songs, at: 0, title: title, viewModel: viewModel)
+                        } label: {
+                            ControlButtonLabel(title: L.string("collection.play"), systemImage: "play.fill")
+                        }
+                        .buttonStyle(GlassButtonStyle(prominent: true, tint: highlight))
+                        Button {
+                            alohaPlayPluginSongs(songs.shuffled(), at: 0, title: title, viewModel: viewModel)
+                        } label: {
+                            ControlButtonLabel(title: L.string("collection.shuffle"), systemImage: "shuffle")
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        Button { downloadAction() } label: {
+                            Label(L.string(downloadItem.labelKey), systemImage: downloadItem.icon)
+                                .labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        .disabled(downloadItem.disabled)
+                        .accessibilityLabel(L.string(downloadItem.labelKey))
+                        Button { toggleSaved() } label: {
+                            Label(L.string(isSaved ? "favorites.unlike" : "favorites.like"),
+                                  systemImage: isSaved ? "heart.fill" : "heart")
+                                .labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        .disabled(!canSave || saving)
+                        .accessibilityLabel(L.string(isSaved ? "favorites.unlike" : "favorites.like"))
+                        if !picker.active {
+                            MusicSelectButton(picker: picker)
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(GlassButtonStyle())
+                                .accessibilityLabel(L.string("picker.select"))
+                        }
+                        classicMoreMenu
+                    }
+                    .fixedSize()
+                    .disabled(songs.isEmpty && !picker.active)
+                }
+                .padding(.bottom, 24)
+                if isLoading, songs.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+                } else if songs.isEmpty, let error {
+                    AlohaExploreErrorState(message: error, accent: highlight) {
+                        Task { await reload?() }
+                    }
+                    .frame(minHeight: 300)
+                } else if songs.isEmpty {
+                    AlohaExploreEmptyState(icon: "music.note.list",
+                                           title: L.string("coda.noSongs"))
+                        .frame(minHeight: 300)
+                } else {
+                    ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
+                        MusicTrackRow(track: song.playlistTrack, viewModel: viewModel,
+                                      index: index, picker: picker,
+                                      pickable: songs.map(\.playlistTrack),
+                                      menuContent: AnyView(rowMenu(song, index: index))) {
+                            alohaPlayPluginSongs(songs, at: index, title: title, viewModel: viewModel)
+                        }
+                    }
+                }
+                if !otherAlbums.isEmpty, let platform {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Text(L.string("coda.otherAlbums"))
+                            .font(.title2.weight(.semibold)).padding(.top, 12)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 16) {
+                                ForEach(otherAlbums) { other in
+                                    NavigationLink(value: AlohaBrowseRoute.album(
+                                        other, provider: platform.provider, current: current)) {
+                                        AlohaPluginPlaylistCard(
+                                            playlist: AlohaPluginPlaylist(
+                                                id: other.id, title: other.title, coverURL: other.coverURL,
+                                                trackCount: other.trackCount ?? 0, ownerID: nil,
+                                                isOwned: nil, isSubscribed: nil, data: [:],
+                                                provider: other.provider),
+                                            width: 178, reservesTitleSpace: false,
+                                            placeholderAccent: highlight)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .scrollClipDisabled()
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+        }
+        .refreshable { await reload?() }
+    }
+
+    /// Platform … functions in classic dress: same menu
+    /// items as Coda's, Yingxia iconOnly glass button.
+    private var classicMoreMenu: some View {
+        Menu {
+            if let album, let artistID = album.artistID, !artistID.isEmpty, let platform {
+                NavigationLink(value: AlohaBrowseRoute.artist(
+                    AlohaPluginArtist(id: artistID, name: album.artistName,
+                                      coverURL: album.artistAvatarURL,
+                                      provider: platform.provider),
+                    provider: platform.provider)) {
+                    Label(L.string("coda.viewArtist"), menuIcon: "person.fill")
+                }
+            }
+            if let descriptionText,
+               !descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button { showDescription = true } label: {
+                    Label(L.string(album != nil ? "coda.albumDescription"
+                                   : "coda.playlistDescription"),
+                          menuIcon: "text.alignleft")
+                }
+            }
+            if isLikedPlaylist, let platform,
+               platform.descriptor.supports("intelligenceList") {
+                Button { startHeartbeat() } label: {
+                    Label(L.string("coda.heartbeat"), menuIcon: "waveform.path.ecg")
+                }
+                .disabled(songs.isEmpty)
+            }
+            if isOwnPlaylist, !isLikedPlaylist, let platform,
+               platform.descriptor.renamesPlaylists {
+                Button(L.string("coda.renamePlaylist")) {
+                    renameText = title
+                    showRename = true
+                }
+                .disabled(renaming || deleting)
+            }
+            if isOwnPlaylist, !isLikedPlaylist, let platform,
+               platform.descriptor.supports("playlistDeletion") {
+                Button(L.string("coda.deletePlaylist"), role: .destructive) {
+                    confirmDelete = true
+                }
+                .disabled(deleting)
+            }
+        } label: {
+            Label(L.string("coda.moreActions"), systemImage: "ellipsis")
+                .labelStyle(.iconOnly)
+        }
+        .buttonStyle(GlassButtonStyle())
+        .accessibilityLabel(L.string("coda.moreActions"))
     }
 
     /// PlaylistHeader phone (PlaylistDetailHero.swift:
@@ -7150,16 +7444,24 @@ private struct AlohaPluginSongListPage: View {
         return true
     }
 
+    /// Coda's canSave per kind, no more and no less:
+    /// playlist canSubscribe (PlaylistDetailView.swift:
+    /// 421-424, above), album collectionAlbums + signed
+    /// in + not loading (AlbumDetailView.swift:225),
+    /// artist collectionArtists + signed in + follow
+    /// state loaded (ArtistDetailView.swift:237). Coda
+    /// does not also gate on the subscribe mutation
+    /// existing — a plugin that lists saved albums but
+    /// cannot save answers the tap with its error toast.
     private var canPluginSave: Bool {
         guard let platform, platform.isSignedIn else { return false }
         if playlist != nil { return canSubscribePlaylist }
         if album != nil {
-            return platform.descriptor.supports("collectionAlbums")
-                && platform.has("mutations@1", "subscribeAlbum") && !isLoading
+            return platform.descriptor.supports("collectionAlbums") && !isLoading
         }
         if artist != nil {
             return platform.descriptor.supports("collectionArtists")
-                && platform.has("mutations@1", "followArtist") && !loadingSavedState
+                && !loadingSavedState
         }
         return false
     }
@@ -7171,9 +7473,21 @@ private struct AlohaPluginSongListPage: View {
     /// ArtistDetailView.swift:236).
     private var isSaved: Bool {
         if playlist != nil {
-            return (subscribed ?? playlist?.isSubscribed ?? false) || isOwnPlaylist
+            return (localSubscribed ?? playlist?.isSubscribed ?? false) || isOwnPlaylist
         }
-        return subscribed ?? false
+        return localSubscribed ?? false
+    }
+
+    /// The star state this page itself set or loaded, only
+    /// while it still belongs to this page and account.
+    private var localSubscribed: Bool? {
+        subscribedIdentity == savedStateIdentity ? subscribed : nil
+    }
+
+    private var savedStateIdentity: String {
+        let kind = playlist != nil ? "playlist" : album != nil ? "album" : artist != nil ? "artist" : "list"
+        let id = playlist?.id ?? album?.id ?? artist?.id ?? title
+        return "\(platform?.provider ?? ""):\(kind):\(id):\(platform?.isSignedIn == true)"
     }
 
     private var canSave: Bool {
@@ -7194,8 +7508,20 @@ private struct AlohaPluginSongListPage: View {
     /// (AlbumDetailView.swift:182-196,
     /// ArtistDetailView.swift:163-176).
     private func loadSavedState() async {
-        guard let platform, platform.isSignedIn else { subscribed = nil; return }
-        if playlist != nil { subscribed = nil; return }
+        let identity = savedStateIdentity
+        // A state the star tap (or an earlier pass for this
+        // same page and account) already settled stands:
+        // Coda's toggle writes the page's own state and
+        // only refreshes the library behind it
+        // (PlaylistDetailView.swift:436-437,
+        // AlbumDetailView.swift:291-293), so a reload pass
+        // must not flip the star back to the stale detail
+        // answer. A different page or account starts over.
+        if subscribedIdentity == identity, subscribed != nil { return }
+        subscribed = nil
+        subscribedIdentity = identity
+        guard let platform, platform.isSignedIn else { return }
+        if playlist != nil { return }
         loadingSavedState = true
         defer { loadingSavedState = false }
         if let album, platform.descriptor.supports("collectionAlbums") {
@@ -7218,6 +7544,10 @@ private struct AlohaPluginSongListPage: View {
                 subscribed = followed.contains { $0.id == artist.id }
             }
         }
+        // Nothing answered: leave the state unset (star
+        // unselected) rather than recording a guess, and
+        // let a later pass ask again.
+        if subscribed == nil { subscribedIdentity = nil }
     }
 
     /// PlaylistPrimaryActions (PlaylistDetailHero.swift:
@@ -7253,14 +7583,20 @@ private struct AlohaPluginSongListPage: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                // Disabled is disabled only — Coda dims
+                // nothing here (PlaylistDetailHero.swift:
+                // 477); the star stays full-strength on
+                // own / chart / signed-out pages.
                 .disabled(!canSave || saving)
-                .opacity(canSave ? 1 : 0.4)
                 .accessibilityLabel(L.string(
                     artist != nil
                         ? (isSaved ? "coda.unfollowArtist" : "coda.followArtist")
                         : album != nil
                         ? (isSaved ? "coda.unfavoriteAlbum" : "coda.favoriteAlbum")
                         : (isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist")))
+                .accessibilityIdentifier(
+                    artist != nil ? "artistFollow"
+                        : album != nil ? "albumSubscribe" : "playlistSubscribe")
             }
 
             Button {
@@ -7289,11 +7625,11 @@ private struct AlohaPluginSongListPage: View {
         .padding(.horizontal, 20)
     }
 
-    /// Coda's … menu: album (AlbumDetailView.swift:240-254)
-    /// 查看歌手 / 专辑简介 / 下载； playlist
-    /// (PlaylistDetailView.swift:348-390) 简介 / 心动 /
-    /// 重命名 / 删除 / 排序方式 / 下载. Items with no data
-    /// behind them are omitted, never dead.
+    /// Coda's … menu: album (AlbumDetailView.swift:235-251)
+    /// 查看歌手 / 专辑简介 / 切换平台 / 下载； playlist
+    /// (PlaylistDetailView.swift:351-390) 歌单简介 / 心动 /
+    /// 重命名歌单 / 删除歌单 / 排序方式 / 下载. Items with
+    /// no data behind them are omitted, never dead.
     private var moreMenu: some View {
         Menu {
             if let album, let artistID = album.artistID, !artistID.isEmpty, let platform {
@@ -7313,6 +7649,9 @@ private struct AlohaPluginSongListPage: View {
                                    : "coda.playlistDescription"),
                           menuIcon: "text.alignleft")
                 }
+            }
+            if album != nil {
+                platformSwitchMenu
             }
             if isLikedPlaylist, let platform,
                platform.descriptor.supports("intelligenceList") {
@@ -7349,10 +7688,7 @@ private struct AlohaPluginSongListPage: View {
                     Label(L.string("coda.sort"), menuIcon: "arrow.up.arrow.down")
                 }
             }
-            Button { downloadAction() } label: {
-                Label(L.string(downloadItem.labelKey), menuIcon: downloadItem.icon)
-            }
-            .disabled(downloadItem.disabled)
+            downloadMenuItems
         } label: {
             Image(systemName: "ellipsis")
                 .font(.title2.weight(.semibold))
@@ -7364,10 +7700,23 @@ private struct AlohaPluginSongListPage: View {
         .accessibilityLabel(L.string("coda.moreActions"))
     }
 
+    /// Star tap (PlaylistDetailView.swift:426-448,
+    /// AlbumDetailView.swift:278-296,
+    /// ArtistDetailView.swift:270-289): the mutation
+    /// runs, the page's own state flips at once on
+    /// success, album/artist toast 已收藏专辑/已取消收藏
+    /// · 已关注歌手/已取消关注， playlist toasts nothing,
+    /// and a failure toasts the error — never an alert.
     private func toggleSaved() {
         guard canSave, !saving, let platform else { return }
         saving = true
-        let target = !isSaved
+        // Playlist target is the subscribed flag alone,
+        // not the own-playlist checkmark
+        // (PlaylistDetailView.swift:429).
+        let target = playlist != nil
+            ? !(localSubscribed ?? playlist?.isSubscribed ?? false)
+            : !isSaved
+        let identity = savedStateIdentity
         Task {
             defer { saving = false }
             do {
@@ -7385,18 +7734,408 @@ private struct AlohaPluginSongListPage: View {
                         AlohaPluginModels.json(artist), .bool(target))
                 }
                 subscribed = target
-            } catch { actionError = error.localizedDescription }
+                subscribedIdentity = identity
+                if album != nil {
+                    AlohaPluginToastCenter.shared.show(
+                        L.string(target ? "coda.savedAlbum" : "coda.unsavedAlbum"))
+                } else if artist != nil {
+                    AlohaPluginToastCenter.shared.show(
+                        L.string(target ? "coda.followedArtist" : "coda.unfollowedArtist"))
+                }
+            } catch {
+                AlohaPluginToastCenter.shared.show(error.localizedDescription)
+            }
         }
     }
 
-    /// DownloadCollectionButton dynamic state
-    /// (DownloadedMusicView.swift:438-530): complete →
-    /// 移除缓存 (confirm), on its way → 正在缓存,
-    /// paused/failed → 继续下载, else 缓存. A playlist
+    // MARK: 切换平台 (PlatformPageMenu,
+    // PlatformPageSwitching.swift:30-69; PlatformPages,
+    // PlatformPages.swift:41-123)
+
+    /// Platforms this album page may move to, its own
+    /// included (PlatformPages.providers,
+    /// PlatformPages.swift:62-66): browsing platforms
+    /// that can search albums and open an album page,
+    /// plus the current platform even when its card is
+    /// switched off. No account is needed to find it
+    /// there (PlatformPageSwitching.swift:29).
+    private var switchPlatforms: [AlohaScriptPlatform] {
+        guard album != nil, let platform else { return [] }
+        var list = AlohaPluginManager.shared.browsingPlatforms.filter {
+            $0.provider == platform.provider
+                || ($0.has("search@1", "searchAlbums")
+                    && $0.has("catalog@1", "getAlbumDetail"))
+        }
+        if !list.contains(where: { $0.provider == platform.provider }) {
+            list.insert(platform, at: 0)
+        }
+        return list
+    }
+
+    /// The album's artist for matching: the detail's own
+    /// credit, else the songs' main artist
+    /// (PlatformPage.album, PlatformPages.swift:20-25).
+    private var albumArtistName: String {
+        if let name = album?.artistName, !name.isEmpty { return name }
+        let names = songs.map(\.artists).filter { !$0.isEmpty }
+        let counts = Dictionary(names.map { ($0, 1) }, uniquingKeysWith: +)
+        let most = counts.values.max()
+        return names.first { counts[$0] == most } ?? ""
+    }
+
+    /// PlatformPageMenu: only when another platform
+    /// exists; the current one checkmarked, a platform
+    /// that answered without this album disabled as
+    /// 「X（暂无此专辑）」, a matched one opening that
+    /// platform's album page. A platform whose lookup
+    /// failed (or has not answered) keeps its plain
+    /// name and tapping it looks again — the 切换中…
+    /// state — instead of claiming the album is absent.
+    @ViewBuilder
+    private var platformSwitchMenu: some View {
+        let platforms = switchPlatforms
+        if let platform,
+           platforms.contains(where: { $0.provider != platform.provider }) {
+            Menu {
+                ForEach(platforms, id: \.provider) { other in
+                    if other.provider == platform.provider {
+                        // Coda leaves the current platform
+                        // tappable; open() no-ops on it
+                        // (PlatformPageSwitching.swift:42-50,
+                        // PlatformPages.swift:121-122).
+                        Button {} label: {
+                            Label(other.descriptor.name, menuIcon: "checkmark")
+                        }
+                    } else if let match = platformMatches[other.provider] {
+                        NavigationLink(value: AlohaBrowseRoute.album(
+                            match, provider: other.provider, current: current)) {
+                            Text(other.descriptor.name)
+                        }
+                    } else if platformMissing.contains(other.provider) {
+                        Button {} label: {
+                            Text(String(format: L.string("coda.menu.platformMissingAlbum"),
+                                        other.descriptor.name))
+                        }
+                        .disabled(true)
+                    } else {
+                        Button {
+                            Task { await lookupPlatform(other, retry: true) }
+                        } label: {
+                            Text(other.descriptor.name)
+                        }
+                        .disabled(platformSwitching != nil)
+                    }
+                }
+            } label: {
+                Label(L.string(platformSwitching == nil
+                               ? "coda.menu.switchPlatform"
+                               : "coda.menu.switchPlatformSwitching"),
+                      menuIcon: "arrow.triangle.2.circlepath")
+            }
+            .disabled(platformSwitching != nil)
+            .accessibilityIdentifier("pagePlatformMenu")
+        }
+    }
+
+    /// preparesPlatforms + PlatformPages.prepare
+    /// (PlatformPageSwitching.swift:72-78,
+    /// PlatformPages.swift:72-80): after a moment on
+    /// the page, look the album up on every other
+    /// platform at once so the menu opens with answers.
+    private func preparePlatformMatches() async {
+        guard immersive, let album, let platform else { return }
+        let identity = "\(platform.provider):\(album.id)"
+        guard platformLookupIdentity != identity else { return }
+        guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+        guard !Task.isCancelled else { return }
+        platformLookupIdentity = identity
+        platformMatches = [:]
+        platformMissing = []
+        let others = switchPlatforms.filter { $0.provider != platform.provider }
+        await withTaskGroup(of: Void.self) { group in
+            for other in others {
+                group.addTask { @MainActor in
+                    await self.lookupPlatform(other, identity: identity)
+                }
+            }
+        }
+    }
+
+    /// One platform's lookup (PlatformPages.search,
+    /// PlatformPages.swift:104-118): keywords
+    /// 「专辑名 歌手名」 then 「专辑名」, 20 at a time;
+    /// a match must be the same album (below), cover
+    /// preferred. Answered-without-it is missing; a
+    /// thrown search is neither — it stays unknown and
+    /// can be retried from the menu, as Coda's
+    /// switchPage toasts the error instead of marking
+    /// the page missing (PlatformPages.swift:96-102,
+    /// :121-140).
+    private func lookupPlatform(_ other: AlohaScriptPlatform,
+                                identity: String? = nil,
+                                retry: Bool = false) async {
+        guard let album, let platform else { return }
+        let identity = identity ?? "\(platform.provider):\(album.id)"
+        if retry { platformLookupIdentity = identity }
+        if identity == "\(platform.provider):\(album.id)",
+           platformMatches[other.provider] != nil
+            || platformMissing.contains(other.provider) { return }
+        let artist = albumArtistName
+        guard !artist.isEmpty else {
+            // No artist, no identity: another album or a
+            // namesake is worse than none
+            // (PlatformPages.swift:104, SearchIdentity
+            // .swift:53-58).
+            if platformLookupIdentity == identity {
+                platformMissing.insert(other.provider)
+            }
+            return
+        }
+        if retry { platformSwitching = other.provider }
+        defer { if platformSwitching == other.provider { platformSwitching = nil } }
+        let keywords = ["\(album.title) \(artist)", album.title]
+        for keyword in keywords {
+            let found: [AlohaPluginAlbum]
+            do {
+                found = try await other.searchAlbums(keyword: keyword, limit: 20)
+            } catch {
+                if retry {
+                    AlohaPluginToastCenter.shared.show(error.localizedDescription)
+                }
+                return
+            }
+            let same = found.filter { isSameAlbum($0, as: album, artist: artist) }
+            if let match = same.first(where: { $0.coverURL != nil }) ?? same.first {
+                if platformLookupIdentity == identity {
+                    platformMatches[other.provider] = match
+                    platformMissing.remove(other.provider)
+                }
+                return
+            }
+        }
+        if platformLookupIdentity == identity {
+            platformMissing.insert(other.provider)
+        }
+    }
+
+    /// Same album (SearchIdentity.matches for albums,
+    /// SearchIdentity.swift:67-73, :88-92): base title
+    /// equal, version tags equal, main artist credited
+    /// by both sides, track counts within Coda's size
+    /// tolerance. Aloha's fold is MusicMatching's
+    /// (baseTitle/normalize), so Coda's traditional/
+    /// simplified spellings and named-edition sets are
+    /// the stated gap — a namesake still cannot match
+    /// on title alone.
+    private func isSameAlbum(_ candidate: AlohaPluginAlbum,
+                             as album: AlohaPluginAlbum,
+                             artist: String) -> Bool {
+        let base = MusicMatching.baseTitle(album.title)
+        guard !base.isEmpty,
+              MusicMatching.baseTitle(candidate.title) == base,
+              MusicVersionTag.tags(in: candidate.title)
+                == MusicVersionTag.tags(in: album.title)
+        else { return false }
+        func credits(_ text: String) -> Set<String> {
+            var names = Set<String>()
+            let whole = MusicMatching.normalize(text)
+            if !whole.isEmpty { names.insert(whole) }
+            for part in text.components(
+                separatedBy: CharacterSet(charactersIn: "/、,，&")) {
+                let name = MusicMatching.normalize(
+                    part.trimmingCharacters(in: .whitespaces))
+                if !name.isEmpty { names.insert(name) }
+            }
+            return names
+        }
+        let mine = credits(artist)
+        let theirs = credits(candidate.artistName)
+        guard !mine.isEmpty, !theirs.isEmpty,
+              !mine.isDisjoint(with: theirs) else { return false }
+        let myCount = max(album.trackCount ?? 0, songs.count)
+        let theirCount = candidate.trackCount ?? 0
+        guard myCount > 0, theirCount > 0 else { return true }
+        let small = min(myCount, theirCount)
+        let large = max(myCount, theirCount)
+        return large - small <= 2
+            ? (small > 1 || large == 1)
+            : Double(small) >= Double(large) * 0.7
+    }
+
+    // MARK: 下载 (DownloadCollectionButton,
+    // DownloadedMusicView.swift:438-570)
+
+    /// This page's download state in Coda's terms
+    /// (DownloadedMusicView.swift:456-481): complete,
+    /// in progress, resumable, any saved. A playlist
     /// only downloads whole when the loaded list is the
     /// complete list (PlaylistContent.swift:42-45
-    /// canDownloadAll); album/artist/plain lists need
-    /// songs only. Aloha has no quality choice (gap).
+    /// canDownloadAll, the `enabled` gate); other lists
+    /// need songs only.
+    private var downloadState: (complete: Bool, active: Bool, pausable: Bool,
+                                resumable: Bool, hasSaved: Bool,
+                                canDownloadAll: Bool) {
+        let tracks = songs.map(\.playlistTrack)
+        let savedIDs = Set(downloadsStore.tracks.map(\.id))
+        let saved = tracks.filter { savedIDs.contains($0.videoId) }
+        let pending = tracks.compactMap {
+            viewModel.player.downloadQueue?.item(id: $0.videoId)
+        }
+        return (
+            complete: !tracks.isEmpty && saved.count == tracks.count,
+            active: caching || pending.contains {
+                $0.status == .queued || $0.isActive
+            },
+            pausable: pending.contains {
+                $0.status == .queued || $0.status == .downloading
+            },
+            resumable: pending.contains {
+                $0.status == .paused || $0.status == .failed
+            },
+            hasSaved: !saved.isEmpty,
+            canDownloadAll: playlist == nil
+                || (!isLoading && playlist?.trackCount == songs.count))
+    }
+
+    /// 移除专辑下载 / 移除歌单下载 (removalAction,
+    /// DownloadedMusicView.swift:467-469: album by
+    /// owner, everything else the playlist wording).
+    private var downloadRemovalKey: String {
+        album != nil ? "coda.menu.removeAlbumDownload"
+            : "coda.menu.removePlaylistDownload"
+    }
+    private var downloadRemovalConfirmKey: String {
+        album != nil ? "coda.menu.removeAlbumDownloadConfirm"
+            : "coda.menu.removePlaylistDownloadConfirm"
+    }
+
+    /// DownloadCollectionButton in menu presentation
+    /// (DownloadedMusicView.swift:483-556): a fresh
+    /// download is 下载全部 as a quality submenu
+    /// (DownloadQualityMenu, TrackDownloadButton.swift:
+    /// 137-158, over Aloha's four AudioQualityPreference
+    /// tiers); in progress 停止下载 stop.circle,
+    /// resumable 继续下载， complete 移除专辑/歌单下载
+    /// checkmark.circle, all arrow.down.circle otherwise.
+    /// Auxiliary items follow in Coda's order: 暂停下载
+    /// while queued/downloading, 停止下载 while
+    /// resumable, 移除…下载 (destructive) while some but
+    /// not all are saved. Auxiliary items carry no icon
+    /// in Coda, so none here either.
+    @ViewBuilder
+    private var downloadMenuItems: some View {
+        let state = downloadState
+        let offersQuality = !state.active && !state.resumable
+            && !state.complete && state.canDownloadAll
+            && !songs.isEmpty && !caching
+        if offersQuality {
+            Menu {
+                ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
+                    Button(qualityTitle(quality)) { cacheAll(quality: quality) }
+                }
+            } label: {
+                Label(L.string("coda.menu.downloadAll"),
+                      menuIcon: "arrow.down.circle")
+            }
+        } else {
+            Button { downloadPrimaryAction(state) } label: {
+                Label(L.string(
+                        state.active ? "coda.menu.stopDownload"
+                            : state.resumable ? "coda.menu.resumeDownload"
+                            : state.complete ? downloadRemovalKey
+                            : "coda.menu.downloadAll"),
+                      menuIcon: state.active ? "stop.circle"
+                        : state.complete ? "checkmark.circle"
+                        : "arrow.down.circle")
+            }
+            .disabled(caching
+                      || (!state.active && !state.resumable
+                          && (!state.canDownloadAll || songs.isEmpty)))
+        }
+        if state.pausable {
+            Button(L.string("coda.menu.pauseDownload")) { pauseDownloads() }
+        }
+        if state.resumable {
+            Button(L.string("coda.menu.stopDownload")) { stopDownloads() }
+        }
+        if state.hasSaved && !state.complete {
+            Button(L.string(downloadRemovalKey), role: .destructive) {
+                confirmRemoveCache = true
+            }
+        }
+    }
+
+    /// A tier's menu title; the settings tier is marked
+    /// （默认） (TrackDownloadButton.swift:146-151). The
+    /// choice applies to this download only — see
+    /// cacheAll(quality:).
+    private func qualityTitle(_ quality: AudioQualityPreference) -> String {
+        let name: String
+        switch quality {
+        case .losslessFirst: name = L.string("settings.audioQuality.losslessFirst")
+        case .losslessOnly: name = L.string("settings.audioQuality.losslessOnly")
+        case .high: name = L.string("settings.audioQuality.high")
+        case .standard: name = L.string("settings.audioQuality.standard")
+        }
+        return quality == settingsStore.settings.audioQuality
+            ? String(format: L.string("coda.menu.qualityWithDefault"), name)
+            : name
+    }
+
+    /// The primary item's tap (activate,
+    /// DownloadedMusicView.swift:558-577): stop while
+    /// in progress, remove-confirm while complete,
+    /// otherwise resume + enqueue the rest at the
+    /// default tier.
+    private func downloadPrimaryAction(
+        _ state: (complete: Bool, active: Bool, pausable: Bool,
+                  resumable: Bool, hasSaved: Bool, canDownloadAll: Bool)
+    ) {
+        if state.active {
+            stopDownloads()
+        } else if state.complete && !state.resumable {
+            confirmRemoveCache = true
+        } else {
+            cacheAll()
+        }
+    }
+
+    /// 停止下载 (cancelCollection, DownloadManager.swift:
+    /// 473-475): this page's queued/active/paused/failed
+    /// songs leave the queue; saved songs stay. Aloha's
+    /// queue deletes a cancelled song's partial file
+    /// (DownloadQueue.remove), where Coda keeps resume
+    /// data — stated gap.
+    private func stopDownloads() {
+        let ids = songs.map(\.playlistTrack.videoId)
+        viewModel.player.downloadQueue?.remove(ids)
+    }
+
+    /// 暂停下载 (pauseCollection, DownloadManager.swift:
+    /// 381-383): only this page's queued/downloading
+    /// songs pause, partials kept. Aloha's queue pauses
+    /// all or none (DownloadQueue.pauseAll), so the
+    /// other pages' songs that were on their way are
+    /// put straight back in the queue (retry) in the
+    /// same main-actor turn — nothing else can observe
+    /// the moment in between, and songs already paused
+    /// or failed before stay exactly as they were.
+    private func pauseDownloads() {
+        guard let queue = viewModel.player.downloadQueue else { return }
+        let mine = Set(songs.map(\.playlistTrack.videoId))
+        let othersOnTheirWay = queue.pending
+            .filter { !mine.contains($0.id)
+                && ($0.status == .queued || $0.isActive) }
+            .map(\.id)
+        queue.pauseAll()
+        for id in othersOnTheirWay { queue.retry(id) }
+    }
+
+    /// The classic page's download button state, kept
+    /// exactly as it was (the classic … menu and button
+    /// do not move with the 沉浸 menu): complete →
+    /// 移除缓存 (confirm), on its way → 正在缓存，
+    /// paused/failed → 继续下载， else 缓存.
     private var downloadItem: (labelKey: String, icon: String, disabled: Bool, complete: Bool) {
         let tracks = songs.map(\.playlistTrack)
         let savedIDs = Set(downloadsStore.tracks.map(\.id))
@@ -7430,24 +8169,93 @@ private struct AlohaPluginSongListPage: View {
 
     /// Cache every song of the page (not just the
     /// filtered rows), skipping saved ones — the queue
-    /// dedupes and retries paused/failed items.
-    private func cacheAll() {
+    /// dedupes and retries paused/failed items. With a
+    /// chosen tier (下载全部 quality submenu) the tier
+    /// really governs these songs' resolves: Aloha's
+    /// download path takes no per-download tier
+    /// (PlayerViewModel.download queues only; the
+    /// transfer resolves later through
+    /// effectiveQualityPreference, where an expected-
+    /// quality slider stop overrides the settings tier),
+    /// so the settings tier is set to the choice and
+    /// the slider stops are lifted for exactly as long
+    /// as this page's songs are still queued or
+    /// resolving — a queued song resolves only when it
+    /// starts, so restoring at enqueue time would hand
+    /// every song past the first two the old tier. Both
+    /// are put back afterwards unless the listener
+    /// changed them meanwhile. Stated gaps: playback
+    /// and other downloads started in that window ask
+    /// for the chosen tier too, a song paused or failed
+    /// in the window resumes later at the then-current
+    /// tier, and killing the app in the window leaves
+    /// the chosen tier saved as the setting.
+    private func cacheAll(quality: AudioQualityPreference? = nil) {
         guard !caching, !songs.isEmpty else { return }
         caching = true
         AlohaPluginSongRegistry.shared.remember(songs)
         let savedIDs = Set(downloadsStore.tracks.map(\.id))
         let tracks = songs.map(\.playlistTrack).filter { !savedIDs.contains($0.videoId) }
         Task {
-            for track in tracks { await viewModel.player.download(track: track) }
-            caching = false
+            if let quality {
+                await downloadAll(tracks, quality: quality)
+            } else {
+                for track in tracks { await viewModel.player.download(track: track) }
+                caching = false
+            }
         }
     }
 
-    /// Remove this page's cached songs (Coda removal:
-    /// other lists' same songs go too,
-    /// DownloadedMusicView.swift:506-515).
+    private func downloadAll(_ tracks: [PlaylistTrack],
+                             quality: AudioQualityPreference) async {
+        let previous = settingsStore.settings.audioQuality
+        let wifiStop = UserDefaults.standard
+            .string(forKey: "settings.wifiPlaybackQuality")
+        let cellularStop = UserDefaults.standard
+            .string(forKey: "settings.cellularPlaybackQuality")
+        UserDefaults.standard.removeObject(forKey: "settings.wifiPlaybackQuality")
+        UserDefaults.standard.removeObject(forKey: "settings.cellularPlaybackQuality")
+        if previous != quality {
+            settingsStore.settings.audioQuality = quality
+        }
+        for track in tracks { await viewModel.player.download(track: track) }
+        caching = false
+        let ids = tracks.map(\.videoId)
+        while let queue = viewModel.player.downloadQueue,
+              ids.contains(where: { id in
+                  queue.item(id: id).map {
+                      $0.status == .queued || $0.isActive
+                  } ?? false
+              }) {
+            try? await Task.sleep(for: .seconds(1))
+        }
+        if previous != quality,
+           settingsStore.settings.audioQuality == quality {
+            settingsStore.settings.audioQuality = previous
+        }
+        if wifiStop != nil,
+           UserDefaults.standard.string(
+               forKey: "settings.wifiPlaybackQuality") == nil {
+            UserDefaults.standard.set(wifiStop,
+                                      forKey: "settings.wifiPlaybackQuality")
+        }
+        if cellularStop != nil,
+           UserDefaults.standard.string(
+               forKey: "settings.cellularPlaybackQuality") == nil {
+            UserDefaults.standard.set(cellularStop,
+                                      forKey: "settings.cellularPlaybackQuality")
+        }
+    }
+
+    /// Remove this page's downloaded songs (Coda
+    /// removal, DownloadedMusicView.swift:590-606:
+    /// only the downloaded ones go — other lists' same
+    /// songs too — while songs still on their way
+    /// keep downloading).
     private func removeCache() {
+        let savedIDs = Set(downloadsStore.tracks.map(\.id))
         let ids = songs.map(\.playlistTrack.videoId)
+            .filter { savedIDs.contains($0) }
         viewModel.player.downloadQueue?.remove(ids)
         for id in ids {
             if let saved = downloadsStore.tracks.first(where: { $0.id == id }) {

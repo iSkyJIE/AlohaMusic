@@ -27,7 +27,20 @@ import SwiftUI
 /// (the row menu also has Unlike), as in Yingxia.
 struct LikedSongsView: View {
     @ObservedObject var viewModel: AlohaViewModel
+    /// Observed so the … menu download state follows the
+    /// store (the collection page's wrapper pattern).
+    @ObservedObject private var downloadsStore: DownloadsStore
     @State private var filter = ""
+    /// 沉浸 … menu sort (Coda PlaylistTrackSort.swift:
+    /// 3-9); classic keeps the saved order.
+    @State private var sortOrder: AlohaCollectionSort = .addedNewestFirst
+    @State private var confirmsRemoveDownloads = false
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        self._downloadsStore = ObservedObject(
+            wrappedValue: viewModel.downloadsStore)
+    }
     /// 沉浸: Coda liked-playlist interface (Jack
     /// 2026-12-16); 经典 keeps Yingxia's liked page.
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
@@ -41,11 +54,16 @@ struct LikedSongsView: View {
     /// the album, or the artists — so "周杰伦 稻香" and a
     /// bare album name both find the track.
     private var filteredTracks: [PlaylistTrack] {
+        // 沉浸 sort first (Coda orderedTracks), then the
+        // search narrows the rows.
+        let ordered = immersive
+            ? sortOrder.sorted(viewModel.favorites.tracks)
+            : viewModel.favorites.tracks
         let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return viewModel.favorites.tracks }
+        guard !text.isEmpty else { return ordered }
         let words = SourcedSearch.normalize(text).split(separator: " ").map(String.init)
-        guard !words.isEmpty else { return viewModel.favorites.tracks }
-        return viewModel.favorites.tracks.filter { track in
+        guard !words.isEmpty else { return ordered }
+        return ordered.filter { track in
             let haystack = [
                 SourcedSearch.normalize(track.title),
                 track.album.map { SourcedSearch.normalize($0) } ?? "",
@@ -87,19 +105,28 @@ struct LikedSongsView: View {
                         metadata: String(format: L.string("coda.songCount"), filteredTracks.count),
                         filter: $filter,
                         searchPlaceholderKey: "coda.searchInPlaylist",
-                        isSaved: true, canSave: false,
+                        // No star: Coda's liked page is a
+                        // MusicLibraryHeader with
+                        // showsSaveButton: false
+                        // (TrackListScrollView.swift:614-617,
+                        // LikedSongsView.swift:68).
                         canPlay: !filteredTracks.isEmpty,
                         onPlay: { playFiltered(from: 0) },
-                        accent: viewModel.settingsStore.settings.themeAccent
+                        accent: .primary
                     ) {
-                        Button { playShuffledFiltered() } label: {
-                            Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+                        // Coda liked-playlist menu
+                        // (PlaylistDetailView.swift:351-390):
+                        // 排序方式/下载全部 here. 心动 needs
+                        // a platform intelligenceList; the
+                        // host liked list has none, so no
+                        // fake item. Shuffle/enqueue are
+                        // Yingxia's, classic-only.
+                        AlohaCollectionSortMenu(sort: $sortOrder)
+                        Button { downloadMenuAction() } label: {
+                            Label(L.string(downloadMenuState.labelKey),
+                                  menuIcon: downloadMenuState.icon)
                         }
-                        .disabled(filteredTracks.isEmpty)
-                        Button { viewModel.player.enqueue(tracks: filteredTracks) } label: {
-                            Label(L.string("search.enqueue"), menuIcon: "text.line.last.and.arrowtriangle.forward")
-                        }
-                        .disabled(filteredTracks.isEmpty)
+                        .disabled(viewModel.favorites.tracks.isEmpty)
                     }
                     .padding(.bottom, 12)
                 } else {
@@ -289,24 +316,89 @@ struct LikedSongsView: View {
         .sheet(item: $addToPlaylistTrack) { track in
             AddToPlaylistSheet(track: track, viewModel: viewModel)
         }
+        // Coda removal confirm (DownloadedMusicView.swift:
+        // 524-529) for the complete-download menu state.
+        .confirmationDialog(L.string("home.likedSongs"),
+                            isPresented: $confirmsRemoveDownloads,
+                            titleVisibility: .visible) {
+            Button(L.string("coda.removePlaylistDownload"),
+                   role: .destructive) { removeDownloads() }
+            Button(L.string("home.renameCancel"), role: .cancel) {}
+        }
         .task {
             await viewModel.reloadFavorites()
         }
     }
 
     /// Play the filtered liked songs from an index (an ephemeral
-    /// playlist, never saved).
+    /// playlist, never saved). 沉浸 queues the whole sorted
+    /// list (Coda LikedSongsView.swift:54-56: search narrows
+    /// rows, playback queues the sorted list), so sort
+    /// reaches the queue; classic queues the filtered list.
     private func playFiltered(from index: Int) {
-        guard !filteredTracks.isEmpty else { return }
+        guard filteredTracks.indices.contains(index) else { return }
+        let queue = immersive
+            ? sortOrder.sorted(viewModel.favorites.tracks)
+            : filteredTracks
+        let start = immersive
+            ? (queue.firstIndex(where: { $0.id == filteredTracks[index].id }) ?? 0)
+            : index
         let playlist = SavedPlaylist(
             playlistId: "favorites",
             title: L.string("home.likedSongs"),
             sourceInput: "",
             isComplete: true,
-            tracks: filteredTracks,
-            source: filteredTracks.first?.source
+            tracks: queue,
+            source: queue.first?.source
         )
-        viewModel.player.play(playlist: playlist, at: index)
+        viewModel.player.play(playlist: playlist, at: start)
+    }
+
+    /// … menu download state over the whole liked list
+    /// (Coda DownloadCollectionButton tracks: model.tracks,
+    /// PlaylistDetailView.swift:385-386), not the filter.
+    private var downloadMenuState: AlohaCollectionDownloadState {
+        AlohaCollectionDownloadState.state(
+            tracks: viewModel.favorites.tracks, isSaved: isSaved,
+            queue: viewModel.player.downloadQueue,
+            removal: .removePlaylist)
+    }
+
+    private func isSaved(_ track: PlaylistTrack) -> Bool {
+        if downloadsStore.localFileURL(for: track) != nil { return true }
+        guard let saved = downloadsStore.tracks
+            .first(where: { $0.id == track.videoId }) else { return false }
+        return FileManager.default
+            .fileExists(atPath: downloadsStore.fileURL(for: saved).path)
+    }
+
+    private func downloadMenuAction() {
+        switch downloadMenuState {
+        case .downloadAll, .resume:
+            let tracks = viewModel.favorites.tracks
+            Task {
+                for track in tracks where !isSaved(track) {
+                    await viewModel.player.download(track: track)
+                }
+            }
+        case .stop:
+            viewModel.player.downloadQueue?
+                .remove(viewModel.favorites.tracks.map(\.videoId))
+        case .removeAlbum, .removePlaylist:
+            confirmsRemoveDownloads = true
+        }
+    }
+
+    private func removeDownloads() {
+        let ids = viewModel.favorites.tracks.map(\.videoId)
+        viewModel.player.downloadQueue?.remove(ids)
+        for trackID in ids {
+            if let saved = downloadsStore.tracks
+                .first(where: { $0.id == trackID }) {
+                try? downloadsStore.delete(saved)
+            }
+        }
+        downloadsStore.refresh()
     }
 
     /// Shuffle play of the filtered liked songs (1.0.42): the

@@ -1553,6 +1553,22 @@
 "coda.menu.removeDownload" = "ダウンロードを削除";
 "coda.menu.downloadEllipsis" = "ダウンロード…";
 "coda.menu.goToArtist" = "アーティストへ";
+"coda.menu.switchPlatform" = "プラットフォームを切り替え";
+"coda.menu.switchPlatformSwitching" = "プラットフォームを切り替え（切り替え中…）";
+"coda.menu.platformMissingAlbum" = "%@（このアルバムはありません）";
+"coda.menu.downloadAll" = "すべてダウンロード";
+"coda.menu.stopDownload" = "ダウンロードを停止";
+"coda.menu.pauseDownload" = "ダウンロードを一時停止";
+"coda.menu.removeAlbumDownload" = "アルバムのダウンロードを削除";
+"coda.menu.removePlaylistDownload" = "プレイリストのダウンロードを削除";
+"coda.menu.removeAlbumDownloadConfirm" = "このアルバムのダウンロードをすべて削除しますか？";
+"coda.menu.removePlaylistDownloadConfirm" = "このプレイリストのダウンロードをすべて削除しますか？";
+"coda.menu.removeDownloadMessage" = "他のプレイリストにある同じ曲のダウンロードも削除されます。";
+"coda.menu.qualityWithDefault" = "%@（デフォルト）";
+"coda.savedAlbum" = "アルバムを保存しました";
+"coda.unsavedAlbum" = "保存を取り消しました";
+"coda.followedArtist" = "アーティストをフォローしました";
+"coda.unfollowedArtist" = "フォローを解除しました";
 "coda.comments.sent" = "コメントを送信しました";
 "coda.search.titleFormat" = "検索：%@";
 "coda.search.all" = "総合";
@@ -1723,3 +1739,10 @@
 "sources.spiders.tag.playsSongs" = "曲を再生";
 "sources.spiders.useAsVideo" = "動画ソースとして使う";
 "sources.spiders.removeFromMusic" = "音楽から削除";
+
+/* Coda collection … menu download states + album saved toast. */
+"coda.downloadAll" = "すべてダウンロード";
+"coda.stopDownload" = "ダウンロードを停止";
+"coda.removeAlbumDownload" = "アルバムのダウンロードを削除";
+"coda.removePlaylistDownload" = "プレイリストのダウンロードを削除";
+"coda.albumSaved" = "アルバムを保存しました";

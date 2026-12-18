@@ -29,6 +29,16 @@ struct MusicCollectionView: View {
     /// 沉浸 Coda header search (PlaylistDetailHero.swift:
     /// 44-62); classic keeps Yingxia's header, no field.
     @State private var filter = ""
+    /// 沉浸 … menu sort (Coda PlaylistTrackSort.swift:3-9);
+    /// default 添加时间（由新到旧） keeps the loaded order.
+    /// Classic rows/playback never read it.
+    @State private var sortOrder: AlohaCollectionSort = .addedNewestFirst
+    /// Coda isSubscribing (AlbumDetailView.swift:224-228):
+    /// the star disables while the toggle runs.
+    @State private var isSavingCollection = false
+    /// Coda removal confirm (DownloadedMusicView.swift:
+    /// 524-529) for the complete-download menu state.
+    @State private var confirmsRemoveDownloads = false
     @State private var isLoading = false
     @State private var loadFailed = false
     /// The load's error, for the ErrorState's message/details
@@ -97,9 +107,12 @@ struct MusicCollectionView: View {
     /// Coda displayedTracks (AlbumDetailView.swift:36-44):
     /// the header search narrows title/artist/album.
     private var displayedTracks: [PlaylistTrack] {
+        // 沉浸 sort first (Coda orderedTracks), then the
+        // header search narrows; classic keeps loaded order.
+        let ordered = immersive ? sortOrder.sorted(tracks) : tracks
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard immersive, !query.isEmpty else { return tracks }
-        return tracks.filter {
+        guard immersive, !query.isEmpty else { return ordered }
+        return ordered.filter {
             $0.title.localizedCaseInsensitiveContains(query)
                 || ($0.displayArtist ?? "").localizedCaseInsensitiveContains(query)
                 || ($0.album ?? "").localizedCaseInsensitiveContains(query)
@@ -120,9 +133,16 @@ struct MusicCollectionView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// 沉浸 header: Coda PlaylistHeader + primary actions;
-    /// shuffle / cache / select move into the … menu so
-    /// no Yingxia function is lost.
+    /// 沉浸 header: Coda PlaylistHeader + primary actions.
+    /// … menu per Coda: album 查看歌手/专辑简介/切换平台/
+    /// 下载全部 (AlbumDetailView.swift:235-251), playlist
+    /// 歌单简介/排序方式/下载全部 (PlaylistDetailView
+    /// .swift:351-390). Host gaps, no fake items: the host
+    /// collection carries no description and no platform-
+    /// switch data, so 简介/切换平台 never show; 查看歌手
+    /// shows only for an album naming its artist (subtitle)
+    /// and jumps by name, as the row menu does. Shuffle /
+    /// select are Yingxia's and stay classic-only.
     private var codaHeader: some View {
         AlohaCodaCollectionHeader(
             coverURL: apple?.artworkURL ?? collection.artworkURL,
@@ -133,24 +153,37 @@ struct MusicCollectionView: View {
             searchPlaceholderKey: collection.kind == .album ? "coda.searchInAlbum" : "coda.searchInPlaylist",
             searchDisabled: isLoading,
             isSaved: viewModel.isLikedSync(collection: collection),
-            canSave: true,
-            onToggleSaved: { Task { await viewModel.toggleLike(collection: collection) } },
+            // Coda album canSave: supported + logged in +
+            // !isLoading (AlbumDetailView.swift:225); host
+            //收藏 is local (no login), so loading is the
+            // only gate, plus isSaving while toggling
+            // (PlaylistDetailHero.swift:476). Playlist
+            // canSubscribe has no loading gate
+            // (PlaylistDetailView.swift:421-424).
+            canSave: !isSavingCollection
+                && (collection.kind == .playlist || !isLoading),
+            onToggleSaved: { toggleSaved() },
             canPlay: !displayedTracks.isEmpty,
             onPlay: { playTracks(from: 0, in: displayedTracks) },
-            accent: viewModel.settingsStore.settings.themeAccent
+            // Coda star/checkmark is .primary, no accent
+            // tint (PlaylistDetailHero.swift:514,
+            // Components.swift:485-499); the header tints
+            // the saved checkmark with `accent`.
+            accent: .primary
         ) {
-            Button { playShuffled(displayedTracks) } label: {
-                Label(L.string("collection.shuffle"), menuIcon: "shuffle")
-            }
-            .disabled(displayedTracks.isEmpty)
-            if collection.platform != .local {
-                Button { downloadAll() } label: {
-                    Label(downloadButton.label, menuIcon: downloadButton.systemImage)
+            if collection.kind == .album,
+               let artist = collection.subtitle, !artist.isEmpty {
+                Button { viewModel.artistDestination = artist } label: {
+                    Label(L.string("coda.viewArtist"), menuIcon: "person.fill")
                 }
-                .disabled(downloadButton.disabled || tracks.isEmpty)
             }
-            if !picker.active, !tracks.isEmpty {
-                MusicSelectButton(picker: picker)
+            AlohaCollectionSortMenu(sort: $sortOrder)
+            if collection.platform != .local {
+                Button { downloadMenuAction() } label: {
+                    Label(L.string(downloadMenuState.labelKey),
+                          menuIcon: downloadMenuState.icon)
+                }
+                .disabled(tracks.isEmpty)
             }
         }
         .padding(.bottom, 12)
@@ -175,6 +208,19 @@ struct MusicCollectionView: View {
                 }
         }
         .alert(L.string("download.exportFailed"), isPresented: $showExportFailed) {
+            Button(L.string("home.renameCancel"), role: .cancel) {}
+        }
+        // Coda removal confirm (DownloadedMusicView.swift:
+        // 524-529); host removal keeps songs another saved
+        // collection holds, so Coda's shared-song warning
+        // would be false here and is not shown.
+        .confirmationDialog(collection.title,
+                            isPresented: $confirmsRemoveDownloads,
+                            titleVisibility: .visible) {
+            Button(L.string(collection.kind == .album
+                            ? "coda.removeAlbumDownload"
+                            : "coda.removePlaylistDownload"),
+                   role: .destructive) { removeDownloads() }
             Button(L.string("home.renameCancel"), role: .cancel) {}
         }
         // Yingxia's "Preparing to export…" card
@@ -824,6 +870,74 @@ struct MusicCollectionView: View {
 
     // MARK: Play / save / download
 
+    /// Star toggle (Coda toggleSubscribe,
+    /// AlbumDetailView.swift:278-296 /
+    /// PlaylistDetailView.swift:427-444): state flips in
+    /// the published favorites as soon as the store
+    /// answers; an unchanged state means the store failed
+    /// (toggleLike swallows its error) and toasts
+    /// 操作失败, Coda's error toast. Album success toasts
+    /// 已收藏专辑/已取消收藏; playlist success is silent,
+    /// as in Coda.
+    private func toggleSaved() {
+        guard !isSavingCollection else { return }
+        let wasSaved = viewModel.isLikedSync(collection: collection)
+        isSavingCollection = true
+        Task {
+            await viewModel.toggleLike(collection: collection)
+            isSavingCollection = false
+            let isSaved = viewModel.isLikedSync(collection: collection)
+            if isSaved == wasSaved {
+                AlohaPluginToastCenter.shared.show(L.string("coda.actionFailed"))
+            } else if collection.kind == .album {
+                AlohaPluginToastCenter.shared.show(
+                    L.string(isSaved ? "coda.albumSaved"
+                             : "coda.library.unsubscribed"))
+            }
+        }
+    }
+
+    /// … menu download state (Coda DownloadCollection
+    /// Button title/icon, DownloadedMusicView.swift:
+    /// 478-483, 506-508).
+    private var downloadMenuState: AlohaCollectionDownloadState {
+        AlohaCollectionDownloadState.state(
+            tracks: tracks, isSaved: isSaved,
+            queue: player.downloadQueue,
+            removal: collection.kind == .album ? .removeAlbum : .removePlaylist)
+    }
+
+    private func downloadMenuAction() {
+        switch downloadMenuState {
+        case .downloadAll, .resume:
+            downloadAll()
+        case .stop:
+            // Coda cancelCollection(owner): only this
+            // collection's pending songs stop.
+            player.downloadQueue?.remove(tracks.map(\.videoId))
+        case .removeAlbum, .removePlaylist:
+            confirmsRemoveDownloads = true
+        }
+    }
+
+    /// Remove this collection's downloads (Coda removal,
+    /// DownloadedMusicView.swift:506-529): with a saved
+    /// record, songs another saved collection keeps stay;
+    /// without one (songs saved one by one), this list's
+    /// songs are deleted.
+    private func removeDownloads() {
+        let hadRecord = downloadsStore.collection(id: collection.id) != nil
+        let doomed = downloadsStore.removeCollection(id: collection.id)
+        let ids = hadRecord ? doomed : tracks.map(\.videoId)
+        player.downloadQueue?.remove(ids)
+        for trackID in ids {
+            if let saved = downloadsStore.tracks.first(where: { $0.id == trackID }) {
+                try? downloadsStore.delete(saved)
+            }
+        }
+        downloadsStore.refresh()
+    }
+
     private func playAll() {
         playTracks(from: 0)
     }
@@ -977,5 +1091,112 @@ struct MusicCollectionView: View {
                 viewModel.player.openMusicVideo()
             }
         }
+    }
+}
+
+// MARK: - 沉浸 collection … menu shared pieces
+
+/// Coda `PlaylistTrackSort` (PlaylistTrackSort.swift:3-26)
+/// for host `PlaylistTrack` lists: 添加时间（由新到旧） is
+/// the loaded order, 由旧到新 its reverse, then 歌曲名/
+/// 专辑名/歌手名 by localizedStandardCompare, stable on
+/// ties. (The plugin detail page keeps its own private
+/// copy for `AlohaPluginSong` in AlohaPluginBrowse.swift.)
+enum AlohaCollectionSort: String, CaseIterable {
+    case addedNewestFirst, addedOldestFirst, songName, albumName, artistName
+
+    var labelKey: String {
+        switch self {
+        case .addedNewestFirst: "coda.sort.addedNewest"
+        case .addedOldestFirst: "coda.sort.addedOldest"
+        case .songName: "coda.sort.songName"
+        case .albumName: "coda.sort.albumName"
+        case .artistName: "coda.sort.artistName"
+        }
+    }
+
+    func sorted(_ tracks: [PlaylistTrack]) -> [PlaylistTrack] {
+        let name: (PlaylistTrack) -> String
+        switch self {
+        case .addedNewestFirst: return tracks
+        case .addedOldestFirst: return Array(tracks.reversed())
+        case .songName: name = { $0.title }
+        case .albumName: name = { $0.album ?? "" }
+        case .artistName: name = { $0.displayArtist ?? "" }
+        }
+        return tracks.enumerated().sorted {
+            let comparison = name($0.element)
+                .localizedStandardCompare(name($1.element))
+            return comparison == .orderedSame
+                ? $0.offset < $1.offset
+                : comparison == .orderedAscending
+        }.map(\.element)
+    }
+}
+
+/// Coda 排序方式 submenu (PlaylistDetailView.swift:
+/// 375-384): inline picker, arrow.up.arrow.down label.
+struct AlohaCollectionSortMenu: View {
+    @Binding var sort: AlohaCollectionSort
+
+    var body: some View {
+        Menu {
+            Picker(L.string("coda.sort"), selection: $sort) {
+                ForEach(AlohaCollectionSort.allCases, id: \.self) { order in
+                    Text(L.string(order.labelKey)).tag(order)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label(L.string("coda.sort"), menuIcon: "arrow.up.arrow.down")
+        }
+    }
+}
+
+/// Coda `DownloadCollectionButton` menu state
+/// (DownloadedMusicView.swift:466-483, 506-508): active
+/// （停止下载/stop.circle) over resumable （继续下载/
+/// arrow.down.circle) over complete （移除专辑·歌单下载/
+/// checkmark.circle) over 下载全部 (arrow.down.circle).
+/// Queued counts as in progress (DownloadModels.swift:30);
+/// paused/failed can resume (:31).
+enum AlohaCollectionDownloadState {
+    case downloadAll, stop, resume, removeAlbum, removePlaylist
+
+    var labelKey: String {
+        switch self {
+        case .downloadAll: "coda.downloadAll"
+        case .stop: "coda.stopDownload"
+        case .resume: "coda.menu.resumeDownload"
+        case .removeAlbum: "coda.removeAlbumDownload"
+        case .removePlaylist: "coda.removePlaylistDownload"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .stop: "stop.circle"
+        case .removeAlbum, .removePlaylist: "checkmark.circle"
+        case .downloadAll, .resume: "arrow.down.circle"
+        }
+    }
+
+    static func state(tracks: [PlaylistTrack],
+                      isSaved: (PlaylistTrack) -> Bool,
+                      queue: DownloadQueue?,
+                      removal: AlohaCollectionDownloadState)
+        -> AlohaCollectionDownloadState {
+        let pending = tracks.compactMap { queue?.item(id: $0.videoId) }
+        if pending.contains(where: { $0.status == .queued || $0.isActive }) {
+            return .stop
+        }
+        if pending.contains(where: { $0.status == .paused || $0.status == .failed }) {
+            return .resume
+        }
+        if !tracks.isEmpty, tracks.allSatisfy(isSaved) {
+            return removal
+        }
+        return .downloadAll
     }
 }

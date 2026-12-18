@@ -24,8 +24,13 @@ struct AppleMusicAlbumView: View {
     @State private var filter = ""
     /// 沉浸: Coda album interface (Jack 2026-12-16);
     /// 经典 keeps Yingxia's album page. Metadata only:
-    /// no play/star actions exist to show, so the Coda
-    /// header carries search + hero only.
+    /// the action row shows for the … menu's 查看歌手
+    /// (the one Coda album item that truly connects,
+    /// AlbumDetailView.swift:236-240); star and play
+    /// stay disabled — no Apple subscription backend
+    /// (Coda canSave needs support + login, :225) and
+    /// no audio to play. 专辑简介/切换平台/下载全部
+    /// have no host data, so no fake items.
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     private var immersive: Bool { miniBarStyle == .coda }
     private var displayedTracks: [AppleMusicMetadata] {
@@ -87,9 +92,18 @@ struct AppleMusicAlbumView: View {
                         filter: $filter,
                         searchPlaceholderKey: "coda.searchInAlbum",
                         searchDisabled: isLoading,
-                        showsActions: false,
-                        accent: viewModel.settingsStore.settings.themeAccent
-                    ) { EmptyView() }
+                        isSaved: false, canSave: false,
+                        canPlay: false,
+                        showsActions: !(metadata.artist ?? "").isEmpty,
+                        accent: .primary
+                    ) {
+                        if let artist = metadata.artist, !artist.isEmpty {
+                            Button { viewModel.artistDestination = artist } label: {
+                                Label(L.string("coda.viewArtist"),
+                                      menuIcon: "person.fill")
+                            }
+                        }
+                    }
                     .padding(.bottom, 12)
                 } else {
                 HStack(alignment: .center, spacing: 19.6) {

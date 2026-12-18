@@ -1580,6 +1580,22 @@
 "coda.menu.removeDownload" = "移除下载";
 "coda.menu.downloadEllipsis" = "下载…";
 "coda.menu.goToArtist" = "前往歌手";
+"coda.menu.switchPlatform" = "切换平台";
+"coda.menu.switchPlatformSwitching" = "切换平台（切换中…）";
+"coda.menu.platformMissingAlbum" = "%@（暂无此专辑）";
+"coda.menu.downloadAll" = "下载全部";
+"coda.menu.stopDownload" = "停止下载";
+"coda.menu.pauseDownload" = "暂停下载";
+"coda.menu.removeAlbumDownload" = "移除专辑下载";
+"coda.menu.removePlaylistDownload" = "移除歌单下载";
+"coda.menu.removeAlbumDownloadConfirm" = "要移除此专辑的所有下载吗？";
+"coda.menu.removePlaylistDownloadConfirm" = "要移除此歌单的所有下载吗？";
+"coda.menu.removeDownloadMessage" = "其他歌单中的相同歌曲也会移除下载。";
+"coda.menu.qualityWithDefault" = "%@（默认）";
+"coda.savedAlbum" = "已收藏专辑";
+"coda.unsavedAlbum" = "已取消收藏";
+"coda.followedArtist" = "已关注歌手";
+"coda.unfollowedArtist" = "已取消关注";
 "coda.comments.sent" = "评论已发送";
 "coda.search.titleFormat" = "搜索：%@";
 "coda.search.all" = "综合";
@@ -1750,3 +1766,10 @@
 "sources.spiders.tag.playsSongs" = "播放歌曲";
 "sources.spiders.useAsVideo" = "用作视频源";
 "sources.spiders.removeFromMusic" = "从音乐中移除";
+
+/* Coda collection … menu download states + album saved toast. */
+"coda.downloadAll" = "下载全部";
+"coda.stopDownload" = "停止下载";
+"coda.removeAlbumDownload" = "移除专辑下载";
+"coda.removePlaylistDownload" = "移除歌单下载";
+"coda.albumSaved" = "已收藏专辑";

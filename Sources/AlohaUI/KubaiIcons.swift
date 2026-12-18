@@ -327,6 +327,13 @@ struct KubaiGlyph: View {
     @State private var frame: Int?
     @State private var holding = false
     @State private var playing = false
+    /// Press landing on the artwork itself, for rows whose
+    /// container publishes no `iconActive` (plain
+    /// NavigationLink/Toggle/Menu rows): Jack 2026-12-17
+    /// device report, tap/press/long-press on the source
+    /// kind rows played nothing. Simultaneous, so the
+    /// row's own navigation/toggle/menu still fires.
+    @State private var pressing = false
     private static let frames = 31
     var body: some View {
         Group {
@@ -341,10 +348,14 @@ struct KubaiGlyph: View {
                     .frame(width: side, height: side)
             }
         }
-        .onChange(of: active) { _, on in
+        .onChange(of: active || pressing) { _, on in
             holding = on
             if on { play() }
         }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in pressing = true }
+                .onEnded { _ in pressing = false })
         .onAppear {
             if active { holding = true; play() }
         }

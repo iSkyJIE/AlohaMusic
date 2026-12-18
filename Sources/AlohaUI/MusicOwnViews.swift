@@ -219,8 +219,8 @@ enum MusicOwnTint {
 struct MusicOwnLinkLabel: View {
     /// Kubai artwork (Yingxia servers `k-server-teal`,
     /// MusicOwnSettings.swift:296; local `k-folder-blue`,
-    /// :297) — both have motion strips and loop while
-    /// visible; system style falls back to SF.
+    /// :297) — both have motion strips, tap/press
+    /// plays once; system style falls back to SF.
     let symbol: String
     let tint: Color
     let title: String
@@ -257,7 +257,7 @@ struct MusicOwnLinks: View {
             } label: {
                 MusicOwnLinkLabel(symbol: "k-server-teal", tint: MusicOwnTint.server, title: server.displayName, detail: server.summary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KubaiRowButtonStyle())
             .accessibilityIdentifier("music.server.\(server.id)")
             .padding(.bottom, 20)
         }
@@ -269,7 +269,7 @@ struct MusicOwnLinks: View {
                                   detail: own.scan.map { String(format: L.string("own.indexing"), $0.found) }
                                     ?? String(format: L.string("home.tracksCount"), own.localSongs))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KubaiRowButtonStyle())
             .accessibilityIdentifier("music.local")
             .padding(.bottom, 20)
         }
