@@ -326,11 +326,12 @@ extension AlohaScriptPlatform {
 
     /// 该歌手的其他专辑 (AlbumDetailView.swift:104-122,
     /// catalog@1.getArtistAlbums).
-    func artistAlbums(_ artist: AlohaPluginArtist, limit: Int = 12) async throws -> [AlohaPluginAlbum] {
+    func artistAlbums(_ artist: AlohaPluginArtist, limit: Int = 12,
+                      offset: Int = 0) async throws -> [AlohaPluginAlbum] {
         guard has("catalog@1", "getArtistAlbums") else { return [] }
         let value = try await call("catalog@1", "getArtistAlbums",
                                    AlohaPluginModels.json(artist),
-                                   .number(Double(limit)), .number(0))
+                                   .number(Double(limit)), .number(Double(offset)))
         return AlohaPluginModels.albums(value, provider: provider)
     }
 
@@ -6591,7 +6592,12 @@ struct AlohaPluginArtistView: View {
 
     var body: some View {
         AlohaPluginSongListPage(
-            title: detail?.name ?? artist.name, subtitle: L.string("coda.search.artists"),
+            title: detail?.name ?? artist.name,
+            // detailHeader subtitle (ArtistDetailView.swift:
+            // 204-212): alias joined, else 歌手.
+            subtitle: (detail ?? artist).alias.isEmpty
+                ? L.string("coda.search.artists")
+                : (detail ?? artist).alias.joined(separator: " / "),
             coverURL: detail?.coverURL ?? artist.coverURL, songs: songs,
             isLoading: loading, error: error, viewModel: viewModel,
             searchPlaceholderKey: "coda.searchInArtist", current: .recommend,
@@ -6621,6 +6627,194 @@ struct AlohaPluginArtistView: View {
             }
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Artist section page (ArtistSectionView,
+/// ArtistDetailView.swift:313-418): 热门单曲 full track
+/// panel, 专辑 / EP 与单曲 CardGrid with 加载更多 paging
+/// (artistAlbums limit 60 offset, :388-396), 相似歌手
+/// artist-card grid. Gaps: 热门单曲 has no paging (the
+/// plugin contract has no artistTracks page; the hot
+/// list is the whole list), 相似歌手 no paging (Coda
+/// likewise loads it once, :385-387).
+struct AlohaPluginArtistSectionPage: View {
+    let title: String
+    var songs: [AlohaPluginSong] = []
+    var albums: [AlohaPluginAlbum] = []
+    /// Unfiltered albums already fetched, for paging offset.
+    var rawAlbums: [AlohaPluginAlbum] = []
+    var epFilter: Bool? = nil
+    var artist: AlohaPluginArtist? = nil
+    var artists: [AlohaPluginArtist] = []
+    let platform: AlohaScriptPlatform?
+    @ObservedObject var viewModel: AlohaViewModel
+    var current: AlohaCoverFlowShortcut = .recommend
+    @State private var extraAlbums: [AlohaPluginAlbum] = []
+    @State private var rawCount: Int? = nil
+    @State private var hasMore: Bool? = nil
+    @State private var loadingMore = false
+    @State private var loadError: String?
+
+    private var shownAlbums: [AlohaPluginAlbum] { albums + extraAlbums }
+    private var accent: Color { viewModel.settingsStore.settings.themeAccent }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if !songs.isEmpty {
+                    LazyVStack(spacing: 1) {
+                        ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
+                            Button {
+                                alohaPlayPluginSongs(songs, at: index,
+                                                     title: title, viewModel: viewModel)
+                            } label: {
+                                AlohaPluginSongRow(
+                                    song: song, accent: accent,
+                                    isCurrent: viewModel.player.currentTrack?.videoId
+                                        == song.playlistTrack.videoId,
+                                    isPlaying: viewModel.player.isPlaying,
+                                    detail: true)
+                                    .frame(height: 64)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                AlohaPluginSongMenu(song: song, songs: songs,
+                                                    index: index, title: title,
+                                                    viewModel: viewModel,
+                                                    current: current)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                } else if !shownAlbums.isEmpty, let platform {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 178),
+                                                  spacing: 16)],
+                              spacing: 24) {
+                        ForEach(shownAlbums) { album in
+                            NavigationLink(value: AlohaBrowseRoute.album(
+                                album, provider: platform.provider, current: current)) {
+                                AlohaPluginPlaylistCard(
+                                    playlist: AlohaPluginPlaylist(
+                                        id: album.id, title: album.title,
+                                        coverURL: album.coverURL,
+                                        trackCount: album.trackCount ?? 0,
+                                        ownerID: nil, isOwned: nil,
+                                        isSubscribed: nil, data: [:],
+                                        provider: album.provider),
+                                    subtitle: album.releaseDateMS.map {
+                                        String(Calendar.current.component(
+                                            .year,
+                                            from: Date(timeIntervalSince1970:
+                                                        Double($0) / 1000)))
+                                    },
+                                    width: nil, codaCover: true,
+                                    reservesTitleSpace: false,
+                                    placeholderAccent: accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    if loadingMore {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else if let loadError {
+                        Button(L.string("coda.loadMoreFailed")) {
+                            Task { await loadMore() }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityLabel(loadError)
+                    } else if hasMore ?? (rawAlbums.count >= 60) {
+                        Button(L.string("coda.comments.loadMore")) {
+                            Task { await loadMore() }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                } else if !artists.isEmpty, let platform {
+                    let side: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 80 : 100
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: side, maximum: side),
+                                                  spacing: 16)],
+                              spacing: 24) {
+                        ForEach(artists) { similar in
+                            NavigationLink(value: AlohaBrowseRoute.artist(
+                                similar, provider: platform.provider)) {
+                                VStack(spacing: 8) {
+                                    Group {
+                                        if let cover = similar.coverURL {
+                                            CachedCoverImage(url: cover) { image in
+                                                image.resizable().scaledToFill()
+                                            } placeholder: {
+                                                accent.opacity(0.16)
+                                            }
+                                        } else {
+                                            ZStack {
+                                                accent.opacity(0.16)
+                                                Image(systemName: "music.note")
+                                                    .font(.system(size: 20, weight: .medium))
+                                                    .foregroundStyle(.quaternary)
+                                            }
+                                        }
+                                    }
+                                    .frame(width: side, height: side)
+                                    .clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                                style: .continuous))
+                                    Text(AlohaContentText.display(similar.name))
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: side)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                } else {
+                    Text(L.string("coda.noContentShort"))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 180)
+                }
+            }
+            .padding(.top, 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .alohaPlayerInset(player: viewModel.player)
+    }
+
+    private static func isEPOrSingle(_ album: AlohaPluginAlbum) -> Bool {
+        let type = album.releaseType?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if type.contains("ep") || type.contains("single") || type.contains("单曲") {
+            return true
+        }
+        if type.contains("专辑") || type.contains("album") { return false }
+        return album.trackCount == 1
+    }
+
+    private func loadMore() async {
+        guard !loadingMore, let platform, let artist else { return }
+        loadingMore = true
+        loadError = nil
+        defer { loadingMore = false }
+        let offset = rawCount ?? rawAlbums.count
+        do {
+            let page = try await platform.artistAlbums(artist, limit: 60, offset: offset)
+            rawCount = offset + page.count
+            hasMore = page.count >= 60
+            let existing = Set(shownAlbums.map(\.id))
+            extraAlbums += page.filter { album in
+                guard !existing.contains(album.id) else { return false }
+                guard let epFilter else { return true }
+                return Self.isEPOrSingle(album) == epFilter
+            }
+        } catch {
+            loadError = error.localizedDescription
         }
     }
 }
@@ -6690,6 +6884,12 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     let subtitle: String
     let metadata: String
     var avatarURL: URL? = nil
+    /// PlaylistDetailHero showsAvatar: artist hero passes
+    /// false (ArtistDetailView.swift:204-212).
+    var showsAvatar = true
+    /// Star accessibility wording; artist passes
+    /// 关注歌手/取消关注歌手 (ArtistDetailView.swift:243).
+    var saveAccessibilityLabel: String? = nil
     var filter: Binding<String>? = nil
     var searchPlaceholderKey = "coda.searchInPlaylist"
     var searchDisabled = false
@@ -6777,6 +6977,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
 
             if !subtitle.isEmpty {
                 HStack(spacing: 8) {
+                    if showsAvatar {
                     Group {
                         if let avatarURL {
                             CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
@@ -6788,6 +6989,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                     .frame(width: 24, height: 24)
                     .clipShape(Circle())
                     .accessibilityHidden(true)
+                    }
                     Text(AlohaContentText.display(subtitle))
                         .font(.subheadline)
                         .lineLimit(1)
@@ -6852,7 +7054,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 .buttonStyle(.plain)
                 .disabled(!canSave)
                 .opacity(canSave ? 1 : 0.4)
-                .accessibilityLabel(L.string(isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist"))
+                .accessibilityLabel(saveAccessibilityLabel ?? L.string(isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist"))
             }
 
             Button { onPlay() } label: {
@@ -6947,6 +7149,13 @@ private struct AlohaPluginSongListPage: View {
     @State private var platformMissing: Set<String> = []
     @State private var platformLookupIdentity: String?
     @State private var platformSwitching: String?
+    /// Artist 切换平台 preload, same shape as the album's
+    /// (PlatformPageMenu on the artist page,
+    /// ArtistDetailView.swift:249-252).
+    @State private var artistMatches: [String: AlohaPluginArtist] = [:]
+    @State private var artistMissing: Set<String> = []
+    @State private var artistLookupIdentity: String?
+    @State private var artistSwitching: String?
     @State private var saving = false
     @State private var renaming = false
     @State private var deleting = false
@@ -7008,6 +7217,17 @@ private struct AlohaPluginSongListPage: View {
     /// AlbumDetailView.swift:139 metadata: "N 首歌曲 · 时长"
     /// (Formatters.longDuration, Models.swift:607-613).
     private var metadataText: String {
+        // catalogText (ArtistDetailView.swift:216-223).
+        if let artist {
+            if artist.musicSize > 0, artist.albumSize > 0 {
+                return String(format: L.string("coda.artist.catalogSongsAlbums"),
+                              artist.musicSize, artist.albumSize)
+            }
+            if artist.musicSize > 0 {
+                return String(format: L.string("coda.songCount"), artist.musicSize)
+            }
+            return String(format: L.string("coda.artist.hotSongCount"), songs.count)
+        }
         let count = String(format: L.string("coda.songCount"), songs.count)
         if album != nil {
             let total = Int(songs.reduce(0) { $0 + $1.duration })
@@ -7094,6 +7314,9 @@ private struct AlohaPluginSongListPage: View {
         // menu has no 切换平台 item.
         .task(id: "\(immersive):\(platform?.provider ?? ""):\(album?.id ?? "")") {
             await preparePlatformMatches()
+        }
+        .task(id: "artist:\(immersive):\(platform?.provider ?? ""):\(artist?.id ?? "")") {
+            await prepareArtistMatches()
         }
         .confirmationDialog(L.string("coda.deletePlaylistConfirm"),
                             isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -7714,6 +7937,9 @@ private struct AlohaPluginSongListPage: View {
             if album != nil {
                 platformSwitchMenu
             }
+            if artist != nil {
+                artistSwitchMenu
+            }
             if isLikedPlaylist, let platform,
                platform.descriptor.supports("intelligenceList") {
                 Button { startHeartbeat() } label: {
@@ -8021,6 +8247,125 @@ private struct AlohaPluginSongListPage: View {
         return large - small <= 2
             ? (small > 1 || large == 1)
             : Double(small) >= Double(large) * 0.7
+    }
+
+    // MARK: 艺人切换平台 (PlatformPageMenu on the artist
+    // page, ArtistDetailView.swift:249-252;
+    // PlatformPageSwitching.swift:30-69)
+
+    /// Platforms this artist page may move to: browsing
+    /// platforms that can search artists and open an
+    /// artist page, plus the current one.
+    private var artistSwitchPlatforms: [AlohaScriptPlatform] {
+        guard artist != nil, let platform else { return [] }
+        var list = AlohaPluginManager.shared.browsingPlatforms.filter {
+            $0.provider == platform.provider
+                || ($0.has("search@1", "searchArtists")
+                    && $0.has("catalog@1", "getArtistDetail"))
+        }
+        if !list.contains(where: { $0.provider == platform.provider }) {
+            list.insert(platform, at: 0)
+        }
+        return list
+    }
+
+    @ViewBuilder
+    private var artistSwitchMenu: some View {
+        let platforms = artistSwitchPlatforms
+        if let platform,
+           platforms.contains(where: { $0.provider != platform.provider }) {
+            Menu {
+                ForEach(platforms, id: \.provider) { other in
+                    if other.provider == platform.provider {
+                        Button {} label: {
+                            Label(other.descriptor.name, menuIcon: "checkmark")
+                        }
+                    } else if let match = artistMatches[other.provider] {
+                        NavigationLink(value: AlohaBrowseRoute.artist(
+                            match, provider: other.provider)) {
+                            Text(other.descriptor.name)
+                        }
+                    } else if artistMissing.contains(other.provider) {
+                        Button {} label: {
+                            Text(String(format: L.string("coda.menu.platformMissingArtist"),
+                                        other.descriptor.name))
+                        }
+                        .disabled(true)
+                    } else {
+                        Button {
+                            Task { await lookupArtistPlatform(other, retry: true) }
+                        } label: {
+                            Text(other.descriptor.name)
+                        }
+                        .disabled(artistSwitching != nil)
+                    }
+                }
+            } label: {
+                Label(L.string(artistSwitching == nil
+                               ? "coda.menu.switchPlatform"
+                               : "coda.menu.switchPlatformSwitching"),
+                      menuIcon: "arrow.triangle.2.circlepath")
+            }
+            .disabled(artistSwitching != nil)
+            .accessibilityIdentifier("artistPlatformMenu")
+        }
+    }
+
+    private func prepareArtistMatches() async {
+        guard immersive, let artist, let platform else { return }
+        let identity = "\(platform.provider):\(artist.id)"
+        guard artistLookupIdentity != identity else { return }
+        guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+        guard !Task.isCancelled else { return }
+        artistLookupIdentity = identity
+        artistMatches = [:]
+        artistMissing = []
+        let others = artistSwitchPlatforms.filter { $0.provider != platform.provider }
+        await withTaskGroup(of: Void.self) { group in
+            for other in others {
+                group.addTask { @MainActor in
+                    await self.lookupArtistPlatform(other, identity: identity)
+                }
+            }
+        }
+    }
+
+    /// Same artist by normalized name (or alias); a
+    /// namesake with a different spelling stays missing
+    /// rather than opening the wrong artist.
+    private func lookupArtistPlatform(_ other: AlohaScriptPlatform,
+                                      identity: String? = nil,
+                                      retry: Bool = false) async {
+        guard let artist, let platform else { return }
+        let identity = identity ?? "\(platform.provider):\(artist.id)"
+        if retry { artistLookupIdentity = identity }
+        if artistMatches[other.provider] != nil
+            || artistMissing.contains(other.provider) { return }
+        if retry { artistSwitching = other.provider }
+        defer { if artistSwitching == other.provider { artistSwitching = nil } }
+        let found: [AlohaPluginArtist]
+        do {
+            found = try await other.searchArtists(keyword: artist.name, limit: 20)
+        } catch {
+            if retry {
+                AlohaPluginToastCenter.shared.show(error.localizedDescription)
+            }
+            return
+        }
+        let names = Set(([artist.name] + artist.alias).map {
+            MusicMatching.normalize($0)
+        }.filter { !$0.isEmpty })
+        let match = found.first {
+            names.contains(MusicMatching.normalize($0.name))
+                || $0.alias.contains { names.contains(MusicMatching.normalize($0)) }
+        }
+        guard artistLookupIdentity == identity else { return }
+        if let match {
+            artistMatches[other.provider] = match
+            artistMissing.remove(other.provider)
+        } else {
+            artistMissing.insert(other.provider)
+        }
     }
 
     // MARK: 下载 (DownloadCollectionButton,
@@ -8536,22 +8881,46 @@ private struct AlohaPluginSongListPage: View {
     /// row 64/artwork 48, inset trackListInset=8), then
     /// 专辑 / EP 与单曲 shelves of 178 cards, subtitle
     /// publish year, then 相似歌手 when data exists.
-    /// Headers are SectionHeader's plain form
-    /// (Components.swift:113-147, title2 semibold, inset
-    /// 20); Coda's chevron action opens artist section
-    /// pages Aloha has no destination for yet (stated gap),
-    /// so no chevron. 专辑 reuses the search key.
+    /// Headers are SectionHeader with its chevron action
+    /// (Components.swift:113-151, title2 semibold, inset
+    /// 20) opening the artist section pages
+    /// (ArtistDetailView.swift:41-49,92-125,
+    /// ArtistSectionView :313-418). 专辑 reuses the
+    /// search key.
+    /// SectionHeader chevron form (Components.swift:
+    /// 113-151) for the artist shelves.
+    private func artistSectionHeader<Destination: View>(
+        _ title: String, @ViewBuilder destination: () -> Destination
+    ) -> some View {
+        NavigationLink(destination: destination) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(title)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .accessibilityAddTraits(.isHeader)
+        .zIndex(1)
+    }
+
     @ViewBuilder
     private var artistShelves: some View {
         VStack(alignment: .leading, spacing: 20) {
             if !displayed.isEmpty {
               VStack(alignment: .leading, spacing: 16) {
-                Text(L.string("coda.artist.hotSongs"))
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 20)
-                    .accessibilityAddTraits(.isHeader)
-                    .zIndex(1)
+                artistSectionHeader(L.string("coda.artist.hotSongs")) {
+                    AlohaPluginArtistSectionPage(
+                        title: L.string("coda.artist.hotSongs"),
+                        songs: displayed, platform: platform,
+                        viewModel: viewModel, current: current)
+                }
                 GeometryReader { geometry in
                     let rows = min(7, displayed.count)
                     let available = max(1, geometry.size.width - 16)
@@ -8591,9 +8960,11 @@ private struct AlohaPluginSongListPage: View {
               }
             }
             artistAlbumShelf(title: L.string("coda.search.albums"),
-                             albums: artistAlbums.filter { !Self.isEPOrSingle($0) })
+                             albums: artistAlbums.filter { !Self.isEPOrSingle($0) },
+                             epFilter: false)
             artistAlbumShelf(title: L.string("coda.artist.epsAndSingles"),
-                             albums: artistAlbums.filter { Self.isEPOrSingle($0) })
+                             albums: artistAlbums.filter { Self.isEPOrSingle($0) },
+                             epFilter: true)
             similarArtistShelf
         }
     }
@@ -8609,12 +8980,12 @@ private struct AlohaPluginSongListPage: View {
         if !similarArtists.isEmpty, let platform {
             let side: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 80 : 100
             VStack(alignment: .leading, spacing: 16) {
-                Text(L.string("coda.artist.similarArtists"))
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 20)
-                    .accessibilityAddTraits(.isHeader)
-                    .zIndex(1)
+                artistSectionHeader(L.string("coda.artist.similarArtists")) {
+                    AlohaPluginArtistSectionPage(
+                        title: L.string("coda.artist.similarArtists"),
+                        artists: similarArtists, platform: platform,
+                        viewModel: viewModel, current: current)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 16) {
                         ForEach(similarArtists) { similar in
@@ -8669,15 +9040,18 @@ private struct AlohaPluginSongListPage: View {
 
     @ViewBuilder
     private func artistAlbumShelf(title: String?,
-                                  albums: [AlohaPluginAlbum]) -> some View {
+                                  albums: [AlohaPluginAlbum],
+                                  epFilter: Bool? = nil) -> some View {
         if !albums.isEmpty, let platform {
             VStack(alignment: .leading, spacing: 16) {
                 if let title {
-                    Text(title).font(.title2.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 20)
-                        .accessibilityAddTraits(.isHeader)
-                        .zIndex(1)
+                    artistSectionHeader(title) {
+                        AlohaPluginArtistSectionPage(
+                            title: title, albums: albums,
+                            rawAlbums: artistAlbums, epFilter: epFilter,
+                            artist: artist, platform: platform,
+                            viewModel: viewModel, current: current)
+                    }
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 16) {

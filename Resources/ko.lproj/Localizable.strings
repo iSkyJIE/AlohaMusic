@@ -1558,6 +1558,7 @@
 "coda.menu.switchPlatform" = "플랫폼 전환";
 "coda.menu.switchPlatformSwitching" = "플랫폼 전환(전환 중…)";
 "coda.menu.platformMissingAlbum" = "%@(이 앨범 없음)";
+"coda.menu.platformMissingArtist" = "%@ (해당 아티스트 없음)";
 "coda.menu.downloadAll" = "모두 다운로드";
 "coda.menu.stopDownload" = "다운로드 중지";
 "coda.menu.pauseDownload" = "다운로드 일시 정지";
@@ -1586,6 +1587,8 @@
 "coda.artist.hotSongs" = "인기곡";
 "coda.artist.epsAndSingles" = "EP 및 싱글";
 "coda.artist.similarArtists" = "비슷한 아티스트";
+"coda.artist.catalogSongsAlbums" = "%d곡 · 앨범 %d개";
+"coda.artist.hotSongCount" = "인기곡 %d곡";
 "coda.playCount.wanFormat" = "%.1f만";
 "coda.playCount.yiFormat" = "%.1f억";
 "coda.player.airPlayCurrentDevice" = "AirPlay, 현재 기기: %@";

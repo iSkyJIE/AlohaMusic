@@ -1558,6 +1558,7 @@
 "coda.menu.switchPlatform" = "プラットフォームを切り替え";
 "coda.menu.switchPlatformSwitching" = "プラットフォームを切り替え（切り替え中…）";
 "coda.menu.platformMissingAlbum" = "%@（このアルバムはありません）";
+"coda.menu.platformMissingArtist" = "%@（このアーティストはいません）";
 "coda.menu.downloadAll" = "すべてダウンロード";
 "coda.menu.stopDownload" = "ダウンロードを停止";
 "coda.menu.pauseDownload" = "ダウンロードを一時停止";
@@ -1586,6 +1587,8 @@
 "coda.artist.hotSongs" = "人気の曲";
 "coda.artist.epsAndSingles" = "EPとシングル";
 "coda.artist.similarArtists" = "似ているアーティスト";
+"coda.artist.catalogSongsAlbums" = "%d 曲 · アルバム %d 枚";
+"coda.artist.hotSongCount" = "人気曲 %d 曲";
 "coda.playCount.wanFormat" = "%.1f万";
 "coda.playCount.yiFormat" = "%.1f億";
 "coda.player.airPlayCurrentDevice" = "AirPlay、現在のデバイス：%@";

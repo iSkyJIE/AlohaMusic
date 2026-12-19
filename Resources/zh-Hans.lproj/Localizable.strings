@@ -1585,6 +1585,7 @@
 "coda.menu.switchPlatform" = "切换平台";
 "coda.menu.switchPlatformSwitching" = "切换平台（切换中…）";
 "coda.menu.platformMissingAlbum" = "%@（暂无此专辑）";
+"coda.menu.platformMissingArtist" = "%@（暂无此歌手）";
 "coda.menu.downloadAll" = "下载全部";
 "coda.menu.stopDownload" = "停止下载";
 "coda.menu.pauseDownload" = "暂停下载";
@@ -1613,6 +1614,8 @@
 "coda.artist.hotSongs" = "热门单曲";
 "coda.artist.epsAndSingles" = "EP 与单曲";
 "coda.artist.similarArtists" = "相似歌手";
+"coda.artist.catalogSongsAlbums" = "%d 首歌曲 · %d 张专辑";
+"coda.artist.hotSongCount" = "%d 首热门歌曲";
 "coda.playCount.wanFormat" = "%.1f万";
 "coda.playCount.yiFormat" = "%.1f亿";
 "coda.player.airPlayCurrentDevice" = "隔空播放，当前设备：%@";

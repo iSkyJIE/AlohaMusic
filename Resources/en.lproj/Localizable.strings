@@ -1585,6 +1585,7 @@
 "coda.menu.switchPlatform" = "Switch Platform";
 "coda.menu.switchPlatformSwitching" = "Switch Platform (Switching…)";
 "coda.menu.platformMissingAlbum" = "%@ (Album Not Available)";
+"coda.menu.platformMissingArtist" = "%@ (no such artist)";
 "coda.menu.downloadAll" = "Download All";
 "coda.menu.stopDownload" = "Stop Download";
 "coda.menu.pauseDownload" = "Pause Download";
@@ -1613,6 +1614,8 @@
 "coda.artist.hotSongs" = "Top Songs";
 "coda.artist.epsAndSingles" = "EPs & Singles";
 "coda.artist.similarArtists" = "Similar Artists";
+"coda.artist.catalogSongsAlbums" = "%d songs · %d albums";
+"coda.artist.hotSongCount" = "%d top songs";
 "coda.playCount.wanFormat" = "%.1fK";
 "coda.playCount.yiFormat" = "%.1fM";
 "coda.player.airPlayCurrentDevice" = "AirPlay, current device: %@";

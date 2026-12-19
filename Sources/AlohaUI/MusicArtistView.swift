@@ -56,7 +56,341 @@ struct MusicArtistView: View {
         appleRecord?.artworkURL ?? record?.artworkURL
     }
 
+
+    // MARK: 沉浸 Coda artist page (ArtistDetailView.swift)
+    //
+    // Jack 2026-12-18: 沉浸风格艺人歌手页没有按 Coda — the
+    // page the player opens by tapping the artist name
+    // (player.onViewArtist → artistDestination → this view)
+    // was Yingxia's in both styles. 沉浸 is now Coda's
+    // ArtistDetailView whole page: artwork backdrop
+    // (:68 DetailArtworkBackground), PlaylistDetailHero
+    // header with subtitle 歌手 (alias where the catalog
+    // carries one — host records carry none, stated gap),
+    // catalog metadata (:216-223), PlaylistPrimaryActions
+    // star=关注 / play / … (:228-256; … is 下载全部, no
+    // 切换平台 — the host page is already cross-catalog,
+    // stated gap), 热门单曲 section header with chevron
+    // to the section page (:41-49, ArtistSectionView
+    // :313-418) over the horizontal 7-row panel
+    // (:126-131 MusicTrackPanel scrollsHorizontally),
+    // 专辑 shelf of 178 cards with publish-year subtitle
+    // (:92-105, :258-268), loading skeleton (:52-65) and
+    // error + retry (:66-76). Host gaps, no fake items:
+    // no EP 与单曲 split (host album search carries no
+    // release type), no 相似歌手 (no host similar-artist
+    // catalog), Apple albums keep their own shelf below
+    // 专辑 (host content Coda has no section for), follow
+    // is the local liked-artist store (no platform
+    // account behind the host page). 经典 below is
+    // Yingxia's page untouched.
+
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    private var accent: Color { viewModel.settingsStore.settings.themeAccent }
+
+    /// catalogText (ArtistDetailView.swift:216-223).
+    private var catalogText: String {
+        let music = record?.songCount ?? appleRecord?.songCount ?? 0
+        let albumsCount = record?.albumCount ?? appleRecord?.albumCount ?? 0
+        if music > 0, albumsCount > 0 {
+            return String(format: L.string("coda.artist.catalogSongsAlbums"), music, albumsCount)
+        }
+        if music > 0 { return String(format: L.string("coda.songCount"), music) }
+        return String(format: L.string("coda.artist.hotSongCount"), songs.count)
+    }
+
+    private var codaPage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                AlohaCodaCollectionHeader(
+                    coverURL: photoURL,
+                    title: name,
+                    subtitle: L.string("coda.search.artists"),
+                    metadata: catalogText,
+                    showsAvatar: false,
+                    saveAccessibilityLabel: L.string(
+                        viewModel.isLikedSync(artist: name)
+                            ? "coda.unfollowArtist" : "coda.followArtist"),
+                    isSaved: viewModel.isLikedSync(artist: name),
+                    canSave: true,
+                    onToggleSaved: { toggleFollow() },
+                    canPlay: !songs.isEmpty,
+                    onPlay: { playSongs(from: 0) },
+                    accent: .primary
+                ) {
+                    Button {
+                        for track in songs {
+                            Task { await viewModel.player.download(track: track) }
+                        }
+                    } label: {
+                        Label(L.string("coda.menu.downloadAll"),
+                              menuIcon: "arrow.down.circle")
+                    }
+                    .disabled(songs.isEmpty)
+                }
+                .padding(.bottom, 8)
+                codaContent
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .refreshable {
+            loaded = false
+            loadFailed = false
+            await load()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(AlohaDetailArtworkBackground(artworkURL: photoURL, enabled: true))
+        .tint(accent)
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .alohaPlayerInset(player: viewModel.player)
+        .task { await load() }
+    }
+
+    private func toggleFollow() {
+        let target = !viewModel.isLikedSync(artist: name)
+        Task {
+            await viewModel.toggleLike(
+                artist: MusicLikedArtist(name: name, artwork: photoURL))
+            AlohaPluginToastCenter.shared.show(
+                L.string(target ? "coda.followedArtist" : "coda.unfollowedArtist"))
+        }
+    }
+
+    @ViewBuilder
+    private var codaContent: some View {
+        if isLoading, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
+            // Loading skeleton (ArtistDetailView.swift:52-65):
+            // section title bar + skeleton rows, theme-tinted.
+            VStack(alignment: .leading, spacing: 16) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(accent.opacity(0.16))
+                    .frame(width: 100, height: 22)
+                    .padding(.horizontal, 20)
+                VStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { _ in
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(accent.opacity(0.16))
+                                .frame(width: 48, height: 48)
+                            VStack(alignment: .leading, spacing: 6) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(accent.opacity(0.16))
+                                    .frame(width: 160, height: 14)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(accent.opacity(0.10))
+                                    .frame(width: 100, height: 12)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 64)
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+            .accessibilityHidden(true)
+        } else if loadFailed, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
+            // ErrorStateView + retry (ArtistDetailView.swift:66-76).
+            VStack(spacing: 16) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 40))
+                    .foregroundStyle(accent.opacity(0.6))
+                Text(L.string("collection.loadFailed")).font(.headline)
+                Button(L.string("collection.retry")) {
+                    loadFailed = false
+                    loaded = false
+                    Task { await load() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+            }
+            .frame(maxWidth: .infinity, minHeight: 300)
+            .padding(.horizontal, 20)
+        } else {
+            if !songs.isEmpty { hotSongsSection }
+            if !albums.isEmpty { albumsSection }
+            if !appleAlbums.isEmpty { appleAlbumsSection }
+            if loaded, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
+                Text(L.string("coda.noContentShort"))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 180)
+            }
+        }
+    }
+
+    /// SectionHeader with chevron action
+    /// (Components.swift:113-151): title2 semibold +
+    /// DisclosureChevron, inset 20, above the shelf.
+    private func sectionHeader<Destination: View>(
+        _ title: String, @ViewBuilder destination: () -> Destination
+    ) -> some View {
+        NavigationLink(destination: destination) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(title)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .accessibilityAddTraits(.isHeader)
+        .zIndex(1)
+    }
+
+    private var hotSongsSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeader(L.string("coda.artist.hotSongs")) {
+                AlohaHostArtistSongsPage(
+                    name: name, songs: songs, viewModel: viewModel,
+                    play: { playSongs(from: $0) },
+                    rowMenu: { track, index in
+                        AnyView(codaRowMenu(track: track, index: index))
+                    })
+            }
+            GeometryReader { geometry in
+                let rows = min(7, songs.count)
+                let available = max(1, geometry.size.width - 16)
+                let peek: CGFloat = UIDevice.current.userInterfaceIdiom == .phone
+                    && songs.count > rows ? 20 : 0
+                let columnWidth = max(1, min(357, available - peek))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 24) {
+                        ForEach(0..<((songs.count + rows - 1) / rows),
+                                id: \.self) { column in
+                            VStack(spacing: 1) {
+                                ForEach(column * rows..<min(column * rows + rows,
+                                                             songs.count),
+                                        id: \.self) { index in
+                                    codaSongRow(index: index)
+                                        .frame(width: columnWidth, height: 64)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                }
+                .scrollClipDisabled()
+            }
+            .frame(height: CGFloat(min(7, songs.count)) * 64
+                   + CGFloat(max(0, min(7, songs.count) - 1)))
+        }
+    }
+
+    private func codaSongRow(index: Int) -> some View {
+        Button { playSongs(from: index) } label: {
+            MusicTrackRow(track: songs[index], viewModel: viewModel,
+                          codaDetail: true)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { codaRowMenu(track: songs[index], index: index) }
+    }
+
+    /// The classic page's row menu, same items, for the
+    /// Coda rows (Coda track menu shape is the shared
+    /// MusicTrackRow menu's own).
+    @ViewBuilder
+    private func codaRowMenu(track: PlaylistTrack, index: Int) -> some View {
+        Button {
+            Task { await viewModel.toggleLike(track: track) }
+        } label: {
+            Label(L.string(viewModel.isLikedSync(track: track)
+                           ? "favorites.unlike" : "favorites.like"),
+                  menuIcon: viewModel.isLikedSync(track: track)
+                    ? "heart.slash" : "heart")
+        }
+        Button { viewModel.player.playNext(track: track) } label: {
+            Label(L.string("search.playNext"),
+                  menuIcon: "text.line.first.and.arrowtriangle.forward")
+        }
+        Button { viewModel.player.enqueue(track: track) } label: {
+            Label(L.string("search.enqueue"), menuIcon: "text.append")
+        }
+        Button { viewModel.addToPlaylistTrack = track } label: {
+            Label(L.string("search.addToPlaylist"), menuIcon: "plus")
+        }
+        if MusicAlbumLookup.canLook(track) {
+            Button { Task { await viewModel.openAlbum(for: track) } } label: {
+                Label(L.string("collection.viewAlbum"), menuIcon: "opticaldisc")
+            }
+        }
+        Button { playMusicVideo(for: track, at: index) } label: {
+            Label(L.string("search.playMV"), menuIcon: "play.rectangle")
+        }
+        Divider()
+        Button { Task { await viewModel.player.download(track: track) } } label: {
+            Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
+        }
+    }
+
+    private var albumsSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeader(L.string("coda.search.albums")) {
+                AlohaHostArtistAlbumsPage(
+                    title: L.string("coda.search.albums"),
+                    albums: albums, viewModel: viewModel)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(albums) { album in
+                        NavigationLink {
+                            MusicCollectionView(collection: album, viewModel: viewModel)
+                        } label: {
+                            AlohaArtistAlbumCard(
+                                title: album.title, subtitle: album.year,
+                                coverURL: album.artworkURL, width: 178)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+            .scrollClipDisabled()
+        }
+    }
+
+    private var appleAlbumsSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeader(L.string("artist.appleAlbums")) {
+                AlohaHostArtistAppleAlbumsPage(
+                    title: L.string("artist.appleAlbums"),
+                    albums: appleAlbums, viewModel: viewModel)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(appleAlbums) { album in
+                        NavigationLink {
+                            AppleMusicAlbumView(metadata: album, viewModel: viewModel)
+                        } label: {
+                            AlohaArtistAlbumCard(
+                                title: album.title,
+                                subtitle: album.releaseDate.map { String($0.prefix(4)) },
+                                coverURL: album.artworkURL, width: 178)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+            .scrollClipDisabled()
+        }
+    }
+
     var body: some View {
+        if immersive {
+            codaPage
+        } else {
+            classicBody
+        }
+    }
+
+    private var classicBody: some View {
         List {
             Section {
                 // Yingxia `MusicArtistView.header`
@@ -549,5 +883,160 @@ struct AppleAlbumCard: View {
             .padding(.horizontal, 2)
         }
         .frame(width: width, alignment: .top)
+    }
+}
+
+
+// MARK: - Coda artist section pages (ArtistSectionView,
+// ArtistDetailView.swift:313-418) and album card
+// (CoverCardBody, HomeView.swift:299-368: 178 cover
+// r22 hairline, title body-medium 2 lines, subtitle
+// footnote secondary).
+
+struct AlohaArtistAlbumCard: View {
+    let title: String
+    let subtitle: String?
+    let coverURL: URL?
+    var width: CGFloat? = 178
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Group {
+                if let coverURL {
+                    CachedCoverImage(url: coverURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
+                } else {
+                    ZStack {
+                        Color.secondary.opacity(0.2)
+                        Image(systemName: "opticaldisc")
+                            .font(.title)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(width: width, height: width)
+            .frame(maxWidth: width == nil ? .infinity : nil)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AlohaContentText.display(title))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(width: width, alignment: .topLeading)
+        .contentShape(Rectangle())
+    }
+}
+
+/// 热门单曲 section page: the full vertical track panel
+/// (ArtistSectionView songs, :322-325).
+struct AlohaHostArtistSongsPage: View {
+    let name: String
+    let songs: [PlaylistTrack]
+    @ObservedObject var viewModel: AlohaViewModel
+    let play: (Int) -> Void
+    let rowMenu: (PlaylistTrack, Int) -> AnyView
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 1) {
+                ForEach(Array(songs.enumerated()), id: \.offset) { index, track in
+                    Button { play(index) } label: {
+                        MusicTrackRow(track: track, viewModel: viewModel,
+                                      codaDetail: true)
+                            .frame(height: 64)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu { rowMenu(track, index) }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .navigationTitle(L.string("coda.artist.hotSongs"))
+        .navigationBarTitleDisplayMode(.inline)
+        .alohaPlayerInset(player: viewModel.player)
+    }
+}
+
+/// 专辑 section page: CardGrid of album cards
+/// (ArtistSectionView albums, :326-344).
+struct AlohaHostArtistAlbumsPage: View {
+    let title: String
+    let albums: [MusicCollection]
+    @ObservedObject var viewModel: AlohaViewModel
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 178),
+                                          spacing: 16)],
+                      spacing: 24) {
+                ForEach(albums) { album in
+                    NavigationLink {
+                        MusicCollectionView(collection: album, viewModel: viewModel)
+                    } label: {
+                        AlohaArtistAlbumCard(
+                            title: album.title, subtitle: album.year,
+                            coverURL: album.artworkURL, width: nil)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .alohaPlayerInset(player: viewModel.player)
+    }
+}
+
+struct AlohaHostArtistAppleAlbumsPage: View {
+    let title: String
+    let albums: [AppleMusicMetadata]
+    @ObservedObject var viewModel: AlohaViewModel
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 178),
+                                          spacing: 16)],
+                      spacing: 24) {
+                ForEach(albums) { album in
+                    NavigationLink {
+                        AppleMusicAlbumView(metadata: album, viewModel: viewModel)
+                    } label: {
+                        AlohaArtistAlbumCard(
+                            title: album.title,
+                            subtitle: album.releaseDate.map { String($0.prefix(4)) },
+                            coverURL: album.artworkURL, width: nil)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .alohaPlayerInset(player: viewModel.player)
     }
 }
