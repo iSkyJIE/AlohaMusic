@@ -71,9 +71,11 @@ struct AlohaWidgetProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<AlohaWidgetEntry>) -> Void) {
         // The app reloads timelines on every playback change
-        // (throttled); the half-hour policy is only a backstop
-        // for a snapshot that went stale while the app was gone.
-        let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date()
+        // (throttled, flushed on backgrounding); the ten-minute
+        // policy is only a backstop for a reload the system
+        // deferred past its budget, so a stale tile re-reads
+        // the snapshot file within minutes, not half an hour.
+        let next = Calendar.current.date(byAdding: .minute, value: 10, to: Date()) ?? Date()
         let snapshot = AlohaWidgetShared.loadSnapshot()
         completion(Timeline(entries: [entry(state: snapshot.state, status: snapshot.status)], policy: .after(next)))
     }

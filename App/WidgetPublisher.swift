@@ -48,6 +48,7 @@ final class AlohaWidgetPublisher {
     private var lastReload = Date.distantPast
     private var reloadTask: Task<Void, Never>?
     private var commandObserver: UnsafeMutableRawPointer?
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     func start(player: PlayerViewModel, settingsStore: PluginSettingsStore) {
         guard self.player == nil else { return }
@@ -57,6 +58,15 @@ final class AlohaWidgetPublisher {
         // A command left by a tap while the app was terminated is
         // stale (nothing was playing); takeCommand drops it.
         _ = AlohaWidgetShared.takeCommand()
+        // Seed from the snapshot already in the container
+        // (Yingxia attach reads writtenNowPlaying): a cold start
+        // whose state matches the file publishes and reloads
+        // nothing, instead of spending a WidgetKit reload on
+        // every launch. A stale track left by the last session
+        // differs, so it is replaced at once below.
+        let snapshot = AlohaWidgetShared.loadSnapshot()
+        if snapshot.status == .ok { lastPublished = snapshot.state }
+        publishIfChanged()
         watchTask = Task { [weak self] in
             while !Task.isCancelled {
                 self?.publishIfChanged()
@@ -65,9 +75,44 @@ final class AlohaWidgetPublisher {
         }
     }
 
+    /// The app is leaving the screen (Yingxia flush(),
+    /// WidgetPublisher.swift:42-61, called on scenePhase
+    /// .background, TVBoxApp.swift:176): write the latest
+    /// snapshot and reload at once, bypassing the throttle.
+    /// The throttled reload waits in a sleeping task; a change
+    /// made just before going Home — cold start, tap a song,
+    /// Home — otherwise reached the widget only whenever the
+    /// system next granted a timeline reload, and the tile sat
+    /// on the launch snapshot （未在播放， no cover) while the
+    /// song played (Jack 2026-12-18). A background-task
+    /// assertion holds the app awake for the write + reload.
+    func flush() {
+        guard player != nil else { return }
+        if backgroundTask == .invalid {
+            backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Widgets") { [weak self] in
+                MainActor.assumeIsolated { self?.endBackgroundTask() }
+            }
+        }
+        publishIfChanged(forceReload: true)
+        endBackgroundTask()
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    /// Foreground again: publish whatever changed while away
+    /// (a widget-button command, a track that ended) without
+    /// waiting for the next poll tick.
+    func publishNow() {
+        publishIfChanged(forceReload: true)
+    }
+
     // MARK: Publishing
 
-    private func publishIfChanged() {
+    private func publishIfChanged(forceReload: Bool = false) {
         guard let player, let settingsStore else { return }
         let track = player.currentTrack
         let coverKey = track.map { Self.artworkKey(track: $0, player: player) }
@@ -96,11 +141,17 @@ final class AlohaWidgetPublisher {
         }
         var comparable = state
         comparable.updatedAt = lastPublished?.updatedAt ?? .distantPast
-        guard comparable != lastPublished else { return }
+        guard comparable != lastPublished else {
+            // Nothing new to write, but a forced flush still
+            // fires a reload left waiting in the throttle, so
+            // the tile re-reads the file already saved.
+            if forceReload, reloadTask != nil { reloadNow() }
+            return
+        }
         state.updatedAt = Date()
         lastPublished = state
         AlohaWidgetShared.saveState(state)
-        scheduleReload()
+        if forceReload { reloadNow() } else { scheduleReload() }
     }
 
     private static func artworkKey(track: PlaylistTrack, player: PlayerViewModel) -> String {
@@ -224,12 +275,18 @@ final class AlohaWidgetPublisher {
         return [Double(parts[0]), Double(parts[1]), Double(parts[2])]
     }
 
-    /// Reload both kinds, at most once a second (Yingxia's music
-    /// throttle, WidgetPublisher.swift:19-20,283-290).
+    /// Reload both kinds debounced 0.2 s, at most once a second
+    /// (Yingxia's music throttle, WidgetPublisher.swift:19-20:
+    /// debounce 0.2, interval 1). The debounce coalesces the
+    /// burst a track start publishes — track, isPlaying,
+    /// artwork — into one reload; WidgetKit budgets reloads,
+    /// and spending three per song is how the tile ends up
+    /// deferred on a stale snapshot. A reload already waiting
+    /// reads the latest file when it fires, so later publishes
+    /// in the burst need no reload of their own.
     private func scheduleReload() {
-        let wait = 1.0 - Date().timeIntervalSince(lastReload)
-        guard wait > 0 else { reloadNow(); return }
         guard reloadTask == nil else { return }
+        let wait = max(0.2, 1.0 - Date().timeIntervalSince(lastReload))
         reloadTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
@@ -239,6 +296,8 @@ final class AlohaWidgetPublisher {
     }
 
     private func reloadNow() {
+        reloadTask?.cancel()
+        reloadTask = nil
         lastReload = Date()
         for kind in AlohaWidgetShared.allKinds {
             WidgetCenter.shared.reloadTimelines(ofKind: kind)

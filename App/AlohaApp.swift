@@ -27,6 +27,7 @@ import UIKit
 @main
 struct AlohaApp: App {
     @StateObject private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -47,6 +48,18 @@ struct AlohaApp: App {
             .task { await AlohaPluginManager.shared.bootstrap() }
             // Widget tap (aloha://nowplaying): open the full
             // player when a track is loaded.
+            // Widgets (Yingxia TVBoxApp.swift:176): leaving the
+            // screen flushes the now-playing snapshot and reloads
+            // at once, so a song started right before Home shows
+            // on the tile instead of the launch snapshot; coming
+            // back publishes whatever changed while away.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    AlohaWidgetPublisher.shared.flush()
+                } else if phase == .active {
+                    AlohaWidgetPublisher.shared.publishNow()
+                }
+            }
             .onOpenURL { url in
                 guard url.scheme == "aloha", url.host == "nowplaying",
                       model.viewModel.player.currentTrack != nil else { return }
