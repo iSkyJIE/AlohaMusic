@@ -411,7 +411,21 @@ private struct AlohaMainNavigation: View {
         // the plugin presents it — Done/swipe returns
         // to the page the gear was tapped on, with its
         // stack untouched underneath.
-        .overlay { AlohaWideTopChrome(onOpenSettings: { showGearSettings = true }) }
+        // Coda conditions (GlassTabBar.swift:715-761):
+        // gear hidden on the settings page itself
+        // (showsSettingsButton: !isShowingSettings,
+        // MainWindow.swift:189-191) — the settings tab,
+        // settings folded into More, or the gear sheet.
+        .overlay {
+            AlohaWideTopChrome(
+                expected: landscapeShortcut,
+                showsSettingsButton: selection != .settings
+                    && !showGearSettings
+                    && !(selection == .more
+                         && moreShortcutTarget == .settings
+                         && (paths[.more]?.count ?? 0) > 0),
+                onOpenSettings: { showGearSettings = true })
+        }
         .sheet(isPresented: $showGearSettings,
                onDismiss: { gearSettingsPath = NavigationPath() }) {
             NavigationStack(path: $gearSettingsPath) {

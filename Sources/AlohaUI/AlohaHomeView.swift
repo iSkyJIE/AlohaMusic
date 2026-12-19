@@ -990,6 +990,7 @@ struct AlohaRootView: View {
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @ObservedObject private var coverFlowCenter = AlohaCoverFlowCenter.shared
     @ObservedObject private var coverFlowChrome = AlohaCoverFlowChrome.shared
+    @ObservedObject private var navPathStore = AlohaPluginNavPathStore.shared
     @State private var showCloudLogin = false
     @StateObject private var cloudLoginSession = AlohaPlatformLoginSession()
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -1036,7 +1037,16 @@ struct AlohaRootView: View {
             // derives the row from tab+path,
             // IOSMainWindow.swift:1008-1026).
             .overlay { AlohaCoverFlowRootOverlay(expected: coverFlowChrome.current, gated: true, settings: viewModel.settingsStore.settings) }
-            .overlay { AlohaWideTopChrome(onOpenSettings: { AlohaPluginNavPathStore.shared.settingsRoute = nil; AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false; AlohaPluginNavPathStore.shared.showSettings = true }) }
+            // Coda conditions (GlassTabBar.swift:715-761):
+            // gear hidden while settings shows
+            // (showsSettingsButton: !isShowingSettings,
+            // MainWindow.swift:189-191).
+            .overlay {
+                AlohaWideTopChrome(
+                    expected: coverFlowChrome.current,
+                    showsSettingsButton: !navPathStore.showSettings,
+                    onOpenSettings: { AlohaPluginNavPathStore.shared.settingsRoute = nil; AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false; AlohaPluginNavPathStore.shared.showSettings = true })
+            }
             .overlay {
                 if orientation.isLandscape, miniBarStyle == .coda {
                     // Coda IOSMainWindow.swift:1028-1042
