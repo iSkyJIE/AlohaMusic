@@ -4999,10 +4999,13 @@ struct AlohaExploreView: View {
     /// itself so no chip falls back to untinted grey.
     private var keywordChips: some View {
         Group {
-            if trimmedQuery.isEmpty {
-                // No query yet (Jack 2026-12-18): hot words
-                // wrap across the full screen width instead
-                // of scrolling off in one row.
+            if trimmedQuery.isEmpty && (searchOnly || embeddedQuery != nil) {
+                // No query yet on the global-search page
+                // (Jack 2026-12-18): hot words wrap across
+                // the full screen width instead of scrolling
+                // off in one row. The explore page keeps the
+                // single scrolling row (Jack 2026-12-18
+                // 21:44: 探索页的不跟全局搜索).
                 AlohaKeywordFlowLayout(spacing: 12) {
                     ForEach(searchKeywords, id: \.self) { keyword in
                         keywordChip(keyword)

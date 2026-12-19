@@ -2117,9 +2117,9 @@ final class AlohaSMB1Client: @unchecked Sendable {
 struct AlohaSMB1Writer {
     var data = Data()
     mutating func u8(_ value: UInt8) { data.append(value) }
-    mutating func smb1u16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-    mutating func smb1u32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-    mutating func smb1u64(_ value: UInt64) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+    mutating func u16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+    mutating func u32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+    mutating func u64(_ value: UInt64) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
     mutating func append(_ bytes: Data) { data += bytes }
     mutating func align(_ size: Int) { while data.count % size != 0 { data.append(0) } }
 }
@@ -2129,15 +2129,15 @@ private struct AlohaSMB1NDRReader {
     let data: Data
     var offset = 0
 
-    mutating func smb1u32() -> UInt32 {
+    mutating func u32() -> UInt32 {
         defer { offset += 4 }
         return AlohaSMB1Bytes.u32(data, offset)
     }
 
-    mutating func smb1string() -> String {
+    mutating func string() -> String {
         offset = (offset + 3) & ~3
-        _ = smb1u32(); _ = smb1u32()
-        let length = Int(smb1u32()) * 2
+        _ = u32(); _ = u32()
+        let length = Int(u32()) * 2
         guard length >= 0, offset + length <= data.count else { offset = data.count; return "" }
         defer { offset += length }
         return AlohaSMB1Bytes.string(Data(data[(data.startIndex + offset)..<(data.startIndex + offset + length)]), unicode: true)
@@ -2146,23 +2146,23 @@ private struct AlohaSMB1NDRReader {
 
 /// Little-endian reads that give 0 past the end, so a short or odd answer can't crash.
 enum AlohaSMB1Bytes {
-    static private func smb1u16(_ data: Data, _ offset: Int) -> UInt16 {
+    static func u16(_ data: Data, _ offset: Int) -> UInt16 {
         guard offset >= 0, offset + 2 <= data.count else { return 0 }
         let i = data.startIndex + offset
         return UInt16(data[i]) | UInt16(data[i + 1]) << 8
     }
 
-    static func smb1u32(_ data: Data, _ offset: Int) -> UInt32 {
-        UInt32(smb1u16(data, offset)) | UInt32(smb1u16(data, offset + 2)) << 16
+    static func u32(_ data: Data, _ offset: Int) -> UInt32 {
+        UInt32(u16(data, offset)) | UInt32(u16(data, offset + 2)) << 16
     }
 
-    static func smb1u64(_ data: Data, _ offset: Int) -> UInt64 {
+    static func u64(_ data: Data, _ offset: Int) -> UInt64 {
         guard offset >= 0, offset + 8 <= data.count else { return 0 }
-        return UInt64(smb1u32(data, offset)) | UInt64(smb1u32(data, offset + 4)) << 32
+        return UInt64(u32(data, offset)) | UInt64(u32(data, offset + 4)) << 32
     }
 
     /// UTF-16LE (or ASCII) up to its first NUL.
-    static func smb1string(_ data: Data, unicode: Bool) -> String {
+    static func string(_ data: Data, unicode: Bool) -> String {
         let bytes = [UInt8](data)
         guard unicode else { return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self) }
         let units = stride(from: 0, to: bytes.count - 1, by: 2).map { UInt16(bytes[$0]) | UInt16(bytes[$0 + 1]) << 8 }
