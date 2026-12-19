@@ -1735,15 +1735,18 @@
 "sources.playOrder.moveToBottom" = "移到底部";
 "sources.spiders.title" = "爬蟲音樂源";
 "sources.spiders.sectionTitle" = "音樂源";
-"sources.spiders.emptyTitle" = "暫無音樂源";
-"sources.spiders.note" = "標記為音樂源的爬蟲源會在音樂播放器中播放，它的歌曲會出現在音樂搜尋中，榜單會出現在音樂頁，還能播放渠道和洛雪源播不了的歌曲。介面型源（type 1 / 4）可直接使用；腳本或 JAR 型源需要 Aloha 尚未內建的執行環境，暫時不能使用。";
+"sources.spiders.emptyTitle" = "還沒有音樂源";
+"sources.spiders.note" = "標為音樂源的點播源會在音樂播放器裡播放，它的歌曲出現在音樂搜尋裡，榜單出現在音樂頁，頻道和洛雪音樂源放不了的歌也會交給它。在「點播源」頁面長按任意源，選擇「用作」。";
 "sources.spiders.suggested" = "建議";
-"sources.spiders.suggestedFooter" = "名字像音樂源。添加後會標記為音樂源。";
-"sources.spiders.allSites" = "全部站點";
+"sources.spiders.suggestedFooter" = "名字像音樂源的源。加入後，它的搜尋和榜單會出現在音樂裡。";
 "sources.spiders.tag.unsupported" = "執行時不支援";
 "sources.spiders.tag.playsSongs" = "播放歌曲";
-"sources.spiders.useAsVideo" = "用作影片源";
-"sources.spiders.removeFromMusic" = "從音樂中移除";
+"sources.spiders.useAsVideo" = "改為影片源";
+"sources.spiders.removeFromMusic" = "從音樂移除";
+"sources.vod.title" = "點播源";
+"sources.vod.useAs" = "用作";
+"sources.vod.footer" = "長按任意源，選擇「用作」。";
+"sources.vod.count" = "%lld 個源";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "下載全部";

@@ -16,17 +16,24 @@ import SwiftUI
 // and plays (`MusicSpiderRuntime.swift`); a type 3 source
 // needs a script/JAR engine Aloha does not embed yet, and
 // the note says so. The marked rows keep Yingxia's
-// Search / Charts / Plays Songs tags for what the source is. Yingxia's note also sends the listener to
-// long-press a source on the Sources page and choose
-// Use As (:87) — Aloha lists no sites there, so that
-// sentence is dropped rather than pointing nowhere.
+// Search / Charts / Plays Songs tags for what the source is.
+//
+// Two sections only, as Yingxia: the marked group (or the
+// empty-state card when nothing is marked, even while
+// suggestions follow) and Suggested. Sites whose names do
+// not say music (a CatPaw bundle named by host) are marked
+// the Yingxia way — long-press on the 点播源 page and
+// choose 用作 — which Aloha carries as the 点播源 row
+// beside this page's entry in 来源与账号
+// (`AlohaSpiderSitesSection` below), so the note's last
+// sentence points somewhere real.
 
 /// The spider sources sections (Yingxia
 /// `MusicSpiderSourcesSection`, MusicSourcePages.swift:
 /// 83-169). The destination in SettingsView supplies the
 /// Form, glass page and title.
 struct AlohaSpiderSourcesSection: View {
-    let settingsStore: PluginSettingsStore
+    @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
     /// Bumps when a mark changes, so the rows re-split
     /// (Yingxia `store.sourceKindsRevision`, :91).
@@ -45,9 +52,10 @@ struct AlohaSpiderSourcesSection: View {
     var body: some View {
         let rows = rows
         Group {
-            if rows.marked.isEmpty && rows.suggested.isEmpty
-                && rows.available.isEmpty {
-                // Yingxia :93-103.
+            if rows.marked.isEmpty {
+                // Yingxia :93-103: the empty-state card stands
+                // whenever nothing is marked, suggestions or
+                // not (Jack's Yingxia screenshot 2026-12-18).
                 Section {
                     AlohaMusicSourceEmptyState(
                         artwork: "k-playlist-indigo",
@@ -56,7 +64,7 @@ struct AlohaSpiderSourcesSection: View {
                         message: L.string("sources.spiders.note"))
                 }
                 .settingsGlassRows(store: settingsStore)
-            } else if !rows.marked.isEmpty {
+            } else {
                 // Yingxia :104-108: the note rides under the
                 // marked group only when nothing is suggested.
                 Section {
@@ -67,16 +75,6 @@ struct AlohaSpiderSourcesSection: View {
                     if rows.suggested.isEmpty {
                         Text(L.string("sources.spiders.note"))
                     }
-                }
-                .settingsGlassRows(store: settingsStore)
-            }
-            if !rows.available.isEmpty {
-                Section {
-                    ForEach(rows.available) { row in suggestedRow(row) }
-                } header: {
-                    Text(L.string("sources.spiders.allSites"))
-                } footer: {
-                    Text(L.string("sources.spiders.note"))
                 }
                 .settingsGlassRows(store: settingsStore)
             }
@@ -101,17 +99,24 @@ struct AlohaSpiderSourcesSection: View {
         marksRevision += 1
     }
 
+    /// Yingxia's 44pt monogram tile
+    /// (`MusicSourceMetrics.tile`, :173-179;
+    /// `MonogramIcon`, App/SitesView.swift:1436).
+    private func monogram(_ name: String) -> some View {
+        AlohaMonogramIcon(
+            seed: name, label: AlohaSourceLabel(name), size: 44,
+            indigo: settingsStore.settings.themeIndigo,
+            amber: settingsStore.settings.themeAmber)
+    }
+
     /// A marked source (Yingxia :116-149): tile, name, the
     /// Search / Charts / Plays Songs tags, and the menu —
-    /// Use As Video Source, Remove from Music — plus the
-    /// swipe Remove. Yingxia's tile is a 44pt monogram
-    /// (`MusicSourceMetrics.tile`, :173-179); Aloha has no
-    /// MonogramIcon, so the kind's Kubai artwork stands in
-    /// at the same size under the two-icon-style rule.
+    /// Use Even If Lossy, Use As Video Source, Remove from
+    /// Music — plus the swipe Remove.
     @ViewBuilder
     private func markedRow(_ row: MusicSpiderRows.Row) -> some View {
         HStack(spacing: 12) {
-            GlyphTile(symbol: "k-playlist-indigo", tint: .indigo, size: 44)
+            monogram(row.site.name)
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.site.name)
                     .font(.body.weight(.semibold))
@@ -125,6 +130,18 @@ struct AlohaSpiderSourcesSection: View {
             }
             Spacer(minLength: 8)
             Menu {
+                // 即使有损也优先: the per-source lossy-first
+                // mark, keyed by the provider id the resolver
+                // answers under (`MusicSpiderSource.providerID`).
+                let providerID = row.site.providerID(origin: row.origin)
+                let lossyFirst = settingsStore.settings
+                    .lossyFirstProviders.contains(providerID)
+                Button {
+                    settingsStore.setLossyFirst(providerID, on: !lossyFirst)
+                } label: {
+                    Label(L.string("sources.lossyFirst.title"),
+                          menuIcon: lossyFirst ? "checkmark" : "pin")
+                }
                 Button { setKind(.video, for: row) } label: {
                     Label(L.string("sources.spiders.useAsVideo"), menuIcon: "film")
                 }
@@ -156,7 +173,7 @@ struct AlohaSpiderSourcesSection: View {
     @ViewBuilder
     private func suggestedRow(_ row: MusicSpiderRows.Row) -> some View {
         HStack(spacing: 12) {
-            GlyphTile(symbol: "k-playlist-indigo", tint: .indigo, size: 44)
+            monogram(row.site.name)
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.site.name)
                     .foregroundStyle(.primary)
@@ -180,6 +197,114 @@ struct AlohaSpiderSourcesSection: View {
             .accessibilityIdentifier("music.spiders.add." + row.site.key)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// The 点播源 page (Yingxia's Sources list): every site of
+/// the added subscription, long-press 用作 to mark it a
+/// music or video source — the way Yingxia marks sites
+/// whose names do not say music, and the only marking path
+/// for them here. The destination in SettingsView supplies
+/// the Form, glass page and title.
+struct AlohaSpiderSitesSection: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @ObservedObject var subscription: CloudMusicSubscription
+    @State private var marksRevision = 0
+    @State private var query = ""
+
+    private var rows: [MusicSpiderRows.Row] {
+        _ = marksRevision
+        guard let origin = subscription.spiderOrigin else { return [] }
+        return subscription.spiderSites
+            .filter {
+                query.isEmpty
+                    || $0.name.localizedCaseInsensitiveContains(query)
+            }
+            .map { MusicSpiderRows.Row(site: $0, origin: origin) }
+    }
+
+    var body: some View {
+        Group {
+            if subscription.spiderSites.isEmpty {
+                Section {
+                    AlohaMusicSourceEmptyState(
+                        artwork: "k-list-blue",
+                        tint: .blue,
+                        title: L.string("sources.vod.title"),
+                        message: L.string("sources.spiders.note"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            } else {
+                Section {
+                    ForEach(rows) { row in siteRow(row) }
+                } footer: {
+                    Text(L.string("sources.vod.footer"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+        }
+        .searchable(text: $query)
+        .task { await subscription.loadPluginChannels() }
+    }
+
+    private func setKind(_ kind: MusicSpiderKind, for row: MusicSpiderRows.Row) {
+        MusicSpiderMarks.set(kind, for: row.id)
+        subscription.refreshSpiderRegistry()
+        marksRevision += 1
+    }
+
+    @ViewBuilder
+    private func siteRow(_ row: MusicSpiderRows.Row) -> some View {
+        let kind = MusicSpiderMarks.kind(row.id)
+        HStack(spacing: 12) {
+            AlohaMonogramIcon(
+                seed: row.site.name,
+                label: AlohaSourceLabel(row.site.name), size: 44,
+                indigo: settingsStore.settings.themeIndigo,
+                amber: settingsStore.settings.themeAmber)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.site.name)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if kind == .music {
+                    AlohaMusicSourceTags(
+                        tags: [L.string("sources.spiders.sectionTitle")],
+                        tint: settingsStore.settings.themeAccent)
+                } else if kind == .video {
+                    AlohaMusicSourceTags(
+                        tags: [L.string("sources.spiders.useAsVideo")],
+                        tint: .secondary)
+                } else if !MusicSpiderRuntime.of(row.site).isRunnable {
+                    AlohaMusicSourceTags(
+                        tags: [L.string("sources.spiders.tag.unsupported")],
+                        tint: .secondary)
+                }
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Menu {
+                Button { setKind(.music, for: row) } label: {
+                    Label(L.string("sources.spiders.sectionTitle"),
+                          menuIcon: kind == .music ? "checkmark" : "music.note")
+                }
+                Button { setKind(.video, for: row) } label: {
+                    Label(L.string("sources.spiders.useAsVideo"),
+                          menuIcon: kind == .video ? "checkmark" : "film")
+                }
+                if kind != .automatic {
+                    Button { setKind(.automatic, for: row) } label: {
+                        Label(L.string("sources.spiders.removeFromMusic"),
+                              menuIcon: "minus.circle")
+                    }
+                }
+            } label: {
+                Label(L.string("sources.vod.useAs"), menuIcon: "tag")
+            }
+        }
+        .accessibilityIdentifier("music.vod." + row.site.key)
     }
 }
 

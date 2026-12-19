@@ -1736,14 +1736,17 @@
 "sources.spiders.title" = "スパイダー音楽ソース";
 "sources.spiders.sectionTitle" = "音楽ソース";
 "sources.spiders.emptyTitle" = "音楽ソースはまだありません";
-"sources.spiders.note" = "音楽ソースとしてマークしたソースは音楽プレーヤーで再生され、その曲は音楽検索に、チャートは音楽ページに表示され、チャンネルや LX ソースで再生できない曲も再生できます。API ソース（type 1 / 4）は今すぐ使えます。スクリプトや JAR のソースには、Aloha がまだ内蔵していないランタイムが必要です。";
+"sources.spiders.note" = "音楽ソースとしてマークしたVODソースは音楽プレーヤーで再生され、その曲は音楽検索に、チャートは音楽ページに表示され、チャンネルやLX音楽ソースで再生できない曲も任されます。「VODソース」ページで任意のソースを長押しし、「用途」を選んでください。";
 "sources.spiders.suggested" = "おすすめ";
-"sources.spiders.suggestedFooter" = "音楽ソースのような名前です。追加すると音楽ソースとしてマークされます。";
-"sources.spiders.allSites" = "すべてのサイト";
+"sources.spiders.suggestedFooter" = "音楽ソースのような名前のソースです。追加すると、その検索とチャートが音楽に表示されます。";
 "sources.spiders.tag.unsupported" = "ランタイム未対応";
 "sources.spiders.tag.playsSongs" = "曲を再生";
-"sources.spiders.useAsVideo" = "動画ソースとして使う";
+"sources.spiders.useAsVideo" = "動画ソースにする";
 "sources.spiders.removeFromMusic" = "音楽から削除";
+"sources.vod.title" = "VODソース";
+"sources.vod.useAs" = "用途";
+"sources.vod.footer" = "任意のソースを長押しし、「用途」を選んでください。";
+"sources.vod.count" = "%lld 件のソース";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "すべてダウンロード";

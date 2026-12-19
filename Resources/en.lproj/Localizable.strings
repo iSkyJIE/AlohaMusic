@@ -1763,14 +1763,17 @@
 "sources.spiders.title" = "Spider Sources";
 "sources.spiders.sectionTitle" = "Music Sources";
 "sources.spiders.emptyTitle" = "No Music Sources Yet";
-"sources.spiders.note" = "A source marked as a music source plays in the music player, its songs show in Music search and its charts on the Music page, and it plays songs the channels and LX Music sources can't. API sources (type 1 / 4) work now; script or JAR sources need a runtime Aloha does not embed yet.";
+"sources.spiders.note" = "A VOD source marked as a music source plays in the music player, its songs show in Music search and its charts on the Music page, and songs the channels and LX Music sources can't play are handed to it too. On the VOD Sources page, long-press any source and choose Use As.";
 "sources.spiders.suggested" = "Suggested";
-"sources.spiders.suggestedFooter" = "Named like music sources. Adding one marks it as a music source.";
-"sources.spiders.allSites" = "All Sites";
+"sources.spiders.suggestedFooter" = "Sources named like music sources. After adding, their search and charts appear in Music.";
 "sources.spiders.tag.unsupported" = "Runtime Unsupported";
 "sources.spiders.tag.playsSongs" = "Plays Songs";
-"sources.spiders.useAsVideo" = "Use As Video Source";
+"sources.spiders.useAsVideo" = "Make Video Source";
 "sources.spiders.removeFromMusic" = "Remove from Music";
+"sources.vod.title" = "VOD Sources";
+"sources.vod.useAs" = "Use As";
+"sources.vod.footer" = "Long-press any source and choose Use As.";
+"sources.vod.count" = "%lld sources";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "Download All";

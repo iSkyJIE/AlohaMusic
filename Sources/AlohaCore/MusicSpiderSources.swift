@@ -207,11 +207,10 @@ public struct MusicSpiderRows: Sendable {
 
     public var marked: [Row]
     public var suggested: [Row]
-    /// Every other unmarked site of the document. Yingxia
-    /// marks from its Sources page; Aloha lists no sites
-    /// there, so without this group an added document
-    /// whose names do not say music (a CatPaw bundle named
-    /// by host, Jack 2026-12-18) showed nothing at all.
+    /// Every other unmarked site of the document. Not a
+    /// section of the Spider Sources page (Yingxia has two:
+    /// marked and suggested); these are marked from the
+    /// 点播源 page by long-press 用作, as in Yingxia.
     public var available: [Row]
 
     public init(
