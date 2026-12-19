@@ -45,7 +45,8 @@ struct AlohaSpiderSourcesSection: View {
     var body: some View {
         let rows = rows
         Group {
-            if rows.marked.isEmpty {
+            if rows.marked.isEmpty && rows.suggested.isEmpty
+                && rows.available.isEmpty {
                 // Yingxia :93-103.
                 Section {
                     AlohaMusicSourceEmptyState(
@@ -55,7 +56,7 @@ struct AlohaSpiderSourcesSection: View {
                         message: L.string("sources.spiders.note"))
                 }
                 .settingsGlassRows(store: settingsStore)
-            } else {
+            } else if !rows.marked.isEmpty {
                 // Yingxia :104-108: the note rides under the
                 // marked group only when nothing is suggested.
                 Section {
@@ -66,6 +67,16 @@ struct AlohaSpiderSourcesSection: View {
                     if rows.suggested.isEmpty {
                         Text(L.string("sources.spiders.note"))
                     }
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+            if !rows.available.isEmpty {
+                Section {
+                    ForEach(rows.available) { row in suggestedRow(row) }
+                } header: {
+                    Text(L.string("sources.spiders.allSites"))
+                } footer: {
+                    Text(L.string("sources.spiders.note"))
                 }
                 .settingsGlassRows(store: settingsStore)
             }
@@ -146,9 +157,16 @@ struct AlohaSpiderSourcesSection: View {
     private func suggestedRow(_ row: MusicSpiderRows.Row) -> some View {
         HStack(spacing: 12) {
             GlyphTile(symbol: "k-playlist-indigo", tint: .indigo, size: 44)
-            Text(row.site.name)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.site.name)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if !MusicSpiderRuntime.of(row.site).isRunnable {
+                    AlohaMusicSourceTags(
+                        tags: [L.string("sources.spiders.tag.unsupported")],
+                        tint: .secondary)
+                }
+            }
             Spacer(minLength: 8)
             Button {
                 withAnimation(.smooth) { setKind(.music, for: row) }

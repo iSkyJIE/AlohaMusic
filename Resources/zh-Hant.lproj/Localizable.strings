@@ -1739,6 +1739,8 @@
 "sources.spiders.note" = "標記為音樂源的爬蟲源會在音樂播放器中播放，它的歌曲會出現在音樂搜尋中，榜單會出現在音樂頁，還能播放渠道和洛雪源播不了的歌曲。介面型源（type 1 / 4）可直接使用；腳本或 JAR 型源需要 Aloha 尚未內建的執行環境，暫時不能使用。";
 "sources.spiders.suggested" = "建議";
 "sources.spiders.suggestedFooter" = "名字像音樂源。添加後會標記為音樂源。";
+"sources.spiders.allSites" = "全部站點";
+"sources.spiders.tag.unsupported" = "執行時不支援";
 "sources.spiders.tag.playsSongs" = "播放歌曲";
 "sources.spiders.useAsVideo" = "用作影片源";
 "sources.spiders.removeFromMusic" = "從音樂中移除";

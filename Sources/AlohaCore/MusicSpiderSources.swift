@@ -207,6 +207,12 @@ public struct MusicSpiderRows: Sendable {
 
     public var marked: [Row]
     public var suggested: [Row]
+    /// Every other unmarked site of the document. Yingxia
+    /// marks from its Sources page; Aloha lists no sites
+    /// there, so without this group an added document
+    /// whose names do not say music (a CatPaw bundle named
+    /// by host, Jack 2026-12-18) showed nothing at all.
+    public var available: [Row]
 
     public init(
         sites: [MusicSpiderSite], origin: URL?,
@@ -215,10 +221,12 @@ public struct MusicSpiderRows: Sendable {
         guard let origin else {
             marked = []
             suggested = []
+            available = []
             return
         }
         var marked: [Row] = []
         var suggested: [Row] = []
+        var available: [Row] = []
         for site in sites {
             let row = Row(site: site, origin: origin)
             switch marks[row.id] {
@@ -229,10 +237,13 @@ public struct MusicSpiderRows: Sendable {
             default:
                 if MusicSpiderSite.looksLikeMusic(name: site.name) {
                     suggested.append(row)
+                } else {
+                    available.append(row)
                 }
             }
         }
         self.marked = marked
         self.suggested = suggested
+        self.available = available
     }
 }

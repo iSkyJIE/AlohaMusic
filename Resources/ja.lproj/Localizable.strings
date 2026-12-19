@@ -1739,6 +1739,8 @@
 "sources.spiders.note" = "音楽ソースとしてマークしたソースは音楽プレーヤーで再生され、その曲は音楽検索に、チャートは音楽ページに表示され、チャンネルや LX ソースで再生できない曲も再生できます。API ソース（type 1 / 4）は今すぐ使えます。スクリプトや JAR のソースには、Aloha がまだ内蔵していないランタイムが必要です。";
 "sources.spiders.suggested" = "おすすめ";
 "sources.spiders.suggestedFooter" = "音楽ソースのような名前です。追加すると音楽ソースとしてマークされます。";
+"sources.spiders.allSites" = "すべてのサイト";
+"sources.spiders.tag.unsupported" = "ランタイム未対応";
 "sources.spiders.tag.playsSongs" = "曲を再生";
 "sources.spiders.useAsVideo" = "動画ソースとして使う";
 "sources.spiders.removeFromMusic" = "音楽から削除";

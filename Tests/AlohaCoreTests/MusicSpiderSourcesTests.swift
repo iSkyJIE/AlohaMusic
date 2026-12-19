@@ -84,6 +84,7 @@ final class MusicSpiderSourcesTests: XCTestCase {
         XCTAssertEqual(rows.marked.map(\.site.key), ["a"])
         XCTAssertEqual(rows.suggested.map(\.site.key), ["b", "d"])
         let none = MusicSpiderRows(sites: sites, origin: nil, marks: marks)
-        XCTAssertTrue(none.marked.isEmpty && none.suggested.isEmpty)
+        XCTAssertEqual(rows.available.map(\.site.key), ["e"])
+        XCTAssertTrue(none.marked.isEmpty && none.suggested.isEmpty && none.available.isEmpty)
     }
 }
