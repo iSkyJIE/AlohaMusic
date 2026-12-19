@@ -2280,6 +2280,16 @@ private struct AlohaWideChromeScrollObserver: UIViewRepresentable {
         private weak var observedScroll: UIScrollView?
         private var offsetObservation: NSKeyValueObservation?
         private var rescanTimer: Timer?
+        /// Smallest (most negative) resting offset seen
+        /// for the bound scroller. The adjusted top
+        /// inset shrinks by the large-title height as
+        /// the title collapses, so measuring against
+        /// the live inset cancels the first ~44pt of
+        /// scroll and the progress never tracked the
+        /// title (Jack 2026-12-18, 推荐页下滑两图标
+        /// 不隐）. The resting offset captured at the
+        /// top stays the zero point for the collapse.
+        private var restingOffset: CGFloat?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -2310,6 +2320,7 @@ private struct AlohaWideChromeScrollObserver: UIViewRepresentable {
             offsetObservation?.invalidate()
             offsetObservation = nil
             observedScroll = scroll
+            restingOffset = nil
             if let scroll {
                 offsetObservation = scroll.observe(\.contentOffset) {
                     [weak self] _, _ in
@@ -2322,7 +2333,9 @@ private struct AlohaWideChromeScrollObserver: UIViewRepresentable {
             var progress: Double = 0
             if let scroll = observedScroll, scroll.window != nil {
                 let resting = -scroll.adjustedContentInset.top
-                let scrolled = scroll.contentOffset.y - resting
+                restingOffset = min(restingOffset ?? resting, resting)
+                let scrolled = scroll.contentOffset.y
+                    - (restingOffset ?? resting)
                 progress = Double(min(max(scrolled / 52, 0), 1))
             }
             let state = AlohaWideChromeScrollState.shared
@@ -2338,7 +2351,12 @@ private struct AlohaWideChromeScrollObserver: UIViewRepresentable {
             var best: UIScrollView?
             var bestArea: CGFloat = 0
             func visit(_ view: UIView, depth: Int) {
-                guard depth <= 14, !view.isHidden, view.alpha > 0.01
+                // No shallow depth cap: TabView +
+                // NavigationStack + SwiftUI hosting put
+                // the page scroller deeper than 14 levels
+                // on 推荐， so the observer never bound
+                // there (Jack 2026-12-18).
+                guard depth <= 64, !view.isHidden, view.alpha > 0.01
                 else { return }
                 if let scroll = view as? UIScrollView,
                    !(scroll is UITextView) {
@@ -2352,7 +2370,10 @@ private struct AlohaWideChromeScrollObserver: UIViewRepresentable {
                        frame.height >= window.bounds.height * 0.35,
                        range > 10 {
                         let area = visible.width * visible.height
-                        if area > bestArea {
+                        // Frontmost wins ties: a page kept
+                        // alive under a pushed page has the
+                        // same area as the showing page.
+                        if area >= bestArea {
                             bestArea = area
                             best = scroll
                         }
