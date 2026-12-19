@@ -585,6 +585,7 @@ struct SettingsView: View {
     /// stale page on re-entry. Cards push path values.
     @State private var route: SettingsRoute?
     @State private var isShowingTTMLMirrorEditor = false
+    @State private var isShowingSourcePicker = false
     @State private var isShowingLyricsServerEditor = false
 
     init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = true, navPath: Binding<NavigationPath>? = nil) {
@@ -1141,21 +1142,23 @@ struct SettingsView: View {
     /// 歌词 / TTML 歌词 moved in from the lyrics page.
     /// Auto-sync stays in music settings (1.0.140 page);
     /// player style duplicated here too (Jack
-    /// 2026-12-18), and audio quality + sound likewise
-    /// (Jack 2026-12-19) — same sections, same storage
-    /// keys, both places stay in sync.
+    /// 2026-12-18), and sound likewise (Jack
+    /// 2026-12-19) — same sections, same storage keys,
+    /// both places stay in sync. 音质 itself lives only
+    /// in music settings; this card carries the 音源优选
+    /// entry instead (Jack 2026-12-19), linked with 音质.
     private var playbackPage: some View {
         Form {
             Group {
                 controlsStyleSection
-                // Jack 2026-12-19: audio quality + sound
-                // duplicated from music settings into the
-                // project settings General -> Playback card,
-                // like player style; same sections (音质
-                // picker binds settings.audioQuality, 声音
-                // pushes the same MusicSoundForm), so both
-                // places stay in sync.
-                audioQualitySection
+                // Jack 2026-12-19: 音质 removed from this
+                // card and replaced with the 音源优选 entry
+                // (the same page the player's quality badge
+                // opens); 音质 stays in music settings and
+                // the two are linked, so adjusting either
+                // adjusts the other. Sound duplicated from
+                // music settings like player style.
+                sourcePickerSection
                 music140SoundSection
                 // Jack 2026-12-18: player style duplicated from
                 // music settings into the project settings
@@ -1248,9 +1251,73 @@ struct SettingsView: View {
     /// and resume is automatic (`MusicRecovery`); both
     /// settings default to on, so deleting the rows restores
     /// Yingxia behaviour.)
+    /// 音源优选 entry for the General -> Playback card
+    /// (Jack 2026-12-19, replacing the 音质 section
+    /// there): opens the same 音源优选 page as the
+    /// player's quality badge, as a sheet. The value
+    /// shown is the linked stop, so it agrees with 音质
+    /// in music settings.
+    private var sourcePickerSection: some View {
+        Section {
+            Button {
+                isShowingSourcePicker = true
+            } label: {
+                HStack {
+                    SettingsFormLabel(symbol: "waveform", tint: .teal,
+                                      title: L.string("coda.sourcePicker.title"))
+                    Spacer()
+                    Text(sourcePickerValue)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(sourcePickerPlayer == nil)
+            .accessibilityIdentifier("settings.sourcePicker")
+        }
+        .sheet(isPresented: $isShowingSourcePicker) {
+            if let sourcePickerPlayer {
+                AlohaSourcePickerSheet(player: sourcePickerPlayer)
+            }
+        }
+    }
+
+    private var sourcePickerPlayer: PlayerViewModel? {
+        player ?? viewModel?.player
+    }
+
+    private var sourcePickerValue: String {
+        if let level = sourcePickerPlayer?.activeExpectedQuality {
+            return level.title
+        }
+        return AlohaExpectedQualityLevel
+            .level(for: settingsStore.settings.audioQuality).title
+    }
+
     private var audioQualitySection: some View {
         Section {
-            Picker(L.string("settings.audioQuality"), selection: $settingsStore.settings.audioQuality) {
+            // Jack 2026-12-19 linkage: changing 音质 also
+            // moves both 音源优选 sliders (through the
+            // player's linked setter; written directly
+            // when no player is threaded through).
+            Picker(L.string("settings.audioQuality"), selection: Binding(
+                get: { settingsStore.settings.audioQuality },
+                set: { quality in
+                    if let sourcePickerPlayer {
+                        sourcePickerPlayer.defaultAudioQuality = quality
+                    } else {
+                        settingsStore.settings.audioQuality = quality
+                        let level = AlohaExpectedQualityLevel.level(for: quality)
+                        UserDefaults.standard.set(
+                            level.rawValue,
+                            forKey: "settings.wifiPlaybackQuality")
+                        UserDefaults.standard.set(
+                            level.rawValue,
+                            forKey: "settings.cellularPlaybackQuality")
+                    }
+                }
+            )) {
                 ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
                     Text(audioQualityLabel(quality)).tag(quality)
                 }

@@ -173,6 +173,19 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The slider stop a settings tier shows as (Jack
+    /// 2026-12-19 linkage): changing 音质 moves both
+    /// 音源优选 sliders to this stop, so the two surfaces
+    /// always agree. 高 shows as 极高 and both lossless
+    /// tiers as 无损, matching `shownLevel` in the picker.
+    static func level(for quality: AudioQualityPreference) -> AlohaExpectedQualityLevel {
+        switch quality {
+        case .standard: return .standard
+        case .high: return .exhigh
+        case .losslessFirst, .losslessOnly: return .lossless
+        }
+    }
+
     /// The tier a playing stream's format actually is, for
     /// the badge under the scrubber: Hi-Res when the file
     /// itself is above CD depth/rate, else 无损 / 极高 /
@@ -3571,19 +3584,37 @@ public final class PlayerViewModel {
     var currentQualityFormat: MusicAudioFormat? { currentProbe?.format }
 
     /// The default audio quality (Settings › Audio Quality), for
-    /// the More menu's Default Quality picker.
+    /// the More menu's Default Quality picker. Setting it also
+    /// moves both 音源优选 sliders to the matching stop (Jack
+    /// 2026-12-19: 音质 and 音源优选 are linked — adjusting
+    /// either adjusts the other, so neither can silently
+    /// override the other any more).
     var defaultAudioQuality: AudioQualityPreference {
         get { settingsStore?.settings.audioQuality ?? .losslessFirst }
-        set { settingsStore?.settings.audioQuality = newValue }
+        set {
+            settingsStore?.settings.audioQuality = newValue
+            syncExpectedQualitySliders(
+                to: AlohaExpectedQualityLevel.level(for: newValue))
+        }
+    }
+
+    /// Write both network slider stops at once (the linkage
+    /// above): the Wi-Fi and cellular sliders always show
+    /// the same stop as each other and as 音质.
+    func syncExpectedQualitySliders(to level: AlohaExpectedQualityLevel) {
+        UserDefaults.standard.set(level.rawValue,
+                                  forKey: "settings.wifiPlaybackQuality")
+        UserDefaults.standard.set(level.rawValue,
+                                  forKey: "settings.cellularPlaybackQuality")
     }
 
     // MARK: Expected quality (Coda 音源优选 sliders)
     //
     // Persisted under Coda's own keys
     // (SettingsManager.swift:215-219): the Wi-Fi and cellular
-    // stops and the spatial-audio preference. Unset until the
-    // listener moves a slider; until then the settings tier
-    // above is what playback asks for, as before.
+    // stops and the spatial-audio preference. Linked with
+    // 音质 since Jack 2026-12-19: adjusting either surface
+    // writes both stops and the settings tier together.
 
     /// Whether the current network is metered, so the cellular
     /// slider applies (Coda `usesCellularQuality`): an
@@ -3602,16 +3633,17 @@ public final class PlayerViewModel {
         expectedQuality(metered: usesCellularQuality)
     }
 
-    /// Store a slider stop. The active network's stop also
-    /// becomes the settings tier, so every other quality
-    /// surface agrees; the caller moves the playing song.
+    /// Store a slider stop. Either slider also moves the
+    /// other slider and becomes the settings tier (Jack
+    /// 2026-12-19 linkage), so 音质 and 音源优选 always
+    /// agree whichever surface was adjusted; the caller
+    /// moves the playing song. The settings tier is written
+    /// directly, not through `defaultAudioQuality`, so a
+    /// 母带/Hi-Res stop keeps its own display instead of
+    /// collapsing to 无损.
     func setExpectedQuality(_ level: AlohaExpectedQualityLevel, metered: Bool) {
-        UserDefaults.standard.set(level.rawValue, forKey: metered
-            ? "settings.cellularPlaybackQuality"
-            : "settings.wifiPlaybackQuality")
-        if metered == usesCellularQuality {
-            defaultAudioQuality = level.audioQualityPreference
-        }
+        syncExpectedQualitySliders(to: level)
+        settingsStore?.settings.audioQuality = level.audioQualityPreference
     }
 
     /// 优先全景声 (Coda `settings.preferSpatialAudio`).
@@ -3623,10 +3655,14 @@ public final class PlayerViewModel {
         set { UserDefaults.standard.set(newValue, forKey: "settings.preferSpatialAudio") }
     }
 
-    /// What a resolve asks for: the active network's expected
-    /// stop when the listener set one, else the settings tier.
+    /// What a resolve asks for: the linked expected stop,
+    /// else the settings tier. 仅无损 has no slider stop of
+    /// its own (it shows as 无损), so it is honoured from
+    /// the settings tier directly instead of being softened
+    /// to lossless-first by the slider.
     func effectiveQualityPreference(_ settings: PluginSettings) -> MusicQualityPreference {
-        activeExpectedQuality?.preference
+        if settings.audioQuality == .losslessOnly { return .losslessOnly }
+        return activeExpectedQuality?.preference
             ?? MusicQualityPreference.from(settings.audioQuality)
     }
 
