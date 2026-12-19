@@ -1138,14 +1138,25 @@ struct SettingsView: View {
     /// Jack 2026-12-14: of Yingxia's playback rows only
     /// Controls Style + Loading Animation (the group at
     /// :2870-2885, footer verbatim), then 歌词外观 / 锁屏显示
-    /// 歌词 / TTML 歌词 moved in from the lyrics page. Audio
-    /// quality / sound / auto-sync stay in music settings
-    /// (1.0.140 page); player style duplicated here too
-    /// (Jack 2026-12-18), same storage key.
+    /// 歌词 / TTML 歌词 moved in from the lyrics page.
+    /// Auto-sync stays in music settings (1.0.140 page);
+    /// player style duplicated here too (Jack
+    /// 2026-12-18), and audio quality + sound likewise
+    /// (Jack 2026-12-19) — same sections, same storage
+    /// keys, both places stay in sync.
     private var playbackPage: some View {
         Form {
             Group {
                 controlsStyleSection
+                // Jack 2026-12-19: audio quality + sound
+                // duplicated from music settings into the
+                // project settings General -> Playback card,
+                // like player style; same sections (音质
+                // picker binds settings.audioQuality, 声音
+                // pushes the same MusicSoundForm), so both
+                // places stay in sync.
+                audioQualitySection
+                music140SoundSection
                 // Jack 2026-12-18: player style duplicated from
                 // music settings into the project settings
                 // General -> Playback card; same section, same

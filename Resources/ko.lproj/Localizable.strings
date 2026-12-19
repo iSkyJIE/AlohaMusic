@@ -835,7 +835,7 @@
 "settings.appearance.iconStyle" = "아이콘 스타일";
 "settings.appearance.iconStyleSystem" = "시스템 기호";
 "settings.appearance.miniBarStyle" = "스타일";
-"settings.appearance.miniBarAloha" = "클래식";
+"settings.appearance.miniBarAloha" = "기본";
 "settings.appearance.miniBarCoda" = "몰입";
 "settings.appearance.contentScript" = "소스 텍스트를 앱의 문자로 표시";
 "settings.appearance.contentScriptNote" = "곡 제목, 재생목록 이름 등 소스의 텍스트는 앱 언어에 맞춰 간체와 번체 중국어 사이에서 변환됩니다.";

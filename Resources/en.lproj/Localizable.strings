@@ -859,7 +859,7 @@
 "settings.appearance.iconStyle" = "Icon Style";
 "settings.appearance.iconStyleSystem" = "System Symbols";
 "settings.appearance.miniBarStyle" = "Style";
-"settings.appearance.miniBarAloha" = "Classic";
+"settings.appearance.miniBarAloha" = "Default";
 "settings.appearance.miniBarCoda" = "Immersive";
 "settings.appearance.contentScript" = "Show Source Text in the App's Script";
 "settings.appearance.contentScriptNote" = "Song titles, playlist names and other text from sources are converted between Simplified and Traditional Chinese to match the app's language.";

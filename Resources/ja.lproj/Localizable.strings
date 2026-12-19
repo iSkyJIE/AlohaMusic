@@ -835,7 +835,7 @@
 "settings.appearance.iconStyle" = "アイコンのスタイル";
 "settings.appearance.iconStyleSystem" = "システムシンボル";
 "settings.appearance.miniBarStyle" = "スタイル";
-"settings.appearance.miniBarAloha" = "クラシック";
+"settings.appearance.miniBarAloha" = "デフォルト";
 "settings.appearance.miniBarCoda" = "没入";
 "settings.appearance.contentScript" = "ソースのテキストをアプリの字体で表示";
 "settings.appearance.contentScriptNote" = "曲名、プレイリスト名などソースからのテキストは、アプリの言語に合わせて簡体字と繁体字の間で変換されます。";

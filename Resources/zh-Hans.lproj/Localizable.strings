@@ -859,7 +859,7 @@
 "settings.appearance.iconStyle" = "图标样式";
 "settings.appearance.iconStyleSystem" = "系统图标";
 "settings.appearance.miniBarStyle" = "风格";
-"settings.appearance.miniBarAloha" = "经典";
+"settings.appearance.miniBarAloha" = "默认";
 "settings.appearance.miniBarCoda" = "沉浸";
 "settings.appearance.contentScript" = "来源文字跟随界面简繁";
 "settings.appearance.contentScriptNote" = "将来源提供的歌名、歌单名等文字转换为与界面语言一致的简体或繁体中文。";

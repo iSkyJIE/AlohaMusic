@@ -835,7 +835,7 @@
 "settings.appearance.iconStyle" = "圖示樣式";
 "settings.appearance.iconStyleSystem" = "系統圖示";
 "settings.appearance.miniBarStyle" = "風格";
-"settings.appearance.miniBarAloha" = "經典";
+"settings.appearance.miniBarAloha" = "預設";
 "settings.appearance.miniBarCoda" = "沉浸";
 "settings.appearance.contentScript" = "來源文字跟隨介面繁簡";
 "settings.appearance.contentScriptNote" = "將來源提供的歌章、歌單章等檔字轉換為與介方語言下致的簡體隱忙體取檔。";
