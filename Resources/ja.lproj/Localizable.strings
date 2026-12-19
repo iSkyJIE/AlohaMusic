@@ -883,6 +883,7 @@
 "sources.add.importing" = "読み込み中…";
 "sources.add.confirm" = "追加";
 "sources.add.failed" = "そのソースを追加できませんでした。";
+"sources.add.unrecognized" = "認識できないスクリプトソースのため、LXソースとして追加していません。";
 "sources.add.paste" = "リンクを貼り付けるか入力";
 "sources.add.pastePrompt" = "リンクを含むテキストを貼り付け";
 "sources.cancel" = "キャンセル";

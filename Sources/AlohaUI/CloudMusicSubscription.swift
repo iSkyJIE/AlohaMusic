@@ -140,21 +140,36 @@ final class CloudMusicSubscription: ObservableObject {
 
     private var cacheURL: URL { dataDirectory.appendingPathComponent(Self.cacheFileName) }
     private var sourceURLFile: URL { dataDirectory.appendingPathComponent("official-source.txt") }
+    private var spiderURLFile: URL { dataDirectory.appendingPathComponent("spider-source.txt") }
+    private var spiderCacheURL: URL { dataDirectory.appendingPathComponent("spider-source.json") }
 
     private func loadCache() {
         // Only a source the listener added counts; a cache
         // from before this change (auto-fetched) is ignored
         // until they add the source themselves.
-        guard let text = try? String(contentsOf: sourceURLFile, encoding: .utf8),
-              let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              url.scheme == "https" || url.scheme == "http" else { return }
-        officialSourceURL = url
-        guard let data = try? Data(contentsOf: cacheURL) else { return }
-        applySpiderDocument(data)
-        spiderOrigin = url
+        if let text = try? String(contentsOf: sourceURLFile, encoding: .utf8),
+           let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+           url.scheme == "https" || url.scheme == "http" {
+            officialSourceURL = url
+            if let data = try? Data(contentsOf: cacheURL) {
+                applySpiderDocument(data)
+                spiderOrigin = url
+                if let listing = try? CloudMusicListing.parse(data) {
+                    self.listing = listing
+                }
+            }
+        }
+        // A 点播 (spider/CatPaw) subscription added on its
+        // own (Jack 2026-12-18) is retained beside the
+        // official source and wins the spider list.
+        if let text = try? String(contentsOf: spiderURLFile, encoding: .utf8),
+           let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+           url.scheme == "https" || url.scheme == "http",
+           let data = try? Data(contentsOf: spiderCacheURL) {
+            applySpiderDocument(data)
+            spiderOrigin = url
+        }
         refreshSpiderRegistry()
-        guard let listing = try? CloudMusicListing.parse(data) else { return }
-        self.listing = listing
     }
 
     /// Add (or replace) the official source: fetch the
@@ -178,6 +193,39 @@ final class CloudMusicSubscription: ObservableObject {
         spiderOrigin = url
         refreshSpiderRegistry()
         lastRefresh = Date()
+    }
+
+    /// Add a 点播 subscription (tvbox / CatPaw, e.g. a
+    /// `.js.md5` CatPawOpen bundle — Jack 2026-12-18: it
+    /// was misread as an LX source). Fetched and retained
+    /// as the spider document; a bundle with no JSON
+    /// `sites` list is kept as one CatPawOpen site (its
+    /// runtime is the stated unsupported gap, never LX).
+    func addSpiderSubscription(_ url: URL) async throws {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw SourceError.invalidResponse("spider source: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
+        let document: Data
+        if !MusicSpiderDocument.parse(data).sites.isEmpty {
+            document = data
+        } else {
+            let site: [String: Any] = [
+                "key": "catpaw", "name": url.host() ?? "CatPaw",
+                "type": 3, "api": url.absoluteString,
+                "catPawOpen": true,
+            ]
+            document = try JSONSerialization.data(
+                withJSONObject: ["sites": [site]])
+        }
+        try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        try? url.absoluteString.write(to: spiderURLFile, atomically: true, encoding: .utf8)
+        try? document.write(to: spiderCacheURL, options: .atomic)
+        applySpiderDocument(document)
+        spiderOrigin = url
+        refreshSpiderRegistry()
     }
 
     /// Remove the official source, however it arrived

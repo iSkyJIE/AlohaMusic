@@ -6918,6 +6918,16 @@ struct AlohaAddSourceSheet: View {
         if let url = URL(string: link) {
             do { try await subscription.addOfficialSource(url); return true }
             catch { failure = error.localizedDescription }
+            // A CatPaw 点播 bundle (.js.md5 / catpaw / /cat/)
+            // is a spider subscription, never an LX source
+            // (Jack 2026-12-18: it was added as LX Music
+            // Source). Classify by address before LX.
+            let path = url.path.lowercased()
+            if path.hasSuffix(".js.md5") || path.contains("catpaw")
+                || path.contains("/cat/") {
+                do { try await subscription.addSpiderSubscription(url); return true }
+                catch { failure = error.localizedDescription; return false }
+            }
         }
         if let lxSources {
             do { _ = try await lxSources.importFromURL(link); return true }
@@ -6926,6 +6936,11 @@ struct AlohaAddSourceSheet: View {
         if let extSources {
             do { _ = try await extSources.importFromURL(link); return true }
             catch { failure = error.localizedDescription }
+        }
+        // An unrecognised script is not silently kept as
+        // LX: say so (Jack 2026-12-18).
+        if URL(string: link)?.path.lowercased().hasSuffix(".js") == true {
+            failure = L.string("sources.add.unrecognized")
         }
         return false
     }

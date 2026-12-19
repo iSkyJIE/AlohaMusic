@@ -907,6 +907,7 @@
 "sources.add.importing" = "导入中…";
 "sources.add.confirm" = "添加";
 "sources.add.failed" = "无法添加该来源。";
+"sources.add.unrecognized" = "无法识别该脚本来源，未按洛雪音源添加。";
 "sources.add.paste" = "粘贴或输入链接";
 "sources.add.pastePrompt" = "粘贴包含链接的内容";
 "sources.cancel" = "取消";

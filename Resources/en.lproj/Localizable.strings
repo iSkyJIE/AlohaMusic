@@ -907,6 +907,7 @@
 "sources.add.importing" = "Importing…";
 "sources.add.confirm" = "Add";
 "sources.add.failed" = "Could not add that source.";
+"sources.add.unrecognized" = "Unrecognised script source; not added as an LX source.";
 "sources.add.paste" = "Paste or type a link";
 "sources.add.pastePrompt" = "Paste anything with a link in it";
 "sources.cancel" = "Cancel";

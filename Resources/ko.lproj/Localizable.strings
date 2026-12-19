@@ -883,6 +883,7 @@
 "sources.add.importing" = "가져오는 중…";
 "sources.add.confirm" = "추가";
 "sources.add.failed" = "그 소스를 추가할 수 없습니다.";
+"sources.add.unrecognized" = "인식할 수 없는 스크립트 소스라 LX 소스로 추가하지 않았습니다.";
 "sources.add.paste" = "링크 붙여넣기 또는 입력";
 "sources.add.pastePrompt" = "링크가 포함된 내용 붙여넣기";
 "sources.cancel" = "취소";
