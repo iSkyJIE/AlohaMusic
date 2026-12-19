@@ -156,10 +156,9 @@ public enum MusicBrowse {
                     failed.append(index)
                     continue
                 }
-                // An empty mayBeEmpty answer (no spider source
-                // marked yet) is not cached: marking one must
-                // show its charts on the next load, and
-                // unmarking must clear them.
+                // An empty mayBeEmpty answer is not cached:
+                // a source appearing later must show its
+                // charts on the next load.
                 if answer.isEmpty {
                     answers[index] = nil
                     sections = MusicBrowse.merge(sources.indices.compactMap { answers[$0] })

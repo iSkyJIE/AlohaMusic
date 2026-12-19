@@ -52,7 +52,7 @@ public enum LXSourceKey: String, Codable, CaseIterable, Sendable {
         case .netease: return .wy
         case .kuwo: return .kw
         case .migu: return .mg
-        case .ext, .spider, .server, .local: return nil
+        case .ext, .server, .local: return nil
         }
     }
 }
@@ -276,7 +276,7 @@ public enum LXMusicInfo {
                 info["copyrightId"] = ids.copyright
                 info["contentId"] = ids.content
             }
-        case .netease, .ext, .spider, .server, .local:
+        case .netease, .ext, .server, .local:
             break
         }
         return info

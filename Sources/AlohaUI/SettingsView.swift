@@ -2,6 +2,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import Security
+import AVFoundation
+import PhotosUI
+import Network
 
 // MARK: - Glass card settings (1.0.118, Yingxia SettingsDashboard)
 //
@@ -1136,12 +1139,18 @@ struct SettingsView: View {
     /// Controls Style + Loading Animation (the group at
     /// :2870-2885, footer verbatim), then 歌词外观 / 锁屏显示
     /// 歌词 / TTML 歌词 moved in from the lyrics page. Audio
-    /// quality / sound / player style / auto-sync stay in
-    /// music settings (1.0.140 page), not duplicated here.
+    /// quality / sound / auto-sync stay in music settings
+    /// (1.0.140 page); player style duplicated here too
+    /// (Jack 2026-12-18), same storage key.
     private var playbackPage: some View {
         Form {
             Group {
                 controlsStyleSection
+                // Jack 2026-12-18: player style duplicated from
+                // music settings into the project settings
+                // General -> Playback card; same section, same
+                // storage key, both stay in sync.
+                playerStyleSection
                 AlohaAutoMixEntrySection(settingsStore: settingsStore)
                 lyricsAppearanceSection
                 lyricsInNowPlayingSection
@@ -5310,21 +5319,41 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
 //   :214), tried/already-added links left alone, Telegram
 //   links never auto-added.
 
+/// The kinds the library's chips choose between (Yingxia
+/// `LibraryFilter`, SourcesLibraryView.swift:947-987, in
+/// its order). Aloha has the sections for all / drives /
+/// accounts / music; Yingxia's subscriptions / live /
+/// manga / novels have no Aloha section, so no chip is
+/// faked for them.
 private enum AlohaSourceFilter: String, CaseIterable, Identifiable {
-    case all, accounts, music
+    case all, drives, accounts, music
     var id: String { rawValue }
     var titleKey: String {
         switch self {
         case .all: "sources.filter.all"
+        case .drives: "sources.filter.drives"
         case .accounts: "sources.filter.accounts"
         case .music: "sources.filter.music"
         }
     }
+    /// Yingxia `LibraryFilter.symbol` (:962-973).
     var symbol: String {
         switch self {
         case .all: "square.grid.2x2"
+        case .drives: "externaldrive"
         case .accounts: "person.crop.circle"
         case .music: "music.note"
+        }
+    }
+    /// The chip's Kubai line glyph (Yingxia
+    /// `LibraryFilter.line`, :975-986); the `l-` artwork is
+    /// copied from Yingxia's Kubai assets.
+    var line: String {
+        switch self {
+        case .all: "l-grid"
+        case .drives: "l-cloud"
+        case .accounts: "l-user-round"
+        case .music: "l-music"
         }
     }
 }
@@ -5355,22 +5384,25 @@ struct AlohaSourcesAccountsView: View {
     @State private var filter: AlohaSourceFilter = .all
     @State private var adding = false
 
+    /// The kinds this library has, in the chips' order
+    /// (Yingxia `filters`, SourcesLibraryView.swift:
+    /// 306-314): Yingxia appends a kind only while its
+    /// section has something in it; Aloha's drives /
+    /// accounts / music sections are always on the page
+    /// (drive tiles, account cards, music kinds), so all
+    /// four kinds always have a chip.
+    private var filters: [AlohaSourceFilter] { AlohaSourceFilter.allCases }
+    /// Yingxia `shows(_:)` (:67).
+    private func shows(_ kind: AlohaSourceFilter) -> Bool {
+        filter == .all || filter == kind
+    }
+
     private var languageCode: String { AppLanguage.resolvedLanguage() }
     private var accent: Color { settingsStore.settings.themeAccent }
 
     private func matches(_ name: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespaces)
         return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
-    }
-    /// Spider sources marked music, for the kind row's
-    /// value and the section count (Yingxia musicValue
-    /// .spiders and the musicSection count,
-    /// SourcesLibraryView.swift:911,935-937).
-    private var markedSpiderCount: Int {
-        MusicSpiderRows(
-            sites: subscription.spiderSites,
-            origin: subscription.spiderOrigin,
-            marks: MusicSpiderMarks.all()).marked.count
     }
     /// 推荐音源 row search match + value, precomputed
     /// outside the grid ViewBuilder: inline in the row
@@ -5394,7 +5426,6 @@ struct AlohaSourcesAccountsView: View {
         // SourcesLibraryView.swift:911).
         subscription.displayListing.channels.count
             + (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
-            + markedSpiderCount
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
     }
     /// 账户 count: installed platform plugin accounts
@@ -5411,9 +5442,18 @@ struct AlohaSourcesAccountsView: View {
             VStack(alignment: .leading, spacing: 30) {
                 hero
                 searchField
-                chips
-                if filter != .music { accountsSection }
-                if filter != .accounts { musicSection }
+                // Chips while there are more than two kinds
+                // (Yingxia SourcesLibraryView.swift:168-179).
+                // Section order is Jack's 2026-12-18: accounts
+                // → music → drives → local files; the Manage
+                // section is deleted (little use for music).
+                if filters.count > 2 { chips }
+                // Jack 2026-12-18: accounts/music first,
+                // drives/local files below; Manage deleted.
+                if shows(.accounts) { accountsSection }
+                if shows(.music) { musicSection }
+                if shows(.drives) { AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel, viewModel: viewModel) }
+                if shows(.drives) { localFilesSection }
             }
             .padding(16)
             .frame(maxWidth: 1240)
@@ -5555,17 +5595,18 @@ struct AlohaSourcesAccountsView: View {
         .accessibilityIdentifier("sources.find")
     }
 
-    // filterChips + LibraryChip (SourcesLibraryView.swift:306-330,1370-1392)
+    // filterChips + LibraryChip (SourcesLibraryView.swift:316-341,1414-1432):
+    // the chip's icon is Yingxia's Kubai line glyph
+    // (`LineIcon`, :1723-1739), tinted by the chip.
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(AlohaSourceFilter.allCases) { kind in
+                ForEach(filters) { kind in
                     Button {
                         withAnimation(.smooth(duration: 0.3)) { filter = kind }
                     } label: {
                         HStack(spacing: 6) {
-                            GlyphTile(symbol: KubaiSymbols.artwork(kind.symbol, tint: accent) ?? kind.symbol,
-                                      tint: filter == kind ? accent : .secondary, size: 16)
+                            LineIcon(name: kind.line, size: 16)
                             Text(L.string(kind.titleKey))
                         }
                             .font(.subheadline.weight(.semibold))
@@ -5648,7 +5689,10 @@ struct AlohaSourcesAccountsView: View {
     }
 
     private var accountsSection: some View {
-        section(title: L.string("sources.filter.accounts"), count: accountCount) {
+        // Yingxia `accountSection` footer
+        // (SourcesLibraryView.swift:618-621), verbatim.
+        section(title: L.string("sources.filter.accounts"), count: accountCount,
+                footer: L.string("sources.accounts.footer")) {
             VStack(alignment: .leading, spacing: 12) {
                 // 账号管理 cards (Coda MusicAccountsSection /
                 // SwitcherCard): one per installed+enabled
@@ -5672,7 +5716,7 @@ struct AlohaSourcesAccountsView: View {
     // (always shown like Yingxia's kinds; Jack
     // 2026-12-17: 音乐类里的官方源删除，安装映匣插件后
     // 推荐音源对应上映匣的渠道）, then LX / extensions /
-    // Spider Sources / servers / local.
+    // servers / local.
     // Play Order's row draws its Kubai artwork
     // (k-sort-indigo, MusicOwnSettings.swift:291) like
     // Yingxia's kind rows; the system icon style draws
@@ -5764,30 +5808,6 @@ struct AlohaSourcesAccountsView: View {
                     .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityIdentifier("sources.music.extensions")
                 }
-                if matches(L.string("sources.spiders.title"))
-                    || subscription.spiderSites.contains(where: { matches($0.name) }) {
-                    AlohaPreservedSettingsLink(id: "music-spiders", showsChevron: false) {
-                        Form {
-                            AlohaSpiderSourcesSection(
-                                settingsStore: settingsStore,
-                                subscription: subscription)
-                        }
-                        .settingsGlassPage(store: settingsStore)
-                        .navigationTitle(L.string("sources.spiders.title"))
-                        .navigationBarTitleDisplayMode(.inline)
-                    } label: {
-                        // musicValue .spiders: "%lld on" over
-                        // the marked count, nil at zero
-                        // (SourcesLibraryView.swift:935-937).
-                        row(artwork: "k-playlist-indigo", tint: .indigo,
-                            title: L.string("sources.spiders.title"),
-                            value: markedSpiderCount == 0 ? nil
-                                : String(format: L.string("sources.kind.on"),
-                                         markedSpiderCount))
-                    }
-                    .buttonStyle(KubaiRowButtonStyle())
-                    .accessibilityIdentifier("sources.music.spiders")
-                }
                 if let ownModel,
                    matches(L.string("own.serversTitle"))
                     || ownModel.servers.contains(where: { matches($0.displayName) }) {
@@ -5828,6 +5848,814 @@ struct AlohaSourcesAccountsView: View {
                 }
             }
         }
+    }
+
+    /// Local Files (Yingxia `localSection`,
+    /// SourcesLibraryView.swift:548-586): before Accounts in
+    /// Yingxia's section order (:169-179). No count, as
+    /// Yingxia's section has none. Search matches the
+    /// section and tile titles and folder names, the same
+    /// `matches()` the other sections use.
+    @ViewBuilder private var localFilesSection: some View {
+        if matches(L.string("sources.local.title"))
+            || matches(L.string("sources.local.onThisDevice"))
+            || matches(L.string("sources.local.addFolder"))
+            || matches(L.string("sources.local.playFile"))
+            || matches(L.string("sources.local.fromPhotos"))
+            || (ownModel?.folders.contains(where: { matches($0.name) }) ?? false) {
+            section(title: L.string("sources.local.title"), count: 0) {
+                AlohaLocalFilesTiles(settingsStore: settingsStore,
+                                     ownModel: ownModel,
+                                     viewModel: viewModel,
+                                     query: query)
+            }
+        }
+    }
+
+}
+
+// MARK: - Local Files (Yingxia SourcesLibraryView)
+
+/// One tile of Local Files (Yingxia `ConnectTile`,
+/// SourcesLibraryView.swift:1999-2051, iPhone form): icon,
+/// name over a status line, padding 16×0.8 / 16×0.7
+/// (`LibraryMetrics.padding` 16, :1083), surface radius 22
+/// (`cardRadius`, :1083). Aloha's surface is the library
+/// rows' `contentPanel` + white stroke, as `row` above.
+private struct AlohaConnectTile: View {
+    let artwork: String
+    let tint: Color
+    let title: String
+    var status: String = ""
+
+    var body: some View {
+        HStack(spacing: 10) {
+            GlyphTile(symbol: artwork, tint: tint, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary).lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if !status.isEmpty {
+                    Text(status).font(.caption)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12.8).padding(.vertical, 11.2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            Color.clear.contentPanel(cornerRadius: 22)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Local Files tiles (Yingxia `localSection`,
+/// SourcesLibraryView.swift:548-586): the added folders,
+/// Add Folder, Play a File, From Photos, in a tile grid
+/// (`tileColumns`: adaptive minimum 160, spacing 12,
+/// `LibraryMetrics` :1083-1091), footer under the grid.
+/// Music mapping: a folder tile opens the same local page
+/// the music kind row opens (`MusicLocalView`, all
+/// folders); Add Folder imports through
+/// `MusicOwnModel.addFolder` (bookmark persisted by
+/// `MusicLocalLibrary.add`, then scanned); Play a File and
+/// From Photos play through `PlayerViewModel.playLocalFile`.
+/// Yingxia's own-folder tile (bookmark nil, "On This
+/// Device" over "On My iPhone/iPad", :553-556,
+/// `place(of:)` :596-605) tiles first, before the added
+/// folders and Add Folder, with no Remove in its long
+/// press (:557-561). Aloha mapping: the IPA's Documents
+/// folder, made Files-visible by `UIFileSharingEnabled`
+/// + `LSSupportsOpeningDocumentsInPlace` in
+/// App/Info.plist; its page scans Documents for audio
+/// and plays files where they are
+/// (`AlohaOwnFolderPage`). The plugin form has no
+/// Documents of its own, so the tile still shows and
+/// its page says so instead of scanning the host's
+/// Documents. The scan is the page's own:
+/// `MusicLocalLibrary` has no documents row to reuse
+/// (its header states the plugin gap) and that file is
+/// outside this change, so own-folder songs do not
+/// merge into the local index (`MusicLocalView`).
+private struct AlohaLocalFilesTiles: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let ownModel: MusicOwnModel?
+    let viewModel: AlohaViewModel?
+    let query: String
+
+    @State private var picks = false
+    @State private var picksFolder = true
+    @State private var removingFolder: MusicLocalFolder?
+    @State private var localError: String?
+    @State private var photosItem: PhotosPickerItem?
+    @State private var copyingPhotos = false
+
+    private func matches(_ name: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
+    }
+
+    private var folders: [MusicLocalFolder] {
+        (ownModel?.folders ?? []).filter {
+            matches($0.name) || matches(L.string("sources.local.title"))
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12, alignment: .top)],
+                      alignment: .leading, spacing: 12) {
+                if matches(L.string("sources.local.onThisDevice"))
+                    || matches(L.string("sources.local.title")) {
+                    AlohaPreservedSettingsLink(id: "sources-local-own",
+                                               showsChevron: false) {
+                        AlohaOwnFolderPage(settingsStore: settingsStore,
+                                           viewModel: viewModel)
+                    } label: {
+                        AlohaConnectTile(
+                            artwork: "k-smartphone-blue", tint: .blue,
+                            title: L.string("sources.local.onThisDevice"),
+                            status: Self.device)
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.local.own")
+                }
+                ForEach(folders) { folder in
+                    AlohaPreservedSettingsLink(id: "sources-local-" + folder.id,
+                                               showsChevron: false) {
+                        localPage
+                    } label: {
+                        AlohaConnectTile(artwork: "k-folder-blue", tint: .blue,
+                                         title: folder.name,
+                                         status: place(of: folder))
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .contextMenu {
+                        Button(L.string("sources.local.removeFolder"),
+                               systemImage: "trash", role: .destructive) {
+                            removingFolder = folder
+                        }
+                    }
+                    .accessibilityIdentifier("sources.local." + folder.name)
+                }
+                if matches(L.string("sources.local.addFolder"))
+                    || matches(L.string("sources.local.title")) {
+                    Button { picksFolder = true; picks = true } label: {
+                        AlohaConnectTile(artwork: "k-plus-square-gray", tint: .primary,
+                                         title: L.string("sources.local.addFolder"))
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.addFolder")
+                }
+                if matches(L.string("sources.local.playFile"))
+                    || matches(L.string("sources.local.title")) {
+                    Button { picksFolder = false; picks = true } label: {
+                        AlohaConnectTile(artwork: "k-play-cyan", tint: .cyan,
+                                         title: L.string("sources.local.playFile"))
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("sources.playFile")
+                }
+                if matches(L.string("sources.local.fromPhotos"))
+                    || matches(L.string("sources.local.title")) {
+                    PhotosPicker(selection: $photosItem, matching: .videos,
+                                 preferredItemEncoding: .current) {
+                        AlohaConnectTile(
+                            artwork: "k-image-blue", tint: .blue,
+                            title: L.string("sources.local.fromPhotos"),
+                            status: copyingPhotos ? L.string("sources.local.copying") : "")
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .disabled(copyingPhotos)
+                    .accessibilityIdentifier("sources.playPhotos")
+                }
+            }
+            // Yingxia footer: the error when there is one,
+            // else `localFooter` verbatim (:548, :584-586),
+            // its %@ the app's folder as Files names it
+            // (`appFolder`, :611-615), the path the
+            // own-folder tile above opens in the IPA;
+            // the wording is Yingxia's, not rewritten.
+            Text(localError ?? String(format: L.string("sources.local.footer"), Self.appFolder))
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
+        // Yingxia's picker and removal dialog
+        // (SourcesLibraryView.swift:245-269): one importer
+        // for folder or file, removal keeps the files.
+        .fileImporter(isPresented: $picks,
+                      allowedContentTypes: picksFolder ? [.folder] : Self.audioTypes) { result in
+            switch result {
+            case .success(let url) where picksFolder:
+                do {
+                    try ownModel?.addFolder(url)
+                    localError = nil
+                } catch {
+                    localError = error.localizedDescription
+                }
+            case .success(let url):
+                playPickedFile(url)
+            case .failure(let failure):
+                localError = failure.localizedDescription
+            }
+        }
+        .confirmationDialog(
+            String(format: L.string("sources.local.removeConfirm"),
+                   removingFolder?.name ?? ""),
+            isPresented: Binding(get: { removingFolder != nil },
+                                 set: { if !$0 { removingFolder = nil } }),
+            titleVisibility: .visible, presenting: removingFolder) { folder in
+            Button(L.string("sources.local.removeFolder"), role: .destructive) {
+                ownModel?.removeFolder(folder.id)
+                localError = nil
+            }
+            Button(L.string("sources.cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(L.string("sources.local.removeMessage"))
+        }
+        .onChange(of: photosItem) { _, picked in
+            guard let picked else { return }
+            photosItem = nil
+            copyingPhotos = true
+            Task {
+                defer { copyingPhotos = false }
+                do {
+                    guard let video = try await picked.loadTransferable(
+                        type: AlohaPickedPhotosVideo.self) else {
+                        throw CocoaError(.fileReadNoSuchFile)
+                    }
+                    localError = nil
+                    playFile(at: video.url)
+                } catch {
+                    localError = String(
+                        format: L.string("sources.local.photosFailed"),
+                        error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// The local page a folder tile opens: the same page
+    /// for every folder (Aloha's local library is one
+    /// index), or the folders form without a view model.
+    @ViewBuilder private var localPage: some View {
+        if let viewModel {
+            MusicLocalView(viewModel: viewModel)
+        } else if let ownModel {
+            Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
+                .settingsGlassPage(store: settingsStore)
+                .navigationTitle(L.string("music.platform.local"))
+                .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    /// The app's folder as Files names it: On My iPhone
+    /// › Aloha (Yingxia `appFolder` / `device`,
+    /// SourcesLibraryView.swift:611-619).
+    private static var appFolder: String {
+        let app = Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Aloha"
+        return device + " › " + app
+    }
+    private static var device: String {
+        UIDevice.current.userInterfaceIdiom == .pad
+            ? L.string("sources.local.onMyIPad") : L.string("sources.local.onMyIPhone")
+    }
+
+    /// Under a folder's name (Yingxia `place(of:)`,
+    /// SourcesLibraryView.swift:596-605): iCloud Drive
+    /// keeps its name; a music folder also says how many
+    /// songs its last scan found.
+    private func place(of folder: MusicLocalFolder) -> String {
+        let songs = String(format: L.string("home.tracksCount"), folder.songs)
+        return folder.path.contains("/Mobile Documents/")
+            ? L.string("sources.local.icloud") + " · " + songs : songs
+    }
+
+    /// The audio types Play a File offers: the formats the
+    /// local index scans (`MusicLocalLibrary.audioExtensions`).
+    private static var audioTypes: [UTType] {
+        var types: [UTType] = [.audio]
+        for ext in MusicLocalLibrary.audioExtensions.sorted() {
+            if let type = UTType(filenameExtension: ext), !types.contains(type) {
+                types.append(type)
+            }
+        }
+        return types
+    }
+
+    /// Play a File (Yingxia `store.playLocalFile(url)`,
+    /// SourcesLibraryView.swift:265): the picker's
+    /// security-scoped access is kept while it plays, the
+    /// file is read where it is, nothing is copied.
+    private func playPickedFile(_ url: URL) {
+        AlohaPickedFileAccess.keep(url)
+        playFile(at: url)
+    }
+
+    private func playFile(at url: URL) {
+        guard let player = viewModel?.player else {
+            localError = L.string("sources.local.noPlayer")
+            return
+        }
+        Task {
+            let duration = try? await AVURLAsset(url: url).load(.duration)
+            let seconds = duration?.seconds
+            let name = (url.lastPathComponent as NSString).deletingPathExtension
+            let parts = name.components(separatedBy: " - ")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            let track = PlaylistTrack(
+                videoId: "picked-file:" + UUID().uuidString,
+                title: parts.count == 2 ? parts[1] : name,
+                artist: parts.count == 2 ? parts[0] : nil,
+                durationSeconds: (seconds?.isFinite == true && (seconds ?? 0) > 0)
+                    ? seconds : nil)
+            localError = nil
+            player.playLocalFile(url: url, track: track)
+        }
+    }
+}
+
+
+/// The own-folder page behind the "On This Device" tile
+/// (Yingxia's bookmark-nil folder, SourcesLibraryView.swift:
+/// 553-561): in the IPA it lists the audio in the app's
+/// Documents folder — the folder Files shows as On My
+/// iPhone/iPad › Aloha — and a tap plays the file where
+/// it is (`PlayerViewModel.playLocalFile`, as Play a File
+/// does). In the plugin form there is no own Documents,
+/// so the page is the empty state saying so; the host's
+/// Documents is never scanned.
+private struct AlohaOwnFolderPage: View {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    let viewModel: AlohaViewModel?
+
+    @State private var files: [URL]?
+    @State private var failure: String?
+
+    /// The IPA (and a LiveContainer guest of it) owns its
+    /// Documents: its bundle id, or the file-sharing keys
+    /// App/Info.plist now carries. The Gnoix plugin runs
+    /// in the host's bundle, which is neither.
+    private static var hasOwnDocuments: Bool {
+        Bundle.main.bundleIdentifier == "com.aloha.music"
+            || Bundle.main.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool == true
+    }
+
+    private static var documents: URL? {
+        FileManager.default.urls(for: .documentDirectory,
+                                 in: .userDomainMask).first
+    }
+
+    private static var appFolder: String {
+        let app = Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Aloha"
+        let device = UIDevice.current.userInterfaceIdiom == .pad
+            ? L.string("sources.local.onMyIPad") : L.string("sources.local.onMyIPhone")
+        return device + " › " + app
+    }
+
+    var body: some View {
+        Form {
+            if !Self.hasOwnDocuments {
+                Section {
+                    AlohaMusicSourceEmptyState(
+                        artwork: "k-smartphone-blue", tint: .blue,
+                        title: L.string("sources.local.onThisDevice"),
+                        message: L.string("sources.local.ownPluginNote"))
+                }
+                .settingsGlassRows(store: settingsStore)
+            } else if let files, files.isEmpty {
+                Section {
+                    AlohaMusicSourceEmptyState(
+                        artwork: "k-smartphone-blue", tint: .blue,
+                        title: L.string("sources.local.ownEmptyTitle"),
+                        message: String(format: L.string("sources.local.ownEmptyNote"),
+                                        Self.appFolder))
+                }
+                .settingsGlassRows(store: settingsStore)
+            } else {
+                Section {
+                    ForEach(files ?? [], id: \.path) { url in
+                        Button { play(url) } label: {
+                            HStack(spacing: 10) {
+                                GlyphTile(symbol: "k-play-cyan", tint: .cyan, size: 34)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text((url.lastPathComponent as NSString)
+                                            .deletingPathExtension)
+                                        .foregroundStyle(.primary).lineLimit(1)
+                                    Text(relativePath(url))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("sources.local.own." + url.lastPathComponent)
+                    }
+                    if files == nil {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text(L.string("own.indexing").replacingOccurrences(
+                                of: "%lld", with: "0"))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text(String(format: L.string("home.tracksCount"),
+                                files?.count ?? 0))
+                } footer: {
+                    Text(failure ?? String(
+                        format: L.string("sources.local.footer"),
+                        Self.appFolder))
+                }
+                .settingsGlassRows(store: settingsStore)
+                Section {
+                    Button(L.string("own.rescan")) { Task { await scan() } }
+                        .accessibilityIdentifier("sources.local.own.rescan")
+                }
+                .settingsGlassRows(store: settingsStore)
+            }
+        }
+        .settingsGlassPage(store: settingsStore)
+        .navigationTitle(L.string("sources.local.onThisDevice"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if Self.hasOwnDocuments { await scan() } }
+    }
+
+    private func relativePath(_ url: URL) -> String {
+        guard let root = Self.documents else { return url.lastPathComponent }
+        let path = url.path
+        return path.hasPrefix(root.path + "/")
+            ? String(path.dropFirst(root.path.count + 1))
+            : url.lastPathComponent
+    }
+
+    /// Every audio file under Documents, Finder order —
+    /// the formats the local index scans
+    /// (`MusicLocalLibrary.audioExtensions`).
+    private func scan() async {
+        guard let root = Self.documents else { files = []; return }
+        let found = await Task.detached(priority: .utility) { () -> [URL] in
+            var result: [URL] = []
+            let walker = FileManager.default.enumerator(
+                at: root, includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            while let url = walker?.nextObject() as? URL {
+                guard MusicLocalLibrary.audioExtensions
+                        .contains(url.pathExtension.lowercased()),
+                      (try? url.resourceValues(forKeys: [.isRegularFileKey]))?
+                        .isRegularFile == true
+                else { continue }
+                result.append(url)
+            }
+            return result.sorted {
+                $0.lastPathComponent.localizedStandardCompare(
+                    $1.lastPathComponent) == .orderedAscending
+            }
+        }.value
+        files = found
+    }
+
+    private func play(_ url: URL) {
+        guard let player = viewModel?.player else {
+            failure = L.string("sources.local.noPlayer")
+            return
+        }
+        Task {
+            let duration = try? await AVURLAsset(url: url).load(.duration)
+            let seconds = duration?.seconds
+            let name = (url.lastPathComponent as NSString).deletingPathExtension
+            let parts = name.components(separatedBy: " - ")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            let track = PlaylistTrack(
+                videoId: "own-folder:" + url.path,
+                title: parts.count == 2 ? parts[1] : name,
+                artist: parts.count == 2 ? parts[0] : nil,
+                durationSeconds: (seconds?.isFinite == true && (seconds ?? 0) > 0)
+                    ? seconds : nil)
+            failure = nil
+            player.playLocalFile(url: url, track: track)
+        }
+    }
+}
+
+/// The picked file's security-scoped access, kept for the
+/// player and released when the next file is picked.
+@MainActor private enum AlohaPickedFileAccess {
+    private static var kept: (url: URL, scoped: Bool)?
+
+    static func keep(_ url: URL) {
+        if let kept, kept.scoped {
+            kept.url.stopAccessingSecurityScopedResource()
+        }
+        kept = (url, url.startAccessingSecurityScopedResource())
+    }
+}
+
+/// A video picked in Photos (Yingxia `PickedVideo`,
+/// PhotosVideo.swift:9-28): Photos hands over a copy that
+/// is gone once the pick is read, so it is kept in a
+/// temporary folder and its audio plays from there. Only
+/// the latest pick is kept.
+private struct AlohaPickedPhotosVideo: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            AlohaPickedPhotosVideo(url: try keep(received.file))
+        }
+    }
+
+    static func keep(_ file: URL) throws -> URL {
+        let folder = URL.temporaryDirectory
+            .appending(path: "PhotosVideos", directoryHint: .isDirectory)
+        let manager = FileManager.default
+        try? manager.removeItem(at: folder)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appending(path: file.lastPathComponent)
+        do { try manager.moveItem(at: file, to: copy) }
+        catch { try manager.copyItem(at: file, to: copy) }
+        return copy
+    }
+}
+
+
+/// Auto Update Subscriptions (Yingxia
+/// `SubscriptionAutoUpdate`,
+/// TVCore/SubscriptionAutoUpdate.swift:6-64, row
+/// SourcesLibraryView.swift:787-809): the same tiers and
+/// raw values — Off 0, On Launch -1, Every Day 1, Every
+/// 3 Days 3, Every 7 Days 7 — and the same due rule
+/// (calendar days since the last run, :41-52). Aloha
+/// mapping: the launch checks it gates are the two it
+/// already runs — LX sources
+/// (`LXSourceLibraryStore.startupUpdateCheck`) and plugin
+/// indexes (`AlohaPluginManager.bootstrap`) — which ask
+/// `isOn` once each at startup, outside this file. So
+/// `isOn` is the due answer for this launch: the first
+/// read decides by the tier and the last run's date,
+/// stamps the run when due, and the launch's later reads
+/// get the same answer. The old on/off switch migrates
+/// as Yingxia's did (:29-38): On is On Launch, and the
+/// pre-switch default (on) stays On Launch.
+enum AlohaSourceAutoUpdate: Int, CaseIterable, Identifiable {
+    case off = 0
+    case onLaunch = -1
+    case daily = 1
+    case everyThreeDays = 3
+    case everySevenDays = 7
+
+    var id: Int { rawValue }
+
+    /// The old switch's key, kept for migration and for
+    /// readers of the pre-tier value.
+    static let key = "aloha.sources.autoUpdate"
+    static let intervalKey = "aloha.sources.autoUpdateInterval"
+    private static let lastRunKey = "aloha.sources.autoUpdateLastRun"
+
+    var title: String {
+        switch self {
+        case .off: L.string("sources.manage.off")
+        case .onLaunch: L.string("sources.manage.on")
+        case .daily: L.string("sources.manage.everyDay")
+        case .everyThreeDays: L.string("sources.manage.every3Days")
+        case .everySevenDays: L.string("sources.manage.every7Days")
+        }
+    }
+
+    static func current(_ defaults: UserDefaults = .standard) -> AlohaSourceAutoUpdate {
+        if let raw = defaults.object(forKey: intervalKey) as? Int {
+            return AlohaSourceAutoUpdate(rawValue: raw) ?? .off
+        }
+        if let old = defaults.object(forKey: key) as? Bool {
+            return old ? .onLaunch : .off
+        }
+        return .onLaunch
+    }
+
+    /// Whether a check last run at `lastRun` is due now
+    /// (Yingxia `isDue`, :41-52): On Launch always, Off
+    /// never, by days on calendar days; never run is due.
+    func isDue(lastRun: Date?, now: Date = Date(),
+               calendar: Calendar = .current) -> Bool {
+        switch self {
+        case .off: return false
+        case .onLaunch: return true
+        case .daily, .everyThreeDays, .everySevenDays:
+            guard let lastRun else { return true }
+            let days = calendar.dateComponents(
+                [.day], from: calendar.startOfDay(for: lastRun),
+                to: calendar.startOfDay(for: now)).day ?? 0
+            return days >= rawValue
+        }
+    }
+
+    /// This launch's due answer, decided on first read.
+    /// Nonisolated (the launch checks ask from their own
+    /// contexts), guarded by its lock.
+    private static let launchLock = NSLock()
+    nonisolated(unsafe) private static var launchAnswer: Bool?
+
+    static var isOn: Bool {
+        launchLock.lock()
+        defer { launchLock.unlock() }
+        if let launchAnswer { return launchAnswer }
+        let defaults = UserDefaults.standard
+        let mode = current(defaults)
+        let lastRun = defaults.object(forKey: lastRunKey) as? Date
+        let due = mode.isDue(lastRun: lastRun)
+        if due { defaults.set(Date(), forKey: lastRunKey) }
+        launchAnswer = due
+        return due
+    }
+
+    /// The tier changed: the next launch
+    /// re-decides, and the old switch follows for any
+    /// pre-tier reader.
+    static func noteChoiceChanged() {
+        launchLock.lock()
+        launchAnswer = nil
+        launchLock.unlock()
+        UserDefaults.standard.set(current() != .off, forKey: key)
+    }
+}
+
+/// DNS over HTTPS (Yingxia `EncryptedDNS` +
+/// `EncryptedDNSView`, TVCore/EncryptedDNS.swift:18-110,
+/// SourcesLibraryView.swift:888-946). Yingxia's servers
+/// come from the subscription's `doh` list; Aloha's
+/// subscription carries no such list, so the servers
+/// are the public ones below — Cloudflare, Google and
+/// Quad9 at their published DoH addresses. The Manage
+/// section (and its DoH page) was deleted by Jack
+/// 2026-12-18; this model stays so a server chosen
+/// before stays in force.
+/// The mechanism is Yingxia's: a chosen server is asked
+/// a dns-json question first, and only once it answers
+/// is it put in force process-wide through
+/// `NWParameters.PrivacyContext`
+/// (`requireEncryptedNameResolution`, EncryptedDNS.swift:
+/// 97-109), so the app's own URLSession requests —
+/// source APIs, scripts, subscription and plugin-index
+/// updates — resolve through it with TLS still checked
+/// against the real name. Playback and web pages keep
+/// the system's DNS, a VPN's still wins, and an
+/// unreachable server leaves system DNS in use, as
+/// Yingxia's footer says. Limits, stated: the choice
+/// is applied when this model first loads, not at
+/// launch — launch code is outside this
+/// file — and in the plugin form the privacy context is
+/// the host process's, so it covers the host's requests
+/// too while Aloha is loaded.
+@MainActor
+final class AlohaEncryptedDNS: ObservableObject {
+    static let shared = AlohaEncryptedDNS()
+    private static let choiceKey = "aloha.dohProvider"
+
+    struct Provider: Equatable, Identifiable {
+        let name: String
+        /// The DoH endpoint put in force (RFC 8484).
+        let url: String
+        /// Its dns-json question address, for the probe.
+        let jsonURL: String
+        let ips: [String]
+        var id: String { url }
+        var host: String { URL(string: url)?.host() ?? url }
+    }
+
+    static let providers: [Provider] = [
+        Provider(name: "Cloudflare",
+                 url: "https://cloudflare-dns.com/dns-query",
+                 jsonURL: "https://cloudflare-dns.com/dns-query?name=www.apple.com&type=A",
+                 ips: ["1.1.1.1", "1.0.0.1"]),
+        Provider(name: "Google",
+                 url: "https://dns.google/dns-query",
+                 jsonURL: "https://dns.google/resolve?name=www.apple.com&type=A",
+                 ips: ["8.8.8.8", "8.8.4.4"]),
+        Provider(name: "Quad9",
+                 url: "https://dns.quad9.net/dns-query",
+                 jsonURL: "https://dns.quad9.net/dns-query?name=www.apple.com&type=A",
+                 ips: ["9.9.9.9", "149.112.112.112"]),
+    ]
+
+    enum State: Equatable {
+        case off
+        case checking(Provider)
+        case on(Provider)
+        case unreachable(Provider)
+    }
+
+    @Published private(set) var state: State = .off
+    @Published private(set) var choice: String?
+    private var applied: Provider?
+    private var task: Task<Void, Never>?
+
+    /// The summary value (Yingxia `summary`,
+    /// SourcesLibraryView.swift:892-899).
+    var summary: String {
+        switch state {
+        case .off: L.string("sources.manage.off")
+        case .checking: L.string("sources.manage.dohChecking")
+        case .on(let provider): provider.name
+        case .unreachable: L.string("sources.manage.dohUnreachable")
+        }
+    }
+
+    private init() {
+        choice = UserDefaults.standard.string(forKey: Self.choiceKey)
+        reconcile()
+    }
+
+    func choose(_ address: String?) {
+        choice = address
+        if let address {
+            UserDefaults.standard.set(address, forKey: Self.choiceKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.choiceKey)
+        }
+        reconcile()
+    }
+
+    func retry() { applied = nil; reconcile() }
+
+    private func reconcile() {
+        task?.cancel(); task = nil
+        guard let wanted = Self.providers.first(where: { $0.url == choice }) else {
+            if applied != nil { Self.applyToProcess(nil); applied = nil }
+            state = .off
+            return
+        }
+        if applied == wanted { state = .on(wanted); return }
+        state = .checking(wanted)
+        task = Task {
+            let answered = await Self.answers(wanted)
+            guard !Task.isCancelled else { return }
+            if answered {
+                Self.applyToProcess(wanted)
+                applied = wanted
+                state = .on(wanted)
+            } else {
+                if applied != nil { Self.applyToProcess(nil); applied = nil }
+                state = .unreachable(wanted)
+            }
+            task = nil
+        }
+    }
+
+    /// Puts `provider` in force for the whole process, or
+    /// gives resolution back to the system (Yingxia
+    /// `applyToProcess`, EncryptedDNS.swift:97-109).
+    private static func applyToProcess(_ provider: Provider?) {
+        let context = NWParameters.PrivacyContext.default
+        if let provider, let url = URL(string: provider.url) {
+            let port = NWEndpoint.Port(rawValue: UInt16(url.port ?? 443)) ?? .https
+            let addresses = provider.ips.map {
+                NWEndpoint.hostPort(host: NWEndpoint.Host($0), port: port)
+            }
+            context.requireEncryptedNameResolution(
+                true, fallbackResolver: .https(url, serverAddresses: addresses))
+        } else {
+            context.requireEncryptedNameResolution(false, fallbackResolver: nil)
+        }
+        context.flushCache()
+    }
+
+    /// The one dns-json question asked before relying on
+    /// a server (Yingxia asks the RFC 8484 wire form,
+    /// EncryptedDNS.swift:112-161; the JSON form is what
+    /// these three publish for probing): true once it
+    /// answers as a DNS server — HTTP 200 with a `Status`
+    /// of 0 (answered) or 3 (name doesn't exist, still an
+    /// answer).
+    private nonisolated static func answers(_ provider: Provider) async -> Bool {
+        guard let url = URL(string: provider.jsonURL) else { return false }
+        var request = URLRequest(url: url,
+                                 cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 6)
+        request.setValue("application/dns-json", forHTTPHeaderField: "Accept")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.waitsForConnectivity = false
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let status = object["Status"] as? Int
+        else { return false }
+        return status == 0 || status == 3
     }
 }
 
@@ -6063,6 +6891,12 @@ struct AlohaAddSourceSheet: View {
         if let extSources {
             do { _ = try await extSources.importFromURL(link); return true }
             catch { failure = error.localizedDescription }
+        }
+        // An unrecognised script is not silently kept as
+        // LX: say so (Jack 2026-12-18).
+        let lowerPath = URL(string: link)?.path.lowercased() ?? ""
+        if lowerPath.hasSuffix(".js") || lowerPath.hasSuffix(".js.md5") {
+            failure = L.string("sources.add.unrecognized")
         }
         return false
     }
@@ -7139,6 +7973,7 @@ struct AlohaUpdaterSheet: View {
                 Text(L.string("about.update.installHint"))
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 primaryButton(L.string("about.update.autoInstall")) {
                     updater.installViaTrollStore(release)
                 }

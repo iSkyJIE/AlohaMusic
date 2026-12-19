@@ -204,10 +204,6 @@ final class AlohaViewModel: ObservableObject {
     let browseModel = MusicBrowseModel(sources: [
         AlohaChannelBrowseSource(platform: .qq),
         AlohaChannelBrowseSource(platform: .netease),
-        // Marked spider sources' charts (Yingxia
-        // `MusicSpiderCatalog.browseSections`); empty and
-        // silent while none is marked.
-        MusicSpiderCatalog(),
     ])
     /// Recent searches (1.0.9): home chips + search page share it.
     let recentSearches = RecentSearches()
@@ -994,6 +990,7 @@ struct AlohaRootView: View {
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @ObservedObject private var coverFlowCenter = AlohaCoverFlowCenter.shared
     @ObservedObject private var coverFlowChrome = AlohaCoverFlowChrome.shared
+    @ObservedObject private var navPathStore = AlohaPluginNavPathStore.shared
     @State private var showCloudLogin = false
     @StateObject private var cloudLoginSession = AlohaPlatformLoginSession()
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -1040,6 +1037,16 @@ struct AlohaRootView: View {
             // derives the row from tab+path,
             // IOSMainWindow.swift:1008-1026).
             .overlay { AlohaCoverFlowRootOverlay(expected: coverFlowChrome.current, gated: true, settings: viewModel.settingsStore.settings) }
+            // Coda conditions (GlassTabBar.swift:715-761):
+            // gear hidden while settings shows
+            // (showsSettingsButton: !isShowingSettings,
+            // MainWindow.swift:189-191).
+            .overlay {
+                AlohaWideTopChrome(
+                    expected: coverFlowChrome.current,
+                    showsSettingsButton: !navPathStore.showSettings,
+                    onOpenSettings: { AlohaPluginNavPathStore.shared.settingsRoute = nil; AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false; AlohaPluginNavPathStore.shared.showSettings = true })
+            }
             .overlay {
                 if orientation.isLandscape, miniBarStyle == .coda {
                     // Coda IOSMainWindow.swift:1028-1042
@@ -1048,7 +1055,7 @@ struct AlohaRootView: View {
                     ZStack {
                         Color.clear
                         AlohaLandscapeChromeBar(
-                        player: viewModel.player,
+                        player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         // Coda bar current
                         // (IOSMainWindow.swift:1034):
@@ -1253,7 +1260,7 @@ private struct AlohaHomeRouteDestination: View {
             ownModel: MusicOwnModel.shared,
             dataDirectory: viewModel.context.dataDirectory,
             viewModel: viewModel,
-            startsAtMusicSettings: route == nil,
+            startsAtMusicSettings: route == nil && AlohaPluginNavPathStore.shared.settingsStartsAtMusic,
             startsAtRoute: route
         )
     }
@@ -1540,6 +1547,12 @@ final class AlohaPluginNavPathStore: ObservableObject {
     @Published var searchSubmitToken = 0
     @Published var showSettings = false
     @Published var settingsRoute: SettingsRoute?
+    /// Which settings the sheet opens on when no route
+    /// is set: the music-settings buttons open music
+    /// settings, the wide-bar gear opens project
+    /// settings (Jack 2026-12-18 — the gear landed on
+    /// music settings because route == nil meant music).
+    @Published var settingsStartsAtMusic = true
     /// Rebuilt when the chrome bar replaces a non-empty
     /// path wholesale: replacing the showing top does
     /// not take and the stale page resurfaces (same
@@ -1690,7 +1703,7 @@ struct AlohaHomeView: View {
             ownModel: MusicOwnModel.shared,
             dataDirectory: viewModel.context.dataDirectory,
             viewModel: viewModel,
-            startsAtMusicSettings: route == nil,
+            startsAtMusicSettings: route == nil && AlohaPluginNavPathStore.shared.settingsStartsAtMusic,
             startsAtRoute: route
         )
     }
@@ -1711,10 +1724,6 @@ struct AlohaHomeView: View {
     /// address alone shows no shelves.
     private var hasChannelBrowse: Bool {
         AlohaChannelPlugin.isAvailable("qq") || AlohaChannelPlugin.isAvailable("netease")
-            || !MusicSpiderRows(
-                sites: viewModel.subscription.spiderSites,
-                origin: viewModel.subscription.spiderOrigin,
-                marks: MusicSpiderMarks.all()).marked.isEmpty
     }
 
     /// Coda platform plugins with home blocks also show on
@@ -2077,6 +2086,7 @@ struct AlohaHomeView: View {
                     #else
                     Button {
                         settingsRoute = nil
+                        AlohaPluginNavPathStore.shared.settingsStartsAtMusic = true
                         showSettings = true
                     } label: {
                         Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
@@ -2854,6 +2864,7 @@ struct AlohaHomeView: View {
                 #else
                 Button {
                     settingsRoute = nil
+                    AlohaPluginNavPathStore.shared.settingsStartsAtMusic = true
                     showSettings = true
                 } label: {
                     Label(L.string("home.musicSettings"), systemImage: "slider.horizontal.3")
@@ -2912,7 +2923,6 @@ struct AlohaHomeView: View {
         case .kuwo: return L.platformName(.kuwo)
         case .migu: return L.platformName(.migu)
         case .ext: return L.platformName(.ext)
-        case .spider: return L.platformName(.spider)
         }
     }
 }
@@ -3400,7 +3410,6 @@ private struct HistorySavedPlaylistRow: View {
         case .kuwo: source = L.platformName(.kuwo)
         case .migu: source = L.platformName(.migu)
         case .ext: source = L.platformName(.ext)
-        case .spider: source = L.platformName(.spider)
         }
         return [String(format: L.string("home.tracksCount"), playlist.tracks.count), source]
             .joined(separator: " · ")
@@ -4283,7 +4292,7 @@ struct TrackListView: View {
         // is not allowed inside a ViewBuilder — it makes the
         // compiler fail with "failed to produce diagnostic for
         // expression" — so this is a plain `if`.
-        if [.qq, .netease, .kuwo, .migu, .ext, .spider].contains(currentPlaylist.effectiveSource) {
+        if [.qq, .netease, .kuwo, .migu, .ext].contains(currentPlaylist.effectiveSource) {
             Section {
                 Label(L.string("tracklist.sourceNote"), systemImage: "info.circle")
                     .font(.footnote)

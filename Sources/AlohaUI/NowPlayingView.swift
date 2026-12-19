@@ -1791,7 +1791,6 @@ struct SongInfoSheet: View {
         case .kuwo: return L.platformName(.kuwo)
         case .migu: return L.platformName(.migu)
         case .ext: return L.platformName(.ext)
-        case .spider: return L.platformName(.spider)
         }
     }
 }
@@ -2130,7 +2129,14 @@ struct NowPlayingMoreMenu: View, Equatable {
         case turntable
         /// Coda: title3 semibold (the skin frames it 44pt).
         case coda
+        /// Coda wide bottom bar: same menu and glyph, but on
+        /// the bar's light glass — primary ink, no forced
+        /// dark menu (Jack 2026-12-18: button and menu icons
+        /// were white on the light bar, unreadable).
+        case codaBar
     }
+
+    private var isCodaStyle: Bool { labelStyle == .coda || labelStyle == .codaBar }
 
     var body: some View {
         Menu {
@@ -2141,11 +2147,11 @@ struct NowPlayingMoreMenu: View, Equatable {
         // Coda's menu chrome (NowPlayingView.swift:1641-1653)
         // for 简约 only; other skins keep the system menu
         // behaviour and their own accessibility label.
-        .modifier(AlohaCodaMenuStyle(enabled: labelStyle == .coda))
+        .modifier(AlohaCodaMenuStyle(enabled: isCodaStyle, onDark: labelStyle == .coda))
         // Yingxia 1.8.52 (`MusicNowPlayingScreen.swift:362-372`):
         // the menu keeps its written order.
         .menuOrder(.fixed)
-        .accessibilityLabel(labelStyle == .coda
+        .accessibilityLabel(isCodaStyle
                             ? L.string("coda.moreActions")
                             : L.string("player.more"))
     }
@@ -2180,9 +2186,12 @@ struct NowPlayingMoreMenu: View, Equatable {
         case .turntable:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 40, height: 40).contentShape(.rect)
-        case .coda:
+        case .coda, .codaBar:
+            // Primary, not white: the 简约 skin forces a dark
+            // environment (primary = white there), the wide
+            // bar follows the theme (primary = dark on light).
             Image(systemName: "ellipsis").font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .frame(width: 40, height: 40).contentShape(Circle())
         }
     }
@@ -2198,7 +2207,7 @@ struct NowPlayingMoreMenu: View, Equatable {
     /// menu below, unchanged.
     @ViewBuilder
     private var content: some View {
-        if labelStyle == .coda {
+        if isCodaStyle {
             codaContent
             Divider()
             yingxiaContent(coda: true)
@@ -2636,7 +2645,9 @@ struct NowPlayingMoreMenu: View, Equatable {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 20, height: 20)
-                .foregroundStyle(.white)
+                // Primary: white in the 简约 dark menu, dark
+                // in the wide bar's light menu.
+                .foregroundStyle(.primary)
         }
     }
 
@@ -2878,20 +2889,24 @@ private struct CodaLyricsSourceMenu: View {
     }
 }
 
-/// Coda menu chrome for the 简约 skin only
-/// (NowPlayingView.swift:1641-1653): fixed order, white
-/// tint, forced dark, pressable label, 44pt frame, the
-/// immersiveMoreMenu identifier. Disabled = untouched
-/// system menu for the other four skins.
+/// Coda menu chrome for the 简约 skin (NowPlayingView.swift:
+/// 1641-1653): fixed order, white tint, forced dark,
+/// pressable label, 44pt frame, the immersiveMoreMenu
+/// identifier. The wide bottom bar (onDark false) keeps the
+/// same chrome but primary tint and the ambient scheme, so
+/// menu and submenu icons stay readable on its light glass
+/// (Jack 2026-12-18). Disabled = untouched system menu for
+/// the other four skins.
 private struct AlohaCodaMenuStyle: ViewModifier {
     let enabled: Bool
+    let onDark: Bool
     @ViewBuilder
     func body(content: Content) -> some View {
         if enabled {
             content
                 .menuOrder(.fixed)
-                .tint(.white)
-                .preferredColorScheme(.dark)
+                .tint(onDark ? .white : .primary)
+                .preferredColorScheme(onDark ? .dark : nil)
                 .buttonStyle(AlohaCodaPressableStyle())
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())

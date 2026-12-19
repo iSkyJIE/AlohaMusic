@@ -17,9 +17,6 @@ import Foundation
 // - a platform plugin that also answers foreign songs is
 //   `plugin:<provider>` (`AlohaPluginStreamProvider.id`,
 //   AlohaPluginBrowse.swift:457);
-// - each spider source marked music is `spider:<mark id>`
-//   (`MusicSpiderSite.providerID`), one route on the
-//   `.spider` platform (`MusicSpiderRuntime.swift`).
 //
 // Extensions (`ext:<id>`), servers and local music only play
 // their own songs, so they are not listed and never saved
@@ -80,16 +77,13 @@ public enum MusicPlayOrder {
     /// after the provider it follows there, so a new source
     /// of a kind goes after the others of its kind — or at
     /// the front when it leads the recommended order. A
-    /// saved block entry (`lx` / `spider`, from an order
-    /// saved before each source was placed on its own)
-    /// opens in place into that kind's providers.
+    /// saved block entry (`lx`, from an order saved
+    /// before each source was placed on its own) opens
+    /// in place into that kind's providers.
     public static func merged(_ user: [String], recommended: [String]) -> [String] {
         let expanded = user.flatMap { provider -> [String] in
             if provider == "lx", !recommended.contains("lx") {
                 return recommended.filter { $0.hasPrefix("lx:") }
-            }
-            if provider == "spider", !recommended.contains("spider") {
-                return recommended.filter { $0.hasPrefix("spider:") }
             }
             return [provider]
         }
@@ -211,15 +205,14 @@ public enum MusicPlayOrder {
 
     /// Whether a provider can be asked for another song's
     /// audio and so belongs in the Play Order list
-    /// (Yingxia MusicSearchOrderView.swift:4-9): LX sources,
-    /// spider sources marked music, and plugins. Extensions
+    /// (Yingxia MusicSearchOrderView.swift:4-9): LX sources
+    /// and plugins. Extensions
     /// (`ext:`) only play their own songs and stay out;
     /// which plugins qualify is the caller's call (a plugin
     /// that only plays its own songs, e.g. YouTube, is left
     /// out by the page, not by this test).
     public static func isListable(_ provider: String) -> Bool {
         provider.hasPrefix("lx:")
-            || provider.hasPrefix("spider:")
             || provider.hasPrefix("plugin:")
     }
 }

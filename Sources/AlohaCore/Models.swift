@@ -29,7 +29,7 @@ import Foundation
 /// ID and play by resolving it through the music-source channels
 /// (see SourceResolver). The property is Optional so old saves
 /// (which predate it) decode as nil and default to `.youtube`.
-public enum PlaylistSource: String, Codable, Sendable {
+public enum PlaylistSource: String, Sendable {
     case youtube
     case spotify
     case qq
@@ -38,8 +38,20 @@ public enum PlaylistSource: String, Codable, Sendable {
     case migu
     /// Songs from user-imported music extensions (Phase 4).
     case ext
-    /// Songs from a TVBox source marked music (spider runtime).
-    case spider
+}
+
+// Old saves may name a source that no longer exists (the
+// spider source, removed 2026-12-18): decode it as `.ext`
+// instead of failing the whole playlist/favorites file.
+extension PlaylistSource: Codable {
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = PlaylistSource(rawValue: raw) ?? .ext
+    }
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 /// One video inside a YouTube playlist: the unit of playback.

@@ -289,7 +289,6 @@ struct LyricsPickerView: View {
         case .server: return L.string("music.platform.server")
         case .local: return L.string("music.platform.local")
         case .ext: return L.string("music.platform.ext")
-        case .spider: return L.string("music.platform.spider")
         }
     }
 

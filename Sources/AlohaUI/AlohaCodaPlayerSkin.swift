@@ -324,10 +324,17 @@ struct CodaPlayerSkinView: View {
             let decisionWidth = max(geo.size.width, windowWidth)
             let portraitLayout = decisionWidth < 600
                 || geo.size.height > decisionWidth
-            // Idiom split (NowPlayingView.swift:292-300): phone
-            // landscape and pad split are different layouts.
+            // Every landscape window uses the split layout
+            // (Coda iPadRegularLayout, NowPlayingView.swift:
+            // 875-913): cover, song row and playback controls
+            // in the left column, lyrics panel on the right.
+            // Jack 2026-12-18 directed this for outer, inner
+            // and split-screen landscape alike, superseding
+            // Coda's phone-landscape form (controls floating
+            // over the right-hand lyrics, :913-976). Portrait
+            // is unchanged. Short landscape heights take the
+            // compact column plan below.
             let splitLayout = !portraitLayout
-                && UIDevice.current.userInterfaceIdiom != .phone
             controlsAutoHide(
                 ZStack {
                     // Inert-space hit target under everything, so
@@ -344,10 +351,8 @@ struct CodaPlayerSkinView: View {
                     // but our container clip below cropped it.
                     if portraitLayout {
                         portrait(size: geo.size)
-                    } else if splitLayout {
-                        iPadRegularLayout(size: geo.size)
                     } else {
-                        phoneRegularLayout(size: geo.size)
+                        iPadRegularLayout(size: geo.size)
                     }
                     if let store = player.lyricsStore {
                         Color.clear.frame(width: 0, height: 0)
@@ -1003,7 +1008,15 @@ struct CodaPlayerSkinView: View {
                 panelContent(page: panel, animated: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: .topLeading)
-                HStack {
+                HStack(spacing: 8) {
+                    if !plan.showsLeftFooter {
+                        // Compact landscape: the left column has
+                        // no room for its footer, so the device
+                        // and panel buttons sit in this footer
+                        // beside the annotation buttons.
+                        AlohaPlaybackDeviceButton()
+                        panelButtons(allowsArtwork: false, split: true)
+                    }
                     Spacer(minLength: 0)
                     annotationButtons(vertical: false)
                 }
@@ -1031,7 +1044,7 @@ struct CodaPlayerSkinView: View {
                                        columnWidth: CGFloat) -> some View {
         let controlsWidth = plan.controlsWidth
         let trackHeight = 7 * min(1.1, plan.scale)
-        let metadataScale = plan.scale * metadataHeight / 56
+        let metadataScale = max(plan.scale, 0.85) * metadataHeight / 56
         return VStack(spacing: 0) {
             Color.clear.frame(height: plan.topPadding)
             landscapeArtwork(size: plan.coverSize)
@@ -1055,23 +1068,27 @@ struct CodaPlayerSkinView: View {
                 .padding(.bottom, plan.progressGap)
                 transport(width: controlsWidth, height: plan.transportHeight,
                           maxGlyphScale: plan.scale)
-                AlohaCodaVolumeRow(rowHeight: plan.volumeHeight,
-                                   trackHeight: trackHeight,
-                                   onInteractionChange: setControlsInteraction)
-                    .padding(.top, plan.transportGap)
+                if plan.showsVolume {
+                    AlohaCodaVolumeRow(rowHeight: plan.volumeHeight,
+                                       trackHeight: trackHeight,
+                                       onInteractionChange: setControlsInteraction)
+                        .padding(.top, plan.transportGap)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(width: controlsWidth)
             Spacer(minLength: 16)
-            HStack {
-                AlohaPlaybackDeviceButton()
-                    .layoutPriority(-1)
-                Spacer(minLength: 0)
-                panelButtons(allowsArtwork: false, split: true)
+            if plan.showsLeftFooter {
+                HStack {
+                    AlohaPlaybackDeviceButton()
+                        .layoutPriority(-1)
+                    Spacer(minLength: 0)
+                    panelButtons(allowsArtwork: false, split: true)
+                }
+                .frame(width: controlsWidth, height: 44)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("splitPlayerLeftFooter")
             }
-            .frame(width: controlsWidth, height: 44)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("splitPlayerLeftFooter")
         }
         .frame(width: columnWidth)
     }
@@ -4561,9 +4578,16 @@ private struct AlohaSplitColumnPlan: Equatable {
     let transportGap: CGFloat
     let topPadding: CGFloat
     let footerGap: CGFloat
+    /// Short landscape (Duo outer): volume row and the left
+    /// footer give way so cover + controls fit the height,
+    /// as Coda's plan hides volume on short windows
+    /// (NowPlayingSplitGeometry.swift, allowsHidingVolume).
+    let showsVolume: Bool
+    let showsLeftFooter: Bool
+    private let controlsWidthValue: CGFloat
 
     var footerHeight: CGFloat { Self.footerHeight }
-    var controlsWidth: CGFloat { coverSize }
+    var controlsWidth: CGFloat { controlsWidthValue }
 
     init(size: CGSize, metadataHeight: CGFloat = Self.baseMetadataHeight) {
         let base = AlohaSplitGeometry(size: size, reservedLeftHeight: 0)
@@ -4572,15 +4596,26 @@ private struct AlohaSplitColumnPlan: Equatable {
         let preferredInset = min(72, max(24, size.width * 0.05))
         let minimumInset = min(preferredInset, max(32, size.width * 0.03))
 
+        // Compact when the content height cannot carry the
+        // iPad column at its minimum scale with a usable
+        // cover (Duo outer landscape).
+        let compact = content < 520
         func stack(_ s: CGFloat) -> CGFloat {
             let rows = metadataHeight + Self.baseProgressHeight
-                + Self.baseTransportHeight + Self.baseVolumeHeight
+                + Self.baseTransportHeight
+                + (compact ? 0 : Self.baseVolumeHeight)
             let gaps = Self.baseArtworkGap + Self.baseMetadataGap
-                + Self.baseProgressGap + Self.baseTransportGap
-            return (rows + gaps) * s + Self.minimumFooterGap + Self.footerHeight
+                + Self.baseProgressGap
+                + (compact ? 0 : Self.baseTransportGap)
+            let gapScale = compact ? s * 0.45 : s
+            return rows * s + gaps * gapScale
+                + (compact ? 0 : Self.minimumFooterGap + Self.footerHeight)
         }
         func clampScale(_ cover: CGFloat) -> CGFloat {
-            min(Self.maximumScale, max(Self.minimumScale, cover / Self.referenceCover))
+            if compact {
+                return min(0.78, max(0.58, content / 430))
+            }
+            return min(Self.maximumScale, max(Self.minimumScale, cover / Self.referenceCover))
         }
         func cover(scale s: CGFloat) -> CGFloat {
             let heightLimit = content - stack(s)
@@ -4601,11 +4636,13 @@ private struct AlohaSplitColumnPlan: Equatable {
         let coverSize = cover(scale: s)
         let surplus = max(0, content - coverSize - stack(s))
         let baseGaps = (Self.baseArtworkGap + Self.baseMetadataGap
-            + Self.baseProgressGap + Self.baseTransportGap) * s
+            + Self.baseProgressGap
+            + (compact ? 0 : Self.baseTransportGap))
+            * (compact ? s * 0.45 : s)
         let gapGrowth = baseGaps > 0
             ? min(surplus * Self.gapSurplusShare,
                   baseGaps * Self.maximumGapGrowth) / baseGaps : 0
-        let gapScale = s * (1 + gapGrowth)
+        let gapScale = (compact ? s * 0.45 : s) * (1 + gapGrowth)
         let remaining = surplus - baseGaps * gapGrowth
 
         self.geometry = AlohaSplitGeometry(
@@ -4616,13 +4653,20 @@ private struct AlohaSplitColumnPlan: Equatable {
         self.metadataHeight = metadataHeight * s
         self.progressHeight = Self.baseProgressHeight * s
         self.transportHeight = Self.baseTransportHeight * s
-        self.volumeHeight = Self.baseVolumeHeight * s
+        self.volumeHeight = compact ? 0 : Self.baseVolumeHeight * s
         self.artworkGap = Self.baseArtworkGap * gapScale
         self.metadataGap = Self.baseMetadataGap * gapScale
         self.progressGap = Self.baseProgressGap * gapScale
-        self.transportGap = Self.baseTransportGap * gapScale
+        self.transportGap = compact ? 0 : Self.baseTransportGap * gapScale
         self.topPadding = remaining * 0.5
-        self.footerGap = Self.minimumFooterGap + remaining * 0.5
+        self.footerGap = (compact ? 0 : Self.minimumFooterGap) + remaining * 0.5
+        self.showsVolume = !compact
+        self.showsLeftFooter = !compact
+        // Compact controls span the left column, wider than
+        // the height-limited cover; otherwise they match it.
+        self.controlsWidthValue = compact
+            ? max(0, min(half - 40, 300))
+            : coverSize
     }
 }
 
@@ -8582,7 +8626,6 @@ struct AlohaSourcePickerSheet: View {
         case .migu: return L.string("music.platform.migu")
         case .kuwo: return L.string("music.platform.kuwo")
         case .ext: return L.string("music.platform.ext")
-        case .spider: return L.string("music.platform.spider")
         case .server: return L.string("music.platform.server")
         case .local: return L.string("music.platform.local")
         }

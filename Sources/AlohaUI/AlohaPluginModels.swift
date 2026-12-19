@@ -74,6 +74,14 @@ struct AlohaPluginArtist: Identifiable, Hashable, Sendable {
     var name: String
     var coverURL: URL?
     var description: String? = nil
+    /// Coda ArtistSummary alias / musicSize / albumSize
+    /// (Models.swift:300-324), read when the plugin
+    /// returns them; the hero subtitle is the alias and
+    /// the metadata line the catalog counts
+    /// (ArtistDetailView.swift:204-223).
+    var alias: [String] = []
+    var musicSize: Int = 0
+    var albumSize: Int = 0
     var provider: String
 }
 
@@ -188,8 +196,16 @@ enum AlohaPluginModels {
 
     static func artist(_ value: AlohaJSONValue, provider: String) -> AlohaPluginArtist? {
         guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        let alias: [String] = switch object["alias"] ?? object["aliases"] {
+        case .array(let list): list.compactMap { $0.string }.filter { !$0.isEmpty }
+        case .string(let text): text.isEmpty ? [] : [text]
+        default: []
+        }
         return AlohaPluginArtist(id: id, name: object["name"]?.string ?? "", coverURL: url(object["coverUrl"]),
-                                 description: object["description"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+                                 description: (object["description"] ?? object["briefDesc"])?.string.flatMap { $0.isEmpty ? nil : $0 },
+                                 alias: alias,
+                                 musicSize: object["musicSize"]?.int ?? object["songCount"]?.int ?? object["trackCount"]?.int ?? 0,
+                                 albumSize: object["albumSize"]?.int ?? object["albumCount"]?.int ?? 0,
                                  provider: provider)
     }
 

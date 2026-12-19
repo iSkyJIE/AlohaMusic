@@ -55,19 +55,12 @@ public protocol MusicStreamProvider: Sendable {
     /// artist (LX Music sources). Providers that resolve by ID
     /// only use the default, which forwards to the base method.
     func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream
-    /// Whether this provider plays this song ID at all
-    /// (Yingxia `MusicStreamProvider.serves`,
-    /// `MusicResolution.swift:340-348`): a spider song
-    /// belongs to one marked source, so another source's
-    /// provider is never asked for it. Default: yes.
-    func serves(_ songID: String, platform: MusicPlatform) -> Bool
 }
 
 extension MusicStreamProvider {
     public func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
         try await resolve(songID, platform: platform, quality: quality, key: key)
     }
-    public func serves(_ songID: String, platform: MusicPlatform) -> Bool { true }
 }
 
 // MARK: - Shared HTTP
@@ -642,16 +635,6 @@ public actor SourceResolver {
     ) async throws -> ResolvedSource {
         let deadline = Date().addingTimeInterval(timeout)
         let quality = preference.requested
-        // A spider source switched off in the play order is
-        // no longer asked for other songs; its own still
-        // play (Yingxia `ownSongsOnly`,
-        // `MusicResolution.swift:424-425`).
-        var disabledProviders = disabledProviders
-        if let track, track.effectiveSource == .spider,
-           let songID = trackIDs[.spider],
-           let parts = MusicSpiderReference.decode(songID) {
-            disabledProviders.remove("spider:" + parts[1])
-        }
         // Usable routes, in subscription order: a provider that
         // exists, covers the platform, has an ID for it, and is
         // not disabled. A chosen channel goes first (the Channels
@@ -983,8 +966,7 @@ public actor SourceResolver {
             guard !disabledProviders.contains(route.provider),
                   let songID = trackIDs[route.platform],
                   let provider = providers[route.provider],
-                  provider.platforms.contains(route.platform),
-                  provider.serves(songID, platform: route.platform) else { continue }
+                  provider.platforms.contains(route.platform) else { continue }
             listed.append(MusicCandidate(route: route, songID: songID))
         }
         return listed

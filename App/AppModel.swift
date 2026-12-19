@@ -66,6 +66,9 @@ final class AppModel: ObservableObject {
         // once with the shared player; the settings toggles decide
         // whether anything shows.
         MusicPictureLyrics.shared.start(viewModel.player)
+        // Home-screen widgets (App/WidgetPublisher.swift): publish
+        // now playing to the App Group, execute widget buttons.
+        AlohaWidgetPublisher.shared.start(player: viewModel.player, settingsStore: settingsStore)
         // Wire the listener's own music to Liked Songs: liking a
         // server song stars it on the server.
         MusicOwnModel.install(viewModel)

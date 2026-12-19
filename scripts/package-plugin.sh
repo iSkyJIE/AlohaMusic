@@ -64,6 +64,15 @@ fi
 
 echo "==> Assembling $PLUGIN_DIR ..."
 cp -R "$FRAMEWORK" "$PLUGIN_DIR/"
+# Slim (Jack 2026-12-18, 包越来越大): the host loads the plugin
+# dynamically by entry class (manifest.json / GnoixPluginEntryClass),
+# it never compiles against it, so the compile-time interface
+# (Modules/*.swiftmodule + .swiftdoc, Headers/*-Swift.h) is dead
+# weight in the shipped zip — 3.46 MB compressed of the 15.7 MB
+# plugin in the 2026-12-18 audit. Runtime Swift metadata lives in
+# the binary itself and is untouched.
+rm -rf "$PLUGIN_DIR/AlohaPlugin.framework/Modules" \
+       "$PLUGIN_DIR/AlohaPlugin.framework/Headers"
 cp manifest.json "$PLUGIN_DIR/"
 # The framework's own Info.plist is the embedded-manifest source; make sure
 # the GnoixPlugin* keys from GnoixPlugin-Info.plist are the ones shipped.
@@ -84,7 +93,7 @@ print('packaged manifest + embedded Info.plist agree')
 "
 
 cd "$BUILD_DIR"
-zip -qr "Aloha-${VERSION}.gnoixplugin.zip" "Aloha.gnoixplugin"
+zip -q -9 -r "Aloha-${VERSION}.gnoixplugin.zip" "Aloha.gnoixplugin"
 
 echo
 echo "Done:"

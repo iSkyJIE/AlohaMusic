@@ -6,7 +6,7 @@ import XCTest
 // listener's order of providers over the recommended
 // routes, over Aloha's string provider ids. Scenarios
 // follow Yingxia's MusicSearchOrderTests, rewritten for
-// `lx:<id>` / `plugin:<id>` / `spider:<id>` providers.
+// `lx:<id>` / `plugin:<id>` providers.
 final class MusicPlayOrderTests: XCTestCase {
 
     private func defaults() throws -> UserDefaults {
@@ -85,10 +85,10 @@ final class MusicPlayOrderTests: XCTestCase {
 
     func testBlockEntriesOpenInPlace() {
         let merged = MusicPlayOrder.merged(
-            ["spider", "lx", "plugin:aloha-original"],
-            recommended: ["lx:a", "lx:b", "plugin:aloha-original", "spider:s"])
+            ["lx", "plugin:aloha-original"],
+            recommended: ["lx:a", "lx:b", "plugin:aloha-original"])
         XCTAssertEqual(
-            merged, ["spider:s", "lx:a", "lx:b", "plugin:aloha-original"])
+            merged, ["lx:a", "lx:b", "plugin:aloha-original"])
     }
 
     func testSaveAndReset() throws {
@@ -111,25 +111,25 @@ final class MusicPlayOrderTests: XCTestCase {
     }
 
     func testMovingRows() {
-        let order = ["lx:a", "lx:b", "plugin:aloha-original", "spider:s"]
+        let order = ["lx:a", "lx:b", "plugin:aloha-original", "plugin:other"]
         XCTAssertEqual(
             MusicPlayOrder.moved(order, from: [3], to: 0),
-            ["spider:s", "lx:a", "lx:b", "plugin:aloha-original"])
+            ["plugin:other", "lx:a", "lx:b", "plugin:aloha-original"])
         XCTAssertEqual(
             MusicPlayOrder.moved(order, from: [1], to: 3),
-            ["lx:a", "plugin:aloha-original", "lx:b", "spider:s"])
+            ["lx:a", "plugin:aloha-original", "lx:b", "plugin:other"])
         XCTAssertEqual(MusicPlayOrder.moved(order, from: [9], to: 0), order)
         XCTAssertEqual(MusicPlayOrder.lxOrder(order), ["a", "b"])
     }
 
     func testReorderingASubsetKeepsTheOthersInPlace() {
-        let all = ["lx:a", "plugin:aloha-original", "lx:b", "spider:s"]
+        let all = ["lx:a", "plugin:aloha-original", "lx:b", "plugin:other"]
         XCTAssertEqual(
             MusicPlayOrder.reordered(all, subset: ["lx:b", "lx:a"]),
-            ["lx:b", "plugin:aloha-original", "lx:a", "spider:s"])
+            ["lx:b", "plugin:aloha-original", "lx:a", "plugin:other"])
         XCTAssertEqual(
             MusicPlayOrder.reordered(all, subset: ["gone", "lx:b", "lx:a"]),
-            ["lx:b", "plugin:aloha-original", "lx:a", "spider:s"])
+            ["lx:b", "plugin:aloha-original", "lx:a", "plugin:other"])
     }
 
     func testFollowLXTradesPlacesInTheSavedOrder() throws {
@@ -147,7 +147,7 @@ final class MusicPlayOrderTests: XCTestCase {
     func testListableProviders() {
         XCTAssertTrue(MusicPlayOrder.isListable("lx:a"))
         XCTAssertTrue(MusicPlayOrder.isListable("plugin:aloha-original"))
-        XCTAssertTrue(MusicPlayOrder.isListable("spider:s"))
+        XCTAssertFalse(MusicPlayOrder.isListable("spider:s"))
         XCTAssertFalse(MusicPlayOrder.isListable("ext:e"))
         XCTAssertFalse(MusicPlayOrder.isListable("lx"))
     }

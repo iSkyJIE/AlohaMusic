@@ -240,7 +240,7 @@ if _pbx is not None:
 # 1. pbxproj <-> disk
 pbxproj = open(os.path.join(ROOT, "Aloha.xcodeproj", "project.pbxproj")).read()
 disk_swift = set()
-for sub in ("Sources/AlohaCore", "Sources/AlohaUI", "App"):
+for sub in ("Sources/AlohaCore", "Sources/AlohaUI", "App", "Widgets/Extension", "Widgets/Shared"):
     for name in os.listdir(os.path.join(ROOT, sub)):
         if name.endswith(".swift"):
             disk_swift.add(name)
@@ -354,6 +354,71 @@ if _pbx is not None:
           {os.path.join("App", n) for n in os.listdir(os.path.join(ROOT, "App"))
            if n.endswith(".swift")},
           "app target compiles exactly the App/*.swift files")
+    # Widgets (Yingxia project.yml:80-102 shape): the app compiles
+    # Widgets/Shared (publisher channel) and embeds the appex;
+    # the extension compiles Extension + Shared; the plugin
+    # compiles neither.
+    _widget_src = _target_sources("AlohaWidgets")
+    check(_widget_src == {"Widgets/Extension/AlohaWidgets.swift",
+                          "Widgets/Shared/AlohaWidgetShared.swift"},
+          "widget target compiles Extension + Shared")
+    check("Widgets/Shared/AlohaWidgetShared.swift" in _app_src,
+          "app target compiles Widgets/Shared")
+    check(not {p for p in _plugin_src if p.startswith("Widgets/")},
+          "plugin target excludes Widgets/*")
+    check("com.aloha.music.widgets" in pbxproj, "widget bundle id com.aloha.music.widgets")
+    check("com.apple.product-type.app-extension" in pbxproj, "widget is an app-extension")
+    check("Embed App Extensions" in pbxproj and "AlohaWidgets.appex" in pbxproj,
+          "app embeds AlohaWidgets.appex")
+    check("APPLICATION_EXTENSION_API_ONLY = YES" in pbxproj,
+          "widget is APPLICATION_EXTENSION_API_ONLY")
+    for _rel in ("Widgets/Extension/Info.plist", "Widgets/Extension/AlohaWidgets.entitlements",
+                 "App/WidgetPublisher.swift"):
+        check(os.path.exists(os.path.join(ROOT, _rel)), f"{_rel} exists on disk")
+    _winfo = open(os.path.join(ROOT, "Widgets/Extension/Info.plist")).read()
+    check("com.apple.widgetkit-extension" in _winfo, "widget Info.plist NSExtensionPointIdentifier")
+    for _ent in ("App/Aloha.entitlements", "Widgets/Extension/AlohaWidgets.entitlements"):
+        check("group.com.aloha.music" in open(os.path.join(ROOT, _ent)).read(),
+              f"{_ent} carries the App Group")
+    # Widget 无效果 (Jack 2026-12-18): the unsigned IPA carried
+    # no entitlements blob, so AltStore/SideStore never
+    # provisioned the App Group and TrollStore preserved
+    # nothing; and the granted group is
+    # group.com.aloha.music.<TEAMID>, published as ALTAppGroups.
+    # package-ipa.sh must ad-hoc sign app + appex with the App
+    # Group and assert it, and the shared code must resolve
+    # ALTAppGroups before the literal.
+    _shared = open(os.path.join(ROOT, "Widgets/Shared/AlohaWidgetShared.swift")).read()
+    check("ALTAppGroups" in _shared and "declaredAppGroup" in _shared,
+          "widget shared code resolves ALTAppGroups before the literal group")
+    _pkg = open(os.path.join(ROOT, "scripts/package-ipa.sh")).read()
+    # ID signing (Jack 2026-12-18): non-AltStore Apple-ID
+    # signers rename the group without writing ALTAppGroups,
+    # and suite UserDefaults can stay cached-empty in the
+    # widget process. Resolution must probe candidate groups
+    # by container existence and state must ride a container
+    # file, with a no-container diagnostic on the tile.
+    check("candidateAppGroups" in _shared and "hasSharedContainer" in _shared
+          and "widget-state.json" in _shared and "noSharedContainer" in _shared,
+          "widget probes candidate app groups, file state, no-container diagnostic")
+    check("codesign --force --sign -" in _pkg
+          and "group.com.aloha.music" in _pkg
+          and 'codesign -d --entitlements -' in _pkg,
+          "package-ipa ad-hoc signs app+appex with App Group and asserts it")
+    # Hide-signed-out switch (Jack 2026-12-18): on must hide
+    # signed-out drives even with zero connected — no
+    # connected>0 gate may come back.
+    _drives = open(os.path.join(ROOT, "Sources/AlohaUI/AlohaDrivePages.swift")).read()
+    check("hidesSignedOut && connected" not in _drives
+          and "let shownDrives = hidesSignedOut" in _drives,
+          "hide-signed-out hides with zero connected (no connected>0 gate)")
+    _wkeys = None
+    for _lang in ("en", "zh-Hans", "zh-Hant", "ja", "ko"):
+        _path = os.path.join(ROOT, "Widgets/Resources", f"{_lang}.lproj", "Localizable.strings")
+        _defined = set(re.findall(r'^"([^"]+)" =', open(_path).read(), re.M))
+        if _wkeys is None:
+            _wkeys = _defined
+        check(_defined == _wkeys, f"widget strings parity ({_lang}: {len(_defined)} keys)")
     check(not {p for p in _plugin_src if p.startswith("App/")},
           "plugin target excludes App/*")
     check({"Sources/AlohaUI/AlohaPluginEntry.swift",
@@ -671,6 +736,29 @@ check("pruneDeadFiles" not in store,
       "no startup dead-file sweep in DownloadsStore")
 check("removeDeadSavedFile" not in pvm,
       "no invented tap-time dead-file deletion in the player")
+
+
+# 8. Slim packaging (Jack 2026-12-18, 包越来越大): the shipped
+# plugin must not carry its compile-time interface again
+# (Modules/*.swiftmodule was 3.46 MB compressed), both packages
+# zip at -9, and Kubai motion strips stay at the 4278x138
+# palette form the other 62 strips already use (11 strips had
+# crept in at 5208x168 RGBA, 1.74 MB).
+_plugin_pkg = open(os.path.join(ROOT, "scripts/package-plugin.sh")).read()
+check('rm -rf "$PLUGIN_DIR/AlohaPlugin.framework/Modules"' in _plugin_pkg
+      and '"$PLUGIN_DIR/AlohaPlugin.framework/Headers"' in _plugin_pkg,
+      "package-plugin.sh strips Modules/Headers from the shipped plugin")
+check("zip -q -9 -r" in _plugin_pkg, "plugin zip uses -9")
+_ipa_pkg = open(os.path.join(ROOT, "scripts/package-ipa.sh")).read()
+check("zip -q -9 -ry" in _ipa_pkg, "ipa zip uses -9")
+import glob as _glob
+import struct as _struct
+for _png in _glob.glob(os.path.join(ROOT, "Resources/Kubai.xcassets/k-*.imageset/*.png")):
+    with open(_png, "rb") as _f:
+        _head = _f.read(24)
+    _w, _h = _struct.unpack(">II", _head[16:24])
+    check(_w <= 4278 and _h <= 138,
+          f"Kubai artwork within 4278x138: {os.path.relpath(_png, ROOT)} is {_w}x{_h}")
 
 print()
 if failures:

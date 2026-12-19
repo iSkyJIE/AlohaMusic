@@ -1,3 +1,4 @@
+import AVKit
 import QuartzCore
 import SwiftUI
 #if os(iOS)
@@ -231,9 +232,10 @@ enum AlohaPageSlideDirection {
 /// The one landscape fact every mini-bar surface reads:
 /// the app root's chrome bar, each page's
 /// `alohaPlayerInset`, the Cover Flow modifier/screen
-/// and the plugin's mini host. Read from the window
-/// scene's interface orientation (bounds aspect while
-/// the orientation is still unknown), never from a
+/// and the plugin's mini host. Read from the live
+/// window's bounds aspect (split-screen windows are
+/// portrait halves on a landscape device, Jack
+/// 2026-12-18), never from a
 /// page's own geometry — under a full-screen cover the
 /// presenting hierarchy leaves the window and stops
 /// receiving geometry, so a per-page `width > height`
@@ -250,6 +252,16 @@ enum AlohaPageSlideDirection {
 final class AlohaLandscapeState: ObservableObject {
     static let shared = AlohaLandscapeState()
     @Published private(set) var isLandscape = false
+    /// Coda iPad wide form (MainWindow.swift:491-499
+    /// wideBottomBar, GlassTabBar.swift:449-450): the
+    /// Duo inner display unfolded is a large screen
+    /// like iPad (Jack 2026-12-18), regular in both
+    /// size classes; the outer display landscape is
+    /// regular-width but compact-height (phone form,
+    /// IOSMainWindow.swift:820-823 isPhoneLandscape).
+    /// Read off the live scene traits, never SwiftUI
+    /// @Environment (stale across a fold).
+    @Published private(set) var isWideScreen = false
     private var observers: [NSObjectProtocol] = []
     private var refreshToken = 0
 
@@ -274,16 +286,24 @@ final class AlohaLandscapeState: ObservableObject {
     func refresh() {
         #if os(iOS)
         guard let scene = UIApplication.shared.appWindowScene else { return }
-        let landscape: Bool
-        if scene.interfaceOrientation.isLandscape {
-            landscape = true
-        } else if scene.interfaceOrientation.isPortrait {
-            landscape = false
-        } else {
-            let bounds = scene.coordinateSpace.bounds
-            landscape = bounds.width > bounds.height && bounds.width > 0
-        }
+        // Jack 2026-12-18 split-screen: the window's own
+        // bounds decide, never interfaceOrientation — in
+        // multitasking split view the device/interface is
+        // landscape while this window is a portrait half,
+        // and the bottom bar must take the portrait form.
+        // Window wider than tall = landscape form, taller
+        // than wide = portrait form; geometry-change
+        // refresh() calls make split/fold switches live.
+        let window = scene.keyWindow ?? scene.windows.first
+        let bounds = window?.bounds ?? scene.coordinateSpace.bounds
+        let landscape = bounds.width > bounds.height && bounds.width > 0
         if landscape != isLandscape { isLandscape = landscape }
+        let traits = scene.traitCollection
+        let wide = landscape
+            && traits.horizontalSizeClass == .regular
+            && traits.verticalSizeClass == .regular
+            && bounds.width >= 700
+        if wide != isWideScreen { isWideScreen = wide }
         #endif
     }
 
@@ -302,6 +322,20 @@ final class AlohaLandscapeState: ObservableObject {
             }
         }
     }
+}
+
+/// Coda wide Cover Flow toggle (GlassTabBar.swift:
+/// 716-758 WideTopChromeTrailing, MainWindow.swift:
+/// 464-481 wideFloatingOverlays): on iPad/wide the
+/// Cover Flow switch lives in the top chrome, and
+/// turning it off shows the ordinary page. Phone
+/// landscape has no such toggle (Cover Flow is the
+/// landscape form itself, IOSMainWindow.swift:
+/// 1008-1042), so this only gates the wide form.
+final class AlohaWideCoverFlowState: ObservableObject {
+    static let shared = AlohaWideCoverFlowState()
+    @Published var enabled = true
+    private init() {}
 }
 
 #if os(iOS)
@@ -1300,6 +1334,7 @@ struct AlohaCoverFlowRootOverlay: View {
     var settings: PluginSettings? = nil
     @ObservedObject private var center = AlohaCoverFlowCenter.shared
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @ObservedObject private var wideCoverFlow = AlohaWideCoverFlowState.shared
     @ObservedObject private var collectionsPage = AlohaCollectionsPageState.shared
     @Environment(\.alohaLandscapeChromeAtRoot) private var chromeAtRoot
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1372,6 +1407,7 @@ struct AlohaCoverFlowRootOverlay: View {
         // so a loading album/playlist never shows its
         // portrait page in landscape first.
         guard miniBarStyle == .coda, orientation.isLandscape,
+              !orientation.isWideScreen || wideCoverFlow.enabled,
               let top = center.top else { return nil }
         if top.isDetail {
             return top.allowsEmpty || !top.items.isEmpty ? top : nil
@@ -1512,6 +1548,8 @@ struct AlohaCoverFlowRootOverlay: View {
         // blank screen (Jack 2026-12-16: 旋转空白）.
         .onChange(of: orientation.isLandscape) { _, _ in sync(); armCoverTimeout() }
         .onChange(of: miniBarStyle) { _, _ in sync(); armCoverTimeout() }
+        .onChange(of: wideCoverFlow.enabled) { _, _ in sync(); armCoverTimeout() }
+        .onChange(of: orientation.isWideScreen) { _, _ in sync(); armCoverTimeout() }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
             // Fold / 180° turn: geometry moved while
@@ -1548,13 +1586,14 @@ struct AlohaCoverFlowRootOverlay: View {
     /// one push. A new call supersedes a running turn:
     /// the row then showing becomes the leaving row.
     private func sync() {
-        let key = "\(entry?.owner.uuidString ?? "none")|\(String(describing: expected))|\(orientation.isLandscape)|\(miniBarStyle.rawValue)"
+        let key = "\(entry?.owner.uuidString ?? "none")|\(String(describing: expected))|\(orientation.isLandscape)|\(orientation.isWideScreen)|\(wideCoverFlow.enabled)|\(miniBarStyle.rawValue)"
         guard key != lastSyncKey else { return }
         lastSyncKey = key
         turn += 1
         let token = turn
         // 经典 (Yingxia) / portrait: cut, no Coda push.
-        guard miniBarStyle == .coda, orientation.isLandscape else {
+        guard miniBarStyle == .coda, orientation.isLandscape,
+              !orientation.isWideScreen || wideCoverFlow.enabled else {
             turningTo = nil
             displayed = nil
             leaving = nil
@@ -2076,6 +2115,7 @@ private struct AlohaCoverFlowScreen: View {
 /// height 52 (:412), bottom 12 (:413,532-534).
 struct AlohaLandscapeChromeBar: View {
     let player: PlayerViewModel
+    var viewModel: AlohaViewModel? = nil
     let accent: Color
     let current: AlohaCoverFlowShortcut?
     let onSelect: (AlohaCoverFlowShortcut) -> Void
@@ -2100,12 +2140,21 @@ struct AlohaLandscapeChromeBar: View {
     @State private var leadingGlassScheme: ColorScheme?
     @State private var trailingGlassScheme: ColorScheme?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
 
     private var shown: AlohaCoverFlowShortcut? { chosen ?? current }
+    /// Coda wideBottomBar (MainWindow.swift:491-499):
+    /// usesAdaptivePlayer, horizontalInset 20,
+    /// maxWidth 1360 (GlassTabBar.swift:48). Phone
+    /// landscape keeps the iPhone form untouched.
+    private var usesAdaptivePlayer: Bool { orientation.isWideScreen }
 
     var body: some View {
         GeometryReader { proxy in
-            let cell = Self.cellWidth(forBarWidth: proxy.size.width)
+            let effectiveWidth = usesAdaptivePlayer
+                ? min(proxy.size.width, 1360) : proxy.size.width
+            let cell = Self.cellWidth(forBarWidth: effectiveWidth,
+                                      adaptivePlayer: usesAdaptivePlayer)
             ZStack {
                 // Layer 1 (:476-497).
                 HStack(spacing: 10) {
@@ -2114,9 +2163,15 @@ struct AlohaLandscapeChromeBar: View {
                                        engine: leadingEngine,
                                        glassScheme: $leadingGlassScheme,
                                        onSelect: choose)
-                    AlohaCoverFlowMiniPlayer(player: player,
-                                             presentation: .legacyOverlay)
-                        .frame(maxWidth: .infinity)
+                    Group {
+                        if usesAdaptivePlayer {
+                            AlohaAdaptiveCapsulePlayer(player: player, viewModel: viewModel, accent: accent)
+                        } else {
+                            AlohaCoverFlowMiniPlayer(player: player,
+                                                     presentation: .legacyOverlay)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
                     AlohaChromeCapsule(items: AlohaCoverFlowShortcut.trailing,
                                        selection: shown, cellWidth: cell,
                                        engine: trailingEngine,
@@ -2138,7 +2193,8 @@ struct AlohaLandscapeChromeBar: View {
                 .allowsHitTesting(false)
                 .zIndex(1)
             }
-            .frame(width: proxy.size.width, height: 52)
+            .frame(width: effectiveWidth, height: 52)
+            .frame(maxWidth: .infinity)
         }
         .frame(height: 52)
         // Coda pads inside the bar (GlassTabBar.swift:
@@ -2151,7 +2207,7 @@ struct AlohaLandscapeChromeBar: View {
         // keep Coda's cell width untouched (Jack
         // 2026-12-15). sideInset itself stays for the
         // Cover Flow title/back button (:416-426).
-        .padding(.horizontal, 16)
+        .padding(.horizontal, usesAdaptivePlayer ? 20 : 16)
         .padding(.bottom, 12)
         .onChange(of: current) { _ in chosen = nil }
     }
@@ -2162,11 +2218,16 @@ struct AlohaLandscapeChromeBar: View {
     /// never enables it): share 0.58, clamp 46...68.
     /// The centre's extra room comes from the 16pt
     /// side margins above, not from these cells.
-    private static func cellWidth(forBarWidth width: CGFloat) -> CGFloat {
+    private static func cellWidth(forBarWidth width: CGFloat,
+                                  adaptivePlayer: Bool = false) -> CGFloat {
         let available = width - 10 * 2
         let insets: CGFloat = 4 * 4
-        let cell = (available * 0.58 - insets) / 7
-        return min(max(cell.rounded(), 46), 68)
+        // GlassTabBar.swift:435-442 verbatim: adaptive
+        // wide share 0.46 / maxCell 56, phone 0.58 / 68.
+        let share: CGFloat = adaptivePlayer ? 0.46 : 0.58
+        let maxCell: CGFloat = adaptivePlayer ? 56 : 68
+        let cell = (available * share - insets) / 7
+        return min(max(cell.rounded(), 46), maxCell)
     }
 
     /// GlassTabBar.swift:537-545.
@@ -2176,6 +2237,958 @@ struct AlohaLandscapeChromeBar: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             if chosen == item { chosen = nil }
         }
+    }
+}
+
+
+/// Coda `WideTopChromeTrailing` (GlassTabBar.swift:
+/// 715-761), mounted by wideFloatingOverlays
+/// (MainWindow.swift:464-481) at the top trailing
+/// corner on wide screens only. Coda's conditions
+/// decide which buttons exist (Jack 2026-12-18
+/// 20:49 HST); on top of that Jack asked for swipe
+/// hide/show the same evening (20:50 HST): finger
+/// swipes up hides the pair, swipes down brings it
+/// back — Coda itself never hides it on scroll.
+/// The Cover Flow toggle
+/// shows only where a Cover Flow row is available
+/// (`canToggleCoverFlow`, MainWindow.swift:164-168:
+/// `CoverFlowOverlay.Page.isAvailable`, PhoneCoverFlow
+/// .swift:182-186 — library playlists, collections
+/// albums, song-list pages); the gear shows except
+/// on the settings page (`showsSettingsButton:
+/// !isShowingSettings`, MainWindow.swift:189-191,
+/// 417/469). Appear/disappear is opacity + scale 0.9
+/// on AppAnimation.snappy (Theme.swift:188: spring
+/// response 0.25, dampingFraction 0.8), reduce-motion
+/// aware (GlassTabBar.swift:737/752/758-760). The
+/// root passes its showing shortcut (`expected`, the
+/// same gate the root Cover Flow overlay uses) and
+/// its settings entry (app sheet / plugin sheet).
+struct AlohaWideTopChrome: View {
+    var expected: AlohaCoverFlowShortcut? = nil
+    var showsSettingsButton = true
+    var onOpenSettings: (() -> Void)? = nil
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @ObservedObject private var wideCoverFlow = AlohaWideCoverFlowState.shared
+    @ObservedObject private var center = AlohaCoverFlowCenter.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    /// Swipe-direction hide (Jack 2026-12-18 20:50
+    /// HST), layered over the Coda conditions below:
+    /// which buttons exist is Coda's call, whether the
+    /// pair is currently up is the finger's.
+    @State private var scrollHidden = false
+
+    /// Coda `canToggleCoverFlow` (MainWindow.swift:
+    /// 164-168) in Aloha's publisher terms: a detail
+    /// row on top, or a row published for the showing
+    /// shortcut — the same availability the root
+    /// overlay's `entry` derives, minus the enabled
+    /// gate (the toggle must stay up while Cover Flow
+    /// is off, or it could never be turned back on).
+    private var canToggleCoverFlow: Bool {
+        if let top = center.top, top.isDetail {
+            return top.allowsEmpty || !top.items.isEmpty
+        }
+        guard let expected else { return false }
+        return center.stack.contains {
+            !$0.isDetail && $0.current == expected
+                && ($0.allowsEmpty || !$0.items.isEmpty)
+        }
+    }
+
+    /// Coda `standardStyleIcon` (GlassTabBar.swift:
+    /// 723-725): song-list pages switch back to a
+    /// list, playlist/album grids to a grid. Aloha's
+    /// song-list rows are the detail rows.
+    private var standardStyleIcon: String {
+        center.top?.isDetail == true
+            ? "list.bullet" : "square.grid.2x2"
+    }
+
+    private var snappy: Animation? {
+        reduceMotion ? nil
+            : .spring(response: 0.25, dampingFraction: 0.8)
+    }
+
+    var body: some View {
+        if miniBarStyle == .coda, orientation.isLandscape,
+           orientation.isWideScreen {
+            HStack(spacing: 8) {
+                if canToggleCoverFlow {
+                    Button {
+                        wideCoverFlow.enabled.toggle()
+                    } label: {
+                        Image(systemName: wideCoverFlow.enabled
+                              ? standardStyleIcon : "rectangle.stack")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .glassSurface(.regular.interactive(), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(wideCoverFlow.enabled
+                        ? "切换到一般样式" : "切换到封面流")
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+                if showsSettingsButton, let onOpenSettings {
+                    Button(action: onOpenSettings) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .glassSurface(.regular.interactive(), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.string("settings.title"))
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+            }
+            .padding(.top, 12)
+            .padding(.trailing, 20)
+            .background {
+                AlohaWideChromeSwipeObserver(hidden: $scrollHidden)
+            }
+            .opacity(scrollHidden ? 0 : 1)
+            .offset(y: scrollHidden ? -16 : 0)
+            .allowsHitTesting(!scrollHidden)
+            .animation(snappy, value: canToggleCoverFlow)
+            .animation(snappy, value: wideCoverFlow.enabled)
+            .animation(snappy, value: showsSettingsButton)
+            .animation(snappy, value: scrollHidden)
+            .onChange(of: orientation.isWideScreen) { _, _ in
+                scrollHidden = false
+            }
+            .onChange(of: orientation.isLandscape) { _, _ in
+                scrollHidden = false
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: .topTrailing)
+        }
+    }
+}
+
+/// Swipe-direction observer for the wide top chrome
+/// (Jack 2026-12-18 20:50 HST): a window pan
+/// recognizer that only watches — cancelsTouchesInView
+/// false, no touch delay, simultaneous recognition —
+/// so scrolling and taps behave exactly as if it were
+/// not here (same shape as `KubaiPressObserver`). A
+/// vertical-dominant drag past 24pt hides on finger-up
+/// and shows on finger-down, re-anchoring after each
+/// trigger so reversing mid-drag works; a
+/// horizontal-dominant drag (Cover Flow row) locks the
+/// gesture out. Drags starting on the buttons
+/// themselves never hide them.
+private struct AlohaWideChromeSwipeObserver: UIViewRepresentable {
+    @Binding var hidden: Bool
+
+    final class ObserverView: UIView, UIGestureRecognizerDelegate {
+        var onHiddenChange: ((Bool) -> Void)?
+        private var anchor: CGPoint?
+        private var horizontalLocked = false
+        private var startedOnButtons = false
+        private weak var observedWindow: UIWindow?
+        private lazy var observer: UIPanGestureRecognizer = {
+            let gesture = UIPanGestureRecognizer(
+                target: self, action: #selector(panned(_:)))
+            gesture.cancelsTouchesInView = false
+            gesture.delaysTouchesBegan = false
+            gesture.delaysTouchesEnded = false
+            gesture.delegate = self
+            return gesture
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            if let window {
+                window.addGestureRecognizer(observer)
+                observedWindow = window
+            }
+        }
+
+        func detach() {
+            observedWindow?.removeGestureRecognizer(observer)
+            observedWindow = nil
+            anchor = nil
+            horizontalLocked = false
+            startedOnButtons = false
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func panned(_ gesture: UIPanGestureRecognizer) {
+            guard let window = observedWindow else { return }
+            let location = gesture.location(in: window)
+            switch gesture.state {
+            case .began:
+                anchor = location
+                horizontalLocked = false
+                startedOnButtons = bounds.insetBy(dx: -6, dy: -6)
+                    .contains(gesture.location(in: self))
+            case .changed:
+                guard let anchor, !horizontalLocked else { break }
+                let dx = location.x - anchor.x
+                let dy = location.y - anchor.y
+                if abs(dx) > 24, abs(dx) > abs(dy) {
+                    horizontalLocked = true
+                } else if dy < -24, abs(dy) > abs(dx) {
+                    if !startedOnButtons { onHiddenChange?(true) }
+                    self.anchor = location
+                } else if dy > 24, abs(dy) > abs(dx) {
+                    onHiddenChange?(false)
+                    self.anchor = location
+                }
+            case .ended, .cancelled, .failed:
+                anchor = nil
+                horizontalLocked = false
+                startedOnButtons = false
+            default:
+                break
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        view.onHiddenChange = { hidden = $0 }
+        return view
+    }
+
+    func updateUIView(_ view: ObserverView, context: Context) {
+        view.onHiddenChange = { hidden = $0 }
+    }
+
+    static func dismantleUIView(_ view: ObserverView, coordinator: ()) {
+        view.detach()
+    }
+}
+
+/// Coda `AdaptiveCapsulePlayerBar` (PlayerBar.swift:
+/// 23-95): wide centre player — Apple Music split at
+/// centre width >= 420, full transport (shuffle/
+/// repeat) >= 520, panel buttons >= 480, slim
+/// progress scrubber along the capsule bottom
+/// (:143-214). Panel buttons toggle the right-side
+/// lyrics/queue panel in place (PlayerBar.swift:
+/// 289-326, Navigation.swift:97-122, Panels.swift:
+/// 5-30 width 320 glass); AirPlay is the system
+/// route picker (CurrentPlaybackDeviceButton).
+/// No FM mode, so no trash button. Glass/zoom/
+/// swipe-up as the phone
+/// mini player (AlohaMiniGlass + zoom source).
+private struct AlohaAdaptiveCapsulePlayer: View {
+    let player: PlayerViewModel
+    var viewModel: AlohaViewModel? = nil
+    let accent: Color
+    @State private var panel: Panel?
+    @State private var menuSheet: MoreMenuSheet?
+    @State private var queueRows: [WideQueueItem] = []
+    @State private var lyricsUserScrolling = false
+    private enum Panel { case lyrics, queue }
+    /// Coda InlineQueueItem (IOSPlaybackQueueView.swift:
+    /// 138-141): distinct identity per occurrence so
+    /// native drag moves the same row throughout.
+    private struct WideQueueItem: Identifiable {
+        let id = UUID()
+        var index: Int
+        var track: PlaylistTrack
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let split = width >= 420
+            HStack(spacing: split ? 4 : 8) {
+                if split {
+                    leftTransport(full: width >= 520)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.trailing, 8)
+                    centerDisplay(more: true)
+                        .frame(maxWidth: .infinity)
+                    rightUtility(panels: width >= 480)
+                        .fixedSize(horizontal: true, vertical: false)
+                } else {
+                    centerDisplay(more: width >= 310)
+                        .frame(maxWidth: .infinity)
+                    compactTrailing
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .padding(.horizontal, split ? 14 : 12)
+            .frame(width: width, height: 52)
+        }
+        .frame(height: 52)
+        .overlay(alignment: .bottomTrailing) {
+            if let panel {
+                panelView(panel)
+                    .offset(y: -64)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(2)
+            }
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: panel)
+        .sheet(item: $menuSheet) { sheet in
+            switch sheet {
+            case .songInfo:
+                SongInfoSheet(player: player)
+            case .lyricsEditor:
+                if let track = player.currentTrack, let store = player.lyricsStore {
+                    LyricsEditorView(store: store, track: track)
+                }
+            case .lyricsPicker:
+                if let track = player.currentTrack, let store = player.lyricsStore {
+                    LyricsPickerView(store: store, track: track, accent: player.themeAccent, amber: player.themeAmber)
+                }
+            case .lyricsAppearance:
+                NavigationStack {
+                    LyricsAppearanceView()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(L.string("settings.done")) { menuSheet = nil }
+                            }
+                        }
+                }
+            case .channels:
+                ChannelsSheet(player: player)
+            case .sourcePicker:
+                AlohaSourcePickerSheet(player: player)
+            case .sound:
+                NavigationStack {
+                    MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber)
+                        .navigationTitle(L.string("sound.title"))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(L.string("settings.done")) { menuSheet = nil }
+                            }
+                        }
+                }
+            }
+        }
+        // Glass as background only, never on the
+        // content: the … Menu lives inside this
+        // capsule, and a Menu presented from inside
+        // interactive glass morphs the whole capsule
+        // into the menu — the mini player vanished
+        // while the menu was up (Jack 2026-12-18).
+        // Background glass keeps the capsule drawn
+        // under the menu; content stays put.
+        .background {
+            Capsule().fill(Color.clear)
+                .modifier(AlohaMiniGlassSurface(shadow: .black.opacity(0.18)))
+                .accessibilityHidden(true)
+        }
+        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
+        // Panel open: swipes inside the lyrics/queue
+        // panel scroll the panel only; the capsule
+        // swipe-up must not open Now Playing through
+        // the overlay (Jack 2026-12-18).
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8).onEnded { value in
+                guard panel == nil,
+                      value.translation.height < -24
+                        || value.predictedEndTranslation.height < -60,
+                      player.currentTrack != nil else { return }
+                player.openNowPlaying()
+            })
+    }
+
+    private func pill(_ icon: String, label: String, size: CGFloat = 13.5,
+                      active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(active ? accent : .primary.opacity(0.85))
+                .frame(width: 30, height: 30)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(accent.opacity(0.16))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(player.currentTrack == nil)
+        .opacity(player.currentTrack == nil ? 0.4 : 1)
+        .accessibilityLabel(label)
+    }
+
+    private func transport(_ icon: String, label: String,
+                           size: CGFloat, width: CGFloat,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: width, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(player.currentTrack == nil)
+        .opacity(player.currentTrack == nil ? 0.4 : 1)
+        .accessibilityLabel(label)
+    }
+
+    private func leftTransport(full: Bool) -> some View {
+        HStack(spacing: 2) {
+            if full {
+                pill("shuffle", label: L.string("nowplaying.shuffle"),
+                     active: player.queue?.isShuffling == true) {
+                    player.toggleShuffle()
+                }
+            }
+            transport("backward.fill", label: L.string("player.previous"),
+                      size: 17, width: 32) { player.previousTrack() }
+            if player.isResolving, !player.isPlaying {
+                ProgressView().tint(.primary).frame(width: 34, height: 36)
+            } else {
+                transport(player.isPlaying ? "pause.fill" : "play.fill",
+                          label: L.string(player.isPlaying ? "player.pause" : "player.play"),
+                          size: 21, width: 34) { player.togglePlayPause() }
+            }
+            transport("forward.fill", label: L.string("player.next"),
+                      size: 17, width: 32) { player.nextTrack() }
+            if full {
+                pill(player.queue?.repeatMode == .one ? "repeat.1" : "repeat",
+                     label: L.string("coda.player.repeatMode"),
+                     active: (player.queue?.repeatMode ?? .off) != .off) {
+                    player.cycleRepeatMode()
+                }
+            }
+        }
+        .frame(height: 52)
+    }
+
+    private var compactTrailing: some View {
+        HStack(spacing: 0) {
+            transport("backward.fill", label: L.string("player.previous"),
+                      size: 17, width: 32) { player.previousTrack() }
+            transport(player.isPlaying ? "pause.fill" : "play.fill",
+                      label: L.string(player.isPlaying ? "player.pause" : "player.play"),
+                      size: 19, width: 32) { player.togglePlayPause() }
+            transport("forward.fill", label: L.string("player.next"),
+                      size: 17, width: 32) { player.nextTrack() }
+        }
+    }
+
+    private func centerDisplay(more: Bool) -> some View {
+        ZStack(alignment: .bottom) {
+            HStack(spacing: 9) {
+                Button {
+                    guard player.currentTrack != nil else { return }
+                    player.openNowPlaying()
+                } label: {
+                    Group {
+                        if let cover = player.currentTrack?.coverURLString.flatMap(URL.init(string:)) {
+                            CachedCoverImage(url: cover) { $0.resizable().scaledToFill() }
+                                placeholder: { Color.primary.opacity(0.14) }
+                        } else {
+                            ZStack {
+                                Color.primary.opacity(0.14)
+                                Image(systemName: "music.note")
+                                    .foregroundStyle(Color.primary.opacity(0.25))
+                            }
+                        }
+                    }
+                    .frame(width: 32, height: 32)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(L.string("coda.openNowPlayingHint"))
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(player.currentTrack?.title ?? L.string("coda.notPlaying"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if player.currentTrack != nil {
+                            Button { player.toggleLikeCurrentTrack() } label: {
+                                Image(systemName: player.isCurrentTrackLiked ? "star.fill" : "star")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(player.isCurrentTrackLiked
+                                        ? Color(red: 0.96, green: 0.75, blue: 0.14)
+                                        : Color.secondary.opacity(0.6))
+                                    .frame(width: 18, height: 18)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    // Coda subtitleText (PlayerBar.swift:
+                    // 218-226): artist — album.
+                    Text(wideSubtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard player.currentTrack != nil else { return }
+                    player.openNowPlaying()
+                }
+                // Coda moreMenuButton (PlayerBar.swift:
+                // 254-272): ellipsis 16.5 in 32x36, dimmed
+                // placeholder with no track.
+                if more {
+                    if let viewModel, player.currentTrack != nil {
+                        NowPlayingMoreMenu(player: player, viewModel: viewModel,
+                                           labelStyle: .codaBar, menuSheet: $menuSheet) {
+                            panel = .lyrics
+                        }
+                        .equatable()
+                        .frame(width: 32, height: 36)
+                    } else {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 36)
+                            .opacity(0.4)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .padding(.bottom, 5)
+            // Slim scrubber (PlayerBar.swift:207-214):
+            // tap/drag seeks, fill follows the theme.
+            GeometryReader { geo in
+                let fraction = player.duration > 0
+                    ? min(max(player.currentTime / player.duration, 0), 1) : 0
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.14))
+                    Capsule().fill(accent)
+                        .frame(width: geo.size.width * fraction)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                    guard player.duration > 0, geo.size.width > 0 else { return }
+                    let f = min(max(value.location.x / geo.size.width, 0), 1)
+                    player.seek(to: player.duration * f)
+                })
+            }
+            .frame(height: 3)
+            .padding(.bottom, 2)
+            .opacity(player.currentTrack == nil ? 0.3 : 1)
+        }
+        .frame(height: 52)
+    }
+
+    private var wideSubtitle: String {
+        guard let track = player.currentTrack else { return "Aloha" }
+        let artist: String = track.displayArtist ?? ""
+        let album: String = (track.album ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !artist.isEmpty, !album.isEmpty {
+            return "\(artist) — \(album)"
+        }
+        return artist.isEmpty ? (album.isEmpty ? "Aloha" : album) : artist
+    }
+
+    private func rightUtility(panels: Bool) -> some View {
+        HStack(spacing: 4) {
+            if panels {
+                pill("quote.bubble", label: L.string("lyrics.title"),
+                     size: 16.5, active: panel == .lyrics) {
+                    panel = panel == .lyrics ? nil : .lyrics
+                }
+                pill("list.bullet", label: L.string("coda.player.queueSplit"),
+                     size: 16.5, active: panel == .queue) {
+                    panel = panel == .queue ? nil : .queue
+                }
+            }
+            AlohaWideRoutePicker(accent: accent)
+                .frame(width: 32, height: 36)
+        }
+        .frame(height: 52)
+    }
+
+    @ViewBuilder
+    private func panelView(_ panel: Panel) -> some View {
+        // Coda Panels.swift: LyricsPanel width 320
+        // (:19), QueuePanel width 340 (:196), header
+        // title + count/contributor + close (:33-57,
+        // :215-239), Divider 0.3.
+        VStack(spacing: 0) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(L.string(panel == .lyrics ? "lyrics.title" : "coda.player.queueSplit"))
+                            .font(.system(size: 15, weight: .semibold))
+                        if panel == .queue {
+                            Text(String(format: L.string("coda.queue.count"),
+                                        player.upNextTracks.count + (player.currentTrack == nil ? 0 : 1)))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    if panel == .lyrics,
+                       let source = player.lyricsStore?.lyrics?.sourceLabel,
+                       !source.isEmpty {
+                        Text(String(format: L.string("wide.lyrics.contributor"), source))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                Spacer()
+                Button { self.panel = nil } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            Divider().opacity(0.3)
+            if panel == .lyrics { lyricsPanel } else { queuePanel }
+        }
+        .frame(width: panel == .lyrics ? 320 : 340, height: 440)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
+    }
+
+    private var lyricsPanel: some View {
+        Group {
+            if let lyrics = player.lyricsStore?.lyrics, !lyrics.lines.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            Color.clear.frame(height: 120)
+                            ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
+                                lyricRow(index: index, line: line)
+                                    .id(index)
+                            }
+                            Color.clear.frame(height: 160)
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    // Coda lyricLine (Panels.swift:139-158):
+                    // active 16 bold primary, inactive 14
+                    // medium secondary at 0.72, translation
+                    // 13/12 under the line, tap seeks.
+                    // Auto-scroll pauses while the user
+                    // scrolls (Panels.swift:84-107).
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 4)
+                            .onChanged { _ in lyricsUserScrolling = true }
+                            .onEnded { _ in
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                                    lyricsUserScrolling = false
+                                    if let index = activeLyricIndex {
+                                        withAnimation(.spring(response: 0.7, dampingFraction: 0.85)) {
+                                            proxy.scrollTo(index, anchor: .center)
+                                        }
+                                    }
+                                }
+                            })
+                    .onChange(of: activeLyricIndex) { index in
+                        guard let index, !lyricsUserScrolling else { return }
+                        withAnimation(.spring(response: 0.7, dampingFraction: 0.85)) {
+                            proxy.scrollTo(index, anchor: .center)
+                        }
+                    }
+                    .onAppear {
+                        guard let index = activeLyricIndex else { return }
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(index, anchor: .center)
+                        }
+                    }
+                }
+            } else if player.currentTrack != nil,
+                      player.lyricsStore?.isLoading != true,
+                      player.lyricsStore?.lyrics != nil {
+                // Coda instrumental empty state
+                // (Panels.swift:108-109).
+                VStack(spacing: 8) {
+                    Image(systemName: "music.quarternote.3")
+                        .font(.system(size: 28)).foregroundStyle(.secondary)
+                    Text(L.string("wide.lyrics.instrumental"))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(L.string("wide.lyrics.enjoy"))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if player.currentTrack != nil {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(L.string("lyrics.loading"))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "quote.bubble")
+                        .font(.system(size: 28)).foregroundStyle(.secondary)
+                    Text(L.string("lyrics.none"))
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func lyricRow(index: Int, line: LyricLine) -> some View {
+        let isActive: Bool = index == activeLyricIndex
+        let translation: String = line.translation ?? ""
+        return Button {
+            player.seek(to: line.time - (player.lyricsStore?.timeOffset ?? 0))
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(line.text)
+                    .font(.system(size: isActive ? 16 : 14,
+                                  weight: isActive ? .bold : .medium))
+                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                    .multilineTextAlignment(.leading)
+                if !translation.isEmpty {
+                    Text(translation)
+                        .font(.system(size: isActive ? 13 : 12))
+                        .foregroundStyle(isActive ? Color.secondary : Color.secondary.opacity(0.7))
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .opacity(isActive ? 1 : 0.72)
+        }
+        .buttonStyle(.plain)
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isActive)
+    }
+
+    private var activeLyricIndex: Int? {
+        guard let lyrics = player.lyricsStore?.lyrics, lyrics.synced else { return nil }
+        return lyrics.lineIndex(at: player.currentTime + (player.lyricsStore?.timeOffset ?? 0))
+    }
+
+    // Coda QueuePanel (Panels.swift:160-252) with the
+    // iOS queue's drag/delete (IOSPlaybackQueueView
+    // .swift:24-40 onMove, :110-116 remove, editMode
+    // active): 正在播放 current row (not removable,
+    // Panels.swift:281-292), 即将播放 upcoming rows
+    // drag to reorder for real, swipe/context removes
+    // that occurrence only.
+    private var queuePanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let current = player.currentTrack {
+                sectionLabel(L.string("nowplaying.playingNow"))
+                queueRow(track: current, isCurrent: true, upcomingIndex: nil)
+                    .padding(.horizontal, 12)
+                if !queueRows.isEmpty {
+                    sectionLabel(L.string("nowplaying.upNext"))
+                        .padding(.top, 10)
+                }
+                List {
+                    ForEach(Array(queueRows.enumerated()), id: \.element.id) { offset, item in
+                        queueRow(track: item.track, isCurrent: false,
+                                 upcomingIndex: offset)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 28))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    removeQueueRow(at: offset)
+                                } label: {
+                                    Label(L.string("lx.delete"), systemImage: "trash")
+                                }
+                            }
+                    }
+                    .onMove { offsets, destination in
+                        if player.moveUpNext(fromOffsets: offsets, toOffset: destination) {
+                            queueRows.move(fromOffsets: offsets, toOffset: destination)
+                            reconcileQueueRows()
+                        } else {
+                            reconcileQueueRows()
+                        }
+                    }
+                    if queueRows.isEmpty {
+                        Text(L.string("wide.queue.noUpNext"))
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 80)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.editMode, .constant(.active))
+                // The system reorder handle is drawn at the
+                // List's own trailing edge, ignoring
+                // listRowInsets; inset the whole List so
+                // the handle (and duration) sit >=16pt
+                // inside the panel frame.
+                .padding(.trailing, 16)
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 28)).foregroundStyle(.secondary)
+                    Text(L.string("wide.queue.empty"))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(L.string("wide.queue.emptyHint"))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(.top, 6)
+        .onAppear { reconcileQueueRows() }
+        .onChange(of: player.upNextTracks.map { $0.index }) { _ in
+            reconcileQueueRows()
+        }
+    }
+
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 4)
+    }
+
+    /// Coda reconcile (IOSPlaybackQueueView.swift:
+    /// 73-87): keep row identity per occurrence.
+    private func reconcileQueueRows() {
+        var available = Dictionary(grouping: queueRows, by: { $0.track.videoId })
+        queueRows = player.upNextTracks.map { entry in
+            if var matches = available[entry.track.videoId], !matches.isEmpty {
+                var item = matches.removeFirst()
+                available[entry.track.videoId] = matches
+                item.index = entry.index
+                item.track = entry.track
+                return item
+            }
+            return WideQueueItem(index: entry.index, track: entry.track)
+        }
+    }
+
+    private func removeQueueRow(at offset: Int) {
+        guard queueRows.indices.contains(offset) else { return }
+        player.removeUpNext(trackIndex: queueRows[offset].index)
+        reconcileQueueRows()
+    }
+
+    private func queueRow(track: PlaylistTrack, isCurrent: Bool,
+                          upcomingIndex: Int?) -> some View {
+        let artistText: String = track.displayArtist ?? L.string("player.unknownArtist")
+        let titleColor: Color = isCurrent ? accent : .primary
+        let durationText: String = track.durationSeconds.map { seconds in
+            let total = Int(seconds)
+            return String(format: "%d:%02d", total / 60, total % 60)
+        } ?? ""
+        return HStack(spacing: 8) {
+            Button {
+                guard !isCurrent, let upcomingIndex,
+                      queueRows.indices.contains(upcomingIndex) else { return }
+                player.playTrack(at: queueRows[upcomingIndex].index)
+            } label: {
+                HStack(spacing: 10) {
+                    Group {
+                        if let cover = track.coverURLString.flatMap(URL.init(string:)) {
+                            CachedCoverImage(url: cover) { $0.resizable().scaledToFill() }
+                                placeholder: { Color.primary.opacity(0.14) }
+                        } else {
+                            Color.primary.opacity(0.14)
+                        }
+                    }
+                    .frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(titleColor)
+                            .lineLimit(1)
+                        Text(artistText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            ZStack {
+                if isCurrent {
+                    Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accent)
+                } else if !durationText.isEmpty {
+                    Text(durationText)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(width: 36)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let upcomingIndex {
+                Button(role: .destructive) {
+                    removeQueueRow(at: upcomingIndex)
+                } label: {
+                    Label(L.string("wide.queue.removeFromUpNext"),
+                          systemImage: "minus.circle")
+                }
+            }
+        }
+        .accessibilityAction(named: Text(L.string("wide.queue.moveUp"))) {
+            if let upcomingIndex, upcomingIndex > 0 {
+                moveQueueRow(at: upcomingIndex, to: upcomingIndex - 1)
+            }
+        }
+        .accessibilityAction(named: Text(L.string("wide.queue.moveDown"))) {
+            if let upcomingIndex, upcomingIndex + 1 < queueRows.count {
+                moveQueueRow(at: upcomingIndex, to: upcomingIndex + 2)
+            }
+        }
+    }
+
+    private func moveQueueRow(at index: Int, to destination: Int) {
+        let offsets = IndexSet(integer: index)
+        if player.moveUpNext(fromOffsets: offsets, toOffset: destination) {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                queueRows.move(fromOffsets: offsets, toOffset: destination)
+            }
+            reconcileQueueRows()
+        }
+    }
+}
+
+/// System AirPlay route picker (Coda
+/// CurrentPlaybackDeviceButton, PlayerBar.swift:
+/// 310-317): shows the current output device state,
+/// tap opens the system route list.
+private struct AlohaWideRoutePicker: UIViewRepresentable {
+    let accent: Color
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = .label
+        view.activeTintColor = UIColor(accent)
+        view.prioritizesVideoDevices = false
+        return view
+    }
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.activeTintColor = UIColor(accent)
     }
 }
 

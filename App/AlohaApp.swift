@@ -27,6 +27,7 @@ import UIKit
 @main
 struct AlohaApp: App {
     @StateObject private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -45,6 +46,25 @@ struct AlohaApp: App {
             // Platform plugins (Coda 0.1.6 PluginManager):
             // load the registry and start enabled plugins.
             .task { await AlohaPluginManager.shared.bootstrap() }
+            // Widget tap (aloha://nowplaying): open the full
+            // player when a track is loaded.
+            // Widgets (Yingxia TVBoxApp.swift:176): leaving the
+            // screen flushes the now-playing snapshot and reloads
+            // at once, so a song started right before Home shows
+            // on the tile instead of the launch snapshot; coming
+            // back publishes whatever changed while away.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    AlohaWidgetPublisher.shared.flush()
+                } else if phase == .active {
+                    AlohaWidgetPublisher.shared.publishNow()
+                }
+            }
+            .onOpenURL { url in
+                guard url.scheme == "aloha", url.host == "nowplaying",
+                      model.viewModel.player.currentTrack != nil else { return }
+                model.viewModel.player.nowPlayingPresented = true
+            }
         }
     }
 }
@@ -131,6 +151,15 @@ private struct AlohaMainNavigation: View {
     /// 云盘 login gate sheet (Coda showLogin,
     /// IOSMainWindow.swift:906,1299-1301).
     @State private var showCloudLogin = false
+    /// Gear settings sheet (Jack 2026-12-18): presented
+    /// over the showing page, so closing it returns to
+    /// exactly that page. Pushing settings into More
+    /// replaced More's path — back landed on the More
+    /// list (or, with a stale folded top rebuilt under
+    /// it, a blank page), never the page the gear was
+    /// tapped on.
+    @State private var showGearSettings = false
+    @State private var gearSettingsPath = NavigationPath()
     @StateObject private var cloudLoginSession = AlohaPlatformLoginSession()
 
     private var landscapeShortcut: AlohaCoverFlowShortcut? {
@@ -377,6 +406,38 @@ private struct AlohaMainNavigation: View {
                                       rootBack: landscapeBackAction,
                                       settings: viewModel.settingsStore.settings)
         }
+        // Gear (Coda WideTopChromeTrailing): settings
+        // over the showing page as its own stack, as
+        // the plugin presents it — Done/swipe returns
+        // to the page the gear was tapped on, with its
+        // stack untouched underneath.
+        // Coda conditions (GlassTabBar.swift:715-761):
+        // gear hidden on the settings page itself
+        // (showsSettingsButton: !isShowingSettings,
+        // MainWindow.swift:189-191) — the settings tab,
+        // settings folded into More, or the gear sheet.
+        .overlay {
+            AlohaWideTopChrome(
+                expected: landscapeShortcut,
+                showsSettingsButton: selection != .settings
+                    && !showGearSettings
+                    && !(selection == .more
+                         && moreShortcutTarget == .settings
+                         && (paths[.more]?.count ?? 0) > 0),
+                onOpenSettings: { showGearSettings = true })
+        }
+        .sheet(isPresented: $showGearSettings,
+               onDismiss: { gearSettingsPath = NavigationPath() }) {
+            NavigationStack(path: $gearSettingsPath) {
+                settingsPage(path: $gearSettingsPath)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(L.string("settings.done")) { showGearSettings = false }
+                        }
+                    }
+            }
+            .tint(viewModel.settingsStore.settings.themeAccent)
+        }
         .overlay {
             if showsChromeBar {
                 // LandscapeChromeBar.sideInset verbatim
@@ -394,7 +455,7 @@ private struct AlohaMainNavigation: View {
                 ZStack {
                     Color.clear
                     AlohaLandscapeChromeBar(
-                        player: viewModel.player,
+                        player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         current: landscapeShortcut,
                         onSelect: applyCoverFlowShortcut)
@@ -403,11 +464,10 @@ private struct AlohaMainNavigation: View {
                 .ignoresSafeArea()
             }
         }
-        // Geometry only refreshes the shared window
-        // read (a Duo fold); portrait/landscape itself
-        // comes from the scene orientation, so the
+        // Geometry refreshes the shared window-bounds
+        // read (Duo fold, split-screen resize), so the
         // chrome bar comes down and the tab bar/sidebar
-        // returns the moment the window turns back.
+        // returns the moment the window turns portrait.
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
         }

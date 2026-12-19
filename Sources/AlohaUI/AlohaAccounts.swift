@@ -505,6 +505,9 @@ struct AlohaAccountCardsSection: View {
     /// (MusicAccountsSection.swift:7-9), shown by the
     /// presenter alert (:381-383).
     @State private var errorMessage: String?
+    /// Section width for the wide two-column card grid
+    /// (Jack 2026-12-18: 横屏宽屏卡片太长, 分两列).
+    @State private var sectionWidth: CGFloat = 0
 
     /// Card entries: 原始 (aloha-channels) collapses its
     /// five sources into ONE card (Jack 2026-12-12); every
@@ -548,12 +551,20 @@ struct AlohaAccountCardsSection: View {
         VStack(alignment: .leading, spacing: 12) {
             // One card per platform (Coda cardsSection :60-82,
             // AccountCardEntry.all AccountSwitcherCard.swift:163-172:
-            // saved account card, else guest card).
-            ForEach(cardEntries) { entry in
-                if entry.isGroup {
-                    groupCard(entry)
-                } else if let source = entry.sources.first {
-                    card(source)
+            // saved account card, else guest card). Wide
+            // windows (>=700pt) lay the cards out in two
+            // columns (Jack 2026-12-18); narrow stays one.
+            LazyVGrid(columns: sectionWidth >= 700
+                        ? [GridItem(.flexible(), spacing: 12, alignment: .top),
+                           GridItem(.flexible(), spacing: 12, alignment: .top)]
+                        : [GridItem(.flexible(), spacing: 12, alignment: .top)],
+                      alignment: .leading, spacing: 12) {
+                ForEach(cardEntries) { entry in
+                    if entry.isGroup {
+                        groupCard(entry)
+                    } else if let source = entry.sources.first {
+                        card(source)
+                    }
                 }
             }
             // Actions group (Coda actionsSection :104-144):
@@ -601,6 +612,13 @@ struct AlohaAccountCardsSection: View {
                 }
             }
             .background { Color.clear.contentPanel(cornerRadius: 22) }
+            }
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { sectionWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { sectionWidth = $0 }
             }
         }
         .sheet(item: Binding(get: { loginSource.map(LoginRequest.init) },

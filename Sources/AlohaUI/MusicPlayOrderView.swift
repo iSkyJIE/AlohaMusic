@@ -13,10 +13,6 @@ import SwiftUI
 // local music and extensions only play their own songs, so
 // they aren't listed (Yingxia :9); a plugin that only plays
 // its own songs (YouTube) is left out for the same reason.
-// Each spider source marked music is a row of its own
-// (Yingxia `MusicSearchOrderView.swift:4-9`); switched off
-// it is no longer asked for other songs, its own still
-// play (Yingxia `ownSongsOnly`, `MusicResolution.swift:424-425`).
 //
 // Nothing is saved until a row moves, so the recommended
 // order — the order `PlayerViewModel.resolver(for:)`
@@ -168,13 +164,6 @@ final class AlohaPlayOrderModel: ObservableObject {
                     : [.qq, .netease, .kuwo, .migu],
                 needsKey: official && needsOfficialKey))
         }
-        for spider in MusicSpiderRegistry.shared.all {
-            result.append(AlohaPlayOrderEntry(
-                provider: spider.providerID,
-                name: spider.name,
-                kindTag: L.string("sources.playOrder.kind.spider"),
-                platforms: [.spider]))
-        }
         return result
     }
 
@@ -308,9 +297,7 @@ struct AlohaPlayOrderSection: View {
         Group {
             if model.entries.isEmpty {
                 // No Yingxia empty state exists for this page
-                // (its channels are always there); the shape
-                // is the spider page's empty state
-                // (MusicSourcePages.swift:199-224).
+                // (its channels are always there).
                 Section {
                     AlohaMusicSourceEmptyState(
                         artwork: "k-sort-indigo",

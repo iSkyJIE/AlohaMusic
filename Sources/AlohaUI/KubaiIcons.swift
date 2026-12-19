@@ -68,6 +68,12 @@ enum IconStyle: String, CaseIterable, Identifiable {
         "search": "magnifyingglass", "server": "server.rack", "settings": "gearshape.fill", "sort": "arrow.up.arrow.down",
         "share": "square.and.arrow.up", "sliders": "slider.horizontal.3", "trash": "trash.fill",
         "type": "textformat", "user-round": "person.crop.circle.fill", "wand": "wand.and.stars",
+        // Local Files + Manage rows (Yingxia
+        // SourcesLibraryView.swift:1795,1799-1800,1809-1810,
+        // 1816,1818 plainSymbols).
+        "eye-off": "eye.slash.fill", "image": "photo.fill", "key-round": "key.fill",
+        "play": "play.fill", "plus-square": "plus.square.fill", "smartphone": "iphone",
+        "toggle": "switch.2",
     ]
 
     /// Motion strips shipped in Kubai.xcassets: every Kubai
@@ -126,7 +132,14 @@ enum IconStyle: String, CaseIterable, Identifiable {
         // k-hard-drive-gray (SettingsView.swift:648,685),
         // list k-list-blue (SettingsView.swift:698).
         "k-server-teal", "k-user-round-indigo", "k-package-purple",
+        "k-hard-drive-orange", "k-archive-mint", "k-cloud-sun-red", "k-database-green", "k-sun-yellow", "k-cloud-teal", "k-cloud-indigo", "k-zap-cyan",
         "k-hard-drive-gray", "k-list-blue",
+        // Local Files + Manage artwork copied from Yingxia
+        // Assets.xcassets/Kubai with its -motion strips
+        // (eye-off-teal / play-cyan / plus-square-gray;
+        // image-blue / key-round-orange / smartphone-blue /
+        // toggle-green are static-only in Yingxia too).
+        "k-eye-off-teal", "k-play-cyan", "k-plus-square-gray",
         // The other 40 k- artwork Aloha draws, captured
         // 2026-12-17 from kubai087/kubai-icons the way
         // Yingxia captured its own strips
@@ -272,6 +285,31 @@ extension EnvironmentValues {
     var iconActive: Bool {
         get { self[IconActiveKey.self] }
         set { self[IconActiveKey.self] = newValue }
+    }
+}
+
+/// Yingxia `LineIcon` (App/SourcesLibraryView.swift:
+/// 1723-1739): a chip's Kubai line glyph (`l-` artwork,
+/// template-tinted by the chip), or its plain SF Symbol
+/// in the system icon style (`IconStyle.symbol(for:)`,
+/// whose plainSymbols already map grid / cloud /
+/// user-round / music). Artwork loads from the owning
+/// bundle, as `KubaiGlyph`'s does.
+struct LineIcon: View {
+    let name: String
+    var size: CGFloat = 16
+    @AppStorage(IconStyle.key) private var style = IconStyle.kubai
+    var body: some View {
+        if style == .system, let symbol = IconStyle.symbol(for: name) {
+            Image(systemName: symbol).resizable().scaledToFit()
+                .fontWeight(.medium)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            IconStyle.image(name).renderingMode(.template).resizable().scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
     }
 }
 
