@@ -5636,7 +5636,25 @@ private struct AlohaPlaybackDeviceButton: View {
         HStack(spacing: 8) {
             Group {
                 if showsDuoGlyph {
-                    AlohaDuoGlyph()
+                    // Apple's own Duo symbol (SF Symbols,
+                    // iOS 27.2: "iphone.duo", the closed
+                    // portrait pose; open/partial/standing/
+                    // seated variants are iphone.duo.open.*,
+                    // iphone.duo.open.partial.*,
+                    // iphone.duo.standing.*, iphone.duo.seated).
+                    // The route label names the device, so the
+                    // base closed glyph matches the system
+                    // route picker's iPhone-speaker icon Jack
+                    // pointed at (2026-12-19). Older systems
+                    // have no such symbol: fall back to the
+                    // hand-drawn glyph instead of a blank.
+                    if #available(iOS 27.2, *),
+                       UIImage(systemName: "iphone.duo") != nil {
+                        Image(systemName: "iphone.duo")
+                            .font(.system(size: 19, weight: .medium))
+                    } else {
+                        AlohaDuoGlyph()
+                    }
                 } else {
                     Image(systemName: deviceSymbol ?? "iphone")
                         .font(.system(size: 19, weight: .medium))
@@ -5794,10 +5812,10 @@ private struct AlohaPlaybackDeviceButton: View {
 /// a wide folded body — much wider than SF `iphone` — with
 /// near-square left corners, larger rounded right corners, the
 /// camera dot inside the top right, and the small horizontal
-/// home line centered near the bottom. No SF Symbol name for
-/// the Duo is known, so this is not invented symbol guessing
-/// (an unknown name would render blank); sized to sit beside
-/// the 19pt SF device symbols.
+/// home line centered near the bottom. Fallback only, for
+/// systems before iOS 27.2, which have no "iphone.duo"
+/// SF Symbol (an unknown name would render blank); sized to
+/// sit beside the 19pt SF device symbols.
 private struct AlohaDuoGlyph: View {
     var body: some View {
         ZStack {
