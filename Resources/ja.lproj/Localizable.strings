@@ -86,7 +86,7 @@
 "settings.noteGD" = "GD Studio チャンネル：個人の非商用利用のみ、5分あたり最大50リクエスト。それを超えるとレート制限がかかります。";
 "settings.noteXinghai" = "Xinghai チャンネル：他のすべてのチャンネルが失敗したときのみ使用されます（フォールバックチャンネル）。";
 "settings.subscription" = "配信設定";
-"settings.subscriptionNote" = "チャンネルリストは Yingxia の公開サブスクリプションから取得します。オフライン時は最後にキャッシュしたコピー、キャッシュがない場合は同梱のスナップショットを使います。";
+"settings.subscriptionNote" = "チャンネルリストはデフォルト音源の公開サブスクリプションから取得します。オフライン時は最後にキャッシュしたコピー、キャッシュがない場合は同梱のスナップショットを使います。";
 "search.placeholder" = "タイトル、アーティスト、アルバムを検索";
 "search.searching" = "検索中…";
 "search.resultsHeader" = "%lld 件の結果";
@@ -862,13 +862,13 @@
 "sources.turnOn" = "オンにする";
 "sources.turnOff" = "オフにする";
 "sources.add" = "ソースを追加";
-"sources.add.hint" = "Yingxia、LX Music、または拡張機能のリンクを貼り付けてください。Aloha が種類を判定します。";
-"sources.official" = "Yingxia";
-"sources.official.remove" = "Yingxiaを削除";
-"sources.official.footer" = "Yingxia ソースの全チャンネルです。QQ Music、NetEase Cloud Music、Kuwo、Migu の曲に使えます。Aloha には同梱されていません。信頼できるソースだけを追加してください。";
+"sources.add.hint" = "デフォルト音源、LX Music、または拡張機能のリンクを貼り付けてください。Aloha が種類を判定します。";
+"sources.official" = "デフォルト音源";
+"sources.official.remove" = "デフォルト音源を削除";
+"sources.official.footer" = "デフォルト音源の全チャンネルです。QQ Music、NetEase Cloud Music、Kuwo、Migu の曲に使えます。Aloha には同梱されていません。信頼できるソースだけを追加してください。";
 "sources.recommended.title" = "おすすめの音源";
 "sources.recommended.empty" = "おすすめの音源はまだありません";
-"sources.recommended.empty.note" = "Yingxia プラグインをインストールすると、再生チャンネルがここに表示されます。";
+"sources.recommended.empty.note" = "デフォルト音源プラグインをインストールすると、再生チャンネルがここに表示されます。";
 "sources.recommended.changeOrder" = "すべての音源の順番を変更";
 "sources.recommended.catalogs" = "カタログ";
 "sources.recommended.useChannel" = "この音源を使う";

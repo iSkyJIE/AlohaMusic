@@ -86,7 +86,7 @@
 "settings.noteGD" = "GD安StudiP安片道：個境非商业使以，每安5安群鐘最多安50安序請求，逾放會先限曲。";
 "settings.noteXinghai" = "星海片道：僅即其他透道都失敗時才以（置以透道）。";
 "settings.subscription" = "訂閱";
-"settings.subscriptionNote" = "喇源清單來內對匣的公開訂閱；離線時以上序快取，快取也沒有時以內定倒照。";
+"settings.subscriptionNote" = "音源清單來自預設音源的公開訂閱；離線時用上次快取，快取也沒有時用內置快照。";
 "search.placeholder" = "搜歌章、歌理隱專輯";
 "search.searching" = "搜尋中…";
 "search.resultsHeader" = "%lld 個結果";
@@ -862,13 +862,13 @@
 "sources.turnOn" = "開啟";
 "sources.turnOff" = "關閉";
 "sources.add" = "加入來源";
-"sources.add.hint" = "貼上映匣、洛雪音源或音樂擴充連結，Aloha 會自動辨別。";
-"sources.official" = "映匣";
-"sources.official.remove" = "移除映匣";
-"sources.official.footer" = "映匣音源的全部渠道，適用於 QQ 音樂、網易雲音樂、酷我和咪咕的歌曲。Aloha 不自帶任何音源，請只加入你信任的音源。";
+"sources.add.hint" = "貼上預設音源、洛雪音源或音樂擴充連結，Aloha 會自動辨別。";
+"sources.official" = "預設音源";
+"sources.official.remove" = "移除預設音源";
+"sources.official.footer" = "預設音源的全部渠道，適用於 QQ 音樂、網易雲音樂、酷我和咪咕的歌曲。Aloha 不自帶任何音源，請只加入你信任的音源。";
 "sources.recommended.title" = "推薦音源";
 "sources.recommended.empty" = "暫無推薦音源";
-"sources.recommended.empty.note" = "安裝映匣插件後，這裡顯示它的播放渠道。";
+"sources.recommended.empty.note" = "安裝預設音源插件後，這裡顯示它的播放渠道。";
 "sources.recommended.changeOrder" = "調整所有音源的順序";
 "sources.recommended.catalogs" = "曲庫";
 "sources.recommended.useChannel" = "使用此音源";

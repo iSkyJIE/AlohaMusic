@@ -86,7 +86,7 @@
 "settings.noteGD" = "GD Studio 채널: 개인 비상업적 사용만, 5분당 최대 50회 요청. 그 이상은 속도 제한이 적용됩니다.";
 "settings.noteXinghai" = "Xinghai 채널: 다른 모든 채널이 실패했을 때만 사용됩니다(대체 채널).";
 "settings.subscription" = "구독";
-"settings.subscriptionNote" = "채널 목록은 Yingxia의 공개 구독에서 가져옵니다. 오프라인에서는 마지막으로 캐시한 복사본을, 캐시가 없으면 내장된 스냅샷을 사용합니다.";
+"settings.subscriptionNote" = "채널 목록은 기본 음원의 공개 구독에서 가져옵니다. 오프라인에서는 마지막으로 캐시한 복사본을, 캐시가 없으면 내장된 스냅샷을 사용합니다.";
 "search.placeholder" = "제목, 아티스트 또는 앨범 검색";
 "search.searching" = "검색 중…";
 "search.resultsHeader" = "결과 %lld개";
@@ -862,13 +862,13 @@
 "sources.turnOn" = "켜기";
 "sources.turnOff" = "끄기";
 "sources.add" = "소스 추가";
-"sources.add.hint" = "Yingxia, LX Music 또는 확장 프로그램 링크를 붙여넣으세요. Aloha가 종류를 판별합니다.";
-"sources.official" = "Yingxia";
-"sources.official.remove" = "Yingxia 제거";
-"sources.official.footer" = "Yingxia 소스의 모든 채널로, QQ Music, NetEase Cloud Music, Kuwo, Migu 곡에 사용됩니다. Aloha에는 포함되어 있지 않으니 신뢰할 수 있는 소스만 추가하세요.";
+"sources.add.hint" = "기본 음원, LX Music 또는 확장 프로그램 링크를 붙여넣으세요. Aloha가 종류를 판별합니다.";
+"sources.official" = "기본 음원";
+"sources.official.remove" = "기본 음원 제거";
+"sources.official.footer" = "기본 음원의 모든 채널로, QQ Music, NetEase Cloud Music, Kuwo, Migu 곡에 사용됩니다. Aloha에는 포함되어 있지 않으니 신뢰할 수 있는 소스만 추가하세요.";
 "sources.recommended.title" = "추천 음원";
 "sources.recommended.empty" = "아직 추천 음원이 없음";
-"sources.recommended.empty.note" = "Yingxia 플러그인을 설치하면 재생 채널이 여기에 표시됩니다.";
+"sources.recommended.empty.note" = "기본 음원 플러그인을 설치하면 재생 채널이 여기에 표시됩니다.";
 "sources.recommended.changeOrder" = "모든 음원 순서 변경";
 "sources.recommended.catalogs" = "카탈로그";
 "sources.recommended.useChannel" = "이 음원 사용";

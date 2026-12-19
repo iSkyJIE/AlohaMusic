@@ -911,8 +911,8 @@ struct SettingsView: View {
     /// in AlohaSourcesAccountsView). 推荐音源 counts its
     /// channels (Yingxia musicSection count,
     /// SourcesLibraryView.swift:911); account cards count
-    /// once per card, aloha-channels grouped to one
-    /// (AlohaAccounts cardEntries).
+    /// once per card, the parse-only 默认音源 plugin
+    /// (aloha-channels) has no card (Jack 2026-12-19).
     private var sourcesCountText: String {
         let music = subscription.displayListing.channels.count
             + (lxSources?.sources.count ?? 0)
@@ -921,7 +921,7 @@ struct SettingsView: View {
             + (ownModel?.folders.count ?? 0)
         let sources = pluginManager.cardSources
         let grouped = sources.filter { $0.plugin.id == "aloha-channels" }.count
-        let accounts = sources.count - grouped + (grouped > 0 ? 1 : 0)
+        let accounts = sources.count - grouped
         return "\(music + accounts)"
     }
 
@@ -5431,10 +5431,12 @@ struct AlohaSourcesAccountsView: View {
     /// 账户 count: installed platform plugin accounts
     /// (账号管理 cards, Jack 2026-12-12).
     private var accountCount: Int {
-        // One card per source, 原始 (aloha-channels) group = 1.
+        // One card per platform source; the parse-only
+        // 默认音源 plugin (aloha-channels) has no account
+        // card (Jack 2026-12-19).
         let sources = AlohaPluginManager.shared.cardSources
         let grouped = sources.filter { $0.plugin.id == "aloha-channels" }.count
-        return sources.count - grouped + (grouped > 0 ? 1 : 0)
+        return sources.count - grouped
     }
 
     var body: some View {
@@ -7106,7 +7108,7 @@ private struct AlohaClipboardSources: ViewModifier {
 /// does not have — 使用此音源 / 地址 / 更新 / 移除 for the
 /// installed 映匣 plugin or added address — after the
 /// Yingxia content, never before it. The use toggle is the
-/// account-card switch (`aloha-original` aggregate guest
+/// 使用此音源 switch (`aloha-original` aggregate guest
 /// state); removing clears only the subscription/channels
 /// (`removeOfficialSource`), user data stays.
 /// Yingxia's per-channel "Use Even If Lossy"
@@ -7152,7 +7154,9 @@ struct AlohaOfficialSourcePage: View {
            !declared.isEmpty {
             return declared
         }
-        return manifest?.name.localized ?? L.string("sources.official")
+        // 默认音源 whatever an older installed build still
+        // calls itself (Jack 2026-12-19 rename).
+        return L.string("sources.official")
     }
 
     /// Platforms the channels play, empty parts dropped
