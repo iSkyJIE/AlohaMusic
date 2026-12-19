@@ -1159,13 +1159,16 @@ struct SettingsView: View {
                 // adjusts the other. Sound duplicated from
                 // music settings like player style.
                 sourcePickerSection
+                // Jack 2026-12-19: AutoMix sits above Sound,
+                // not below player style — card order is
+                // 音源优选 -> AutoMix -> 声音 -> 播放器样式.
+                AlohaAutoMixEntrySection(settingsStore: settingsStore)
                 music140SoundSection
                 // Jack 2026-12-18: player style duplicated from
                 // music settings into the project settings
                 // General -> Playback card; same section, same
                 // storage key, both stay in sync.
                 playerStyleSection
-                AlohaAutoMixEntrySection(settingsStore: settingsStore)
                 lyricsAppearanceSection
                 lyricsInNowPlayingSection
                 ttmlSection
