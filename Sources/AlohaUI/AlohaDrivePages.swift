@@ -45,8 +45,9 @@ import WebKit
 // search, rows, pin/favorite long-press menus; poster/comic
 // forms are the film side and are not ported), the server form
 // (CloudFilesView.swift:555-813: no protocol picker, the
-// address is auto-detected AList then WebDAV; SMB/Emby/fnOS/
-// Plex detection is not ported yet and the footer says so),
+// address is auto-detected SMB, AList, Emby, fnOS, Plex, then
+// WebDAV; Plex also signs in with a link code,
+// App/PlexLinkView.swift:1-174, iPhone form — no tvOS QR),
 // and the subscription-access group under the tiles
 // (CloudDriveView.swift:368-369, App/DriveAccessViews.swift:
 // 43-76).
@@ -243,6 +244,7 @@ struct AlohaDriveSection: View {
                                   status: (server.isWebDAV ? "WebDAV · "
                                            : server.isSMB ? "SMB · "
                                            : server.isEmby ? "Emby · "
+                                           : server.isFnOS ? "fnOS · "
                                            : server.isPlex ? "Plex · " : "")
                                       + (URL(string: server.address)?.host ?? server.address),
                                   connected: false, tint: .teal) {
@@ -1512,15 +1514,14 @@ extension AlohaDriveFile {
 
 // MARK: - Server form (CloudFilesView.swift:555-813)
 
-/// Add or edit a server. There is no protocol picker: the
-/// address is checked as AList first, then WebDAV, as Yingxia
+/// Add or edit a server. There is no protocol picker: Yingxia
 /// detects SMB -> AList -> Emby -> fnOS -> Plex -> WebDAV at
-/// the same address (CloudFilesView.swift:762-800). SMB, Emby,
-/// fnOS and Plex detection is not ported yet — the footer says
-/// so instead of offering kinds that cannot browse. A folder
+/// the same address (CloudFilesView.swift:762-800). A folder
 /// after the address is where browsing starts
 /// (CloudFilesView.swift:565-571). Saving checks the server
-/// answers and the sign-in works before keeping it.
+/// answers and the sign-in works before keeping it. A new
+/// server, or a Plex one being edited, can also sign in with a
+/// Plex link code (CloudFilesView.swift:563-613).
 struct AlohaAListServerForm: View {
     @State var server: AlohaAListServer
     /// The address as typed, starting folder included
@@ -1530,6 +1531,10 @@ struct AlohaAListServerForm: View {
     let saved: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var showsPassword = false
+    @State private var showsToken = false
+    /// Signing in with a Plex link code, shown in place of the
+    /// fields (CloudFilesView.swift:563-564).
+    @State private var linking = false
     @State private var checking = false
     @State private var error: String?
     private let isNew: Bool
@@ -1547,9 +1552,59 @@ struct AlohaAListServerForm: View {
         !checking && !address.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
+    /// CloudFilesView.swift:609-613.
+    private var offersPlexLink: Bool { isNew || server.isPlex }
+
+    private var plexLinkButton: some View {
+        Button { linking = true } label: {
+            Label(L.string("drive.plex.signIn"), systemImage: "link")
+        }
+        .accessibilityIdentifier("plex.link")
+    }
+
+    /// The server a Plex link code found, saved like any other
+    /// (CloudFilesView.swift:616-626).
+    private func linked(_ found: AlohaAListServer) {
+        do {
+            if isNew { try AlohaAListServers.add([found]) } else { try AlohaAListServers.update(found) }
+            saved()
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+            linking = false
+        }
+    }
+
+    /// CloudFilesView.swift:629-641 (iPhone form).
+    private var linkPage: some View {
+        ScrollView {
+            AlohaPlexLinkView(editing: isNew ? nil : server.id, finished: linked).padding(20)
+        }
+        .navigationTitle(L.string("drive.plex.signIn"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(L.string("drive.cancel")) { linking = false }
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
+            if linking { linkPage } else { form }
+        }
+        .tint(settingsStore.settings.themeAccent)
+    }
+
+    private var form: some View {
             Form {
+                if offersPlexLink {
+                    Section {
+                        plexLinkButton
+                    } footer: {
+                        Text(L.string("drive.plex.signInFooter"))
+                    }
+                }
                 Section {
                     HStack {
                         TextField(L.string("drive.address"), text: $address,
@@ -1573,25 +1628,51 @@ struct AlohaAListServerForm: View {
                     }
                     TextField(L.string("drive.serverName"), text: $server.name)
                         .autocorrectionDisabled()
-                    TextField(L.string("drive.username"), text: $server.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    HStack {
-                        if showsPassword {
-                            TextField(L.string("drive.passwordOptional"), text: $server.password)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        } else {
-                            SecureField(L.string("drive.passwordOptional"), text: $server.password)
+                    if server.isPlex {
+                        // A Plex server is added with its access
+                        // token, not an account: the server itself
+                        // has no sign-in to exchange a user name
+                        // and password for one
+                        // (CloudFilesView.swift:698-720).
+                        HStack {
+                            if showsToken {
+                                TextField(L.string("drive.plex.accessToken"), text: $server.password)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                            } else {
+                                SecureField(L.string("drive.plex.accessToken"), text: $server.password)
+                                    .autocorrectionDisabled()
+                            }
+                            Button { showsToken.toggle() } label: {
+                                Image(systemName: showsToken ? "eye.slash" : "eye")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(L.string(showsToken ? "drive.hidePassword" : "drive.showPassword"))
                         }
-                        // Pasted passwords arrive with trailing
-                        // spaces a masked field hides
-                        // (CloudFilesView.swift:728-736).
-                        Button { showsPassword.toggle() } label: {
-                            Image(systemName: showsPassword ? "eye.slash" : "eye")
+                        Text(L.string("drive.plex.tokenHint"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        TextField(L.string("drive.username"), text: $server.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        HStack {
+                            if showsPassword {
+                                TextField(L.string("drive.passwordOptional"), text: $server.password)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                            } else {
+                                SecureField(L.string("drive.passwordOptional"), text: $server.password)
+                            }
+                            // Pasted passwords arrive with trailing
+                            // spaces a masked field hides
+                            // (CloudFilesView.swift:728-736).
+                            Button { showsPassword.toggle() } label: {
+                                Image(systemName: showsPassword ? "eye.slash" : "eye")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(L.string(showsPassword ? "drive.hidePassword" : "drive.showPassword"))
                         }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(L.string(showsPassword ? "drive.hidePassword" : "drive.showPassword"))
                     }
                 } header: {
                     Text(L.string("drive.serverAddress"))
@@ -1621,8 +1702,6 @@ struct AlohaAListServerForm: View {
                     }
                 }
             }
-        }
-        .tint(settingsStore.settings.themeAccent)
     }
 
     /// The server address in what was pasted: an http(s) or
@@ -1653,10 +1732,8 @@ struct AlohaAListServerForm: View {
             let username = server.username.trimmingCharacters(in: .whitespaces)
             // Yingxia's detection order (CloudFilesView.swift:
             // 762-800): an SMB share typed smb://host/share or
-            // \\host\share, else AList, Emby/Jellyfin, Plex,
-            // then a WebDAV share such as a NAS's. fnOS sits
-            // between Emby and Plex in Yingxia and is not
-            // ported.
+            // \\host\share, else AList, Emby/Jellyfin, fnOS,
+            // Plex, then a WebDAV share such as a NAS's.
             var probed: AlohaAListServer?
             if let smb = AlohaSMB.address(address) {
                 probed = try await AlohaSMB.shared.probe(smb, username: username, password: server.password)
@@ -1664,6 +1741,7 @@ struct AlohaAListServerForm: View {
                 let url = try AlohaDriveWebAddress.server(typed: address)
                 probed = await AlohaAList.probe(url)
                 if probed == nil { probed = await AlohaEmby.probe(url) }
+                if probed == nil { probed = await AlohaFnOS.probe(url) }
                 if probed == nil { probed = await AlohaPlex.probe(url) }
                 if probed == nil {
                     probed = try await AlohaWebDAV.shared.probe(url, username: username, password: server.password)
@@ -1689,6 +1767,7 @@ struct AlohaAListServerForm: View {
             if found.isWebDAV { try await AlohaWebDAV.shared.check(found) }
             else if found.isSMB { try await AlohaSMB.shared.check(found) }
             else if found.isEmby { try await AlohaEmby.shared.check(found) }
+            else if found.isFnOS { try await AlohaFnOS.shared.check(found) }
             else if found.isPlex { try await AlohaPlex.shared.check(found) }
             else { try await AlohaAList.shared.check(found) }
             if AlohaAListServers.load().contains(where: { $0.id == found.id }) {
@@ -1702,6 +1781,179 @@ struct AlohaAListServerForm: View {
             error = L.string("drive.serverNeedsAccount")
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Plex link code (App/PlexLinkView.swift:1-174, iPhone form)
+
+/// Signing in to Plex with a link code: the code to enter at
+/// plex.tv/link, then the account's servers to pick from. Shown
+/// in place of the server form's fields. (PlexLinkView.swift:4-6;
+/// the tvOS QR code is not ported — Aloha is iPhone)
+@MainActor @Observable final class AlohaPlexLinkModel {
+    enum Phase: Equatable {
+        case starting
+        case code(AlohaPlexLink.PIN)
+        case finding
+        case servers([AlohaPlexLink.Server])
+        case connecting(String)
+        case failed(String, expired: Bool)
+    }
+
+    private(set) var phase: Phase = .starting
+    private let link = AlohaPlexLink()
+    private var task: Task<Void, Never>?
+
+    /// Asks for a code and waits for it to be entered, then
+    /// lists the account's servers. (PlexLinkView.swift:21-38)
+    func start() {
+        task?.cancel()
+        phase = .starting
+        task = Task { [weak self, link] in
+            do {
+                let pin = try await link.requestPIN()
+                self?.phase = .code(pin)
+                let token = try await link.waitForToken(pin)
+                self?.phase = .finding
+                let servers = try await link.servers(token: token)
+                guard !servers.isEmpty else { throw AlohaPlexLink.Failure.noServers }
+                self?.phase = .servers(servers)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.phase = .failed(error.localizedDescription,
+                                      expired: error as? AlohaPlexLink.Failure == .expired)
+            }
+        }
+    }
+
+    func cancel() { task?.cancel(); task = nil }
+
+    /// The server at the best address that answers, checked with
+    /// its token; nil when it couldn't be reached.
+    /// (PlexLinkView.swift:42-61)
+    func connect(_ server: AlohaPlexLink.Server, id: String?) async -> AlohaAListServer? {
+        let servers = phase
+        phase = .connecting(server.name)
+        do {
+            let connection = try await link.connection(for: server)
+            let saved = AlohaPlexLink.saved(server, at: connection, id: id)
+            try await AlohaPlex.shared.check(saved)
+            return saved
+        } catch {
+            phase = .failed(error.localizedDescription, expired: false)
+            if case .servers = servers {
+                // Back to the list after the message, so another
+                // server or address can be tried.
+                try? await Task.sleep(for: .seconds(3))
+                if case .failed = phase { phase = servers }
+            }
+            return nil
+        }
+    }
+}
+
+struct AlohaPlexLinkView: View {
+    /// The entry being edited, whose place the server picked takes.
+    let editing: String?
+    let finished: (AlohaAListServer) -> Void
+    @State private var model = AlohaPlexLinkModel()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            switch model.phase {
+            case .starting: AlohaPlexLinkWaiting(text: L.string("drive.plex.gettingCode"))
+            case .code(let pin): AlohaPlexLinkCode(pin: pin)
+            case .finding: AlohaPlexLinkWaiting(text: L.string("drive.plex.findingServers"))
+            case .servers(let servers): AlohaPlexServerList(servers: servers) { pick($0) }
+            case .connecting(let name):
+                AlohaPlexLinkWaiting(text: String(format: L.string("drive.plex.connecting"), name))
+            case .failed(let message, let expired):
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(L.string(expired ? "drive.getNewCode" : "drive.plex.tryAgain")) { model.start() }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("plex.retry")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { model.start() }
+        .onDisappear { model.cancel() }
+    }
+
+    private func pick(_ server: AlohaPlexLink.Server) {
+        Task {
+            if let saved = await model.connect(server, id: editing) { finished(saved) }
+        }
+    }
+}
+
+private struct AlohaPlexLinkWaiting: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+            Text(text).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+/// The code, large and spaced out, where to enter it, and the
+/// way there. (PlexLinkView.swift:110-145, iPhone form: code
+/// size 44)
+private struct AlohaPlexLinkCode: View {
+    let pin: AlohaPlexLink.PIN
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(L.string("drive.plex.codeInstructions"))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: pin.code)
+                .font(.system(size: 44, weight: .bold, design: .monospaced))
+                .tracking(11)
+                .accessibilityIdentifier("plex.code")
+            Button(L.string("drive.plex.openLink"), systemImage: "safari") {
+                openURL(AlohaPlexLink.linkPage)
+            }
+            AlohaPlexLinkWaiting(text: L.string("drive.plex.waitingCode"))
+        }
+    }
+}
+
+/// The account's servers, its own first.
+/// (PlexLinkView.swift:159-174; the row is a plain label with
+/// Yingxia's server.rack/orange/chevron, Aloha has no
+/// FileRowLabel/glassRow)
+private struct AlohaPlexServerList: View {
+    let servers: [AlohaPlexLink.Server]
+    let pick: (AlohaPlexLink.Server) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L.string("drive.plex.chooseServer")).font(.headline)
+            ForEach(servers) { server in
+                Button { pick(server) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "server.rack").foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(server.name).foregroundStyle(.primary)
+                            if !server.owned {
+                                Text(L.string("drive.plex.sharedWithYou"))
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("plex.server." + server.name)
+            }
         }
     }
 }

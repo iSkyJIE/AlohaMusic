@@ -27,6 +27,8 @@ import FoundationNetworking
 //   list here: an Emby `music` library lists its Audio items, a
 //   Plex `artist` library lists artists, then albums, then
 //   tracks. Each such place is marked below.
+// - fnOS (FnOS.swift) and the Plex link code (PlexLink.swift)
+//   are at the end of this file, with their own stated gaps.
 // - NOT ported, stated gaps: posters/artwork, watched/title
 //   (`AlohaDriveFile` has no such fields), `search`, `page`,
 //   watch state/report (`state`/`report`), and the `stream`
@@ -567,4 +569,593 @@ public actor AlohaPlex {
         UserDefaults.standard.set(id, forKey: key)
         return id
     }()
+}
+
+// MARK: - fnOS 飞牛影视 (FnOS.swift:1-255; gaps in the header)
+
+/// 飞牛影视, the media app of a 飞牛 fnOS NAS: sign in with the
+/// fnOS account, browse its libraries as folders (a library's
+/// films, series and folders; a series' seasons; a season's
+/// episodes), and play a file as the NAS stores it. The API is
+/// the one fnOS's own web app (`/v`) uses: every request carries
+/// `Authx`, a signature of its path and body (`authx`), and, once
+/// signed in, the token as `Authorization`; answers are
+/// `{code, msg, data}` with code 0 for success. Sign-ins last as
+/// long as the app runs. (FnOS.swift:4-14)
+///
+/// Adaptations, as the file header's: `AlohaAListServer` /
+/// `AlohaDriveFile` / `AlohaDriveLink`, `AlohaDriveError`, plain
+/// English core copy, `MusicHTTP.userAgent`, MD5 over the core's
+/// pure-Swift `MD5.digest` (no CryptoKit on Linux). NOT ported:
+/// posters (`AlohaDriveFile` has no artwork field), `search`
+/// (FnOS.swift:112-118; no drive search integration here, as
+/// Emby/Plex have none either), and the stream registration's
+/// per-range re-signing (`freshHeaders`, FnOS.swift:176-177) —
+/// `link`'s headers are signed when the link is made, so a very
+/// long pause may outlive the signature and need a replay.
+public actor AlohaFnOS {
+    public static let shared = AlohaFnOS()
+    private let session: URLSession
+    private var tokens: [String: String] = [:]
+
+    /// The key and secret fnOS's web app signs with, which the
+    /// open-source clients sign with too. (FnOS.swift:17-19)
+    static let apiKey = "NDzZTVxnRKP8Z0jXg1VAMonaG8akvh"
+    static let apiSecret = "16CCEB3D-AB42-077D-36A1-F355324E4237"
+    /// What a library lists, as fnOS's web app asks for it:
+    /// films, series, folders and other videos. (FnOS.swift:20-21)
+    static let itemTypes = ["Movie", "TV", "Directory", "Video"]
+    static let pageSize = 100
+
+    init(session: URLSession? = nil) {
+        self.session = session ?? {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 20
+            return URLSession(configuration: configuration)
+        }()
+    }
+
+    /// `nonce=…&timestamp=…&sign=…`, where sign is the MD5 of the
+    /// key, the request's path, the nonce, the time in
+    /// milliseconds, the MD5 of what is signed (the JSON body, a
+    /// GET's query as `name=value`, else nothing) and the secret,
+    /// joined by "_". (FnOS.swift:32-40)
+    static func authx(path: String, signed: Data?, nonce: String = String(Int.random(in: 100_000..<1_000_000)),
+                      timestamp: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> String {
+        let source = [apiKey, path, nonce, String(timestamp), MD5.hex(signed ?? Data()), apiSecret].joined(separator: "_")
+        return "nonce=\(nonce)&timestamp=\(timestamp)&sign=\(MD5.hex(Data(source.utf8)))"
+    }
+
+    /// The headers of a request to `path`. `mode=relay` is what
+    /// FN Connect's relay wants, and the NAS itself ignores.
+    /// (FnOS.swift:44-49)
+    static func headers(path: String, signed: Data?, token: String?) -> [String: String] {
+        var headers = ["Authx": authx(path: path, signed: signed), "Cookie": "mode=relay",
+                       "User-Agent": MusicHTTP.userAgent, "Accept": "application/json"]
+        if let token { headers["Authorization"] = token }
+        return headers
+    }
+
+    /// The fnOS NAS at `url`, or nil when nothing there answers
+    /// like 飞牛影视. The address may be the one fnOS opens at
+    /// (`http://nas:5666`) or 飞牛影视's own page
+    /// (`http://nas:5666/v/…`); the API is always at the host's
+    /// root. (FnOS.swift:51-65)
+    public static func probe(_ url: URL, session: URLSession = .shared) async -> AlohaAListServer? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = url.host(),
+              ["http", "https"].contains(parts.scheme?.lowercased() ?? "") else { return nil }
+        parts.path = ""; parts.query = nil; parts.fragment = nil; parts.user = nil; parts.password = nil
+        let path = "/v/api/v1/sys/config"
+        guard let base = parts.string, let endpoint = URL(string: base + path) else { return nil }
+        var request = URLRequest(url: endpoint, timeoutInterval: 8)
+        headers(path: path, signed: nil, token: nil).forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        guard let (data, _) = try? await session.data(for: request),
+              let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              answer["code"] is NSNumber, answer["data"] != nil || answer["msg"] != nil else { return nil }
+        return AlohaAListServer(name: host, address: base, kind: .fnos)
+    }
+
+    /// Checks a server before it is saved: the account signs in
+    /// and its libraries list. (FnOS.swift:67-71)
+    public func check(_ server: AlohaAListServer) async throws {
+        tokens[server.id] = try await signIn(server)
+        _ = try await list(server, id: server.root)
+    }
+
+    /// The root ("/") lists the libraries. Any other folder is
+    /// named `<type>:<guid>`: a library (`mdb`) lists its films,
+    /// series and folders, a folder (`Directory`) what is in it,
+    /// a series (`TV`) its seasons, or straight away its episodes
+    /// when it has one season, and a season its episodes.
+    /// (FnOS.swift:73-95, artwork dropped)
+    public func list(_ server: AlohaAListServer, id: String) async throws -> [AlohaDriveFile] {
+        if id == "/" || id.isEmpty {
+            let libraries = try await call(server, "/v/api/v1/mediadb/list") as? [[String: Any]] ?? []
+            return libraries.compactMap { library in
+                guard let guid = library["guid"] as? String,
+                      let title = (library["title"] as? String)?.trimmingCharacters(in: .whitespaces),
+                      !title.isEmpty else { return nil }
+                return AlohaDriveFile(id: "mdb:" + guid, name: title, isFolder: true)
+            }
+        }
+        guard let (type, guid) = Self.parse(id) else { return [] }
+        switch type {
+        case "mdb": return try await items(server, ["ancestor_guid": guid])
+        case "Directory": return try await items(server, ["parent_guid": guid])
+        case "TV":
+            let seasons = try await call(server, "/v/api/v1/season/list/" + guid) as? [[String: Any]] ?? []
+            if seasons.count == 1, let only = seasons[0]["guid"] as? String {
+                return try await episodes(server, season: only)
+            }
+            return seasons.compactMap { Self.file($0, server: server) }
+        case "Season": return try await episodes(server, season: guid)
+        default: return []
+        }
+    }
+
+    /// A library's or folder's items, page by page, as fnOS's
+    /// web app lists them. (FnOS.swift:97-110)
+    private func items(_ server: AlohaAListServer, _ scope: [String: Any]) async throws -> [AlohaDriveFile] {
+        var files: [AlohaDriveFile] = [], page = 1
+        while page <= 50 {
+            var body: [String: Any] = ["exclude_grouped_video": 1, "sort_type": "DESC", "sort_column": "create_time",
+                                       "page_size": Self.pageSize, "page": page, "tags": ["type": Self.itemTypes]]
+            body.merge(scope) { $1 }
+            let answer = try await call(server, "/v/api/v1/item/list", body: body) as? [String: Any] ?? [:]
+            let list = answer["list"] as? [[String: Any]] ?? []
+            files += list.compactMap { Self.file($0, server: server) }
+            let total = (answer["total"] as? NSNumber)?.intValue ?? 0
+            if list.count < Self.pageSize || page * Self.pageSize >= total { break }
+            page += 1
+        }
+        return files
+    }
+
+    private func episodes(_ server: AlohaAListServer, season: String) async throws -> [AlohaDriveFile] {
+        let list = try await call(server, "/v/api/v1/episode/list/" + season) as? [[String: Any]] ?? []
+        return list.compactMap { Self.file($0, server: server) }
+    }
+
+    /// An item as a file. Series, seasons and folders open as
+    /// folders. Films, videos and episodes are files whose name
+    /// ends in the extension of the file the NAS keeps, when it
+    /// says, else `.mp4`. Episodes lead with their number, and
+    /// films add their year. (FnOS.swift:120-143, artwork dropped)
+    static func file(_ item: [String: Any], server: AlohaAListServer) -> AlohaDriveFile? {
+        guard let guid = item["guid"] as? String, let type = item["type"] as? String else { return nil }
+        var name = (item["title"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+        switch type {
+        case "TV", "Season", "Directory":
+            if name.isEmpty, let season = (item["season_number"] as? NSNumber)?.intValue { name = "S\(season)" }
+            guard !name.isEmpty else { return nil }
+            return AlohaDriveFile(id: type + ":" + guid, name: name, isFolder: true)
+        case "Movie", "Video", "Episode":
+            let stored = (item["file_name"] as? String ?? "")
+            if name.isEmpty { name = (stored as NSString).deletingPathExtension }
+            guard !name.isEmpty else { return nil }
+            if type == "Episode", let number = (item["episode_number"] as? NSNumber)?.intValue, number > 0 {
+                name = "\(number). \(name)"
+            }
+            if type == "Movie", let date = item["release_date"] as? String, date.count >= 4,
+               !name.contains(date.prefix(4)) {
+                name += " (\(date.prefix(4)))"
+            }
+            let ext = (stored as NSString).pathExtension.lowercased()
+            return AlohaDriveFile(id: type + ":" + guid,
+                                  name: name + "." + (ext.isEmpty || ext.count > 5 ? "mp4" : ext),
+                                  isFolder: false)
+        default: return nil  // Live channels aren't files.
+        }
+    }
+
+    /// `<type>:<guid>` split. (FnOS.swift:145-150)
+    static func parse(_ id: String) -> (type: String, guid: String)? {
+        guard let colon = id.firstIndex(of: ":") else { return nil }
+        let guid = String(id[id.index(after: colon)...])
+        return guid.isEmpty ? nil : (String(id[..<colon]), guid)
+    }
+
+    /// The file as the NAS stores it (`media/range`, which
+    /// answers ranges only). The item's first file is the one
+    /// played, as fnOS's web app starts it. (FnOS.swift:164-178
+    /// `source`; per-range re-signing not ported, see the header)
+    public func link(_ server: AlohaAListServer, id: String, name: String) async throws -> AlohaDriveLink {
+        guard let guid = Self.parse(id)?.guid ?? (id.contains(":") ? nil : id) else {
+            throw AlohaDriveError.invalidURL
+        }
+        let streams = try await call(server, "/v/api/v1/stream/list/" + guid) as? [String: Any] ?? [:]
+        let files = streams["files"] as? [[String: Any]] ?? []
+        guard let file = files.first(where: { ($0["can_play"] as? NSNumber)?.intValue != 0 }) ?? files.first,
+              let media = file["guid"] as? String else {
+            throw AlohaDriveError.message(
+                String(format: "%@ didn't return a link for this file. Try again.", server.name))
+        }
+        let path = "/v/api/v1/media/range/" + media
+        guard let url = URL(string: server.address + path), let token = tokens[server.id] else {
+            throw AlohaDriveError.invalidURL
+        }
+        let stored = file["file_name"] as? String ?? ""
+        return AlohaDriveLink(url: url, headers: Self.headers(path: path, signed: nil, token: token),
+                              length: (file["size"] as? NSNumber)?.intValue ?? 0,
+                              name: stored.isEmpty ? name : stored)
+    }
+
+    /// Calls the API with the account's token, signing in first,
+    /// and again, once, when the NAS no longer takes it. A GET's
+    /// `query` is signed as `name=value` pairs in name order; a
+    /// POST's JSON body as it is sent. (FnOS.swift:180-211)
+    private func call(_ server: AlohaAListServer, _ path: String, query: [String: String] = [:],
+                      body: [String: Any]? = nil, retry: Bool = true) async throws -> Any {
+        let token: String
+        if let saved = tokens[server.id] { token = saved } else {
+            token = try await signIn(server)
+            tokens[server.id] = token
+        }
+        guard var parts = URLComponents(string: server.address + path) else { throw AlohaDriveError.invalidURL }
+        let pairs = query.sorted { $0.key < $1.key }
+        if !pairs.isEmpty { parts.queryItems = pairs.map { URLQueryItem(name: $0.key, value: $0.value) } }
+        guard let url = parts.url else { throw AlohaDriveError.invalidURL }
+        var request = URLRequest(url: url)
+        var signed = pairs.isEmpty ? nil : Data(pairs.map { "\($0.key)=\($0.value)" }.joined(separator: "&").utf8)
+        if let body {
+            let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+            request.httpMethod = "POST"; request.httpBody = data; signed = data
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        Self.headers(path: path, signed: signed, token: token).forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let code = (answer?["code"] as? NSNumber)?.intValue, message = answer?["msg"] as? String ?? ""
+        if code == 0 { return answer?["data"] ?? NSNull() }
+        // The token expired, or the NAS restarted: sign in again,
+        // once. A signature it refused (two requests in the same
+        // millisecond with the same nonce), or a search it was too
+        // busy for (-2): once more, signed afresh.
+        let transient = message == "invalid sign" || code == -2
+        if retry, transient || status == 401 || code == 401 || code == 403 {
+            if !transient { tokens[server.id] = nil }
+            return try await call(server, path, query: query, body: body, retry: false)
+        }
+        guard let code else { throw AlohaDriveError.http(status) }
+        throw AlohaDriveError.message(message.isEmpty
+            ? String(format: "The server returned HTTP %lld.", code)
+            : String(format: "%@ says: %@", server.name, message))
+    }
+
+    /// Signs in as fnOS's web app does, with the fnOS account's
+    /// user name and password. (FnOS.swift:213-234)
+    private func signIn(_ server: AlohaAListServer) async throws -> String {
+        guard !server.username.isEmpty else { throw AlohaDriveError.signInRequired(server.name) }
+        let path = "/v/api/v1/login"
+        guard let url = URL(string: server.address + path) else { throw AlohaDriveError.invalidURL }
+        let body = try JSONSerialization.data(
+            withJSONObject: ["app_name": "trimemedia-web", "username": server.username,
+                             "password": server.password],
+            options: [.sortedKeys, .withoutEscapingSlashes])
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"; request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        Self.headers(path: path, signed: body, token: nil).forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard (answer?["code"] as? NSNumber)?.intValue == 0,
+              let token = (answer?["data"] as? [String: Any])?["token"] as? String, !token.isEmpty else {
+            if answer == nil { throw AlohaDriveError.http(status) }
+            throw AlohaDriveError.message(
+                String(format: "%@ didn't accept the user name and password.", server.name))
+        }
+        return token
+    }
+}
+
+// MARK: - Plex link code (PlexLink.swift:1-267)
+
+/// Signing in to Plex with a link code, as Plex's own TV apps
+/// do: plex.tv hands out a four-character code
+/// (`POST /api/v2/pins`), the viewer enters it at plex.tv/link
+/// on a phone or computer, and the app asks every two seconds
+/// (`GET /api/v2/pins/{id}`) until the code carries the
+/// account's token. The account's servers then come from
+/// `GET /api/v2/resources`, each with its own access token and
+/// the addresses it answers at; the one picked is saved like a
+/// server added with a pasted token: its address, and its token
+/// in the password field (the Keychain). (PlexLink.swift:3-8;
+/// plain English core copy, as this file's other errors)
+public struct AlohaPlexLink: Sendable {
+    /// A code waiting to be entered at plex.tv/link.
+    public struct PIN: Equatable, Sendable {
+        public let id: Int
+        public let code: String
+        public let expiresAt: Date
+        public init(id: Int, code: String, expiresAt: Date) {
+            self.id = id; self.code = code; self.expiresAt = expiresAt
+        }
+    }
+
+    /// A server the account can browse: its own or one shared
+    /// with it. (PlexLink.swift:18-32)
+    public struct Server: Identifiable, Equatable, Sendable {
+        /// The server's machine identifier.
+        public let id: String
+        public let name: String
+        public let owned: Bool
+        /// The token this account uses on this server: a shared
+        /// server's differs from the account's own.
+        public let accessToken: String
+        public let httpsRequired: Bool
+        public let connections: [Connection]
+        public init(id: String, name: String, owned: Bool, accessToken: String,
+                    httpsRequired: Bool = false, connections: [Connection]) {
+            self.id = id; self.name = name; self.owned = owned; self.accessToken = accessToken
+            self.httpsRequired = httpsRequired; self.connections = connections
+        }
+        /// Its addresses, best first (`AlohaPlexLink.ranked`).
+        public var ranked: [Connection] { AlohaPlexLink.ranked(connections, httpsRequired: httpsRequired) }
+    }
+
+    /// One address a server answers at. (PlexLink.swift:34-48)
+    public struct Connection: Equatable, Sendable {
+        public let uri: String
+        /// On the server's own network, as plex.tv saw it.
+        public let local: Bool
+        /// Through Plex's relay, which is slow and capped: the
+        /// last resort.
+        public let relay: Bool
+        public let ipv6: Bool
+        public init(uri: String, local: Bool, relay: Bool = false, ipv6: Bool = false) {
+            self.uri = uri.hasSuffix("/") ? String(uri.dropLast()) : uri
+            self.local = local; self.relay = relay; self.ipv6 = ipv6
+        }
+        public var secure: Bool { uri.lowercased().hasPrefix("https:") }
+        public enum Kind: Sendable { case local, remote, relay }
+        public var kind: Kind { relay ? .relay : local ? .local : .remote }
+    }
+
+    public enum Failure: LocalizedError, Equatable, Sendable {
+        /// The code expired, or nobody entered it in time.
+        case expired
+        /// The account has no servers to browse.
+        case noServers
+        /// None of the server's addresses answered.
+        case unreachable(String)
+        public var errorDescription: String? {
+            switch self {
+            case .expired: "The code expired. Get a new code to try again."
+            case .noServers: "This Plex account has no servers to browse."
+            case .unreachable(let name):
+                String(format: "%@ didn't answer at any of its addresses. Make sure it's on and signed in to Plex.", name)
+            }
+        }
+    }
+
+    public static let linkPage = URL(string: "https://plex.tv/link")!
+    /// How often the code is asked about, and for how long at most.
+    public static let pollInterval: Duration = .seconds(2)
+    public static let pollTimeout: TimeInterval = 600
+
+    /// plex.tv, or in Debug builds a local stand-in:
+    /// `-qaPlexTV http://127.0.0.1:8795`. (PlexLink.swift:67-75)
+    public static var base: URL {
+        #if DEBUG
+        if let value = UserDefaults.standard.string(forKey: "qaPlexTV"), let url = URL(string: value) { return url }
+        #endif
+        return URL(string: "https://plex.tv")!
+    }
+
+    let session: URLSession
+    let base: URL
+
+    public init(session: URLSession? = nil, base: URL = AlohaPlexLink.base) {
+        self.session = session ?? {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 15
+            return URLSession(configuration: configuration)
+        }()
+        self.base = base
+    }
+
+    /// A new four-character code (`strong=false`; a strong one
+    /// is too long to type). (PlexLink.swift:88-96)
+    public func requestPIN(now: Date = Date()) async throws -> PIN {
+        let answer = try await call("POST", "/api/v2/pins", query: ["strong": "false"]) as? [String: Any]
+        guard let id = (answer?["id"] as? NSNumber)?.intValue,
+              let code = answer?["code"] as? String, !code.isEmpty else {
+            throw AlohaDriveError.message("plex.tv didn't return a code. Try again.")
+        }
+        let lifetime = (answer?["expiresIn"] as? NSNumber)?.doubleValue ?? 900
+        return PIN(id: id, code: code, expiresAt: now.addingTimeInterval(lifetime))
+    }
+
+    /// The account's token once the code has been entered, else
+    /// nil. A code plex.tv no longer knows has expired.
+    /// (PlexLink.swift:98-106)
+    public func token(for pin: PIN) async throws -> String? {
+        do {
+            let answer = try await call("GET", "/api/v2/pins/\(pin.id)", query: ["code": pin.code]) as? [String: Any]
+            return (answer?["authToken"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        } catch AlohaDriveError.http(let status) where status == 404 || status == 410 {
+            throw Failure.expired
+        }
+    }
+
+    /// Asks about the code every `interval` until it carries a
+    /// token, it expires, `timeout` passes, or the task is
+    /// cancelled. A request that fails now and then (the network
+    /// dropping a moment) is asked again; several in a row end
+    /// the wait with the last error. (PlexLink.swift:108-130)
+    public func waitForToken(_ pin: PIN, interval: Duration = AlohaPlexLink.pollInterval,
+                             timeout: TimeInterval = AlohaPlexLink.pollTimeout,
+                             now: @Sendable () -> Date = { Date() },
+                             sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) })
+        async throws -> String {
+        var poll = AlohaPlexPINPoll(pin: pin, started: now(), timeout: timeout)
+        while true {
+            try Task.checkCancellation()
+            var answer: AlohaPlexPINPoll.Answer
+            do { answer = try await token(for: pin).map(AlohaPlexPINPoll.Answer.token) ?? .pending }
+            catch Failure.expired { answer = .gone }
+            catch {
+                if Task.isCancelled { throw CancellationError() }
+                answer = .failed(error.localizedDescription)
+            }
+            switch poll.next(answer, now: now()) {
+            case .linked(let token): return token
+            case .expired: throw Failure.expired
+            case .failed(let message): throw AlohaDriveError.message(message)
+            case .wait: try await sleep(interval)
+            }
+        }
+    }
+
+    /// The servers the account can browse, those it owns first.
+    /// Players and other devices aren't listed.
+    /// (PlexLink.swift:132-137)
+    public func servers(token: String) async throws -> [Server] {
+        let answer = try await call("GET", "/api/v2/resources",
+                                    query: ["includeHttps": "1", "includeRelay": "1"], token: token)
+        let servers = (answer as? [[String: Any]] ?? []).compactMap(Self.server)
+        return servers.enumerated()
+            .sorted { ($0.element.owned ? 0 : 1, $0.offset) < ($1.element.owned ? 0 : 1, $1.offset) }
+            .map(\.element)
+    }
+
+    static func server(_ device: [String: Any]) -> Server? {
+        let provides = (device["provides"] as? String ?? "").split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard provides.contains("server"), let id = device["clientIdentifier"] as? String, !id.isEmpty,
+              let token = device["accessToken"] as? String, !token.isEmpty else { return nil }
+        let name = (device["name"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+        let connections = (device["connections"] as? [[String: Any]] ?? []).compactMap { connection -> Connection? in
+            guard let uri = connection["uri"] as? String, let url = URL(string: uri), url.host() != nil else {
+                return nil
+            }
+            return Connection(uri: uri, local: connection["local"] as? Bool ?? false,
+                              relay: connection["relay"] as? Bool ?? false,
+                              ipv6: connection["IPv6"] as? Bool ?? false)
+        }
+        guard !connections.isEmpty else { return nil }
+        return Server(id: id, name: name.isEmpty ? "Plex" : name, owned: device["owned"] as? Bool ?? false,
+                      accessToken: token, httpsRequired: device["httpsRequired"] as? Bool ?? false,
+                      connections: connections)
+    }
+
+    /// A server's addresses, best first: on its own network
+    /// before over the internet before through the relay; within
+    /// each, the secure plex.direct address before the plain
+    /// one, and IPv4 before IPv6. A server that wants secure
+    /// connections doesn't get the plain ones at all.
+    /// (PlexLink.swift:156-166)
+    public static func ranked(_ connections: [Connection], httpsRequired: Bool) -> [Connection] {
+        func rank(_ connection: Connection) -> Int {
+            (connection.relay ? 200 : connection.local ? 0 : 100) + (connection.secure ? 0 : 10)
+                + (connection.ipv6 ? 1 : 0)
+        }
+        return connections.enumerated()
+            .filter { !httpsRequired || $0.element.secure }
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
+    }
+
+    /// The best of the server's addresses that answers now. All
+    /// are tried at once, each for a few seconds, as a
+    /// plex.direct name some routers won't resolve, or a remote
+    /// address behind a closed port, may not answer.
+    /// (PlexLink.swift:168-184)
+    public func connection(for server: Server, wait: TimeInterval = 5) async throws -> Connection {
+        let ranked = server.ranked
+        let answering = await withTaskGroup(of: (Int, Bool).self) { group in
+            for (index, connection) in ranked.enumerated() {
+                group.addTask { (index, await self.answers(connection, wait: wait)) }
+            }
+            var found: Set<Int> = []
+            for await (index, ok) in group where ok { found.insert(index) }
+            return found
+        }
+        guard let best = answering.min() else { throw Failure.unreachable(server.name) }
+        return ranked[best]
+    }
+
+    /// Whether a Plex server answers at the address: `/identity`
+    /// needs no token. (PlexLink.swift:186-194)
+    func answers(_ connection: Connection, wait: TimeInterval) async -> Bool {
+        guard let url = URL(string: connection.uri + "/identity") else { return false }
+        var request = URLRequest(url: url, timeoutInterval: wait)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return (answer["MediaContainer"] as? [String: Any])?["machineIdentifier"] != nil
+    }
+
+    /// The server as Cloud Files keeps it: at the address
+    /// picked, with this account's token for it. `id` keeps the
+    /// entry being edited. (PlexLink.swift:196-201)
+    public static func saved(_ server: Server, at connection: Connection, id: String? = nil) -> AlohaAListServer {
+        AlohaAListServer(id: id ?? UUID().uuidString, name: server.name, address: connection.uri,
+                         password: server.accessToken, kind: .plex)
+    }
+
+    private func call(_ method: String, _ path: String, query: [String: String],
+                      token: String? = nil) async throws -> Any {
+        guard var parts = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false) else {
+            throw AlohaDriveError.invalidURL
+        }
+        parts.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = parts.url else { throw AlohaDriveError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        AlohaPlex.clientHeaders(token: token).forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status), let answer = try? JSONSerialization.jsonObject(with: data) else {
+            throw AlohaDriveError.http(status)
+        }
+        return answer
+    }
+}
+
+/// The wait for a link code, step by step: each answer about the
+/// code, and what comes of it. (PlexLink.swift:218-267)
+public struct AlohaPlexPINPoll: Equatable, Sendable {
+    public enum Answer: Equatable, Sendable {
+        /// Not entered yet.
+        case pending
+        case token(String)
+        /// plex.tv no longer knows the code.
+        case gone
+        /// The request failed.
+        case failed(String)
+    }
+
+    public enum Step: Equatable, Sendable {
+        case wait
+        case linked(String)
+        case expired
+        case failed(String)
+    }
+
+    /// Failed requests in a row that end the wait.
+    static let failureLimit = 5
+    let expiresAt: Date
+    let deadline: Date
+    private(set) var failures = 0
+
+    public init(pin: AlohaPlexLink.PIN, started: Date, timeout: TimeInterval) {
+        expiresAt = pin.expiresAt
+        deadline = started.addingTimeInterval(timeout)
+    }
+
+    public mutating func next(_ answer: Answer, now: Date) -> Step {
+        switch answer {
+        case .token(let token) where !token.isEmpty: return .linked(token)
+        case .gone: return .expired
+        case .failed(let message):
+            failures += 1
+            if failures >= Self.failureLimit { return .failed(message) }
+        default: failures = 0
+        }
+        return now >= expiresAt || now >= deadline ? .expired : .wait
+    }
 }

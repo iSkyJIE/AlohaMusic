@@ -9,7 +9,9 @@ import Network
 // (kishikawakatsumi/SMBClient) and SMB 1 through its own
 // `SMB1Client` (SMB.swift:5-10). Aloha takes no third-party
 // library, so this file is a minimal SMB2 client of its own over
-// `NWConnection`: NetBIOS session framing, NEGOTIATE (2.0.2 and
+// `NWConnection`, plus Yingxia's SMB1 client ported at the end
+// (SMB1.swift:1-671) asked first, as Yingxia asks
+// (SMB.swift:240-258): NetBIOS session framing, NEGOTIATE (2.0.2 and
 // 2.1 offered), SESSION_SETUP with SPNEGO/NTLMSSP (NTLMv2; MD4
 // written here, HMAC-MD5 over `MD5.digest`), TREE_CONNECT,
 // CREATE, QUERY_DIRECTORY (FileIdBothDirectoryInformation),
@@ -26,8 +28,8 @@ import Network
 // a per-launch token path on 127.0.0.1, ranges answered 206,
 // bytes read 1 MB at a time.
 //
-// Stated gaps, not faked: no SMB 1 (a server with nothing newer
-// is told so), no SMB 3 dialects and no encryption (a share that
+// Stated gaps, not faked: no SMB 3 dialects and no encryption
+// (a share that
 // requires encryption is refused by the server and reported), no
 // Kerberos (NTLM only, so domain accounts sign in as
 // `DOMAIN\user`), no DFS referrals, no compounding, no
@@ -184,6 +186,9 @@ public actor AlohaSMB {
     /// server closing an idle connection, so that one is retried
     /// on a new connection like a dropped socket.
     nonisolated static func refused(_ error: Error) -> Bool {
+        // SMB.swift:123: an SMB 1 status counts too, unless the
+        // answer didn't read as SMB 1 at all.
+        if let status = error as? AlohaSMB1Status { return status != .malformed }
         guard let status = error as? AlohaSMBStatus else { return false }
         let retryable: [UInt32] = [AlohaSMBStatus.userSessionDeleted,
                                    AlohaSMBStatus.networkNameDeleted,
@@ -195,14 +200,16 @@ public actor AlohaSMB {
     /// words, anything else as the network said it
     /// (SMB.swift:144-166, English core copy).
     nonisolated static func failure(_ error: Error, server: AlohaAListServer, share: String?) -> Error {
-        guard let status = error as? AlohaSMBStatus else {
+        let code = (error as? AlohaSMBStatus)?.code
+            ?? (error as? AlohaSMB1Status).flatMap { $0 == .malformed ? nil : $0.code }
+        guard let code else {
             if error is AlohaDriveError { return error }
             // Nothing listening, no route, no such name, or no
             // answer in time (the connection's watchdog let it go).
             return AlohaDriveError.message(
                 "No SMB server answered at \(server.name). Check the address, and that the server has SMB file sharing turned on.")
         }
-        switch status.code {
+        switch code {
         case AlohaSMBStatus.logonFailure where !server.username.isEmpty:
             return AlohaDriveError.message("\(server.name) didn't accept the user name and password.")
         case AlohaSMBStatus.logonFailure:
@@ -221,7 +228,7 @@ public actor AlohaSMB {
             return AlohaDriveError.message("\(server.name) requires SMB encryption, which Aloha doesn't speak yet.")
         default:
             return AlohaDriveError.message(
-                "\(server.name) refused the request (SMB status 0x\(String(status.code, radix: 16, uppercase: true))).")
+                "\(server.name) refused the request (SMB status 0x\(String(code, radix: 16, uppercase: true))).")
         }
     }
 
@@ -629,6 +636,13 @@ final class AlohaSMBConnection: @unchecked Sendable {
     private let host: String
     private let port: Int
     private let share: String?
+    /// Set when the server answered in SMB 1: every call then
+    /// goes to the SMB 1 client instead of the SMB 2 state below.
+    private var smb1: AlohaSMB1Client?
+    /// Servers that answered in SMB 2, asked in it straight away
+    /// from then on (SMB.swift:236).
+    private static let speakSMB2Lock = NSLock()
+    nonisolated(unsafe) private static var speakSMB2: Set<String> = []
     private var socket: NWConnection?
     private var received = Data()
     private var messageId: UInt64 = 0
@@ -658,6 +672,24 @@ final class AlohaSMBConnection: @unchecked Sendable {
         let (domain, user) = parts.count == 2 ? (parts[0], parts[1]) : (nil, server.username)
         let connection = AlohaSMBConnection(host: host, port: port, share: share)
         do {
+            // Asked in SMB 1 first, offering SMB 2 as well, as
+            // Windows asks: a server that answers in SMB 2 is
+            // signed in to with the SMB 2 client instead
+            // (SMB.swift:240-258).
+            let knownSMB2 = Self.speakSMB2Lock.withLock { Self.speakSMB2.contains(server.address) }
+            if !knownSMB2 {
+                let client = AlohaSMB1Client(host: host, port: port)
+                let signedIn = try await connection.run(timeout: .seconds(15)) { _ in
+                    try await client.login(user: user.isEmpty ? nil : user,
+                                           password: user.isEmpty ? nil : server.password,
+                                           domain: domain, share: share)
+                }
+                if signedIn {
+                    connection.smb1 = client
+                    return connection
+                }
+                Self.speakSMB2Lock.withLock { _ = Self.speakSMB2.insert(server.address) }
+            }
             _ = try await connection.run(timeout: .seconds(15)) { connection in
                 try await connection.handshake(serverName: server.name, user: user,
                                                password: user.isEmpty ? "" : server.password,
@@ -697,6 +729,7 @@ final class AlohaSMBConnection: @unchecked Sendable {
     private func breakOff() {
         lock.withLock { broken = true }
         socket?.cancel()
+        smb1?.disconnect()
     }
 
     // MARK: Handshake: negotiate, session setup, tree connect
@@ -909,9 +942,11 @@ final class AlohaSMBConnection: @unchecked Sendable {
         guard length >= 64, length <= 16 << 20 else { throw AlohaSMBTransport() }
         let packet = try await receiveExact(length)
         if packet.starts(with: [0xFF, 0x53, 0x4D, 0x42]) {
-            // An SMB1 answer: this server has nothing newer.
+            // An SMB1 answer to an SMB2 negotiate: the SMB 1
+            // client is asked first, so this is a server that
+            // changed its mind; say so plainly.
             throw AlohaDriveError.message(
-                "This server only speaks SMB 1, which Aloha doesn't speak yet.")
+                "This server answered in SMB 1. Try again.")
         }
         return packet
     }
@@ -971,6 +1006,7 @@ final class AlohaSMBConnection: @unchecked Sendable {
     // MARK: Directory listing
 
     func list(_ inside: String) async throws -> [AlohaSMBEntry] {
+        if let smb1 { return try await smb1.list(inside) }
         let (fileId, _, _) = try await create(inside, directory: true)
         var entries: [AlohaSMBEntry] = []
         do {
@@ -1036,6 +1072,7 @@ final class AlohaSMBConnection: @unchecked Sendable {
     // MARK: Size and reads
 
     func size(_ inside: String) async throws -> UInt64 {
+        if let smb1 { return try await smb1.size(inside) }
         let (fileId, createdSize, _) = try await create(inside, directory: false)
         // QUERY_INFO, FileStandardInformation: allocation size,
         // then end-of-file. The CREATE answer's size stands if a
@@ -1066,6 +1103,7 @@ final class AlohaSMBConnection: @unchecked Sendable {
     /// end. Reads are chunked to the negotiated maximum (64 KB in
     /// 2.0.2, more in 2.1), the handle kept between reads.
     func read(_ inside: String, offset: UInt64, length: Int) async throws -> Data {
+        if let smb1 { return try await smb1.read(inside, offset: offset, length: UInt32(clamping: length)) }
         do {
             return try await readOnce(inside, offset: offset, length: length)
         } catch let status as AlohaSMBStatus
@@ -1129,6 +1167,7 @@ final class AlohaSMBConnection: @unchecked Sendable {
     // except a refused account, which keeps its own words.
 
     func shares() async throws -> [(name: String, type: UInt32)] {
+        if let smb1 { return try await smb1.shares() }
         do {
             return try await shareEnum()
         } catch let status as AlohaSMBStatus
@@ -1532,6 +1571,621 @@ actor AlohaSMBRelay {
             })
         }
     }
+}
+
+// MARK: - SMB 1 client (SMB1.swift:1-671, ported)
+
+/// A status an SMB 1 server answered with, in NT form (old DOS-style codes are translated).
+struct AlohaSMB1Status: Error, Equatable {
+    let code: UInt32
+    /// An answer that doesn't read as SMB 1.
+    static let malformed = AlohaSMB1Status(code: 0xC000_0001)
+}
+
+/// SMB 1 ("NT LM 0.12", also called CIFS), for servers that speak nothing newer: router and older NAS firmware,
+/// Windows XP, Samba set to `server max protocol = NT1`. This asks first: its NEGOTIATE offers SMB 1 and SMB 2, as
+/// Windows' does, and a server that answers in SMB 2 is left to the SMB 2 client above. It does what Cloud Files
+/// needs: NTLMv2 sign-in (signed where the server requires it), the list of shares (srvsvc NetrShareEnum through
+/// the IPC$ pipe), folder listings (TRANS2 FIND_FIRST2/FIND_NEXT2) and reads (READ_ANDX). Calls take turns
+/// (`AlohaSMBConnection`), so one request is out at a time. (SMB1.swift:12-18; the extended-security sign-in uses
+/// this file's own NTLMSSP (`AlohaSMBNTLM`, no key exchange offered, so no RC4) where Yingxia used
+/// Vendor/SMBClient's NTLM — a stated adaptation)
+final class AlohaSMB1Client: @unchecked Sendable {
+    private let host: String
+    private let connection: NWConnection
+    private let queue = DispatchQueue(label: "aloha.smb1", qos: .userInitiated)
+    private var mid: UInt16 = 0
+    private var uid: UInt16 = 0
+    private var tid: UInt16 = 0
+    /// Unicode, NT status codes, long names, extended security (cleared for a server without it).
+    private var flags2: UInt16 = 0xC841
+    private var maxBuffer = 4356
+    private var sessionKey: UInt32 = 0
+    private var signingKey: Data?
+    private var sequence: UInt32 = 0
+    /// Bytes per READ_ANDX: up to 1 MB where the server takes large reads, else what fits in its buffer.
+    private var readSize = 61440
+    /// Files open for reading, newest last: a video's reads keep its handle instead of opening it per read.
+    private var files: [(path: String, fid: UInt16, size: UInt64)] = []
+
+    init(host: String, port: Int) {
+        self.host = host
+        connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: UInt16(clamping: port)) ?? 445, using: .tcp)
+    }
+
+    func login(user: String?, password: String?, domain: String?, share: String?) async throws -> Bool {
+        try await connect()
+        guard let server = await negotiate() else {
+            disconnect()
+            return false
+        }
+        try await sessionSetup(server, user: user ?? "", password: password ?? "", domain: domain)
+        try await treeConnect(share ?? "IPC$")
+        return true
+    }
+
+    func disconnect() { connection.cancel() }
+
+    // MARK: Sign-in
+
+    private struct Server {
+        let securityMode: UInt8
+        let challenge: Data
+        let domain: String
+    }
+
+    /// The server's terms, or nil when it answered in SMB 2, didn't take SMB 1, or didn't answer in 5 s.
+    private func negotiate() async -> Server? {
+        var dialects = Data()
+        for dialect in ["NT LM 0.12", "SMB 2.002", "SMB 2.???"] {
+            dialects.append(2)
+            dialects.append(contentsOf: Data(dialect.utf8))
+            dialects.append(0)
+        }
+        let timer = Task { [self] in
+            try await Task.sleep(for: .seconds(5))
+            connection.cancel()
+        }
+        defer { timer.cancel() }
+        guard let mid = try? await send(Command.negotiate, words: Data(), bytes: dialects),
+              let reply = try? await reply(mid), reply.words.count == 34, smb1u16(reply.words, 0) == 0 else { return nil }
+        let words = reply.words
+        let capabilities = smb1u32(words, 19)
+        // NT_SMBS: the server takes NT_CREATE_ANDX and TRANS2, which everything here uses.
+        guard capabilities & 0x10 != 0 else { return nil }
+        maxBuffer = Int(smb1u32(words, 7))
+        sessionKey = smb1u32(words, 15)
+        if capabilities & 0x8000_0000 == 0 { flags2 &= ~0x0800 }
+        readSize = capabilities & 0x4000 != 0 ? 1 << 20 : max(1024, min(maxBuffer - 64, 61440))
+        // Without extended security: the challenge, then the server's domain (workgroup).
+        let length = Int(words[words.startIndex + 33])
+        let bytes = reply.bytes
+        let challenge = capabilities & 0x8000_0000 == 0 && bytes.count >= length ? Data(bytes.prefix(length)) : Data()
+        let domain = challenge.isEmpty ? "" : smb1string(Data(bytes.dropFirst(length)), unicode: smb1u16(reply.raw, 10) & 0x8000 != 0)
+        return Server(securityMode: words[words.startIndex + 2], challenge: challenge, domain: domain)
+    }
+
+    private func sessionSetup(_ server: Server, user: String, password: String, domain: String?) async throws {
+        let signing = server.securityMode & 0x08 != 0
+        if signing { flags2 |= 0x0004 }
+        // Unicode, large files, NT SMBs, NT status codes, large reads, and extended security when the server has it.
+        let extended = flags2 & 0x0800 != 0
+        let capabilities: UInt32 = 0x4 | 0x8 | 0x10 | 0x40 | 0x4000 | (extended ? 0x8000_0000 : 0)
+        var words = AlohaSMB1Writer()
+        words.u8(0xFF); words.u8(0); words.u16(0)
+        words.u16(61440); words.u16(1); words.u16(1); words.u32(sessionKey)
+        guard extended else {
+            // NTLMv2 against the negotiated challenge; with no account (or share-level security), no response: a guest.
+            let account = !user.isEmpty && server.securityMode & 0x01 != 0 && server.challenge.count == 8
+            let key = Self.ntowfv2(user: user, password: password, domain: domain ?? server.domain)
+            let client = AlohaSMB1Crypto.randomBytes(count: 8)
+            let blob = Self.ntlmv2Blob(targetInfo: Data(count: 4))
+            let proof = AlohaSMB1Crypto.hmacMD5(key: key, data: server.challenge + blob)
+            let lm = account ? AlohaSMB1Crypto.hmacMD5(key: key, data: server.challenge + client) + client : Data()
+            let nt = account ? proof + blob : Data()
+            words.u16(UInt16(lm.count)); words.u16(UInt16(nt.count)); words.u32(0); words.u32(capabilities)
+            var bytes = lm + nt
+            if (32 + 1 + words.data.count + 2 + bytes.count) % 2 == 1 { bytes.append(0) }
+            bytes += smb1utf16z(account ? user : "") + smb1utf16z(account ? domain ?? server.domain : "") + smb1utf16z("") + smb1utf16z("")
+            let reply = try await call(Command.sessionSetup, words: words.data, bytes: bytes)
+            uid = reply.uid
+            // [MS-CIFS] 3.2.5.3: the signing key is the session key and the NT response.
+            if signing, account, smb1u16(reply.words, 4) & 1 == 0 { startSigning(AlohaSMB1Crypto.hmacMD5(key: key, data: proof) + nt) }
+            return
+        }
+        // NTLMSSP, as the SMB 2 client above signs in.
+        let negotiate = Data(AlohaSMBNTLM.negotiateMessage())
+        let first = try await call(Command.sessionSetup, words: setupWords(words, blob: negotiate, capabilities: capabilities),
+                                   bytes: setupBytes(negotiate), allowing: [Status.moreProcessing])
+        uid = first.uid
+        let blob = Data(first.bytes.prefix(Int(smb1u16(first.words, 6))))
+        guard let token = AlohaSMBSPNEGO.ntlmToken(in: [UInt8](blob)),
+              let challenge = AlohaSMBNTLM.parseChallenge(token) else { throw AlohaSMB1Status.malformed }
+        let (message, sessionKey) = AlohaSMBNTLM.authenticateMessage(
+            user: user, domain: domain ?? "", password: password, challenge: challenge)
+        let authenticate = Data(message)
+        let second = try await call(Command.sessionSetup, words: setupWords(words, blob: authenticate, capabilities: capabilities), bytes: setupBytes(authenticate))
+        uid = second.uid
+        if signing, !user.isEmpty, let sessionKey, smb1u16(second.words, 4) & 1 == 0 {
+            startSigning(Data(sessionKey))
+        }
+    }
+
+    private func setupWords(_ words: AlohaSMB1Writer, blob: Data, capabilities: UInt32) -> Data {
+        var words = words
+        words.u16(UInt16(blob.count)); words.u32(0); words.u32(capabilities)
+        return words.data
+    }
+
+    /// The security blob, then empty native OS and LAN manager names, aligned for Unicode.
+    private func setupBytes(_ blob: Data) -> Data {
+        var bytes = blob
+        if (32 + 1 + 24 + 2 + bytes.count) % 2 == 1 { bytes.append(0) }
+        return bytes + smb1utf16z("") + smb1utf16z("")
+    }
+
+    /// Signing from the next request on; the session setup's answer took sequence number 1.
+    private func startSigning(_ key: Data) {
+        signingKey = key
+        sequence = 2
+        readSize = min(readSize, 61440)
+    }
+
+    private func treeConnect(_ share: String) async throws {
+        var words = AlohaSMB1Writer()
+        words.u8(0xFF); words.u8(0); words.u16(0); words.u16(0); words.u16(1)
+        // An empty password (the session's account is what counts), then the path, aligned at byte 44.
+        let bytes = Data([0]) + smb1utf16z("\\\\" + host + "\\" + share) + Data("?????".utf8) + [0]
+        tid = try await call(Command.treeConnect, words: words.data, bytes: bytes).tid
+    }
+
+    static func ntowfv2(user: String, password: String, domain: String) -> Data {
+        AlohaSMB1Crypto.hmacMD5(key: AlohaSMB1Crypto.md4(smb1utf16(password)), data: smb1utf16(user.uppercased() + domain))
+    }
+
+    /// NTLMv2's client blob: the time, a client challenge and the server's target information.
+    static func ntlmv2Blob(targetInfo: Data) -> Data {
+        var blob = AlohaSMB1Writer()
+        blob.u8(1); blob.u8(1); blob.u16(0); blob.u32(0)
+        blob.u64(UInt64((Date().timeIntervalSince1970 + 11_644_473_600) * 10_000_000))
+        blob.append(AlohaSMB1Crypto.randomBytes(count: 8)); blob.u32(0); blob.append(targetInfo); blob.u32(0)
+        return blob.data
+    }
+
+    // MARK: Shares, folders and files
+
+    func shares() async throws -> [(name: String, type: UInt32)] {
+        let fid = try await open("\\srvsvc", access: 0x0012_019F, shareAccess: 0x3, options: 0).fid
+        let ack = try await transactPipe(fid, Self.rpcBind())
+        guard ack.count > 2, ack[ack.startIndex + 2] == 12 else { throw AlohaSMB1Status(code: 0xC000_0022) }
+        let stub = try await rpcStub(transactPipe(fid, Self.rpcRequest(Self.shareEnumStub(host: host))), fid: fid)
+        try? await close(fid)
+        return try Self.shareList(stub)
+    }
+
+    func list(_ path: String) async throws -> [AlohaSMBEntry] {
+        let folder = path.isEmpty ? "" : path.replacingOccurrences(of: "/", with: "\\") + "\\"
+        var parameters = AlohaSMB1Writer()
+        // Hidden, system and folder entries too; up to 512 at a time; closed at the end; SMB_FIND_FILE_BOTH_DIRECTORY_INFO.
+        parameters.u16(0x16); parameters.u16(512); parameters.u16(0x2); parameters.u16(0x104); parameters.u32(0)
+        var reply: (parameters: Data, data: Data)
+        do {
+            reply = try await trans2(0x1, parameters: parameters.data + smb1utf16z("\\" + folder + "*"))
+        } catch let status as AlohaSMB1Status where status.code == Status.noSuchFile {
+            return []
+        }
+        let search = smb1u16(reply.parameters, 0)
+        var entries = Self.entries(reply.data, count: Int(smb1u16(reply.parameters, 2)))
+        var end = smb1u16(reply.parameters, 4) != 0 || entries.isEmpty
+        var rounds = 0
+        while !end, let last = entries.last, rounds < 1000 {
+            rounds += 1
+            var next = AlohaSMB1Writer()
+            // Continue from the last entry; closed at the end.
+            next.u16(search); next.u16(512); next.u16(0x104); next.u32(0); next.u16(0xA)
+            reply = try await trans2(0x2, parameters: next.data + smb1utf16z(last.name))
+            let more = Self.entries(reply.data, count: Int(smb1u16(reply.parameters, 0)))
+            entries += more
+            end = smb1u16(reply.parameters, 2) != 0 || more.isEmpty
+        }
+        return entries
+    }
+
+    func size(_ path: String) async throws -> UInt64 { try await file(path).size }
+
+    func read(_ path: String, offset: UInt64, length: UInt32) async throws -> Data {
+        let fid = try await file(path).fid
+        var data = Data()
+        while data.count < Int(length) {
+            let count = min(Int(length) - data.count, readSize)
+            let piece: Data
+            do {
+                piece = try await readAndX(fid, offset: offset + UInt64(data.count), count: count)
+            } catch let status as AlohaSMB1Status where status.code == Status.endOfFile {
+                break
+            } catch is AlohaSMB1Status where count > 61440 {
+                // A server that refuses large reads after all: 60 KB at a time.
+                readSize = 61440
+                continue
+            }
+            if piece.isEmpty { break }
+            data += piece
+        }
+        return data
+    }
+
+    private func file(_ path: String) async throws -> (fid: UInt16, size: UInt64) {
+        if let index = files.firstIndex(where: { $0.path == path }) {
+            let file = files.remove(at: index)
+            files.append(file)
+            return (file.fid, file.size)
+        }
+        // Read access, shared with other readers and writers; not a folder.
+        let file = try await open("\\" + path.replacingOccurrences(of: "/", with: "\\"), access: 0x0012_0089, shareAccess: 0x7, options: 0x40)
+        if files.count >= 4 { try? await close(files.removeFirst().fid) }
+        files.append((path, file.fid, file.size))
+        return file
+    }
+
+    /// NT_CREATE_ANDX: the open file's number and its size.
+    private func open(_ path: String, access: UInt32, shareAccess: UInt32, options: UInt32) async throws -> (fid: UInt16, size: UInt64) {
+        let name = smb1utf16(path)
+        var words = AlohaSMB1Writer()
+        words.u8(0xFF); words.u8(0); words.u16(0); words.u8(0)
+        words.u16(UInt16(clamping: name.count)); words.u32(0); words.u32(0); words.u32(access); words.u64(0); words.u32(0)
+        // FILE_OPEN, impersonation level 2, no security flags.
+        words.u32(shareAccess); words.u32(1); words.u32(options); words.u32(2); words.u8(0)
+        // The name starts at byte 84: one byte of padding after the byte count.
+        let reply = try await call(Command.ntCreate, words: words.data, bytes: Data([0]) + name + [0, 0])
+        return (smb1u16(reply.words, 5), smb1u64(reply.words, 55))
+    }
+
+    private func close(_ fid: UInt16) async throws {
+        var words = AlohaSMB1Writer()
+        words.u16(fid); words.u32(0xFFFF_FFFF)
+        _ = try await call(Command.close, words: words.data, bytes: Data())
+    }
+
+    private func readAndX(_ fid: UInt16, offset: UInt64, count: Int) async throws -> Data {
+        var words = AlohaSMB1Writer()
+        words.u8(0xFF); words.u8(0); words.u16(0); words.u16(fid); words.u32(UInt32(truncatingIfNeeded: offset))
+        words.u16(UInt16(truncatingIfNeeded: count)); words.u16(UInt16(truncatingIfNeeded: count))
+        words.u32(UInt32(count >> 16)); words.u16(0); words.u32(UInt32(truncatingIfNeeded: offset >> 32))
+        let reply = try await call(Command.readAndX, words: words.data, bytes: Data(), allowing: [Status.bufferOverflow])
+        let start = Int(smb1u16(reply.words, 12)), length = Int(smb1u16(reply.words, 10)) | Int(smb1u16(reply.words, 14)) << 16
+        guard start > 0, start < reply.raw.count else { return Data() }
+        return Data(reply.raw[(reply.raw.startIndex + start)..<(reply.raw.startIndex + min(reply.raw.count, start + length))])
+    }
+
+    // MARK: Transactions
+
+    private func trans2(_ subcommand: UInt16, parameters: Data) async throws -> (parameters: Data, data: Data) {
+        // Bytes start at 65: a pad and an empty Unicode name, then the parameters at 68.
+        var words = AlohaSMB1Writer()
+        words.u16(UInt16(parameters.count)); words.u16(0); words.u16(64); words.u16(61440)
+        words.u8(0); words.u8(0); words.u16(0); words.u32(0); words.u16(0)
+        words.u16(UInt16(parameters.count)); words.u16(68); words.u16(0); words.u16(UInt16(68 + parameters.count))
+        words.u8(1); words.u8(0); words.u16(subcommand)
+        let mid = try await send(Command.trans2, words: words.data, bytes: Data(count: 3) + parameters)
+        return try await transactionReply(mid)
+    }
+
+    /// TRANSACT_NMPIPE: writes a request to the pipe and reads the start of its answer.
+    private func transactPipe(_ fid: UInt16, _ request: Data) async throws -> Data {
+        // Bytes start at 67: a pad, the name \PIPE\, two more pads, then the data at 84.
+        var words = AlohaSMB1Writer()
+        words.u16(0); words.u16(UInt16(request.count)); words.u16(0); words.u16(61440)
+        words.u8(0); words.u8(0); words.u16(0); words.u32(0); words.u16(0)
+        words.u16(0); words.u16(84); words.u16(UInt16(request.count)); words.u16(84)
+        words.u8(2); words.u8(0); words.u16(0x26); words.u16(fid)
+        let mid = try await send(Command.transaction, words: words.data, bytes: Data(count: 1) + smb1utf16z("\\PIPE\\") + Data(count: 2) + request)
+        return try await transactionReply(mid).data
+    }
+
+    /// A transaction's parameters and data, gathered from as many answers as the server split them into.
+    private func transactionReply(_ mid: UInt16) async throws -> (parameters: Data, data: Data) {
+        var parameters = Data(), data = Data()
+        var received = (parameters: 0, data: 0)
+        while true {
+            let reply = try await reply(mid, allowing: [Status.bufferOverflow])
+            let words = reply.words
+            guard words.count >= 20 else { break }
+            let count = (parameters: Int(smb1u16(words, 6)), data: Int(smb1u16(words, 12)))
+            place(&parameters, from: reply.raw, at: Int(smb1u16(words, 8)), count: count.parameters, displacement: Int(smb1u16(words, 10)))
+            place(&data, from: reply.raw, at: Int(smb1u16(words, 14)), count: count.data, displacement: Int(smb1u16(words, 16)))
+            received = (received.parameters + count.parameters, received.data + count.data)
+            if count == (0, 0) || (received.parameters >= Int(smb1u16(words, 0)) && received.data >= Int(smb1u16(words, 2))) { break }
+        }
+        return (parameters, data)
+    }
+
+    private func place(_ buffer: inout Data, from raw: Data, at offset: Int, count: Int, displacement: Int) {
+        guard count > 0, offset >= 0, offset + count <= raw.count else { return }
+        if buffer.count < displacement + count { buffer += Data(count: displacement + count - buffer.count) }
+        let start = raw.startIndex + offset
+        buffer.replaceSubrange(displacement..<(displacement + count), with: raw[start..<(start + count)])
+    }
+
+    // MARK: srvsvc
+
+    /// A response's stub, from its fragments: what the transaction returned, then reads from the pipe for the rest.
+    private func rpcStub(_ first: Data, fid: UInt16) async throws -> Data {
+        var buffer = first, stub = Data(), offset = 0
+        for _ in 0..<256 {
+            while buffer.count < offset + 24 || buffer.count < offset + Int(smb1u16(buffer, offset + 8)) {
+                let more = try await readAndX(fid, offset: 0, count: 61440)
+                guard !more.isEmpty else { throw AlohaSMB1Status.malformed }
+                buffer += more
+            }
+            let length = Int(smb1u16(buffer, offset + 8))
+            guard buffer[buffer.startIndex + offset + 2] == 2, length >= 24 else { throw AlohaSMB1Status(code: 0xC000_0022) }
+            stub += buffer[(buffer.startIndex + offset + 24)..<(buffer.startIndex + offset + length)]
+            if buffer[buffer.startIndex + offset + 3] & 0x02 != 0 { return stub }
+            offset += length
+        }
+        throw AlohaSMB1Status.malformed
+    }
+
+    static func rpcBind() -> Data {
+        var bind = AlohaSMB1Writer()
+        // Version 5.0, bind, first and last fragment, little-endian, 72 bytes, call 1; 4280-byte fragments.
+        bind.u8(5); bind.u8(0); bind.u8(11); bind.u8(3); bind.u32(0x10); bind.u16(72); bind.u16(0); bind.u32(1)
+        bind.u16(4280); bind.u16(4280); bind.u32(0)
+        // One context: srvsvc 3.0 over NDR 2.0.
+        bind.u8(1); bind.u8(0); bind.u16(0); bind.u16(0); bind.u8(1); bind.u8(0)
+        bind.append(Data([0xC8, 0x4F, 0x32, 0x4B, 0x70, 0x16, 0xD3, 0x01, 0x12, 0x78, 0x5A, 0x47, 0xBF, 0x6E, 0xE1, 0x88])); bind.u16(3); bind.u16(0)
+        bind.append(Data([0x04, 0x5D, 0x88, 0x8A, 0xEB, 0x1C, 0xC9, 0x11, 0x9F, 0xE8, 0x08, 0x00, 0x2B, 0x10, 0x48, 0x60])); bind.u32(2)
+        return bind.data
+    }
+
+    /// NetrShareEnum (opnum 15) as a request, call 2.
+    static func rpcRequest(_ stub: Data) -> Data {
+        var request = AlohaSMB1Writer()
+        request.u8(5); request.u8(0); request.u8(0); request.u8(3); request.u32(0x10)
+        request.u16(UInt16(24 + stub.count)); request.u16(0); request.u32(2)
+        request.u32(UInt32(stub.count)); request.u16(0); request.u16(15)
+        request.append(stub)
+        return request.data
+    }
+
+    /// NetrShareEnum's arguments: the server's name, level 1 with an empty container, no length limit, resume at 0.
+    static func shareEnumStub(host: String) -> Data {
+        let name = smb1utf16z("\\\\" + host), count = UInt32(name.count / 2)
+        var stub = AlohaSMB1Writer()
+        stub.u32(0x2_0000); stub.u32(count); stub.u32(0); stub.u32(count); stub.append(name); stub.align(4)
+        stub.u32(1); stub.u32(1); stub.u32(0x2_0004); stub.u32(0); stub.u32(0)
+        stub.u32(0xFFFF_FFFF)
+        stub.u32(0x2_0008); stub.u32(0)
+        return stub.data
+    }
+
+    /// The names and types in NetrShareEnum's answer (SHARE_INFO_1).
+    static func shareList(_ stub: Data) throws -> [(name: String, type: UInt32)] {
+        var reader = AlohaSMB1NDRReader(data: stub)
+        // The answer's own status, last: access denied, say.
+        if stub.count >= 4, smb1u32(stub, stub.count - 4) != 0 { throw AlohaSMB1Status(code: 0xC000_0022) }
+        _ = reader.u32(); _ = reader.u32()
+        guard reader.u32() != 0 else { return [] }
+        let count = Int(reader.u32())
+        guard reader.u32() != 0, count > 0, count < 100_000 else { return [] }
+        _ = reader.u32()
+        let items = (0..<count).map { _ in (name: reader.u32(), type: reader.u32(), remark: reader.u32()) }
+        return items.map { item in
+            let name = item.name != 0 ? reader.string() : ""
+            if item.remark != 0 { _ = reader.string() }
+            return (name, item.type)
+        }
+    }
+
+    /// SMB_FIND_FILE_BOTH_DIRECTORY_INFO entries.
+    static func entries(_ data: Data, count: Int) -> [AlohaSMBEntry] {
+        var entries: [AlohaSMBEntry] = [], offset = 0
+        for _ in 0..<max(0, count) {
+            let length = Int(smb1u32(data, offset + 60))
+            guard offset + 94 + length <= data.count else { break }
+            let start = data.startIndex + offset + 94
+            let attributes = smb1u32(data, offset + 56), written = smb1u64(data, offset + 24)
+            entries.append(AlohaSMBEntry(name: smb1string(Data(data[start..<(start + length)]), unicode: true),
+                                    isFolder: attributes & 0x10 != 0, isHidden: attributes & 0x2 != 0, isSystem: attributes & 0x4 != 0,
+                                    size: smb1u64(data, offset + 40),
+                                    modified: written == 0 ? nil : Date(timeIntervalSince1970: Double(written) / 10_000_000 - 11_644_473_600)))
+            let next = Int(smb1u32(data, offset))
+            guard next > 0 else { break }
+            offset += next
+        }
+        return entries
+    }
+
+    // MARK: Messages
+
+    private enum Command {
+        static let close: UInt8 = 0x04, transaction: UInt8 = 0x25, readAndX: UInt8 = 0x2E, trans2: UInt8 = 0x32
+        static let negotiate: UInt8 = 0x72, sessionSetup: UInt8 = 0x73, treeConnect: UInt8 = 0x75, ntCreate: UInt8 = 0xA2
+    }
+
+    private enum Status {
+        static let bufferOverflow: UInt32 = 0x8000_0005, noSuchFile: UInt32 = 0xC000_000F, endOfFile: UInt32 = 0xC000_0011
+        static let moreProcessing: UInt32 = 0xC000_0016
+    }
+
+    private struct Reply {
+        let raw: Data
+        let words: Data
+        let bytes: Data
+        var tid: UInt16 { smb1u16(raw, 24) }
+        var uid: UInt16 { smb1u16(raw, 28) }
+    }
+
+    private func call(_ command: UInt8, words: Data, bytes: Data, allowing allowed: Set<UInt32> = []) async throws -> Reply {
+        try await reply(send(command, words: words, bytes: bytes), allowing: allowed)
+    }
+
+    private func send(_ command: UInt8, words: Data, bytes: Data) async throws -> UInt16 {
+        mid = mid >= 0xFFF0 ? 1 : mid + 1
+        var message = AlohaSMB1Writer()
+        message.append(Data([0xFF, 0x53, 0x4D, 0x42])); message.u8(command); message.u32(0); message.u8(0x18); message.u16(flags2)
+        message.u16(0); message.u64(0); message.u16(0); message.u16(tid); message.u16(0xFEFF); message.u16(uid); message.u16(mid)
+        message.u8(UInt8(words.count / 2)); message.append(words); message.u16(UInt16(clamping: bytes.count)); message.append(bytes)
+        var data = message.data
+        if let signingKey {
+            // MD5 of the key and the message with the sequence number where the signature goes; its first 8 bytes.
+            var number = AlohaSMB1Writer()
+            number.u32(sequence); number.u32(0)
+            data.replaceSubrange(14..<22, with: number.data)
+            data.replaceSubrange(14..<22, with: Data(MD5.digest(signingKey + data).prefix(8)))
+            sequence &+= 2
+        }
+        let length = data.count
+        try await write(Data([0, UInt8(length >> 16 & 0xFF), UInt8(length >> 8 & 0xFF), UInt8(length & 0xFF)]) + data)
+        return mid
+    }
+
+    private func reply(_ mid: UInt16, allowing allowed: Set<UInt32> = []) async throws -> Reply {
+        while true {
+            let raw = try await frame()
+            guard raw.count >= 35, raw.prefix(4) == Data([0xFF, 0x53, 0x4D, 0x42]) else { throw AlohaSMB1Status.malformed }
+            // Anything else (an oplock break) isn't the answer.
+            guard smb1u16(raw, 30) == mid else { continue }
+            let status = smb1u16(raw, 10) & 0x4000 != 0 ? smb1u32(raw, 5) : Self.ntStatus(errorClass: raw[raw.startIndex + 5], code: smb1u16(raw, 7))
+            if status >= 0xC000_0000, !allowed.contains(status) { throw AlohaSMB1Status(code: status) }
+            let end = 33 + Int(raw[raw.startIndex + 32]) * 2
+            guard raw.count >= end + 2 else { throw AlohaSMB1Status.malformed }
+            let count = Int(smb1u16(raw, end))
+            return Reply(raw: raw, words: Data(raw[(raw.startIndex + 33)..<(raw.startIndex + end)]),
+                         bytes: Data(raw[(raw.startIndex + end + 2)..<(raw.startIndex + min(raw.count, end + 2 + count))]))
+        }
+    }
+
+    /// Old servers answer with DOS error classes; the ones that matter here as NT statuses.
+    static func ntStatus(errorClass: UInt8, code: UInt16) -> UInt32 {
+        switch (errorClass, code) {
+        case (0, _): 0
+        case (1, 2): 0xC000_0034
+        case (1, 3): 0xC000_003A
+        case (1, 5), (2, 4): 0xC000_0022
+        case (1, 18): 0x8000_0006
+        case (2, 2): 0xC000_006D
+        case (2, 6): 0xC000_00CC
+        default: 0xC000_0001
+        }
+    }
+
+    // MARK: Socket
+
+    private func connect() async throws {
+        let ready = AlohaSMBOneShot<Bool>()
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready: ready.resume(.success(true))
+            case .waiting(let error), .failed(let error): ready.resume(.failure(error))
+            case .cancelled: ready.resume(.failure(AlohaSMBTransport()))
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        _ = try await ready.value()
+    }
+
+    private func write(_ data: Data) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.send(content: data, completion: .contentProcessed { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            })
+        }
+    }
+
+    /// The next SMB message; keep-alives are skipped.
+    private func frame() async throws -> Data {
+        while true {
+            let header = [UInt8](try await receive(4))
+            let length = Int(header[1]) << 16 | Int(header[2]) << 8 | Int(header[3])
+            let body = length > 0 ? try await receive(length) : Data()
+            if header[0] == 0 { return body }
+        }
+    }
+
+    private func receive(_ count: Int) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            connection.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, error in
+                if let data, data.count == count { continuation.resume(returning: Data(data)) }
+                else { continuation.resume(throwing: error ?? AlohaSMBTransport()) }
+            }
+        }
+    }
+}
+
+struct AlohaSMB1Writer {
+    var data = Data()
+    mutating func u8(_ value: UInt8) { data.append(value) }
+    mutating func smb1u16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+    mutating func smb1u32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+    mutating func smb1u64(_ value: UInt64) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+    mutating func append(_ bytes: Data) { data += bytes }
+    mutating func align(_ size: Int) { while data.count % size != 0 { data.append(0) } }
+}
+
+/// NDR as srvsvc answers: little-endian, conformant varying strings aligned to 4 bytes.
+private struct AlohaSMB1NDRReader {
+    let data: Data
+    var offset = 0
+
+    mutating func smb1u32() -> UInt32 {
+        defer { offset += 4 }
+        return AlohaSMB1Bytes.u32(data, offset)
+    }
+
+    mutating func smb1string() -> String {
+        offset = (offset + 3) & ~3
+        _ = smb1u32(); _ = smb1u32()
+        let length = Int(smb1u32()) * 2
+        guard length >= 0, offset + length <= data.count else { offset = data.count; return "" }
+        defer { offset += length }
+        return AlohaSMB1Bytes.string(Data(data[(data.startIndex + offset)..<(data.startIndex + offset + length)]), unicode: true)
+    }
+}
+
+/// Little-endian reads that give 0 past the end, so a short or odd answer can't crash.
+enum AlohaSMB1Bytes {
+    static private func smb1u16(_ data: Data, _ offset: Int) -> UInt16 {
+        guard offset >= 0, offset + 2 <= data.count else { return 0 }
+        let i = data.startIndex + offset
+        return UInt16(data[i]) | UInt16(data[i + 1]) << 8
+    }
+
+    static func smb1u32(_ data: Data, _ offset: Int) -> UInt32 {
+        UInt32(smb1u16(data, offset)) | UInt32(smb1u16(data, offset + 2)) << 16
+    }
+
+    static func smb1u64(_ data: Data, _ offset: Int) -> UInt64 {
+        guard offset >= 0, offset + 8 <= data.count else { return 0 }
+        return UInt64(smb1u32(data, offset)) | UInt64(smb1u32(data, offset + 4)) << 32
+    }
+
+    /// UTF-16LE (or ASCII) up to its first NUL.
+    static func smb1string(_ data: Data, unicode: Bool) -> String {
+        let bytes = [UInt8](data)
+        guard unicode else { return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self) }
+        let units = stride(from: 0, to: bytes.count - 1, by: 2).map { UInt16(bytes[$0]) | UInt16(bytes[$0 + 1]) << 8 }
+        return String(decoding: units.prefix { $0 != 0 }, as: UTF16.self)
+    }
+}
+
+private func smb1u16(_ data: Data, _ offset: Int) -> UInt16 { AlohaSMB1Bytes.u16(data, offset) }
+private func smb1u32(_ data: Data, _ offset: Int) -> UInt32 { AlohaSMB1Bytes.u32(data, offset) }
+private func smb1u64(_ data: Data, _ offset: Int) -> UInt64 { AlohaSMB1Bytes.u64(data, offset) }
+private func smb1string(_ data: Data, unicode: Bool) -> String { AlohaSMB1Bytes.string(data, unicode: unicode) }
+private func smb1utf16(_ text: String) -> Data { Data(text.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }) }
+private func smb1utf16z(_ text: String) -> Data { smb1utf16(text) + [0, 0] }
+
+/// What NTLM needs, over this file's own MD4/HMAC-MD5
+/// (SMB1.swift:622-671 `NTLMCrypto`, without RC4: no key
+/// exchange is offered, see the client header).
+enum AlohaSMB1Crypto {
+    static func randomBytes(count: Int) -> Data { Data(alohaSMBRandomBytes(count)) }
+    static func hmacMD5(key: Data, data: Data) -> Data {
+        Data(AlohaSMBHMAC.md5(key: [UInt8](key), message: [UInt8](data)))
+    }
+    static func md4(_ data: Data) -> Data { Data(AlohaSMBMD4.digest(data)) }
 }
 
 #endif

@@ -31,15 +31,14 @@ import FoundationNetworking
 //   browse and play audio originals; video is not played (Aloha
 //   has no film player — the UI says so).
 // - Server kinds (AList.swift:20-32): AList/OpenList, WebDAV,
-//   SMB, Emby/Jellyfin and Plex are ported (WebDAV.swift in
-//   AlohaDriveClients.swift; Emby.swift/Plex.swift in
-//   AlohaDriveMediaServers.swift; SMB.swift in AlohaDriveSMB.swift,
-//   SMB 2 self-written — Yingxia's Vendor/SMBClient is not in the
+//   SMB, Emby/Jellyfin, fnOS and Plex are ported (WebDAV.swift
+//   in AlohaDriveClients.swift; Emby.swift/Plex.swift/FnOS.swift/
+//   PlexLink.swift in AlohaDriveMediaServers.swift; SMB.swift and
+//   SMB1.swift in AlohaDriveSMB.swift, SMB 1 and 2 both
+//   self-written — Yingxia's Vendor/SMBClient is not in the
 //   local clone and Aloha takes no third-party library). The Add
 //   Server form auto-detects in Yingxia's order SMB -> AList ->
-//   Emby -> Plex -> WebDAV (CloudFilesView.swift:762-800; fnOS
-//   between Emby and Plex is NOT ported: a saved fnOS server says
-//   so plainly instead of pretending to browse. Stated gap).
+//   Emby -> fnOS -> Plex -> WebDAV (CloudFilesView.swift:762-800).
 
 /// One file or folder in a drive (Yingxia `CloudFile`,
 /// CloudFiles.swift:5-57; artwork/title/watched dropped — those
@@ -478,6 +477,8 @@ public enum AlohaDriveFiles {
                 files = try await AlohaSMB.shared.list(server, path: folder)
             } else if server.isEmby {
                 files = try await AlohaEmby.shared.list(server, id: folder)
+            } else if server.isFnOS {
+                files = try await AlohaFnOS.shared.list(server, id: folder)
             } else if server.isPlex {
                 files = try await AlohaPlex.shared.list(server, id: folder)
             } else if let kind = server.kind, kind != .alist {
@@ -504,6 +505,7 @@ public enum AlohaDriveFiles {
             if server.isWebDAV { return try await AlohaWebDAV.shared.link(server, path: file.id, name: file.name) }
             if server.isSMB { return try await AlohaSMB.shared.link(server, path: file.id, name: file.name) }
             if server.isEmby { return try await AlohaEmby.shared.link(server, id: file.id, name: file.name) }
+            if server.isFnOS { return try await AlohaFnOS.shared.link(server, id: file.id, name: file.name) }
             if server.isPlex { return try await AlohaPlex.shared.link(server, id: file.id, name: file.name) }
             if let kind = server.kind, kind != .alist {
                 throw AlohaDriveError.message("\(server.name): \(kind.rawValue) servers are not supported in Aloha yet.")
