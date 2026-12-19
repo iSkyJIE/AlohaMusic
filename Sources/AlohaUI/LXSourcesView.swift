@@ -600,3 +600,74 @@ struct AlohaLXAddSheet: View {
         if let failure { message = failure } else { dismiss() }
     }
 }
+
+/// A source's abilities as small tinted capsules on one
+/// line (Yingxia `MusicSourceTags`,
+/// MusicSourcePages.swift:181-195).
+struct AlohaMusicSourceTags: View {
+    let tags: [String]
+    var tint: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(tags.prefix(4), id: \.self) { tag in
+                Text(tag)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(tint.opacity(0.14), in: Capsule())
+            }
+            if tags.count > 4 {
+                Text("+\(tags.count - 4)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// A page with nothing on it yet: its artwork, what it is
+/// for (Yingxia `MusicSourceEmptyState`,
+/// MusicSourcePages.swift:197-224; hero 72pt,
+/// `MusicSourceMetrics.hero` :173-179). The action button
+/// shows only where the page has an add of its own (LX);
+/// the Play Order fills as sources are added elsewhere.
+struct AlohaMusicSourceEmptyState: View {
+    let artwork: String
+    let tint: Color
+    let title: String
+    let message: String
+    var action: (title: String, run: () -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 10) {
+            GlyphTile(symbol: artwork, tint: tint, size: 72)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let action {
+                Button(action: action.run) {
+                    Label(action.title, systemImage: "plus")
+                        .font(.body.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .tint(tint)
+                .padding(.top, 4)
+                .accessibilityIdentifier("music.sources.emptyAdd")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 18).padding(.horizontal, 8)
+        // Whole empty-state card tappable incl. blank
+        // (Jack 2026-12-17), same action as the capsule.
+        .contentShape(Rectangle())
+        .onTapGesture { action?.run() }
+    }
+}
