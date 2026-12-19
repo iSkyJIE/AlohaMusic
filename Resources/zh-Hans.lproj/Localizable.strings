@@ -188,7 +188,6 @@
 
 /* Phase 4 (1.0.8): lyrics, extensions, source health, history, search filters, skins */
 "music.platform.ext" = "扩展";
-"music.platform.spider" = "爬虫音乐源";
 "lyrics.title" = "歌词";
 "lyrics.loading" = "正在加载歌词…";
 "lyrics.loadingShort" = "加载中…";
@@ -1754,22 +1753,11 @@
 "sources.playOrder.kind.lx" = "洛雪源";
 "sources.playOrder.kind.official" = "播放渠道";
 "sources.playOrder.kind.plugin" = "平台插件";
-"sources.playOrder.kind.spider" = "爬虫音乐源";
 "sources.playOrder.needsKey" = "需要填写密钥";
 "sources.playOrder.moveToTop" = "移到顶部";
 "sources.playOrder.moveUp" = "上移";
 "sources.playOrder.moveDown" = "下移";
 "sources.playOrder.moveToBottom" = "移到底部";
-"sources.spiders.title" = "爬虫音乐源";
-"sources.spiders.sectionTitle" = "音乐源";
-"sources.spiders.emptyTitle" = "还没有音乐源";
-"sources.spiders.note" = "标为音乐源的点播源会在音乐播放器里播放，它的歌曲出现在音乐搜索里，榜单出现在音乐页，频道和洛雪音乐源放不了的歌也会交给它。在“点播源”页面长按任意源，选择“用作”。";
-"sources.spiders.suggested" = "建议";
-"sources.spiders.suggestedFooter" = "名字像音乐源的源。添加后，它的搜索和榜单会出现在音乐里。";
-"sources.spiders.tag.unsupported" = "运行时不支持";
-"sources.spiders.tag.playsSongs" = "播放歌曲";
-"sources.spiders.useAsVideo" = "改为视频源";
-"sources.spiders.removeFromMusic" = "从音乐移除";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "下载全部";
@@ -1843,16 +1831,6 @@
 "sources.check.unhide" = "取消隐藏";
 "sources.check.respondWithin" = "响应时限";
 "sources.check.note" = "依次请求每个源的首页，每次 %lld 个。请求失败或超时未响应的源会列在这里；除非你选择隐藏，不会隐藏任何源。";
-"sources.variables.footer" = "Python 和 JavaScript 插件源通过 ENV 读取这些值，例如网站的 Cookie。单个订阅的值会覆盖所有订阅的值，两者都会覆盖同名的网盘登录信息。JAR 插件源不会读取。";
-"sources.variables.add" = "添加变量";
-"sources.variables.site" = "爬虫源";
-"sources.variables.group" = "分组";
-"sources.variables.name" = "名称";
-"sources.variables.value" = "值";
-"sources.variables.delete" = "删除";
-"sources.variables.empty" = "暂无变量";
-"sources.variables.emptyNote" = "爬虫源保存的 local 值会显示在这里，你也可以自己添加。";
-"sources.variables.nameFooter" = "插件源通过这个名称从 ENV 读取，例如 quark_cookie 或 bili_cookie。使用网盘的名称会替代该网盘的登录信息。";
 "sources.batch.selectAll" = "全选";
 "sources.batch.deselectAll" = "取消全选";
 "sources.batch.selectOff" = "选择已关闭的订阅";
@@ -1959,12 +1937,6 @@
 "drive.accounts" = "网盘账号";
 "drive.favorite.add" = "收藏 %@";
 "drive.favorite.remove" = "取消收藏 %@";
-"drive.access.title" = "订阅访问权限";
-"drive.access.footer" = "插件源首次读取网盘登录信息时会询问你，你的选择适用于整个订阅。撤销后会再次询问。";
-"drive.access.revoke" = "撤销";
-"drive.access.allowed" = "已允许：%@";
-"drive.access.notAllowed" = "未允许：%@";
-"drive.access.and" = "%@和%@";
 "drive.address" = "地址";
 "drive.serverNeedsAccount" = "此服务器不允许游客浏览，请输入用户名和密码。";
 "wide.lyrics.contributor" = "贡献者：%@";
@@ -1994,16 +1966,5 @@
 "sources.manage.every3Days" = "每 3 天";
 "sources.manage.every7Days" = "每 7 天";
 "sources.manage.customOrderOffNote" = "Aloha 会优先搜索快速、稳定的源。";
-"sources.variables.driveHeader" = "网盘登录信息（ENV）";
-"sources.variables.driveFooter" = "此订阅中的插件源通过 ENV 读取这些值。网盘登录信息只提供给你允许的订阅；插件源首次读取时会询问你。";
-"sources.variables.driveAccess" = "网盘访问权限";
-"sources.variables.driveSignIn" = "%@登录信息";
-"sources.variables.driveReplaced" = "已被你设置的值覆盖";
-"sources.variables.driveNotSent" = "不提供";
-"sources.variables.allow" = "允许";
-"sources.variables.deny" = "不允许";
-"sources.variables.askFirst" = "先询问";
-"sources.variables.allSubscriptions" = "所有订阅";
-"sources.variables.sentCount" = "向插件源提供 %lld 项";
 "sources.manage.onPlain" = "开";
 "sources.check.noAddress" = "没有可询问的地址";

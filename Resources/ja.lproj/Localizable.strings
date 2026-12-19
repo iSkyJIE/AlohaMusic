@@ -170,7 +170,6 @@
 "search.appleMusic" = "Apple Music";
 "apple.metadataOnlyNote" = "Apple Music は曲の情報のみを表示します。再生はできません。";
 "music.platform.ext" = "拡張機能";
-"music.platform.spider" = "スパイダーソース";
 "lyrics.title" = "歌詞";
 "lyrics.loading" = "歌詞を読み込んでいます…";
 "lyrics.loadingShort" = "読み込み中…";
@@ -1727,22 +1726,11 @@
 "sources.playOrder.kind.lx" = "LX ソース";
 "sources.playOrder.kind.official" = "再生チャンネル";
 "sources.playOrder.kind.plugin" = "プラットフォームプラグイン";
-"sources.playOrder.kind.spider" = "スパイダーソース";
 "sources.playOrder.needsKey" = "キーが必要です";
 "sources.playOrder.moveToTop" = "先頭へ移動";
 "sources.playOrder.moveUp" = "上へ移動";
 "sources.playOrder.moveDown" = "下へ移動";
 "sources.playOrder.moveToBottom" = "末尾へ移動";
-"sources.spiders.title" = "スパイダー音楽ソース";
-"sources.spiders.sectionTitle" = "音楽ソース";
-"sources.spiders.emptyTitle" = "音楽ソースはまだありません";
-"sources.spiders.note" = "音楽ソースとしてマークしたVODソースは音楽プレーヤーで再生され、その曲は音楽検索に、チャートは音楽ページに表示され、チャンネルやLX音楽ソースで再生できない曲も任されます。「VODソース」ページで任意のソースを長押しし、「用途」を選んでください。";
-"sources.spiders.suggested" = "おすすめ";
-"sources.spiders.suggestedFooter" = "音楽ソースのような名前のソースです。追加すると、その検索とチャートが音楽に表示されます。";
-"sources.spiders.tag.unsupported" = "ランタイム未対応";
-"sources.spiders.tag.playsSongs" = "曲を再生";
-"sources.spiders.useAsVideo" = "動画ソースにする";
-"sources.spiders.removeFromMusic" = "音楽から削除";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "すべてダウンロード";
@@ -1816,16 +1804,6 @@
 "sources.check.unhide" = "再表示";
 "sources.check.respondWithin" = "応答の制限時間";
 "sources.check.note" = "各ソースのホームページを %lld 件ずつ問い合わせます。失敗したソースや時間内に応答しないソースがここに表示されます。選ばない限り、何も隠されません。";
-"sources.variables.footer" = "Python と JavaScript のソースは ENV でこれらを読み取ります（サイトの Cookie など）。1 つの配信設定用の値はすべて用の値より優先され、どちらも同じ名前のドライブのサインイン情報より優先されます。JAR ソースは読み取りません。";
-"sources.variables.add" = "変数を追加";
-"sources.variables.site" = "スパイダーソース";
-"sources.variables.group" = "グループ";
-"sources.variables.name" = "名前";
-"sources.variables.value" = "値";
-"sources.variables.delete" = "削除";
-"sources.variables.empty" = "変数はまだありません";
-"sources.variables.emptyNote" = "スパイダーソースが local で保存した値がここに表示されます。自分で追加もできます。";
-"sources.variables.nameFooter" = "ソースはこの名前で ENV から読み取ります（例：quark_cookie、bili_cookie）。ドライブの名前にすると、そのドライブのサインイン情報の代わりに使われます。";
 "sources.batch.selectAll" = "すべて選択";
 "sources.batch.deselectAll" = "選択をすべて解除";
 "sources.batch.selectOff" = "オフの配信設定を選択";
@@ -1932,12 +1910,6 @@
 "drive.accounts" = "クラウドドライブのアカウント";
 "drive.favorite.add" = "%@ をお気に入りに追加";
 "drive.favorite.remove" = "%@ をお気に入りから削除";
-"drive.access.title" = "配信設定のアクセス";
-"drive.access.footer" = "ソースが初めてドライブのサインイン情報を読み取るときに確認します。回答はその配信設定全体に適用されます。取り消すと、次回もう一度確認します。";
-"drive.access.revoke" = "取り消す";
-"drive.access.allowed" = "許可：%@";
-"drive.access.notAllowed" = "許可しない：%@";
-"drive.access.and" = "%@と%@";
 "drive.address" = "アドレス";
 "drive.serverNeedsAccount" = "このサーバはゲストの閲覧を許可していません。ユーザ名とパスワードを入力してください。";
 "wide.lyrics.contributor" = "提供者：%@";
@@ -1967,16 +1939,5 @@
 "sources.manage.every3Days" = "3日ごと";
 "sources.manage.every7Days" = "7日ごと";
 "sources.manage.customOrderOffNote" = "Aloha は速くて安定したソースから先に検索します。";
-"sources.variables.driveHeader" = "ドライブのサインイン情報（ENV）";
-"sources.variables.driveFooter" = "この配信設定のソースは ENV でこれらを読み取ります。ドライブのサインイン情報は許可した場合にのみ送信され、ソースが初めて読み取るときに確認します。";
-"sources.variables.driveAccess" = "ドライブへのアクセス";
-"sources.variables.driveSignIn" = "%@ のサインイン情報";
-"sources.variables.driveReplaced" = "自分で設定した値が優先";
-"sources.variables.driveNotSent" = "送信しない";
-"sources.variables.allow" = "許可";
-"sources.variables.deny" = "許可しない";
-"sources.variables.askFirst" = "最初に確認";
-"sources.variables.allSubscriptions" = "すべての配信設定";
-"sources.variables.sentCount" = "%lld 件をソースに送信";
 "sources.manage.onPlain" = "オン";
 "sources.check.noAddress" = "問い合わせ先のアドレスがありません";

@@ -170,7 +170,6 @@
 "search.appleMusic" = "Apple Music";
 "apple.metadataOnlyNote" = "Apple Music은 곡 정보만 표시하며 재생할 수 없습니다.";
 "music.platform.ext" = "확장 프로그램";
-"music.platform.spider" = "스파이더 소스";
 "lyrics.title" = "가사";
 "lyrics.loading" = "가사 불러오는 중…";
 "lyrics.loadingShort" = "로드 중…";
@@ -1727,22 +1726,11 @@
 "sources.playOrder.kind.lx" = "LX 소스";
 "sources.playOrder.kind.official" = "재생 채널";
 "sources.playOrder.kind.plugin" = "플랫폼 플러그인";
-"sources.playOrder.kind.spider" = "스파이더 소스";
 "sources.playOrder.needsKey" = "키가 필요함";
 "sources.playOrder.moveToTop" = "맨 위로 이동";
 "sources.playOrder.moveUp" = "위로 이동";
 "sources.playOrder.moveDown" = "아래로 이동";
 "sources.playOrder.moveToBottom" = "맨 아래로 이동";
-"sources.spiders.title" = "스파이더 음악 소스";
-"sources.spiders.sectionTitle" = "음악 소스";
-"sources.spiders.emptyTitle" = "아직 음악 소스가 없습니다";
-"sources.spiders.note" = "음악 소스로 표시한 VOD 소스는 음악 플레이어에서 재생되고, 그 곡은 음악 검색에, 차트는 음악 페이지에 표시되며, 채널과 LX 음악 소스가 재생하지 못하는 곡도 맡습니다. 'VOD 소스' 페이지에서 아무 소스나 길게 눌러 '용도'를 선택하세요.";
-"sources.spiders.suggested" = "추천";
-"sources.spiders.suggestedFooter" = "음악 소스 같은 이름의 소스입니다. 추가하면 그 검색과 차트가 음악에 나타납니다.";
-"sources.spiders.tag.unsupported" = "런타임 미지원";
-"sources.spiders.tag.playsSongs" = "곡 재생";
-"sources.spiders.useAsVideo" = "동영상 소스로 변경";
-"sources.spiders.removeFromMusic" = "음악에서 제거";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "모두 다운로드";
@@ -1816,16 +1804,6 @@
 "sources.check.unhide" = "숨기기 해제";
 "sources.check.respondWithin" = "응답 제한 시간";
 "sources.check.note" = "각 소스의 홈 페이지를 한 번에 %lld개씩 요청합니다. 실패하거나 제시간에 응답하지 않은 소스가 여기에 표시되며, 직접 고르지 않는 한 아무것도 숨기지 않습니다.";
-"sources.variables.footer" = "Python 및 JavaScript 소스는 ENV로 이 값을 읽습니다(예: 사이트의 쿠키). 한 구독의 값은 모든 구독의 값보다 우선하며, 둘 다 같은 이름의 드라이브 로그인 정보보다 우선합니다. JAR 소스는 읽지 않습니다.";
-"sources.variables.add" = "변수 추가";
-"sources.variables.site" = "스파이더 소스";
-"sources.variables.group" = "그룹";
-"sources.variables.name" = "이름";
-"sources.variables.value" = "값";
-"sources.variables.delete" = "삭제";
-"sources.variables.empty" = "아직 변수가 없습니다";
-"sources.variables.emptyNote" = "스파이더 소스가 local로 저장한 값이 여기에 표시되며, 직접 추가할 수도 있습니다.";
-"sources.variables.nameFooter" = "소스는 이 이름으로 ENV에서 읽습니다(예: quark_cookie, bili_cookie). 드라이브 이름을 쓰면 해당 드라이브의 로그인 정보 대신 사용됩니다.";
 "sources.batch.selectAll" = "모두 선택";
 "sources.batch.deselectAll" = "모두 선택 해제";
 "sources.batch.selectOff" = "꺼진 구독 선택";
@@ -1932,12 +1910,6 @@
 "drive.accounts" = "클라우드 드라이브 계정";
 "drive.favorite.add" = "즐겨찾기에 %@ 추가";
 "drive.favorite.remove" = "즐겨찾기에서 %@ 제거";
-"drive.access.title" = "구독 접근 권한";
-"drive.access.footer" = "소스가 드라이브 로그인 정보를 처음 읽을 때 묻습니다. 답변은 해당 구독 전체에 적용됩니다. 철회하면 다시 묻습니다.";
-"drive.access.revoke" = "철회";
-"drive.access.allowed" = "허용: %@";
-"drive.access.notAllowed" = "허용 안 함: %@";
-"drive.access.and" = "%@ 및 %@";
 "drive.address" = "주소";
 "drive.serverNeedsAccount" = "이 서버는 게스트 탐색을 허용하지 않습니다. 사용자 이름과 암호를 입력하세요.";
 "wide.lyrics.contributor" = "기여자: %@";
@@ -1967,16 +1939,5 @@
 "sources.manage.every3Days" = "3일마다";
 "sources.manage.every7Days" = "7일마다";
 "sources.manage.customOrderOffNote" = "Aloha는 빠르고 안정적인 소스를 먼저 검색합니다.";
-"sources.variables.driveHeader" = "드라이브 로그인 정보(ENV)";
-"sources.variables.driveFooter" = "이 구독의 소스는 ENV로 이 값을 읽습니다. 드라이브 로그인 정보는 허용한 경우에만 전송되며, 소스가 처음 읽을 때 묻습니다.";
-"sources.variables.driveAccess" = "드라이브 접근";
-"sources.variables.driveSignIn" = "%@ 로그인 정보";
-"sources.variables.driveReplaced" = "직접 설정한 값으로 대체됨";
-"sources.variables.driveNotSent" = "전송 안 함";
-"sources.variables.allow" = "허용";
-"sources.variables.deny" = "허용 안 함";
-"sources.variables.askFirst" = "먼저 묻기";
-"sources.variables.allSubscriptions" = "모든 구독";
-"sources.variables.sentCount" = "소스에 %lld개 전송";
 "sources.manage.onPlain" = "켬";
 "sources.check.noAddress" = "확인할 주소가 없습니다";

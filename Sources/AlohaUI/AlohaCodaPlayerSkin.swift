@@ -8626,7 +8626,6 @@ struct AlohaSourcePickerSheet: View {
         case .migu: return L.string("music.platform.migu")
         case .kuwo: return L.string("music.platform.kuwo")
         case .ext: return L.string("music.platform.ext")
-        case .spider: return L.string("music.platform.spider")
         case .server: return L.string("music.platform.server")
         case .local: return L.string("music.platform.local")
         }

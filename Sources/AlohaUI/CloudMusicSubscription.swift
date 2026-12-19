@@ -70,46 +70,6 @@ final class CloudMusicSubscription: ObservableObject {
         listing.channels.isEmpty ? pluginListing : listing
     }
 
-    /// The `sites` of the retained subscription document,
-    /// for 爬虫音乐源 (Yingxia `MusicSpiderRows` over
-    /// `store.subscription.sites`, MusicSourcePages.swift:
-    /// 65-78). Aloha retains exactly one document — the
-    /// official source the listener added (or the plugin's
-    /// last cached copy) — so these are its sites, parsed
-    /// from the same bytes as the channel listing. A
-    /// channels-only document has none; nothing is bundled
-    /// and no other subscription is kept (stated gap: a
-    /// tvbox address that is not the official source is not
-    /// retained anywhere in Aloha today).
-    @Published private(set) var spiderSites: [MusicSpiderSite] = []
-    /// The document `spiderSites` came from; nil with no
-    /// added address and no cached plugin copy. The origin
-    /// is half of a site's mark id.
-    @Published private(set) var spiderOrigin: URL?
-    /// The document's `parses` services, for a marked
-    /// source's web-page playback (Yingxia
-    /// `Subscription.parseServices`, `WebPlayback.swift:19-34`).
-    @Published private(set) var spiderParses: [MusicSpiderParseService] = []
-
-    /// The marked sources, refreshed into the shared
-    /// registry whenever the document or a mark changes
-    /// (Yingxia `Store.refreshMusicSpiders`,
-    /// `App/Store.swift:751-754`).
-    func refreshSpiderRegistry() {
-        MusicSpiderRegistry.shared.refresh(
-            sites: spiderSites, origin: spiderOrigin,
-            parses: spiderParses,
-            jsFactory: { site, origin, parses in
-                JSSpiderClient(site: site, origin: origin, parses: parses)
-            })
-    }
-
-    private func applySpiderDocument(_ data: Data) {
-        let document = MusicSpiderDocument.parse(data)
-        spiderSites = document.sites
-        spiderParses = document.parses
-    }
-
     private let dataDirectory: URL
     private let network: any AlohaNetworkMonitoring
     private let session: URLSession
@@ -140,8 +100,6 @@ final class CloudMusicSubscription: ObservableObject {
 
     private var cacheURL: URL { dataDirectory.appendingPathComponent(Self.cacheFileName) }
     private var sourceURLFile: URL { dataDirectory.appendingPathComponent("official-source.txt") }
-    private var spiderURLFile: URL { dataDirectory.appendingPathComponent("spider-source.txt") }
-    private var spiderCacheURL: URL { dataDirectory.appendingPathComponent("spider-source.json") }
 
     private func loadCache() {
         // Only a source the listener added counts; a cache
@@ -152,24 +110,11 @@ final class CloudMusicSubscription: ObservableObject {
            url.scheme == "https" || url.scheme == "http" {
             officialSourceURL = url
             if let data = try? Data(contentsOf: cacheURL) {
-                applySpiderDocument(data)
-                spiderOrigin = url
                 if let listing = try? CloudMusicListing.parse(data) {
                     self.listing = listing
                 }
             }
         }
-        // A 点播 (spider/CatPaw) subscription added on its
-        // own (Jack 2026-12-18) is retained beside the
-        // official source and wins the spider list.
-        if let text = try? String(contentsOf: spiderURLFile, encoding: .utf8),
-           let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-           url.scheme == "https" || url.scheme == "http",
-           let data = try? Data(contentsOf: spiderCacheURL) {
-            applySpiderDocument(data)
-            spiderOrigin = url
-        }
-        refreshSpiderRegistry()
     }
 
     /// Add (or replace) the official source: fetch the
@@ -189,131 +134,7 @@ final class CloudMusicSubscription: ObservableObject {
         try? data.write(to: cacheURL, options: .atomic)
         officialSourceURL = url
         self.listing = listing
-        applySpiderDocument(data)
-        spiderOrigin = url
-        refreshSpiderRegistry()
         lastRefresh = Date()
-    }
-
-    /// Add a 点播 subscription: a tvbox document with
-    /// `sites`, a directory （多仓， `urls`/`storeHouse`
-    /// listing several subscriptions — Yingxia
-    /// `Subscription.directory`, SubscriptionMerge.swift:
-    /// 104-118, added switched off there; Aloha expands
-    /// every listed warehouse's sites into the spider list,
-    /// Jack 2026-12-18), or a CatPawOpen bundle
-    /// (`.js.md5`, kept as one CatPawOpen site; its runtime
-    /// is the stated unsupported gap, never LX). Fetched
-    /// and retained as the one spider document. Throws
-    /// leaving the previous state untouched when nothing
-    /// readable as a subscription comes back, so Add a
-    /// Source can still try LX / extension next (Yingxia
-    /// `subscriptionImport` order, SubscriptionMerge.swift:
-    /// 189-228).
-    func addSpiderSubscription(_ url: URL) async throws {
-        let document = try await spiderDocumentData(url, name: nil, depth: 0)
-        try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
-        try? url.absoluteString.write(to: spiderURLFile, atomically: true, encoding: .utf8)
-        try? document.write(to: spiderCacheURL, options: .atomic)
-        applySpiderDocument(document)
-        spiderOrigin = url
-        refreshSpiderRegistry()
-    }
-
-    private func fetchSubscriptionData(_ url: URL) async throws -> Data {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw SourceError.invalidResponse("spider source: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
-        }
-        return data
-    }
-
-    /// One address read as a spider document: itself when
-    /// it carries `sites`, the merged sites/parses of every
-    /// warehouse it lists when it is a directory (nested
-    /// directories one level more), or one CatPawOpen site
-    /// for a bundle. Site keys are prefixed per warehouse
-    /// so equal keys in different warehouses stay distinct
-    /// marks; the warehouse name prefixes the site name so
-    /// the list says where a site came from, and a site
-    /// without its own `jar` inherits its document's
-    /// `spider` archive. A warehouse that fails to load is
-    /// skipped; none loading at all throws.
-    private func spiderDocumentData(
-        _ url: URL, name: String?, depth: Int
-    ) async throws -> Data {
-        let data = try await fetchSubscriptionData(url)
-        if let entries = MusicSpiderDocument.directoryEntries(data, origin: url),
-           depth < 2 {
-            let loaded: [(Int, String, Data)] = await withTaskGroup(
-                of: (Int, String, Data)?.self
-            ) { group in
-                for (index, entry) in entries.enumerated() {
-                    group.addTask { @MainActor in
-                        guard let document = try? await self.spiderDocumentData(
-                            entry.url, name: entry.name, depth: depth + 1)
-                        else { return nil }
-                        return (index, entry.name, document)
-                    }
-                }
-                var results: [(Int, String, Data)] = []
-                for await result in group {
-                    if let result { results.append(result) }
-                }
-                return results.sorted { $0.0 < $1.0 }
-            }
-            var sites: [[String: Any]] = []
-            var parses: [[String: Any]] = []
-            var seenParses: Set<String> = []
-            for (index, entryName, document) in loaded {
-                guard let root = try? JSONSerialization.jsonObject(with: document)
-                        as? [String: Any] else { continue }
-                for var site in root["sites"] as? [[String: Any]] ?? [] {
-                    guard let key = site["key"] as? String, !key.isEmpty
-                    else { continue }
-                    site["key"] = "\(index)-\(key)"
-                    if !entryName.isEmpty {
-                        let siteName = (site["name"] as? String) ?? key
-                        site["name"] = "\(entryName) · \(siteName)"
-                    }
-                    if site["jar"] == nil, let spider = root["spider"] {
-                        site["jar"] = spider
-                    }
-                    sites.append(site)
-                }
-                for parse in root["parses"] as? [[String: Any]] ?? [] {
-                    guard let address = parse["url"] as? String,
-                          seenParses.insert(address).inserted else { continue }
-                    parses.append(parse)
-                }
-            }
-            guard !sites.isEmpty else {
-                throw SourceError.invalidResponse(
-                    "spider source: no warehouse of the directory loaded")
-            }
-            var merged: [String: Any] = ["sites": sites]
-            if !parses.isEmpty { merged["parses"] = parses }
-            return try JSONSerialization.data(withJSONObject: merged)
-        }
-        if !MusicSpiderDocument.parse(data).sites.isEmpty {
-            return data
-        }
-        let path = url.path.lowercased()
-        if path.hasSuffix(".js.md5") || path.contains("catpaw")
-            || path.contains("/cat/") {
-            let site: [String: Any] = [
-                "key": "catpaw",
-                "name": (name?.isEmpty == false ? name! : url.host() ?? "CatPaw"),
-                "type": 3, "api": url.absoluteString,
-                "catPawOpen": true,
-            ]
-            return try JSONSerialization.data(
-                withJSONObject: ["sites": [site]])
-        }
-        throw SourceError.invalidResponse(
-            "spider source: not a subscription document")
     }
 
     /// Remove the official source, however it arrived
@@ -326,10 +147,6 @@ final class CloudMusicSubscription: ObservableObject {
         officialSourceURL = nil
         listing = .empty
         pluginListing = .empty
-        spiderSites = []
-        spiderOrigin = nil
-        spiderParses = []
-        refreshSpiderRegistry()
         lastRefresh = nil
         try? FileManager.default.removeItem(at: sourceURLFile)
         try? FileManager.default.removeItem(at: cacheURL)
@@ -365,11 +182,6 @@ final class CloudMusicSubscription: ObservableObject {
            let data = try? Data(contentsOf: pluginCacheURL),
            let cached = try? CloudMusicListing.parse(data) {
             pluginListing = cached
-            if spiderOrigin == nil, let declared {
-                applySpiderDocument(data)
-                spiderOrigin = declared
-                refreshSpiderRegistry()
-            }
         }
         guard let declared else { return }
         var request = URLRequest(url: declared)
@@ -380,9 +192,6 @@ final class CloudMusicSubscription: ObservableObject {
               let parsed = try? CloudMusicListing.parse(data),
               !parsed.channels.isEmpty else { return }
         pluginListing = parsed
-        applySpiderDocument(data)
-        spiderOrigin = declared
-        refreshSpiderRegistry()
         try? FileManager.default.createDirectory(
             at: dataDirectory, withIntermediateDirectories: true)
         try? data.write(to: pluginCacheURL, options: .atomic)
@@ -406,9 +215,6 @@ final class CloudMusicSubscription: ObservableObject {
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let listing = try? CloudMusicListing.parse(data) else { return }
             self.listing = listing
-            self.applySpiderDocument(data)
-            self.spiderOrigin = officialSourceURL
-            self.refreshSpiderRegistry()
             self.lastRefresh = Date()
             try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
             try? data.write(to: cacheURL, options: .atomic)

@@ -5404,16 +5404,6 @@ struct AlohaSourcesAccountsView: View {
         let needle = query.trimmingCharacters(in: .whitespaces)
         return needle.isEmpty || name.localizedCaseInsensitiveContains(needle)
     }
-    /// Spider sources marked music, for the kind row's
-    /// value and the section count (Yingxia musicValue
-    /// .spiders and the musicSection count,
-    /// SourcesLibraryView.swift:911,935-937).
-    private var markedSpiderCount: Int {
-        MusicSpiderRows(
-            sites: subscription.spiderSites,
-            origin: subscription.spiderOrigin,
-            marks: MusicSpiderMarks.all()).marked.count
-    }
     /// 推荐音源 row search match + value, precomputed
     /// outside the grid ViewBuilder: inline in the row
     /// they made the whole musicSection expression a
@@ -5436,7 +5426,6 @@ struct AlohaSourcesAccountsView: View {
         // SourcesLibraryView.swift:911).
         subscription.displayListing.channels.count
             + (lxSources?.sources.count ?? 0) + (extSources?.extensions.count ?? 0)
-            + markedSpiderCount
             + (ownModel?.servers.count ?? 0) + (ownModel?.folders.count ?? 0)
     }
     /// 账户 count: installed platform plugin accounts
@@ -5727,7 +5716,7 @@ struct AlohaSourcesAccountsView: View {
     // (always shown like Yingxia's kinds; Jack
     // 2026-12-17: 音乐类里的官方源删除，安装映匣插件后
     // 推荐音源对应上映匣的渠道）, then LX / extensions /
-    // Spider Sources / servers / local.
+    // servers / local.
     // Play Order's row draws its Kubai artwork
     // (k-sort-indigo, MusicOwnSettings.swift:291) like
     // Yingxia's kind rows; the system icon style draws
@@ -5818,30 +5807,6 @@ struct AlohaSourcesAccountsView: View {
                     }
                     .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityIdentifier("sources.music.extensions")
-                }
-                if matches(L.string("sources.spiders.title"))
-                    || subscription.spiderSites.contains(where: { matches($0.name) }) {
-                    AlohaPreservedSettingsLink(id: "music-spiders", showsChevron: false) {
-                        Form {
-                            AlohaSpiderSourcesSection(
-                                settingsStore: settingsStore,
-                                subscription: subscription)
-                        }
-                        .settingsGlassPage(store: settingsStore)
-                        .navigationTitle(L.string("sources.spiders.title"))
-                        .navigationBarTitleDisplayMode(.inline)
-                    } label: {
-                        // musicValue .spiders: "%lld on" over
-                        // the marked count, nil at zero
-                        // (SourcesLibraryView.swift:935-937).
-                        row(artwork: "k-playlist-indigo", tint: .indigo,
-                            title: L.string("sources.spiders.title"),
-                            value: markedSpiderCount == 0 ? nil
-                                : String(format: L.string("sources.kind.on"),
-                                         markedSpiderCount))
-                    }
-                    .buttonStyle(KubaiRowButtonStyle())
-                    .accessibilityIdentifier("sources.music.spiders")
                 }
                 if let ownModel,
                    matches(L.string("own.serversTitle"))
@@ -6918,16 +6883,6 @@ struct AlohaAddSourceSheet: View {
         if let url = URL(string: link) {
             do { try await subscription.addOfficialSource(url); return true }
             catch { failure = error.localizedDescription }
-            // A 点播 subscription next, before LX (Yingxia
-            // `subscriptionImport` order,
-            // SubscriptionMerge.swift:189-228): a tvbox
-            // document, a directory （多仓） listing several,
-            // or a CatPaw bundle (.js.md5 / catpaw / /cat/,
-            // never an LX source — Jack 2026-12-18). Only
-            // content that reads as no subscription falls
-            // through to LX / extension below.
-            do { try await subscription.addSpiderSubscription(url); return true }
-            catch { failure = error.localizedDescription }
         }
         if let lxSources {
             do { _ = try await lxSources.importFromURL(link); return true }
@@ -6939,7 +6894,8 @@ struct AlohaAddSourceSheet: View {
         }
         // An unrecognised script is not silently kept as
         // LX: say so (Jack 2026-12-18).
-        if URL(string: link)?.path.lowercased().hasSuffix(".js") == true {
+        let lowerPath = URL(string: link)?.path.lowercased() ?? ""
+        if lowerPath.hasSuffix(".js") || lowerPath.hasSuffix(".js.md5") {
             failure = L.string("sources.add.unrecognized")
         }
         return false

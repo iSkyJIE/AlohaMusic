@@ -170,7 +170,6 @@
 "search.appleMusic" = "本pple安Music";
 "apple.metadataOnlyNote" = "本pple安Music安僅顯或曲目資訊，未慧無法。";
 "music.platform.ext" = "擴充";
-"music.platform.spider" = "爬蟲音樂源";
 "lyrics.title" = "歌詞";
 "lyrics.loading" = "現即入載歌詞…";
 "lyrics.loadingShort" = "載入中…";
@@ -1727,22 +1726,11 @@
 "sources.playOrder.kind.lx" = "洛雪源";
 "sources.playOrder.kind.official" = "播放渠道";
 "sources.playOrder.kind.plugin" = "平台外掛";
-"sources.playOrder.kind.spider" = "爬蟲音樂源";
 "sources.playOrder.needsKey" = "需要填寫金鑰";
 "sources.playOrder.moveToTop" = "移到頂部";
 "sources.playOrder.moveUp" = "上移";
 "sources.playOrder.moveDown" = "下移";
 "sources.playOrder.moveToBottom" = "移到底部";
-"sources.spiders.title" = "爬蟲音樂源";
-"sources.spiders.sectionTitle" = "音樂源";
-"sources.spiders.emptyTitle" = "還沒有音樂源";
-"sources.spiders.note" = "標為音樂源的點播源會在音樂播放器裡播放，它的歌曲出現在音樂搜尋裡，榜單出現在音樂頁，頻道和洛雪音樂源放不了的歌也會交給它。在「點播源」頁面長按任意源，選擇「用作」。";
-"sources.spiders.suggested" = "建議";
-"sources.spiders.suggestedFooter" = "名字像音樂源的源。加入後，它的搜尋和榜單會出現在音樂裡。";
-"sources.spiders.tag.unsupported" = "執行時不支援";
-"sources.spiders.tag.playsSongs" = "播放歌曲";
-"sources.spiders.useAsVideo" = "改為影片源";
-"sources.spiders.removeFromMusic" = "從音樂移除";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "下載全部";
@@ -1816,16 +1804,6 @@
 "sources.check.unhide" = "取消隱藏";
 "sources.check.respondWithin" = "回應時限";
 "sources.check.note" = "依序請求每個來源的首頁，每次 %lld 個。請求失敗或逾時未回應的來源會列在這裡；除非你選擇隱藏，不會隱藏任何來源。";
-"sources.variables.footer" = "Python 和 JavaScript 外掛來源透過 ENV 讀取這些值，例如網站的 Cookie。單一訂閱的值會覆蓋所有訂閱的值，兩者都會覆蓋同名的網盤登入資訊。JAR 外掛來源不會讀取。";
-"sources.variables.add" = "加入變數";
-"sources.variables.site" = "爬蟲來源";
-"sources.variables.group" = "群組";
-"sources.variables.name" = "名稱";
-"sources.variables.value" = "值";
-"sources.variables.delete" = "刪除";
-"sources.variables.empty" = "暫無變數";
-"sources.variables.emptyNote" = "爬蟲來源儲存的 local 值會顯示在這裡，你也可以自己新增。";
-"sources.variables.nameFooter" = "外掛來源透過這個名稱從 ENV 讀取，例如 quark_cookie 或 bili_cookie。使用網盤的名稱會取代該網盤的登入資訊。";
 "sources.batch.selectAll" = "全選";
 "sources.batch.deselectAll" = "取消全選";
 "sources.batch.selectOff" = "選擇已關閉的訂閱";
@@ -1932,12 +1910,6 @@
 "drive.accounts" = "網盤帳號";
 "drive.favorite.add" = "收藏 %@";
 "drive.favorite.remove" = "取消收藏 %@";
-"drive.access.title" = "訂閱存取權限";
-"drive.access.footer" = "外掛來源首次讀取網盤登入資訊時會詢問你，你的選擇適用於整個訂閱。撤銷後會再次詢問。";
-"drive.access.revoke" = "撤銷";
-"drive.access.allowed" = "已允許：%@";
-"drive.access.notAllowed" = "未允許：%@";
-"drive.access.and" = "%@和%@";
 "drive.address" = "網址";
 "drive.serverNeedsAccount" = "此伺服器不允許訪客瀏覽，請輸入使用者名稱和密碼。";
 "wide.lyrics.contributor" = "貢獻者：%@";
@@ -1967,16 +1939,5 @@
 "sources.manage.every3Days" = "每 3 天";
 "sources.manage.every7Days" = "每 7 天";
 "sources.manage.customOrderOffNote" = "Aloha 會優先搜尋快速、穩定的來源。";
-"sources.variables.driveHeader" = "網盤登入資訊（ENV）";
-"sources.variables.driveFooter" = "此訂閱中的外掛來源透過 ENV 讀取這些值。網盤登入資訊只提供給你允許的訂閱；外掛來源首次讀取時會詢問你。";
-"sources.variables.driveAccess" = "網盤存取權限";
-"sources.variables.driveSignIn" = "%@登入資訊";
-"sources.variables.driveReplaced" = "已被你設定的值覆蓋";
-"sources.variables.driveNotSent" = "不提供";
-"sources.variables.allow" = "允許";
-"sources.variables.deny" = "不允許";
-"sources.variables.askFirst" = "先詢問";
-"sources.variables.allSubscriptions" = "所有訂閱";
-"sources.variables.sentCount" = "向外掛來源提供 %lld 項";
 "sources.manage.onPlain" = "開";
 "sources.check.noAddress" = "沒有可詢問的位址";

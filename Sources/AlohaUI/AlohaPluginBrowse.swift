@@ -904,7 +904,7 @@ enum AlohaChannelPlugin {
         case .netease: NeteaseMusicCatalog()
         case .migu: MiguMusicCatalog()
         case .kuwo: KuwoMusicCatalog()
-        case .ext, .spider, .server, .local: nil
+        case .ext, .server, .local: nil
         }
     }
 
@@ -915,7 +915,7 @@ enum AlohaChannelPlugin {
         switch platform {
         case .qq: QQMusicCatalog()
         case .netease: NeteaseMusicCatalog()
-        case .migu, .kuwo, .ext, .spider, .server, .local: nil
+        case .migu, .kuwo, .ext, .server, .local: nil
         }
     }
 
@@ -4016,8 +4016,8 @@ struct AlohaSearchPlaylistHit: Identifiable {
 /// the data widens: beside the installed browsing platform
 /// plugins, 综合 also asks everything the classic search
 /// asks (MusicSearchView.runSearch) — the host Yingxia
-/// catalogs behind their existing gate, extensions, marked
-/// spider sources, the YouTube plugin and Apple metadata.
+/// catalogs behind their existing gate, extensions,
+/// the YouTube plugin and Apple metadata.
 /// A single-platform scope never touches these: it stays
 /// that plugin alone. Plugin hits keep priority: dedupe is
 /// by canonical provider:id (an "aloha-qq" plugin song and
@@ -4042,7 +4042,7 @@ enum AlohaExploreUnion {
 enum AlohaExploreSongHit: Identifiable {
     case plugin(AlohaSearchSongHit)
     /// A playable classic-search track: host channel
-    /// (qq/netease/kuwo/migu), extension, spider or
+    /// (qq/netease/kuwo/migu), extension or
     /// YouTube plugin. The track itself rides along
     /// untouched, so its catalogIDs/source reach the
     /// resolver exactly as classic search queues them
@@ -4294,7 +4294,7 @@ enum AlohaExplorePlaylistHit: Identifiable {
 
 /// Plays the 综合 shelf from an index: the queue is every
 /// playable hit on the shelf (plugin + host + extension +
-/// spider + YouTube), Apple metadata songs excluded, in
+/// YouTube), Apple metadata songs excluded, in
 /// shelf order — classic playTracks' ephemeral playlist
 /// over the shown list, plugin songs remembered for the
 /// resolver as alohaPlayPluginSongs does.
@@ -4425,7 +4425,7 @@ struct AlohaExploreSongMenu: View {
 /// tvbox official source / 映匣 card
 /// (AlohaChannelPlugin.hostAvailable — no source added,
 /// no host content, nothing built in), extensions as
-/// enabled, spider sources as marked, YouTube only
+/// enabled, YouTube only
 /// through its plugin. The browsing plugins themselves
 /// are performSearch's half; AlohaGlobalPlugin's global
 /// songs are those same plugins, already asked there, so
@@ -4510,24 +4510,6 @@ enum AlohaHostAggregateSearch {
                     } catch {
                         return Partial(order: jobOrder, failure: Failure(
                             provider: "ext", label: L.platformName(.ext),
-                            message: error.localizedDescription))
-                    }
-                }
-            }
-            if !MusicSpiderRegistry.shared.all.isEmpty {
-                let jobOrder = nextOrder()
-                let cap = mixed ? 28 : 100
-                jobs.append { @MainActor in
-                    do {
-                        let tracks = try await MusicSpiderCatalog().search(query, page: 1)
-                        return Partial(order: jobOrder, songs: tracks.prefix(cap).map {
-                            .track($0, provider: "spider",
-                                   songID: $0.catalogIDs?[.spider] ?? $0.videoId,
-                                   label: L.platformName(.spider))
-                        })
-                    } catch {
-                        return Partial(order: jobOrder, failure: Failure(
-                            provider: "spider", label: L.platformName(.spider),
                             message: error.localizedDescription))
                     }
                 }
@@ -5345,7 +5327,7 @@ struct AlohaExploreView: View {
     /// 综合 (scope "") is the full union (Jack 2026-12-17):
     /// the browsing plugins above plus the host half
     /// (AlohaHostAggregateSearch — host Yingxia catalogs
-    /// behind their gate, extensions, spider, YouTube,
+    /// behind their gate, extensions, YouTube,
     /// Apple), started in parallel with the plugins, merged
     /// plugin-first with canonical provider:id dedupe, so
     /// no plugin installed still searches the host, and a

@@ -188,7 +188,6 @@
 
 /* Phase 4 (1.0.8): lyrics, extensions, source health, history, search filters, skins */
 "music.platform.ext" = "Extension";
-"music.platform.spider" = "Spider Sources";
 "lyrics.title" = "Lyrics";
 "lyrics.loading" = "Loading lyrics…";
 "lyrics.loadingShort" = "Loading…";
@@ -1754,22 +1753,11 @@
 "sources.playOrder.kind.lx" = "LX Source";
 "sources.playOrder.kind.official" = "Playback Channels";
 "sources.playOrder.kind.plugin" = "Platform Plugin";
-"sources.playOrder.kind.spider" = "Spider Sources";
 "sources.playOrder.needsKey" = "Needs a key";
 "sources.playOrder.moveToTop" = "Move to Top";
 "sources.playOrder.moveUp" = "Move Up";
 "sources.playOrder.moveDown" = "Move Down";
 "sources.playOrder.moveToBottom" = "Move to Bottom";
-"sources.spiders.title" = "Spider Sources";
-"sources.spiders.sectionTitle" = "Music Sources";
-"sources.spiders.emptyTitle" = "No Music Sources Yet";
-"sources.spiders.note" = "A VOD source marked as a music source plays in the music player, its songs show in Music search and its charts on the Music page, and songs the channels and LX Music sources can't play are handed to it too. On the VOD Sources page, long-press any source and choose Use As.";
-"sources.spiders.suggested" = "Suggested";
-"sources.spiders.suggestedFooter" = "Sources named like music sources. After adding, their search and charts appear in Music.";
-"sources.spiders.tag.unsupported" = "Runtime Unsupported";
-"sources.spiders.tag.playsSongs" = "Plays Songs";
-"sources.spiders.useAsVideo" = "Make Video Source";
-"sources.spiders.removeFromMusic" = "Remove from Music";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "Download All";
@@ -1843,16 +1831,6 @@
 "sources.check.unhide" = "Unhide";
 "sources.check.respondWithin" = "Respond Within";
 "sources.check.note" = "Each source is asked for its home page, %lld at a time. Sources that fail or don't answer in time are listed here; nothing is hidden unless you choose to.";
-"sources.variables.footer" = "Python and JavaScript sources read these with ENV, a site's cookie say. A value for one subscription replaces one for all, and either replaces a drive sign-in of the same name. JAR sources don't read them.";
-"sources.variables.add" = "Add Variable";
-"sources.variables.site" = "Spider Source";
-"sources.variables.group" = "Group";
-"sources.variables.name" = "Name";
-"sources.variables.value" = "Value";
-"sources.variables.delete" = "Delete";
-"sources.variables.empty" = "No Variables Yet";
-"sources.variables.emptyNote" = "Values a spider source saved with local show here, and you can add your own.";
-"sources.variables.nameFooter" = "Sources ask ENV for it by this name, for example quark_cookie or bili_cookie. A drive's name replaces that drive's sign-in.";
 "sources.batch.selectAll" = "Select All";
 "sources.batch.deselectAll" = "Deselect All";
 "sources.batch.selectOff" = "Select Turned-Off Subscriptions";
@@ -1959,12 +1937,6 @@
 "drive.accounts" = "Cloud Drive Accounts";
 "drive.favorite.add" = "Add %@ to favorites";
 "drive.favorite.remove" = "Remove %@ from favorites";
-"drive.access.title" = "Subscription Access";
-"drive.access.footer" = "A source asks the first time it reads a drive sign-in, and the answer applies to its whole subscription. Revoke an answer to be asked again.";
-"drive.access.revoke" = "Revoke";
-"drive.access.allowed" = "Allowed: %@";
-"drive.access.notAllowed" = "Not Allowed: %@";
-"drive.access.and" = "%@ and %@";
 "drive.address" = "Address";
 "drive.serverNeedsAccount" = "This server doesn't let guests browse. Enter a user name and password.";
 "wide.lyrics.contributor" = "Contributor: %@";
@@ -1994,16 +1966,5 @@
 "sources.manage.every3Days" = "Every 3 Days";
 "sources.manage.every7Days" = "Every 7 Days";
 "sources.manage.customOrderOffNote" = "Aloha searches quick, reliable sources first.";
-"sources.variables.driveHeader" = "Drive Sign-ins (ENV)";
-"sources.variables.driveFooter" = "Sources from this subscription read these with ENV. Drive sign-ins go only where you allow them; a source asks the first time it reads one.";
-"sources.variables.driveAccess" = "Drive Access";
-"sources.variables.driveSignIn" = "%@ sign-in";
-"sources.variables.driveReplaced" = "Replaced by your own value";
-"sources.variables.driveNotSent" = "Not sent";
-"sources.variables.allow" = "Allow";
-"sources.variables.deny" = "Don't Allow";
-"sources.variables.askFirst" = "Ask First";
-"sources.variables.allSubscriptions" = "All Subscriptions";
-"sources.variables.sentCount" = "%lld sent to sources";
 "sources.manage.onPlain" = "On";
 "sources.check.noAddress" = "No address to ask";

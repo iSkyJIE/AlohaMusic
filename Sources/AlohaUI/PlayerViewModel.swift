@@ -2500,7 +2500,7 @@ public final class PlayerViewModel {
             if case .progressive(let url, _) = media.audio { return (.file(url: url, headers: [:]), candidate, nil) }
             if case .hls(let url) = media.audio { return (.hls(url: url, headers: [:]), candidate, nil) }
             throw PlaylistError.noAudioFormat
-        case .qq, .netease, .kuwo, .migu, .ext, .spider:
+        case .qq, .netease, .kuwo, .migu, .ext:
             // (1.0.100) LX sources asked and nothing to play —
             // Yingxia `resolve` (`Sources/TVCore/MusicDownloads.swift:242-262`,
             // #5175) catches `noChannels` where the resolver has
@@ -3338,7 +3338,7 @@ public final class PlayerViewModel {
                 guard playGeneration == run else { return }
                 startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
               }
-            case .qq, .netease, .kuwo, .migu, .ext, .spider:
+            case .qq, .netease, .kuwo, .migu, .ext:
                 let resolved: ResolvedSource
                 if let ready = prepared.flatMap({ $0.usable(for: track.videoId) ? $0 : nil }),
                    let readySource = ready.source {
@@ -3559,7 +3559,7 @@ public final class PlayerViewModel {
         guard let track = currentTrack,
               let stream = currentResolvedStream, !stream.url.isFileURL else { return false }
         switch track.effectiveSource {
-        case .qq, .netease, .kuwo, .migu, .ext, .spider: return true
+        case .qq, .netease, .kuwo, .migu, .ext: return true
         default: return false
         }
     }
@@ -3772,12 +3772,6 @@ public final class PlayerViewModel {
             disabledChannels: settings.disabledChannels,
             channelKeys: settings.channelKeys,
             lossyFirstProviders: settings.lossyFirstProviders)
-        // Each source marked music is a channel of its own
-        // in the play order (Yingxia
-        // `MusicResolution.swift:418-419`), after the
-        // plugins: it plays its own songs and, through the
-        // companion catalog below, songs the others can't.
-        let spider = MusicSpiderRegistry.shared.providersAndRoutes()
         // Typed array + precomputed pieces: the untyped
         // 14-element literal is a type-checker timeout
         // candidate (Build #313).
@@ -3798,7 +3792,6 @@ public final class PlayerViewModel {
             ext.0.map(\.id).joined(separator: ","),
             ext.1.map { "\($0.platform.rawValue):\($0.provider)" }.joined(separator: ","),
             plugin.0.map(\.id).joined(separator: ","),
-            spider.0.map(\.id).joined(separator: ","),
             AlohaAggregateMode.shared.guestOffProviders.sorted().joined(separator: ","),
             // Signed-in card off / guest card on change the
             // foreign routes streamProvidersAndRoutes builds;
@@ -3816,8 +3809,8 @@ public final class PlayerViewModel {
         let fingerprint = fingerprintParts.joined(separator: "|")
         if cachedResolver == nil || cachedResolverFingerprint != fingerprint {
             cachedResolver = subscription.makeResolver(
-                settings: settings, extraProviders: lx.0 + ext.0 + plugin.0 + spider.0,
-                extraOrder: MusicPlayOrder.arrangedOrder(lx.1 + ext.1 + plugin.1 + spider.1),
+                settings: settings, extraProviders: lx.0 + ext.0 + plugin.0,
+                extraOrder: MusicPlayOrder.arrangedOrder(lx.1 + ext.1 + plugin.1),
                 // Catalog companion lookup: channel plugin in
                 // use, else host Yingxia catalog behind the
                 // gate (Jack 2026-12-14 15:44 HST), plus the
@@ -3825,8 +3818,7 @@ public final class PlayerViewModel {
                 catalogs: [MusicPlatform.qq, .netease, .kuwo, .migu]
                     .filter { AlohaChannelPlugin.isAvailable($0) }
                     .map { AlohaChannelCatalog(platform: $0) as any MusicCatalogSource }
-                    + AlohaGlobalPlugin.catalogs
-                    + (spider.0.isEmpty ? [] : [MusicSpiderCatalog() as any MusicCatalogSource]),
+                    + AlohaGlobalPlugin.catalogs,
                 health: healthStore)
             cachedResolverFingerprint = fingerprint
         }
@@ -3850,7 +3842,6 @@ public final class PlayerViewModel {
         if let lx = lxSources, !lx.providersAndRoutes().0.isEmpty { return true }
         if let ext = extSources, !ext.providersAndRoutes().0.isEmpty { return true }
         if !AlohaPluginManager.shared.streamProvidersAndRoutes().0.isEmpty { return true }
-        if !MusicSpiderRegistry.shared.all.isEmpty { return true }
         return false
     }
 
@@ -3912,7 +3903,7 @@ public final class PlayerViewModel {
     public var showsMVAction: Bool {
         guard let track = currentTrack else { return false }
         switch track.effectiveSource {
-        case .qq, .netease, .kuwo, .migu, .ext, .spider: return true
+        case .qq, .netease, .kuwo, .migu, .ext: return true
         case .youtube, .spotify: return false
         }
     }
@@ -4402,7 +4393,7 @@ public final class PlayerViewModel {
                       let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
                       !Task.isCancelled else { return }
                 self.prepared = MusicPreparedSelection(trackID: next.videoId, source: nil, media: media, cache: nil)
-            case .qq, .netease, .kuwo, .migu, .ext, .spider:
+            case .qq, .netease, .kuwo, .migu, .ext:
                 guard let resolved = try? await resolveSourcedTrack(next),
                       !Task.isCancelled else { return }
                 self.prepared = MusicPreparedSelection(trackID: next.videoId, source: resolved, media: nil, cache: nil)

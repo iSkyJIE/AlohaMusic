@@ -1791,7 +1791,6 @@ struct SongInfoSheet: View {
         case .kuwo: return L.platformName(.kuwo)
         case .migu: return L.platformName(.migu)
         case .ext: return L.platformName(.ext)
-        case .spider: return L.platformName(.spider)
         }
     }
 }

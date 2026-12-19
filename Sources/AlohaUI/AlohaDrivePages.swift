@@ -132,10 +132,6 @@ struct AlohaDriveSection: View {
             .tint(accent)
             .padding(.top, 2)
             .accessibilityIdentifier("sources.hideSignedOut")
-            // Subscription access (CloudDriveView.swift:368-369,
-            // DriveAccessViews.swift:43-76): answers a source was
-            // given for drive sign-ins, revocable here.
-            AlohaDriveAccessGroup(accent: accent)
             // Yingxia `LibraryNote.drives` footer
             // (SourcesLibraryView.swift:989-999), the
             // extras wording: Aloha supplies drive
@@ -263,85 +259,6 @@ struct AlohaDriveSection: View {
     }
 }
 
-
-/// Cloud Drive Accounts' list of subscriptions that were asked
-/// for a sign-in, with what the viewer answered
-/// (DriveAccessViews.swift:43-76), in the drive section: Aloha
-/// has no separate accounts page, the section is that page's
-/// drive part. Revoking forgets the answer, so the source asks
-/// again; the gate itself is `AlohaDriveAccess.values`
-/// (AlohaDriveCore.swift).
-struct AlohaDriveAccessGroup: View {
-    let accent: Color
-    @State private var grants: [AlohaDriveGrant] = []
-
-    var body: some View {
-        Group {
-            if !grants.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(L.string("drive.access.title"))
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
-                    ForEach(grants) { grant in
-                        HStack(spacing: 10) {
-                            Image(systemName: grant.allowed.isEmpty ? "lock.fill" : "key.fill")
-                                .foregroundStyle(grant.allowed.isEmpty ? Color.secondary : Color.orange)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(grant.name).font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary).lineLimit(1)
-                                Text(Self.summary(grant)).font(.caption)
-                                    .foregroundStyle(.secondary).lineLimit(2)
-                            }
-                            Spacer(minLength: 0)
-                            Button(L.string("drive.access.revoke")) {
-                                AlohaDriveAccess.revoke(config: grant.config)
-                                reload()
-                            }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("driveAccess.revoke")
-                        }
-                        .padding(.horizontal, 12.8).padding(.vertical, 11.2)
-                        .background {
-                            Color.clear.contentPanel(cornerRadius: 22)
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                        .strokeBorder(.white.opacity(0.08), lineWidth: 1)
-                                }
-                        }
-                    }
-                    Text(L.string("drive.access.footer"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
-                }
-            }
-        }
-        .onAppear(perform: reload)
-        .onReceive(NotificationCenter.default.publisher(for: AlohaDriveAccess.changed)) { _ in reload() }
-    }
-
-    private func reload() { grants = AlohaDriveAccess.grants() }
-
-    /// "Allowed: Quark and UC · Not Allowed: Baidu Netdisk"
-    /// (DriveAccessViews.swift:72-76).
-    static func summary(_ grant: AlohaDriveGrant) -> String {
-        var parts: [String] = []
-        if !grant.allowed.isEmpty {
-            parts.append(String(format: L.string("drive.access.allowed"), names(grant.allowedProviders)))
-        }
-        if !grant.denied.isEmpty {
-            parts.append(String(format: L.string("drive.access.notAllowed"), names(grant.deniedProviders)))
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    /// "Quark, UC and Baidu Netdisk" style list (`DriveKind.names`).
-    static func names(_ providers: [AlohaDriveProvider]) -> String {
-        let names = providers.map(driveName)
-        guard names.count > 1 else { return names.first ?? "" }
-        return String(format: L.string("drive.access.and"),
-                      names.dropLast().joined(separator: ", "), names.last!)
-    }
-}
 
 /// A drive's localized name (CloudDriveView.swift:424-437; UC is
 /// written UC in every language).

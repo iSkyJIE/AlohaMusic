@@ -204,10 +204,6 @@ final class AlohaViewModel: ObservableObject {
     let browseModel = MusicBrowseModel(sources: [
         AlohaChannelBrowseSource(platform: .qq),
         AlohaChannelBrowseSource(platform: .netease),
-        // Marked spider sources' charts (Yingxia
-        // `MusicSpiderCatalog.browseSections`); empty and
-        // silent while none is marked.
-        MusicSpiderCatalog(),
     ])
     /// Recent searches (1.0.9): home chips + search page share it.
     let recentSearches = RecentSearches()
@@ -1718,10 +1714,6 @@ struct AlohaHomeView: View {
     /// address alone shows no shelves.
     private var hasChannelBrowse: Bool {
         AlohaChannelPlugin.isAvailable("qq") || AlohaChannelPlugin.isAvailable("netease")
-            || !MusicSpiderRows(
-                sites: viewModel.subscription.spiderSites,
-                origin: viewModel.subscription.spiderOrigin,
-                marks: MusicSpiderMarks.all()).marked.isEmpty
     }
 
     /// Coda platform plugins with home blocks also show on
@@ -2921,7 +2913,6 @@ struct AlohaHomeView: View {
         case .kuwo: return L.platformName(.kuwo)
         case .migu: return L.platformName(.migu)
         case .ext: return L.platformName(.ext)
-        case .spider: return L.platformName(.spider)
         }
     }
 }
@@ -3409,7 +3400,6 @@ private struct HistorySavedPlaylistRow: View {
         case .kuwo: source = L.platformName(.kuwo)
         case .migu: source = L.platformName(.migu)
         case .ext: source = L.platformName(.ext)
-        case .spider: source = L.platformName(.spider)
         }
         return [String(format: L.string("home.tracksCount"), playlist.tracks.count), source]
             .joined(separator: " · ")
@@ -4292,7 +4282,7 @@ struct TrackListView: View {
         // is not allowed inside a ViewBuilder — it makes the
         // compiler fail with "failed to produce diagnostic for
         // expression" — so this is a plain `if`.
-        if [.qq, .netease, .kuwo, .migu, .ext, .spider].contains(currentPlaylist.effectiveSource) {
+        if [.qq, .netease, .kuwo, .migu, .ext].contains(currentPlaylist.effectiveSource) {
             Section {
                 Label(L.string("tracklist.sourceNote"), systemImage: "info.circle")
                     .font(.footnote)
