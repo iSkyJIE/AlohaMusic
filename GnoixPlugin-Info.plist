@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.143</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.143</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>GnoixPluginAPIVersion</key>
 	<integer>1</integer>
 	<key>GnoixPluginAuthor</key>

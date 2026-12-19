@@ -34,6 +34,13 @@ if ! command -v xcodebuild >/dev/null 2>&1; then
 fi
 
 VERSION="$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")"
+# Build number (Jack 2026-12-19): the About page 构建号 must be the
+# real CI build, not a hard-coded 1. GitHub Actions sets
+# GITHUB_RUN_NUMBER (the Build #N Jack sees); it flows into
+# CFBundleVersion via CURRENT_PROJECT_VERSION (App/Info.plist and
+# Widgets/Extension/Info.plist both read $(CURRENT_PROJECT_VERSION)).
+# Local builds have no run number and keep the default 1.
+BUILD_NUMBER="${GITHUB_RUN_NUMBER:-1}"
 BUILD_DIR="$(pwd)/build"
 mkdir -p "$BUILD_DIR"
 
@@ -45,6 +52,7 @@ xcodebuild \
   -destination "generic/platform=iOS" \
   -derivedDataPath "$BUILD_DIR/AppDerivedData" \
   CODE_SIGNING_ALLOWED=NO \
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   build
 
 APP="$BUILD_DIR/AppDerivedData/Build/Products/Release-iphoneos/Aloha.app"
