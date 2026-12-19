@@ -1396,6 +1396,11 @@
 "coda.longDurationHours" = "%d hr %d min";
 "coda.longDurationMinutes" = "%d min";
 "coda.noMatchingSongsHint" = "Try another song, artist, or album";
+"coda.recents.local" = "Local";
+"coda.recents.clear" = "Clear Playback History";
+"coda.recents.clearTitle" = "Clear local playback history?";
+"coda.recents.clearMessage" = "Playback history in your music platform accounts won't be affected.";
+"coda.recents.empty" = "No Playback History";
 "coda.lyrics.seekHint" = "Jump to this lyric";
 "coda.comments.title" = "Song Comments";
 "coda.comments.hot" = "Hot";

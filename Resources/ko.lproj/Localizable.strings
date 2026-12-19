@@ -1369,6 +1369,11 @@
 "coda.longDurationHours" = "%d시간 %d분";
 "coda.longDurationMinutes" = "%d분";
 "coda.noMatchingSongsHint" = "다른 곡, 아티스트 또는 앨범을 시도해 보세요";
+"coda.recents.local" = "로컬";
+"coda.recents.clear" = "재생 기록 지우기";
+"coda.recents.clearTitle" = "로컬 재생 기록을 지울까요?";
+"coda.recents.clearMessage" = "각 음악 플랫폼 계정의 재생 기록에는 영향을 주지 않습니다.";
+"coda.recents.empty" = "재생 기록 없음";
 "coda.lyrics.seekHint" = "이 가사로 이동";
 "coda.comments.title" = "곡 댓글";
 "coda.comments.hot" = "인기";

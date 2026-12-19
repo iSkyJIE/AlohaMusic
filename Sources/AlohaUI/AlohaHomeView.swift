@@ -3428,7 +3428,88 @@ struct HistoryAllView: View {
         _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
 
+    /// 沉浸: Coda 最近播放 (Jack 2026-12-19); 经典 keeps
+    /// Yingxia's page below unchanged.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    @State private var filter = ""
+    @State private var sortOrder: AlohaCollectionSort = .addedNewestFirst
+    @State private var confirmsClear = false
+    @State private var isLoaded = false
+
     var body: some View {
+        Group {
+            if immersive {
+                immersiveBody
+            } else {
+                classicBody
+            }
+        }
+        // 经典: theme canvas (Yingxia `screenBackdrop`);
+        // 沉浸: Coda artwork backdrop from the first recent
+        // song (LibraryPages.swift:109
+        // `musicLibraryArtworkBackground(records.first?.song.album.picUrl)`).
+        .background {
+            if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        }
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: entries.compactMap(\.track).first?.coverURL, enabled: immersive))
+        // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1214):
+        // the page is titled "Recently Played", the same as the home
+        // section — not "全部最近播放".
+        .navigationTitle(L.string("history.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .alohaPhoneCoverFlow(
+            title: L.string("history.title"),
+            items: entries.compactMap(\.track).enumerated().map { index, track in
+                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
+                                   coverURL: track.coverURLString.flatMap(URL.init(string:)),
+                                   title: track.title, subtitle: track.displayArtist ?? "")
+            },
+            isLoading: false,
+            settings: viewModel.settingsStore.settings,
+            player: viewModel.player, current: .recents,
+            // Empty/loading history is still the
+            // landscape row page (empty state), like
+            // 音乐库: without this the portrait page
+            // showed until entries loaded, then the
+            // row replaced it — the flash (Jack
+            // 2026-12-14).
+            allowsEmpty: true,
+            onPlay: { index in
+                let trackEntries = entries.filter { $0.track != nil }
+                if trackEntries.indices.contains(index) {
+                    viewModel.playHistoryEntry(trackEntries[index])
+                }
+            })
+        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
+        // (1.0.57) ScrollView page, so contentGap 0 — the `.padding(16)` above is the
+        // gap (1.0.54 rule: List pages pass 16, ScrollView pages 0). Header to first
+        // row is now 8 + 2 + 6 = 16pt, exactly Yingxia's (the List's 1pt row insets
+        // had made it 17pt).
+        .alohaPlayerInset(player: viewModel.player)
+        .alohaHomeDestinations(viewModel: viewModel)
+        .task {
+            entries = await viewModel.loadAllHistory()
+            isLoaded = true
+        }
+        // Coda clear confirm (LibraryPages.swift:116-120).
+        .alert(L.string("coda.recents.clearTitle"), isPresented: $confirmsClear) {
+            Button(L.string("home.clear"), role: .destructive) {
+                Task {
+                    await viewModel.clearHistory()
+                    entries = await viewModel.loadAllHistory()
+                }
+            }
+            Button(L.string("home.renameCancel"), role: .cancel) {}
+        } message: {
+            Text(L.string("coda.recents.clearMessage"))
+        }
+    }
+
+    /// 经典: Yingxia `MusicRecentlyPlayedView` page,
+    /// unchanged.
+    private var classicBody: some View {
         // (1.0.57) Yingxia `MusicRecentlyPlayedView`
         // (`App/MusicView.swift:1214-1244`, HEAD 3744f16): the page
         // is a ScrollView + LazyVStack on the canvas, not a List —
@@ -3570,50 +3651,301 @@ struct HistoryAllView: View {
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity)
         }
-        // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
-        // painted on the ScrollView itself, inside the navigation
-        // stack, so it shows. (A plain List needed
-        // `.scrollContentBackground(.hidden)` plus a clear
-        // background on every row for the same; the ScrollView
-        // needs neither — the canvas is just the background.)
-        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1214):
-        // the page is titled "Recently Played", the same as the home
-        // section — not "全部最近播放".
-        .navigationTitle(L.string("history.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        .alohaPhoneCoverFlow(
-            title: L.string("history.title"),
-            items: entries.compactMap(\.track).enumerated().map { index, track in
-                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
-                                   coverURL: track.coverURLString.flatMap(URL.init(string:)),
-                                   title: track.title, subtitle: track.displayArtist ?? "")
-            },
-            isLoading: false,
-            settings: viewModel.settingsStore.settings,
-            player: viewModel.player, current: .recents,
-            // Empty/loading history is still the
-            // landscape row page (empty state), like
-            // 音乐库: without this the portrait page
-            // showed until entries loaded, then the
-            // row replaced it — the flash (Jack
-            // 2026-12-14).
-            allowsEmpty: true,
-            onPlay: { index in
-                let trackEntries = entries.filter { $0.track != nil }
-                if trackEntries.indices.contains(index) {
-                    viewModel.playHistoryEntry(trackEntries[index])
+    }
+
+    // MARK: 沉浸 (Coda RecentsView, LibraryPages.swift:5-125)
+
+    /// Coda `displayedRecords` (LibraryPages.swift:49-53):
+    /// sort, then the header search narrows title / artist /
+    /// album (MusicLibrarySort.tracks, TrackListScrollView
+    /// .swift:743-758). Aloha entries also carry collections
+    /// and saved lists (Yingxia history kinds Coda's local
+    /// history has no counterpart for); they filter/sort by
+    /// their title/subtitle and keep their rows below.
+    private var displayedEntries: [PlaybackHistoryEntry] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = query.isEmpty ? entries : entries.filter { entry in
+            entryTitle(entry).localizedCaseInsensitiveContains(query)
+                || entrySubtitle(entry).localizedCaseInsensitiveContains(query)
+                || (entry.track?.album ?? "").localizedCaseInsensitiveContains(query)
+        }
+        switch sortOrder {
+        case .addedNewestFirst:
+            return filtered
+        case .addedOldestFirst:
+            return Array(filtered.reversed())
+        case .songName, .albumName, .artistName:
+            let key: (PlaybackHistoryEntry) -> String = { entry in
+                switch sortOrder {
+                case .songName: return entryTitle(entry)
+                case .albumName: return entry.track?.album ?? ""
+                default: return entrySubtitle(entry)
                 }
-            })
-        // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
-        // (1.0.57) ScrollView page, so contentGap 0 — the `.padding(16)` above is the
-        // gap (1.0.54 rule: List pages pass 16, ScrollView pages 0). Header to first
-        // row is now 8 + 2 + 6 = 16pt, exactly Yingxia's (the List's 1pt row insets
-        // had made it 17pt).
-        .alohaPlayerInset(player: viewModel.player)
-        .alohaHomeDestinations(viewModel: viewModel)
-        .task {
-            entries = await viewModel.loadAllHistory()
+            }
+            return filtered.enumerated().sorted {
+                let order = key($0.element).localizedStandardCompare(key($1.element))
+                return order == .orderedSame ? $0.offset < $1.offset : order == .orderedAscending
+            }.map(\.element)
+        }
+    }
+
+    private var displayedTracks: [PlaylistTrack] {
+        displayedEntries.compactMap(\.track)
+    }
+
+    private func entryTitle(_ entry: PlaybackHistoryEntry) -> String {
+        if let track = entry.track { return track.title }
+        if let collection = entry.collection { return collection.title }
+        if let id = entry.savedPlaylistID,
+           let playlist = viewModel.playlists.first(where: { $0.playlistId == id }) {
+            return playlist.displayTitle
+        }
+        return ""
+    }
+
+    private func entrySubtitle(_ entry: PlaybackHistoryEntry) -> String {
+        if let track = entry.track { return track.displayArtist ?? "" }
+        return entry.collection?.subtitle ?? ""
+    }
+
+    /// Coda header play / row tap queues the displayed list
+    /// (LibraryPages.swift:74-76, MusicTrackPanel context
+    /// .recents :98-104); classic keeps one-track play.
+    private func playDisplayed(from index: Int) {
+        let tracks = displayedTracks
+        guard tracks.indices.contains(index) else { return }
+        let playlist = SavedPlaylist(
+            playlistId: "history",
+            title: L.string("history.title"),
+            sourceInput: "",
+            isComplete: true,
+            tracks: tracks,
+            source: tracks.first?.source
+        )
+        viewModel.player.play(playlist: playlist, at: index)
+    }
+
+    private var immersiveBody: some View {
+        // SongCollectionSplitPage phone form
+        // (SongCollectionSplitPage.swift:55-65): one scroll,
+        // header above the tracks.
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                immersiveHeader
+                    .padding(.bottom, 12)
+                immersiveContent
+            }
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    /// Coda MusicLibraryHeader for recents
+    /// (LibraryPages.swift:70-76, TrackListScrollView
+    /// .swift:574-610): search capsule （搜索歌曲）, hero
+    /// artwork = first song's cover with the clock.fill
+    /// overlay (:425-437), title 最近播放， subtitle 我的音乐
+    /// (no single account nickname on the host page, Coda's
+    /// fallback), metadata "N 首歌曲 · 本地", play capsule,
+    /// … menu = 排序方式 + 清空播放记录 (:642-659). No star
+    /// (showsSaveButton: false, :614-617), no history-source
+    /// switcher: Aloha has no platform recent-plays feed,
+    /// only this device's history (gap, no fake menu).
+    private var immersiveHeader: some View {
+        AlohaCodaCollectionHeader(
+            artwork: AnyView(immersiveArtwork),
+            title: L.string("history.title"),
+            subtitle: L.string("plugin.cap.library"),
+            metadata: String(format: L.string("coda.songCount"),
+                             entries.compactMap(\.track).count)
+                + " · " + L.string("coda.recents.local"),
+            filter: $filter,
+            searchPlaceholderKey: "tracklist.searchSongs",
+            searchDisabled: !isLoaded,
+            canPlay: !displayedTracks.isEmpty,
+            onPlay: { playDisplayed(from: 0) },
+            accent: .primary
+        ) {
+            AlohaCollectionSortMenu(sort: $sortOrder)
+            if !entries.isEmpty {
+                Button(role: .destructive) {
+                    confirmsClear = true
+                } label: {
+                    Label(L.string("coda.recents.clear"), menuIcon: "trash")
+                }
+            }
+        }
+    }
+
+    /// First cover + clock overlay (TrackListScrollView
+    /// .swift:425-437: black 0.18, clock.fill 44pt,
+    /// white 0.6).
+    private var immersiveArtwork: some View {
+        ZStack {
+            if let url = entries.compactMap(\.track).first?.coverURL {
+                CachedCoverImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+            } else {
+                Color.secondary.opacity(0.2)
+            }
+            Color.black.opacity(0.18)
+            Image(systemName: "clock.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(.white.opacity(0.6))
+        }
+    }
+
+    @ViewBuilder
+    private var immersiveContent: some View {
+        if !isLoaded && entries.isEmpty {
+            // Coda MusicLibraryLoadingView skeleton rows
+            // (LibraryPages.swift:79-80, TrackListScrollView
+            // .swift:64-147), theme-tinted per Aloha premise.
+            VStack(spacing: 0) {
+                ForEach(0..<6, id: \.self) { _ in
+                    HStack(spacing: 12) {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(viewModel.settingsStore.settings.themeAccent.opacity(0.16))
+                            .frame(width: 48, height: 48)
+                        VStack(alignment: .leading, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(viewModel.settingsStore.settings.themeAccent.opacity(0.16))
+                                .frame(width: 160, height: 14)
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(viewModel.settingsStore.settings.themeAccent.opacity(0.10))
+                                .frame(width: 100, height: 12)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 64)
+                }
+            }
+            .padding(.horizontal, 8)
+            .accessibilityHidden(true)
+        } else if entries.isEmpty {
+            // Coda EmptyStateView (LibraryPages.swift:89-91,
+            // Cards.swift:195-217).
+            immersiveEmptyState(icon: "clock",
+                                title: L.string("coda.recents.empty"),
+                                subtitle: nil, minHeight: 300)
+        } else if displayedEntries.isEmpty {
+            immersiveEmptyState(icon: "magnifyingglass",
+                                title: L.string("coda.noMatchingSongs"),
+                                subtitle: L.string("coda.noMatchingSongsHint"),
+                                minHeight: 180)
+        } else {
+            // MusicTrackPanel rows (LibraryPages.swift:98-104,
+            // TrackListScrollView.swift:161-217): likedMusic
+            // row 64 / cover 48, no like button; panel inset
+            // trackListInset = contentInset 20 - row inset 12
+            // = 8 (Theme.swift:97-115).
+            ForEach(Array(displayedEntries.enumerated()), id: \.element.id) { index, entry in
+                immersiveRow(entry, isLast: index + 1 == displayedEntries.count)
+                    .padding(.horizontal, 8)
+            }
+        }
+    }
+
+    private func immersiveEmptyState(icon: String, title: String,
+                                     subtitle: String?, minHeight: CGFloat) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: icon)
+                .font(.system(size: 40))
+                .foregroundStyle(.tertiary)
+            VStack(spacing: 8) {
+                Text(title).font(.headline)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight)
+    }
+
+    @ViewBuilder
+    private func immersiveRow(_ entry: PlaybackHistoryEntry, isLast: Bool) -> some View {
+        if let collection = entry.collection {
+            NavigationLink(value: AlohaHomeRoute.collection(collection)) {
+                HistoryCollectionRow(collection: collection)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    Task { await viewModel.toggleLike(collection: collection) }
+                } label: {
+                    Label(
+                        L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
+                        menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
+                }
+                Button(role: .destructive) {
+                    Task {
+                        await viewModel.deleteHistoryEntry(entry)
+                        entries = await viewModel.loadAllHistory()
+                    }
+                } label: {
+                    Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
+                }
+            }
+        } else if let savedPlaylistID = entry.savedPlaylistID,
+                  let playlist = viewModel.playlists.first(where: { $0.playlistId == savedPlaylistID }) {
+            NavigationLink(value: AlohaHomeRoute.playlist(playlist)) {
+                HistorySavedPlaylistRow(playlist: playlist, directory: viewModel.context.dataDirectory, revision: viewModel.artworkRevision)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
+                } label: {
+                    Label(L.string("collection.play"), menuIcon: "play.fill")
+                }
+                .disabled(playlist.tracks.isEmpty)
+                Button(role: .destructive) {
+                    Task {
+                        await viewModel.deleteHistoryEntry(entry)
+                        entries = await viewModel.loadAllHistory()
+                    }
+                } label: {
+                    Label(L.string("history.removeFromHistory"), menuIcon: "minus.circle")
+                }
+            }
+        } else if let track = entry.track {
+            Button {
+                if let start = displayedTracks.firstIndex(where: { $0.id == track.id }) {
+                    playDisplayed(from: start)
+                }
+            } label: {
+                MusicTrackRow(track: track, viewModel: viewModel,
+                              showsFavoriteMark: false,
+                              downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
+                              codaDetail: true,
+                              codaDivider: !isLast)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                TrackRowMenu(
+                    viewModel: viewModel,
+                    track: track,
+                    play: {
+                        if let start = displayedTracks.firstIndex(where: { $0.id == track.id }) {
+                            playDisplayed(from: start)
+                        }
+                    },
+                    removeFromHistory: {
+                        Task {
+                            await viewModel.deleteHistoryEntry(entry)
+                            entries = await viewModel.loadAllHistory()
+                        }
+                    }
+                )
+            }
         }
     }
 }

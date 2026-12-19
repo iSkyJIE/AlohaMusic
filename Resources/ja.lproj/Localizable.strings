@@ -1369,6 +1369,11 @@
 "coda.longDurationHours" = "%d 時間 %d 分";
 "coda.longDurationMinutes" = "%d 分";
 "coda.noMatchingSongsHint" = "別の曲名、アーティスト、アルバムをお試しください";
+"coda.recents.local" = "ローカル";
+"coda.recents.clear" = "再生履歴を消去";
+"coda.recents.clearTitle" = "ローカルの再生履歴を消去しますか？";
+"coda.recents.clearMessage" = "各音楽プラットフォームのアカウントの再生履歴には影響しません。";
+"coda.recents.empty" = "再生履歴がありません";
 "coda.lyrics.seekHint" = "この歌詞へ移動";
 "coda.comments.title" = "曲のコメント";
 "coda.comments.hot" = "人気";

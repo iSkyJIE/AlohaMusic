@@ -1396,6 +1396,11 @@
 "coda.longDurationHours" = "%d 小时 %d 分钟";
 "coda.longDurationMinutes" = "%d 分钟";
 "coda.noMatchingSongsHint" = "试试其他歌名、歌手或专辑";
+"coda.recents.local" = "本地";
+"coda.recents.clear" = "清空播放记录";
+"coda.recents.clearTitle" = "清空本地播放记录？";
+"coda.recents.clearMessage" = "各音乐平台账号中的播放记录不受影响。";
+"coda.recents.empty" = "暂无播放记录";
 "coda.lyrics.seekHint" = "跳转到这句歌词";
 "coda.comments.title" = "歌曲评论";
 "coda.comments.hot" = "热门";

@@ -4762,6 +4762,7 @@ struct AlohaExploreView: View {
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
     @ObservedObject private var state: AlohaExploreSearchState
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var searchFocused: Bool
     private var searchText: String {
         get { state.searchText } nonmutating set { state.searchText = newValue }
@@ -5087,20 +5088,67 @@ struct AlohaExploreView: View {
         searchKeywords = Array(merged.prefix(8))
     }
 
-    /// Scope segmented picker (SearchView.swift:524-534):
-    /// 综合 + platform short names.
+    /// Scope row (SearchView.swift:537-548): 综合 +
+    /// platform short names in Coda's segmented form. A
+    /// segmented Picker never scrolls — it compresses and
+    /// truncates its segments to the screen width, so with
+    /// many platforms the later ones cannot be reached
+    /// (Jack 2026-12-19). The same segmented track is
+    /// therefore laid out at its natural width inside a
+    /// horizontal scroller, like the keyword chips above
+    /// it (SearchView.swift:500-515), and the selected
+    /// segment is scrolled into view.
     private var scopePicker: some View {
-        Picker("", selection: $state.scopeProvider) {
-            Text(L.string("coda.search.all")).tag("")
-            ForEach(platforms, id: \.provider) { platform in
-                Text(platform.descriptor.shortName).tag(platform.provider)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    scopeSegment(title: L.string("coda.search.all"), provider: "")
+                    ForEach(platforms, id: \.provider) { platform in
+                        scopeSegment(title: platform.descriptor.shortName,
+                                     provider: platform.provider)
+                    }
+                }
+                .padding(2)
+                .background(Color.primary.opacity(0.08), in: Capsule())
+                .padding(.horizontal, inset)
+            }
+            .scrollClipDisabled()
+            .onAppear { proxy.scrollTo(scopeScrollID(scopeProvider), anchor: .center) }
+            .onChange(of: scopeProvider) { _, newValue in
+                withAnimation(.snappy) {
+                    proxy.scrollTo(scopeScrollID(newValue), anchor: .center)
+                }
             }
         }
-        .pickerStyle(.segmented)
-        .tint(accent)
-        .labelsHidden()
-        .padding(.horizontal, inset)
         .accessibilityIdentifier("searchScopePicker")
+    }
+
+    private func scopeScrollID(_ provider: String) -> String {
+        provider.isEmpty ? "scope-all" : "scope-\(provider)"
+    }
+
+    private func scopeSegment(title: String, provider: String) -> some View {
+        let selected = scopeProvider == provider
+        return Button {
+            withAnimation(.snappy) { scopeProvider = provider }
+        } label: {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 28)
+                .background(selected
+                            ? (colorScheme == .dark ? Color(white: 0.32) : Color.white)
+                            : Color.clear,
+                            in: Capsule())
+                .shadow(color: selected ? Color.black.opacity(0.12) : .clear,
+                        radius: 2, y: 1)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .id(scopeScrollID(provider))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder

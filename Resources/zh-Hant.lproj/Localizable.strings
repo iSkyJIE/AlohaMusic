@@ -1369,6 +1369,11 @@
 "coda.longDurationHours" = "%d 小時 %d 分鐘";
 "coda.longDurationMinutes" = "%d 分鐘";
 "coda.noMatchingSongsHint" = "試試其他歌名、歌手或專輯";
+"coda.recents.local" = "本地";
+"coda.recents.clear" = "清空播放記錄";
+"coda.recents.clearTitle" = "清空本地播放記錄？";
+"coda.recents.clearMessage" = "各音樂平台帳號中的播放記錄不受影響。";
+"coda.recents.empty" = "暫無播放記錄";
 "coda.lyrics.seekHint" = "跳轉到這句歌詞";
 "coda.comments.title" = "歌曲評論";
 "coda.comments.hot" = "熱門";
