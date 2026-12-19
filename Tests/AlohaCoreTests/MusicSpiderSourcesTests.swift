@@ -35,6 +35,34 @@ final class MusicSpiderSourcesTests: XCTestCase {
             MusicSpiderSite.parse(Data(#"{"sites": "no"}"#.utf8)), [])
     }
 
+    func testDirectoryEntries() {
+        // A directory （多仓）: `urls` [{name, url}] and
+        // `storeHouse` [{sourceName, sourceUrl}], relative
+        // addresses resolved, repeats dropped (Yingxia
+        // `Subscription.directory`,
+        // SubscriptionMerge.swift:104-118).
+        let data = Data("""
+        {"urls": [
+          {"name": "肥猫", "url": "https://example.com/feimao.json"},
+          {"name": "重复", "url": "https://example.com/feimao.json"},
+          {"name": "相对", "url": "xiaoma.json"}
+         ],
+         "storeHouse": [
+          {"sourceName": "拾光", "sourceUrl": "https://example.com/shiguang.json"}
+         ]}
+        """.utf8)
+        let entries = MusicSpiderDocument.directoryEntries(data, origin: origin)
+        XCTAssertEqual(entries?.map(\.name), ["肥猫", "相对", "拾光"])
+        XCTAssertEqual(entries?[1].url.absoluteString,
+                       "https://example.com/xiaoma.json")
+        // A document with its own sites is no directory.
+        XCTAssertNil(MusicSpiderDocument.directoryEntries(
+            Data(#"{"sites": [], "urls": [{"url": "https://e.com/a.json"}]}"#.utf8),
+            origin: origin))
+        XCTAssertNil(MusicSpiderDocument.directoryEntries(
+            Data("{}".utf8), origin: origin))
+    }
+
     func testLooksLikeMusic() {
         // Yingxia `AudioSources.looksLikeMusic`
         // (`MusicSpiders.swift:332-336`): a music word and

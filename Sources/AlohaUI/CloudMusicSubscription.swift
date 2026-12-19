@@ -195,37 +195,125 @@ final class CloudMusicSubscription: ObservableObject {
         lastRefresh = Date()
     }
 
-    /// Add a 点播 subscription (tvbox / CatPaw, e.g. a
-    /// `.js.md5` CatPawOpen bundle — Jack 2026-12-18: it
-    /// was misread as an LX source). Fetched and retained
-    /// as the spider document; a bundle with no JSON
-    /// `sites` list is kept as one CatPawOpen site (its
-    /// runtime is the stated unsupported gap, never LX).
+    /// Add a 点播 subscription: a tvbox document with
+    /// `sites`, a directory （多仓， `urls`/`storeHouse`
+    /// listing several subscriptions — Yingxia
+    /// `Subscription.directory`, SubscriptionMerge.swift:
+    /// 104-118, added switched off there; Aloha expands
+    /// every listed warehouse's sites into the spider list,
+    /// Jack 2026-12-18), or a CatPawOpen bundle
+    /// (`.js.md5`, kept as one CatPawOpen site; its runtime
+    /// is the stated unsupported gap, never LX). Fetched
+    /// and retained as the one spider document. Throws
+    /// leaving the previous state untouched when nothing
+    /// readable as a subscription comes back, so Add a
+    /// Source can still try LX / extension next (Yingxia
+    /// `subscriptionImport` order, SubscriptionMerge.swift:
+    /// 189-228).
     func addSpiderSubscription(_ url: URL) async throws {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw SourceError.invalidResponse("spider source: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
-        }
-        let document: Data
-        if !MusicSpiderDocument.parse(data).sites.isEmpty {
-            document = data
-        } else {
-            let site: [String: Any] = [
-                "key": "catpaw", "name": url.host() ?? "CatPaw",
-                "type": 3, "api": url.absoluteString,
-                "catPawOpen": true,
-            ]
-            document = try JSONSerialization.data(
-                withJSONObject: ["sites": [site]])
-        }
+        let document = try await spiderDocumentData(url, name: nil, depth: 0)
         try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
         try? url.absoluteString.write(to: spiderURLFile, atomically: true, encoding: .utf8)
         try? document.write(to: spiderCacheURL, options: .atomic)
         applySpiderDocument(document)
         spiderOrigin = url
         refreshSpiderRegistry()
+    }
+
+    private func fetchSubscriptionData(_ url: URL) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw SourceError.invalidResponse("spider source: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
+        return data
+    }
+
+    /// One address read as a spider document: itself when
+    /// it carries `sites`, the merged sites/parses of every
+    /// warehouse it lists when it is a directory (nested
+    /// directories one level more), or one CatPawOpen site
+    /// for a bundle. Site keys are prefixed per warehouse
+    /// so equal keys in different warehouses stay distinct
+    /// marks; the warehouse name prefixes the site name so
+    /// the list says where a site came from, and a site
+    /// without its own `jar` inherits its document's
+    /// `spider` archive. A warehouse that fails to load is
+    /// skipped; none loading at all throws.
+    private func spiderDocumentData(
+        _ url: URL, name: String?, depth: Int
+    ) async throws -> Data {
+        let data = try await fetchSubscriptionData(url)
+        if let entries = MusicSpiderDocument.directoryEntries(data, origin: url),
+           depth < 2 {
+            let loaded: [(Int, String, Data)] = await withTaskGroup(
+                of: (Int, String, Data)?.self
+            ) { group in
+                for (index, entry) in entries.enumerated() {
+                    group.addTask { @MainActor in
+                        guard let document = try? await self.spiderDocumentData(
+                            entry.url, name: entry.name, depth: depth + 1)
+                        else { return nil }
+                        return (index, entry.name, document)
+                    }
+                }
+                var results: [(Int, String, Data)] = []
+                for await result in group {
+                    if let result { results.append(result) }
+                }
+                return results.sorted { $0.0 < $1.0 }
+            }
+            var sites: [[String: Any]] = []
+            var parses: [[String: Any]] = []
+            var seenParses: Set<String> = []
+            for (index, entryName, document) in loaded {
+                guard let root = try? JSONSerialization.jsonObject(with: document)
+                        as? [String: Any] else { continue }
+                for var site in root["sites"] as? [[String: Any]] ?? [] {
+                    guard let key = site["key"] as? String, !key.isEmpty
+                    else { continue }
+                    site["key"] = "\(index)-\(key)"
+                    if !entryName.isEmpty {
+                        let siteName = (site["name"] as? String) ?? key
+                        site["name"] = "\(entryName) · \(siteName)"
+                    }
+                    if site["jar"] == nil, let spider = root["spider"] {
+                        site["jar"] = spider
+                    }
+                    sites.append(site)
+                }
+                for parse in root["parses"] as? [[String: Any]] ?? [] {
+                    guard let address = parse["url"] as? String,
+                          seenParses.insert(address).inserted else { continue }
+                    parses.append(parse)
+                }
+            }
+            guard !sites.isEmpty else {
+                throw SourceError.invalidResponse(
+                    "spider source: no warehouse of the directory loaded")
+            }
+            var merged: [String: Any] = ["sites": sites]
+            if !parses.isEmpty { merged["parses"] = parses }
+            return try JSONSerialization.data(withJSONObject: merged)
+        }
+        if !MusicSpiderDocument.parse(data).sites.isEmpty {
+            return data
+        }
+        let path = url.path.lowercased()
+        if path.hasSuffix(".js.md5") || path.contains("catpaw")
+            || path.contains("/cat/") {
+            let site: [String: Any] = [
+                "key": "catpaw",
+                "name": (name?.isEmpty == false ? name! : url.host() ?? "CatPaw"),
+                "type": 3, "api": url.absoluteString,
+                "catPawOpen": true,
+            ]
+            return try JSONSerialization.data(
+                withJSONObject: ["sites": [site]])
+        }
+        throw SourceError.invalidResponse(
+            "spider source: not a subscription document")
     }
 
     /// Remove the official source, however it arrived

@@ -147,6 +147,46 @@ public struct MusicSpiderDocument: Sendable {
             spider: root["spider"] as? String)
     }
 
+    /// One subscription a directory （多仓） lists.
+    public struct DirectoryEntry: Sendable, Equatable {
+        public var name: String
+        public var url: URL
+        public init(name: String, url: URL) {
+            self.name = name
+            self.url = url
+        }
+    }
+
+    /// The subscriptions a directory （多仓） lists: `urls`
+    /// as [{name, url}], or `storeHouse` as
+    /// [{sourceName, sourceUrl}] (Yingxia
+    /// `Subscription.directory`, SubscriptionMerge.swift:
+    /// 104-118). Nil when the document is not a directory
+    /// (it carries its own `sites`/`lives`, or lists none).
+    public static func directoryEntries(
+        _ data: Data, origin: URL
+    ) -> [DirectoryEntry]? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              root["sites"] == nil, root["lives"] == nil else {
+            return nil
+        }
+        var seen: Set<String> = []
+        var entries: [DirectoryEntry] = []
+        let listed = (root["urls"] as? [[String: Any]] ?? [])
+            + (root["storeHouse"] as? [[String: Any]] ?? [])
+        for item in listed {
+            guard let text = (item["url"] ?? item["sourceUrl"]) as? String,
+                  let url = URL(string: text, relativeTo: origin)?.absoluteURL,
+                  url.scheme == "https" || url.scheme == "http",
+                  seen.insert(url.absoluteString).inserted else { continue }
+            let name = ((item["name"] ?? item["sourceName"]) as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            entries.append(DirectoryEntry(name: name, url: url))
+        }
+        return entries.isEmpty ? nil : entries
+    }
+
     private static func strings(_ value: Any?) -> [String] {
         if let text = value as? String { return text.isEmpty ? [] : [text] }
         return (value as? [Any])?.compactMap { $0 as? String }

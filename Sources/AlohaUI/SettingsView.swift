@@ -6918,16 +6918,16 @@ struct AlohaAddSourceSheet: View {
         if let url = URL(string: link) {
             do { try await subscription.addOfficialSource(url); return true }
             catch { failure = error.localizedDescription }
-            // A CatPaw 点播 bundle (.js.md5 / catpaw / /cat/)
-            // is a spider subscription, never an LX source
-            // (Jack 2026-12-18: it was added as LX Music
-            // Source). Classify by address before LX.
-            let path = url.path.lowercased()
-            if path.hasSuffix(".js.md5") || path.contains("catpaw")
-                || path.contains("/cat/") {
-                do { try await subscription.addSpiderSubscription(url); return true }
-                catch { failure = error.localizedDescription; return false }
-            }
+            // A 点播 subscription next, before LX (Yingxia
+            // `subscriptionImport` order,
+            // SubscriptionMerge.swift:189-228): a tvbox
+            // document, a directory （多仓） listing several,
+            // or a CatPaw bundle (.js.md5 / catpaw / /cat/,
+            // never an LX source — Jack 2026-12-18). Only
+            // content that reads as no subscription falls
+            // through to LX / extension below.
+            do { try await subscription.addSpiderSubscription(url); return true }
+            catch { failure = error.localizedDescription }
         }
         if let lxSources {
             do { _ = try await lxSources.importFromURL(link); return true }
