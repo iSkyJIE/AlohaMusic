@@ -5041,12 +5041,22 @@ struct AlohaExploreView: View {
     }
 
     /// End text input before replacing the query, then search
-    /// at once (SearchView.swift:518-522).
+    /// at once (SearchView.swift:528-535: Coda also sets the
+    /// session query explicitly, so the search runs even if
+    /// the field's input session keeps its own text). Aloha's
+    /// search is driven by searchText alone, so the keyword
+    /// is applied on the next runloop turn, after the field
+    /// has resigned: setting it synchronously let the ending
+    /// input session write its old text back over the chip
+    /// word, and the tap searched nothing (Jack 2026-12-19,
+    /// 沉浸 global search).
     private func applyKeyword(_ keyword: String) {
         searchFocused = false
-        immediateSearch = true
-        searchText = keyword
-        searchNonce += 1
+        DispatchQueue.main.async {
+            immediateSearch = true
+            searchText = keyword
+            searchNonce += 1
+        }
     }
 
     /// Debounce 250ms, limit 8, current word filtered out
@@ -5342,7 +5352,6 @@ struct AlohaExploreView: View {
     private func performSearch() async {
         let keyword = trimmedQuery
         let scope = scopeProvider
-        let generation = searchGeneration
         guard !keyword.isEmpty else { return }
         searching = true
         let targets = scope.isEmpty ? platforms
@@ -5370,7 +5379,15 @@ struct AlohaExploreView: View {
             }
         }
         let host = await hostTask.value
-        guard generation == searchGeneration, keyword == trimmedQuery,
+        // Keyword + scope identify the current search. The
+        // generation counter also bumps in onChange(of:
+        // searchText), which a chip tap triggers together
+        // with the immediate search: comparing it here could
+        // discard that search's results and leave `searching`
+        // set forever (skeleton never clears, Jack
+        // 2026-12-19). A stale answer for a superseded query
+        // or scope still fails the two checks below.
+        guard keyword == trimmedQuery,
               scope == scopeProvider else { return }
         let ordered = targets.compactMap { byProvider[$0.provider] }
         var seenSongs = Set<String>()
