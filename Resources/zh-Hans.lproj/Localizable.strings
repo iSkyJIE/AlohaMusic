@@ -1770,10 +1770,6 @@
 "sources.spiders.tag.playsSongs" = "播放歌曲";
 "sources.spiders.useAsVideo" = "改为视频源";
 "sources.spiders.removeFromMusic" = "从音乐移除";
-"sources.vod.title" = "点播源";
-"sources.vod.useAs" = "用作";
-"sources.vod.footer" = "长按任意源，选择“用作”。";
-"sources.vod.count" = "%lld 个源";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "下载全部";

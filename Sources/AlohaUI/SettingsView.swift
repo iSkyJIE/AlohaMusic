@@ -5843,31 +5843,6 @@ struct AlohaSourcesAccountsView: View {
                     .buttonStyle(KubaiRowButtonStyle())
                     .accessibilityIdentifier("sources.music.spiders")
                 }
-                // 点播源: every subscription site, long-press
-                // 用作 to mark music/video (Yingxia's Sources
-                // list) — the marking path for sites whose
-                // names do not say music.
-                if matches(L.string("sources.vod.title"))
-                    || subscription.spiderSites.contains(where: { matches($0.name) }) {
-                    AlohaPreservedSettingsLink(id: "music-vod", showsChevron: false) {
-                        Form {
-                            AlohaSpiderSitesSection(
-                                settingsStore: settingsStore,
-                                subscription: subscription)
-                        }
-                        .settingsGlassPage(store: settingsStore)
-                        .navigationTitle(L.string("sources.vod.title"))
-                        .navigationBarTitleDisplayMode(.inline)
-                    } label: {
-                        row(artwork: "k-list-blue", tint: .blue,
-                            title: L.string("sources.vod.title"),
-                            value: subscription.spiderSites.isEmpty ? nil
-                                : String(format: L.string("sources.vod.count"),
-                                         subscription.spiderSites.count))
-                    }
-                    .buttonStyle(KubaiRowButtonStyle())
-                    .accessibilityIdentifier("sources.music.vod")
-                }
                 if let ownModel,
                    matches(L.string("own.serversTitle"))
                     || ownModel.servers.contains(where: { matches($0.displayName) }) {

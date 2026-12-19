@@ -1743,10 +1743,6 @@
 "sources.spiders.tag.playsSongs" = "曲を再生";
 "sources.spiders.useAsVideo" = "動画ソースにする";
 "sources.spiders.removeFromMusic" = "音楽から削除";
-"sources.vod.title" = "VODソース";
-"sources.vod.useAs" = "用途";
-"sources.vod.footer" = "任意のソースを長押しし、「用途」を選んでください。";
-"sources.vod.count" = "%lld 件のソース";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "すべてダウンロード";

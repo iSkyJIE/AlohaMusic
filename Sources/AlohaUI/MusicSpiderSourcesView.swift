@@ -20,13 +20,12 @@ import SwiftUI
 //
 // Two sections only, as Yingxia: the marked group (or the
 // empty-state card when nothing is marked, even while
-// suggestions follow) and Suggested. Sites whose names do
-// not say music (a CatPaw bundle named by host) are marked
-// the Yingxia way — long-press on the 点播源 page and
-// choose 用作 — which Aloha carries as the 点播源 row
-// beside this page's entry in 来源与账号
-// (`AlohaSpiderSitesSection` below), so the note's last
-// sentence points somewhere real.
+// suggestions follow) and Suggested. Gap: sites whose
+// names do not say music (a CatPaw bundle named by host)
+// are marked in Yingxia by long-press 用作 on its 点播源
+// page; Aloha has no 点播源 page (Yingxia's music kind has
+// no such row), so those sites have no marking entry here
+// and only music-named sites can be added, from Suggested.
 
 /// The spider sources sections (Yingxia
 /// `MusicSpiderSourcesSection`, MusicSourcePages.swift:
@@ -197,114 +196,6 @@ struct AlohaSpiderSourcesSection: View {
             .accessibilityIdentifier("music.spiders.add." + row.site.key)
         }
         .padding(.vertical, 2)
-    }
-}
-
-/// The 点播源 page (Yingxia's Sources list): every site of
-/// the added subscription, long-press 用作 to mark it a
-/// music or video source — the way Yingxia marks sites
-/// whose names do not say music, and the only marking path
-/// for them here. The destination in SettingsView supplies
-/// the Form, glass page and title.
-struct AlohaSpiderSitesSection: View {
-    @ObservedObject var settingsStore: PluginSettingsStore
-    @ObservedObject var subscription: CloudMusicSubscription
-    @State private var marksRevision = 0
-    @State private var query = ""
-
-    private var rows: [MusicSpiderRows.Row] {
-        _ = marksRevision
-        guard let origin = subscription.spiderOrigin else { return [] }
-        return subscription.spiderSites
-            .filter {
-                query.isEmpty
-                    || $0.name.localizedCaseInsensitiveContains(query)
-            }
-            .map { MusicSpiderRows.Row(site: $0, origin: origin) }
-    }
-
-    var body: some View {
-        Group {
-            if subscription.spiderSites.isEmpty {
-                Section {
-                    AlohaMusicSourceEmptyState(
-                        artwork: "k-list-blue",
-                        tint: .blue,
-                        title: L.string("sources.vod.title"),
-                        message: L.string("sources.spiders.note"))
-                }
-                .settingsGlassRows(store: settingsStore)
-            } else {
-                Section {
-                    ForEach(rows) { row in siteRow(row) }
-                } footer: {
-                    Text(L.string("sources.vod.footer"))
-                }
-                .settingsGlassRows(store: settingsStore)
-            }
-        }
-        .searchable(text: $query)
-        .task { await subscription.loadPluginChannels() }
-    }
-
-    private func setKind(_ kind: MusicSpiderKind, for row: MusicSpiderRows.Row) {
-        MusicSpiderMarks.set(kind, for: row.id)
-        subscription.refreshSpiderRegistry()
-        marksRevision += 1
-    }
-
-    @ViewBuilder
-    private func siteRow(_ row: MusicSpiderRows.Row) -> some View {
-        let kind = MusicSpiderMarks.kind(row.id)
-        HStack(spacing: 12) {
-            AlohaMonogramIcon(
-                seed: row.site.name,
-                label: AlohaSourceLabel(row.site.name), size: 44,
-                indigo: settingsStore.settings.themeIndigo,
-                amber: settingsStore.settings.themeAmber)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(row.site.name)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if kind == .music {
-                    AlohaMusicSourceTags(
-                        tags: [L.string("sources.spiders.sectionTitle")],
-                        tint: settingsStore.settings.themeAccent)
-                } else if kind == .video {
-                    AlohaMusicSourceTags(
-                        tags: [L.string("sources.spiders.useAsVideo")],
-                        tint: .secondary)
-                } else if !MusicSpiderRuntime.of(row.site).isRunnable {
-                    AlohaMusicSourceTags(
-                        tags: [L.string("sources.spiders.tag.unsupported")],
-                        tint: .secondary)
-                }
-            }
-            Spacer(minLength: 8)
-        }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
-        .contextMenu {
-            Menu {
-                Button { setKind(.music, for: row) } label: {
-                    Label(L.string("sources.spiders.sectionTitle"),
-                          menuIcon: kind == .music ? "checkmark" : "music.note")
-                }
-                Button { setKind(.video, for: row) } label: {
-                    Label(L.string("sources.spiders.useAsVideo"),
-                          menuIcon: kind == .video ? "checkmark" : "film")
-                }
-                if kind != .automatic {
-                    Button { setKind(.automatic, for: row) } label: {
-                        Label(L.string("sources.spiders.removeFromMusic"),
-                              menuIcon: "minus.circle")
-                    }
-                }
-            } label: {
-                Label(L.string("sources.vod.useAs"), menuIcon: "tag")
-            }
-        }
-        .accessibilityIdentifier("music.vod." + row.site.key)
     }
 }
 

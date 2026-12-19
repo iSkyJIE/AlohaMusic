@@ -1770,10 +1770,6 @@
 "sources.spiders.tag.playsSongs" = "Plays Songs";
 "sources.spiders.useAsVideo" = "Make Video Source";
 "sources.spiders.removeFromMusic" = "Remove from Music";
-"sources.vod.title" = "VOD Sources";
-"sources.vod.useAs" = "Use As";
-"sources.vod.footer" = "Long-press any source and choose Use As.";
-"sources.vod.count" = "%lld sources";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "Download All";

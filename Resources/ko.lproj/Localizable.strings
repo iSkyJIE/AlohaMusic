@@ -1743,10 +1743,6 @@
 "sources.spiders.tag.playsSongs" = "곡 재생";
 "sources.spiders.useAsVideo" = "동영상 소스로 변경";
 "sources.spiders.removeFromMusic" = "음악에서 제거";
-"sources.vod.title" = "VOD 소스";
-"sources.vod.useAs" = "용도";
-"sources.vod.footer" = "아무 소스나 길게 눌러 '용도'를 선택하세요.";
-"sources.vod.count" = "소스 %lld개";
 
 /* Coda collection … menu download states + album saved toast. */
 "coda.downloadAll" = "모두 다운로드";

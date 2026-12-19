@@ -209,8 +209,9 @@ public struct MusicSpiderRows: Sendable {
     public var suggested: [Row]
     /// Every other unmarked site of the document. Not a
     /// section of the Spider Sources page (Yingxia has two:
-    /// marked and suggested); these are marked from the
-    /// 点播源 page by long-press 用作, as in Yingxia.
+    /// marked and suggested); in Yingxia these are marked
+    /// from the 点播源 page by long-press 用作 — Aloha has
+    /// no such page, so they stay unmarked (known gap).
     public var available: [Row]
 
     public init(
