@@ -145,7 +145,9 @@ final class PodcastStore {
         var progressByEpisode: [String: PodcastProgress] = [:]
     }
 
-    private static var fileURL: URL {
+    /// Nonisolated: the detached save in `persist()` reads it
+    /// off the main actor (Build #395).
+    private nonisolated static var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                             in: .userDomainMask)[0]
         return base.appendingPathComponent("AlohaMusic/podcasts.json")
