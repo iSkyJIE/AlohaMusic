@@ -287,15 +287,15 @@ struct AlohaNowPlayingWidgetView: View {
                     let inset: CGFloat = 16
                     // Title line, plus artist/diagnostic and
                     // collection lines when present (2pt apart).
-                    var textHeight: CGFloat = 24
-                    if (entry.state.artist?.isEmpty == false)
-                        || diagnosticText(entry) != nil {
-                        textHeight += 2 + 20
-                    }
-                    if let collection = entry.state.collection,
-                       !collection.isEmpty {
-                        textHeight += 2 + 16
-                    }
+                    // One expression: assignments inside if
+                    // statements are not allowed in a
+                    // ViewBuilder closure.
+                    let textHeight: CGFloat = 24
+                        + (((entry.state.artist?.isEmpty == false)
+                            || diagnosticText(entry) != nil)
+                            ? 2 + 20 : 0)
+                        + (entry.state.collection?.isEmpty == false
+                            ? 2 + 16 : 0)
                     // Never shorter than the 44pt transport row.
                     let bottomHeight = max(44, textHeight)
                     let artworkHeight = max(80, geo.size.height
