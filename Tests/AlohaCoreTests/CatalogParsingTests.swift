@@ -168,4 +168,80 @@ final class CatalogParsingTests: XCTestCase {
         XCTAssertEqual(merged[0].videoId, "001")
         XCTAssertEqual(merged[1].videoId, "123")
     }
+
+    // MARK: Music video finder (Yingxia `MusicVideoFinder`,
+    // Sources/TVCore/MusicVideos.swift:80-118)
+
+    private func json(_ text: String) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: data(text)) as? [String: Any])
+    }
+
+    func testMusicVideoSongDetailID() throws {
+        let root = try json("""
+        {"songinfo": {"code": 0, "data": {"track_info": {"mv": {"vid": "a0025mv"}}}}}
+        """)
+        XCTAssertEqual(MusicVideoFinder.songVideoID(root), "a0025mv")
+        // No MV named: empty vid, and a refused call, both nil.
+        XCTAssertNil(MusicVideoFinder.songVideoID(try json(
+            "{\"songinfo\": {\"code\": 0, \"data\": {\"track_info\": {\"mv\": {\"vid\": \"\"}}}}}")))
+        XCTAssertNil(MusicVideoFinder.songVideoID(try json(
+            "{\"songinfo\": {\"code\": 2001, \"data\": {\"track_info\": {\"mv\": {\"vid\": \"x\"}}}}}")))
+    }
+
+    func testMusicVideoSearchPicksSameRecording() throws {
+        let track = PlaylistTrack(
+            videoId: "123", title: "Song", artist: "Artist",
+            durationSeconds: 200, source: .netease, catalogIDs: [.netease: "123"])
+        // The first hit is another singer's same-title song with
+        // an MV; the second is the same recording. Only the
+        // second's MV counts — a title search's first hit is
+        // not this song's MV.
+        let root = try json("""
+        {"req": {"code": 0, "data": {"body": {"item_song": [
+          {"mid": "m1", "title": "Song", "singer": [{"name": "Someone Else"}],
+           "album": {"name": "A", "mid": ""}, "interval": 200, "mv": {"vid": "wrong"}},
+          {"mid": "m2", "title": "Song", "singer": [{"name": "Artist"}],
+           "album": {"name": "B", "mid": ""}, "interval": 201, "mv": {"vid": "right"}}
+        ]}}}}
+        """)
+        XCTAssertEqual(MusicVideoFinder.searchVideoID(root, for: track), "right")
+        // No same recording, no same title+artist: no MV.
+        let other = try json("""
+        {"req": {"code": 0, "data": {"body": {"item_song": [
+          {"mid": "m1", "title": "Song", "singer": [{"name": "Someone Else"}],
+           "album": {"name": "A", "mid": ""}, "interval": 200, "mv": {"vid": "wrong"}}
+        ]}}}}
+        """)
+        XCTAssertNil(MusicVideoFinder.searchVideoID(other, for: track))
+    }
+
+    func testMusicVideoSearchSameTitleArtistWithoutDuration() throws {
+        // No durations to compare and different albums, so
+        // sameRecording cannot prove it; same title + an artist
+        // in common still names the MV (MusicVideos.swift:98-100).
+        let track = PlaylistTrack(
+            videoId: "123", title: "Song", artist: "Artist",
+            source: .netease, catalogIDs: [.netease: "123"], album: "Mine")
+        let root = try json("""
+        {"req": {"code": 0, "data": {"body": {"item_song": [
+          {"mid": "m2", "title": "Song", "singer": [{"name": "Guest"}, {"name": "Artist"}],
+           "album": {"name": "Theirs", "mid": ""}, "mv": {"vid": "duet"}}
+        ]}}}}
+        """)
+        XCTAssertEqual(MusicVideoFinder.searchVideoID(root, for: track), "duet")
+    }
+
+    func testMusicVideoBestMP4() throws {
+        let root = try json("""
+        {"mv": {"code": 0, "data": {"v1": {"mp4": [
+          {"filetype": 10, "code": 0, "freeflow_url": ["https://example.com/360.mp4"]},
+          {"filetype": 30, "code": 0, "url": ["https://example.com/720.mp4"]},
+          {"filetype": 40, "code": 1, "freeflow_url": ["https://example.com/1080.mp4"]}
+        ]}}}}
+        """)
+        let video = MusicVideoFinder.video(root, vid: "v1")
+        XCTAssertEqual(video?.url.absoluteString, "https://example.com/720.mp4")
+        XCTAssertEqual(video?.quality, "720p")
+        XCTAssertNil(MusicVideoFinder.video(root, vid: "missing"))
+    }
 }

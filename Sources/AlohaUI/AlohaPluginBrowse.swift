@@ -9441,7 +9441,7 @@ struct AlohaDetailArtworkBackground: ViewModifier {
                 }
             }
             .environment(\.colorScheme, enabled ? (foregroundScheme ?? systemScheme) : systemScheme)
-            .modifier(AlohaLegacyBarColorScheme(scheme: enabled ? (foregroundScheme ?? systemScheme) : systemScheme))
+            .modifier(AlohaBarColorScheme(scheme: enabled ? (foregroundScheme ?? systemScheme) : systemScheme))
             .task(id: "\(artworkURL?.absoluteString ?? ""):\(enabled)") {
                 guard enabled, let url = artworkURL else { return }
                 let provider = AlohaDetailArtworkProvider.shared
@@ -9485,17 +9485,19 @@ struct AlohaDetailArtworkBackground: ViewModifier {
 }
 
 /// Coda `LegacyBarColorScheme` (DetailArtworkBackground
-/// .swift:205-227): before iOS 26 the bars follow the
-/// artwork verdict; Liquid Glass picks from beneath.
-private struct AlohaLegacyBarColorScheme: ViewModifier {
+/// .swift:205-227), with its iOS 26 gate removed: Coda
+/// leaves the bars to Liquid Glass there, but on Jack's
+/// device the glass did not pick from the artwork
+/// beneath — the MV page showed white rows on a black
+/// ground under a black 「MV」 navigation title
+/// (2026-12-19), because the environment scheme above
+/// recolours the content while the toolbar, outside it,
+/// kept the system scheme. The bars therefore follow
+/// the artwork verdict on every iOS version.
+private struct AlohaBarColorScheme: ViewModifier {
     let scheme: ColorScheme
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.toolbarColorScheme(scheme, for: .navigationBar, .tabBar)
-        }
+        content.toolbarColorScheme(scheme, for: .navigationBar, .tabBar)
     }
 }

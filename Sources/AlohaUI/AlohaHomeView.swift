@@ -1091,18 +1091,30 @@ struct AlohaRootView: View {
             // Yingxia's `screenBackdrop`). The Now Playing skins
             // keep their own fixed looks and are not tinted.
             // Custom's colours are the same in light and dark, so
-            // its appearance is forced (1.0.42): without this a
-            // dark Custom canvas on a light-system phone was
-            // unreadable — `customScheme` was computed but never
-            // applied. Every other theme passes nil and follows
-            // the system.
+            // its appearance is forced: without this a dark
+            // Custom canvas on a light-system phone kept black
+            // navigation titles on the dark ground — the comment
+            // claiming this since 1.0.42 had no modifier behind
+            // it on the plugin root (Jack 2026-12-19, MV page).
+            // The app root already resolves the same scheme
+            // (`AlohaApp`), so only the plugin root applies it
+            // here; an inner duplicate on a pushed page is what
+            // made Settings visibly re-evaluate (SettingsView
+            // appearance page note).
             .tint(viewModel.settingsStore.settings.themeAccent)
+            #if !ALOHA_APP
+            .alohaResolvedColorScheme(settingsStore: viewModel.settingsStore)
+            #endif
             // (1.0.99) The playlist name prompt (G5, Yingxia
             // `MusicPlaylistPromptHost`, `MusicPlaylistViews.swift:90-142`):
             // asked once here, at the root of the window, whenever a
             // page sets `viewModel.playlistPrompt` — the menu, the
             // sheet, the My Playlists button.
             .musicPlaylistPrompts(viewModel: viewModel)
+            // Play MV with no MV found says so here, at the
+            // root (Yingxia `store.error`, App/RootView.swift:
+            // 231-233), whichever page's row menu asked.
+            .modifier(MusicVideoNotFoundAlert(player: viewModel.player))
             #if DEBUG
             // (1.0.100) The own-libraries QA page (Area 5 G11,
             // Yingxia `App/MusicOwnQA.swift`, `App/MusicView.swift:148-155`,

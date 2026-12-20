@@ -492,6 +492,15 @@ public final class PlayerViewModel {
     /// master to play: the message shows in Now Playing and the
     /// audio keeps playing.
     public private(set) var videoErrorKey: String?
+    /// "No music video was found for this song." is being shown
+    /// (Jack 2026-12-19): a Play MV tap whose lookup found no
+    /// MV says so — 暂时无法完成 / 没有找到这首歌的 MV。/ 好 —
+    /// instead of failing silently. Yingxia's form is
+    /// `store.error` under the same alert (`App/RootView.swift:
+    /// 231-233`); Aloha's alert host is `MusicVideoNotFoundAlert`
+    /// at the root. The MV page has its own alert and reads
+    /// `playMusicVideo`'s Bool instead, so it never sets this.
+    public var mvNotFoundPresented = false
     /// Guards the delayed video open (Now Playing must finish
     /// closing first): a track change, a stop, or a close bumps it
     /// and the pending open is discarded.
@@ -3946,10 +3955,10 @@ public final class PlayerViewModel {
     }
 
     /// Whether the "Play MV" action applies to the current track:
-    /// sourced tracks are audio-only, so their video is the
-    /// artist's music video found on YouTube ("<title> <artist>
-    /// MV", first result, HLS master). YouTube / Spotify tracks
-    /// already have their own video.
+    /// sourced tracks are audio-only, so their video is the MV
+    /// QQ Music lists for the song (Yingxia `MusicVideoFinder`,
+    /// `Sources/TVCore/MusicVideos.swift:15-118`). YouTube /
+    /// Spotify tracks already have their own video.
     public var showsMVAction: Bool {
         guard let track = currentTrack else { return false }
         switch track.effectiveSource {
@@ -4929,18 +4938,31 @@ public final class PlayerViewModel {
         openVideoPlayer(with: media)
     }
 
-    /// Look up the current track's music video (1.0.114), as
-    /// Yingxia's `MusicVideoLookup` does whenever the track
-    /// changes (`App/MusicVideoViews.swift:25-40`): nil while
-    /// looking and when there is none, so the menu item appears
-    /// only once a video is found. Aloha's finder is the same
-    /// search + resolve `openMusicVideo` always did — "<title>
-    /// <artist> MV" on YouTube, then its HLS master — run
-    /// ahead of the tap instead of after it; a video whose
-    /// media will not resolve counts as not found, so the item
-    /// never promises a video that then fails to open. Run
-    /// from Now Playing's `.task(id:)`, so a track change or
-    /// the page closing cancels the lookup.
+    /// The MV's MP4 as the media the video player opens: the
+    /// direct MP4 address rides in `hlsMasterURL` — the one
+    /// playable-video-URL slot `openVideoPlayer(with:)` reads —
+    /// and AVPlayer plays the MP4 from it exactly as it plays a
+    /// YouTube HLS master. The audio side is the same file; it
+    /// is never mounted as audio (closing swaps back to the
+    /// saved audio item).
+    private func musicVideoMedia(_ video: MusicVideo, for track: PlaylistTrack) -> ResolvedMedia {
+        ResolvedMedia(audio: .progressive(video.url, itag: 0),
+                      progressiveAudioURL: nil,
+                      hlsMasterURL: video.url,
+                      trueDurationSeconds: track.durationSeconds)
+    }
+
+    /// Look up the current track's music video, as Yingxia's
+    /// `MusicVideoLookup` does whenever the track changes
+    /// (`App/MusicVideoViews.swift:25-40`): nil while looking
+    /// and when there is none, so the menu item appears only
+    /// once a video is found. The finder is Yingxia's
+    /// (`MusicVideoFinder`, `Sources/TVCore/MusicVideos.swift:
+    /// 15-118`): the MV QQ Music names for the song — its own
+    /// QQ entry first, else the same recording in QQ search —
+    /// never a title search's first hit. Run from Now Playing's
+    /// `.task(id:)`, so a track change or the page closing
+    /// cancels the lookup.
     public func lookupMusicVideoForCurrentTrack() async {
         guard let track = currentTrack, showsMVAction else {
             foundMusicVideoTrackId = nil
@@ -4950,39 +4972,65 @@ public final class PlayerViewModel {
         if foundMusicVideoTrackId == track.videoId { return }
         foundMusicVideoTrackId = nil
         foundMusicVideoMedia = nil
-        let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
-        guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId,
-              !Task.isCancelled, currentTrack?.videoId == track.videoId,
-              let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
+        guard let video = await MusicVideoFinder.shared.video(for: track),
               !Task.isCancelled, currentTrack?.videoId == track.videoId else { return }
-        foundMusicVideoMedia = media
+        foundMusicVideoMedia = musicVideoMedia(video, for: track)
         foundMusicVideoTrackId = track.videoId
     }
 
-    /// Play the music video for a sourced track: the one the
-    /// lookup found, opened through the same delayed-open
-    /// path; with none found yet (a row menu starting the song
-    /// first, where no lookup has run), search YouTube for
-    /// "<title> <artist> MV" and resolve its HLS master as
-    /// before. Closing swaps back to the saved audio item.
+    /// Play the current track's music video: the one the lookup
+    /// found, opened through the same delayed-open path; with
+    /// none found yet (a row menu starting the song first, where
+    /// no lookup has run), ask the finder now. A YouTube track's
+    /// MV is its own video. No MV — QQ lists none, or the
+    /// YouTube video has no HLS master — is said out loud
+    /// (`mvNotFoundPresented`, Jack 2026-12-19), never silently
+    /// swallowed; the audio keeps playing either way. Closing
+    /// swaps back to the saved audio item.
     public func openMusicVideo() {
-        guard let track = currentTrack, showsMVAction else { return }
+        guard let track = currentTrack else { return }
         videoErrorKey = nil
         if foundMusicVideoTrackId == track.videoId, let media = foundMusicVideoMedia {
             mvMedia = media
             openVideoPlayer(with: media)
             return
         }
-        let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
+        if track.effectiveSource == .youtube {
+            Task {
+                // The master resolves with the audio; wait for
+                // it rather than opening on nothing
+                // (`openVideoPlayer` stays silent while
+                // resolving). `isResolving` tells the current
+                // track's media from the previous track's,
+                // which `resolvedMedia` still holds until the
+                // new load lands; settled with no master is a
+                // failure — no master is coming.
+                for _ in 0..<20 {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard currentTrack?.videoId == track.videoId else { return }
+                    if isResolving { continue }
+                    if resolvedMedia?.hlsMasterURL != nil {
+                        openVideoPlayer()
+                    } else {
+                        mvNotFoundPresented = true
+                    }
+                    return
+                }
+                if currentTrack?.videoId == track.videoId {
+                    mvNotFoundPresented = true
+                }
+            }
+            return
+        }
         Task {
-            guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId else {
-                videoErrorKey = "nowplaying.videoUnavailable"
+            guard let video = await MusicVideoFinder.shared.video(for: track) else {
+                if currentTrack?.videoId == track.videoId {
+                    mvNotFoundPresented = true
+                }
                 return
             }
-            guard let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality) else {
-                videoErrorKey = "nowplaying.videoUnavailable"
-                return
-            }
+            guard currentTrack?.videoId == track.videoId else { return }
+            let media = musicVideoMedia(video, for: track)
             foundMusicVideoMedia = media
             foundMusicVideoTrackId = track.videoId
             mvMedia = media
@@ -4992,16 +5040,15 @@ public final class PlayerViewModel {
 
     /// Play the MV of a song listed on the MV page (Yingxia
     /// `MusicVideosView.play`, App/MusicVideoViews.swift:
-    /// 190-204): look the video up first — the row spins
-    /// while looking — and only then start the song, so a
-    /// song with no MV is reported by the page instead of
-    /// starting audio and failing silently. The lookup is
-    /// Aloha's finder (the same search + resolve
-    /// `openMusicVideo` does); Yingxia's `MusicVideoFinder`
-    /// (a source's own MV first, then the built-in catalog)
-    /// has no Aloha equivalent. A YouTube track's MV is its
-    /// own video, so it starts playing and opens once its
-    /// HLS master resolves. Returns whether a video opened.
+    /// 190-204): look the video up first — the row spins while
+    /// looking — and only then start the song, so a song with
+    /// no MV is reported by the page instead of starting audio
+    /// and failing silently. The lookup is Yingxia's finder
+    /// (`MusicVideoFinder`): the MV QQ Music names for the
+    /// song, or none. A YouTube track's MV is its own video, so
+    /// it starts playing and opens once its HLS master
+    /// resolves; no master is a failure, not a silent audio
+    /// start. Returns whether a video opened.
     public func playMusicVideo(for track: PlaylistTrack,
                                queue tracks: [PlaylistTrack],
                                at index: Int) async -> Bool {
@@ -5016,21 +5063,21 @@ public final class PlayerViewModel {
             }
             // The master resolves with the audio; wait for it
             // rather than opening on nothing (`openVideoPlayer`
-            // stays silent while resolving).
+            // stays silent while resolving). `isResolving`
+            // tells the current track's media from the previous
+            // track's; settled with no master fails.
             for _ in 0..<20 {
-                if currentTrack?.videoId == track.videoId,
-                   resolvedMedia?.hlsMasterURL != nil {
-                    openVideoPlayer()
-                    return true
-                }
                 try? await Task.sleep(for: .milliseconds(300))
+                guard currentTrack?.videoId == track.videoId else { return false }
+                if isResolving { continue }
+                guard resolvedMedia?.hlsMasterURL != nil else { return false }
+                openVideoPlayer()
+                return true
             }
             return false
         }
-        let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
-        guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId,
-              let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
-              media.hlsMasterURL != nil else { return false }
+        guard let video = await MusicVideoFinder.shared.video(for: track) else { return false }
+        let media = musicVideoMedia(video, for: track)
         if currentTrack?.videoId != track.videoId {
             play(playlist: SavedPlaylist(
                 playlistId: "music-videos",
@@ -5093,7 +5140,7 @@ public final class PlayerViewModel {
             isPlaying = true
             videoPresented = true
             updateNowPlaying()
-            log("Video player opened for \(track.videoId) (HLS master, at \(Int(position))s)")
+            log("Video player opened for \(track.videoId) (video URL, at \(Int(position))s)")
         }
     }
 

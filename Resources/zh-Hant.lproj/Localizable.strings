@@ -2049,3 +2049,4 @@
 "mv.emptyTitle" = "還沒有 MV";
 "mv.emptyMessage" = "喜歡一首歌或播放一首歌後，它會出現在這裡，可以看 MV。";
 "mv.notFound" = "找不到這首歌的 MV。";
+"mv.unableToComplete" = "暫時無法完成";

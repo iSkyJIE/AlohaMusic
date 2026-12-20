@@ -2049,3 +2049,4 @@
 "mv.emptyTitle" = "아직 뮤직비디오가 없습니다";
 "mv.emptyMessage" = "곡에 좋아요를 누르거나 재생하면 여기에 표시되어 MV를 볼 수 있습니다.";
 "mv.notFound" = "이 노래의 뮤직비디오를 찾지 못했습니다.";
+"mv.unableToComplete" = "완료할 수 없음";

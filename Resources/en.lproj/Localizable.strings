@@ -2076,3 +2076,4 @@
 "mv.emptyTitle" = "No Music Videos Yet";
 "mv.emptyMessage" = "Like a song or play one, and it will show here, ready to watch its MV.";
 "mv.notFound" = "No music video was found for this song.";
+"mv.unableToComplete" = "Unable to Complete";

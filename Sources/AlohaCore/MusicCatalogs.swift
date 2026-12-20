@@ -75,9 +75,26 @@ public struct QQMusicCatalog: MusicCatalogSource {
     /// MusicCollectionCatalogs.swift) — same gateway, same module /
     /// method / param shape, only the module changes.
     public func call(module: String, method: String, param: [String: Any]) async throws -> [String: Any] {
+        let root = try await call(key: "req", module: module, method: method, param: param, ct: 11)
+        let code = root.jsonDict("req")?.jsonInt("code") ?? root.jsonInt("code")
+        guard code == 0 else {
+            throw SourceError.invalidResponse("QQ \(method) code \(code.map(String.init) ?? "-")")
+        }
+        return root
+    }
+
+    /// One anonymous call under a caller-chosen key and client
+    /// type, without judging the module's own code: the MV
+    /// finder (Yingxia `MusicVideoFinder.call`,
+    /// `Sources/TVCore/MusicVideos.swift:70-77`) asks song
+    /// details and MV addresses as ct 24 under their own keys
+    /// ("songinfo" / "mv") and reads a non-zero code as "no MV
+    /// named", not as a failed call, while search stays ct 11
+    /// under "req" as above.
+    func call(key: String, module: String, method: String, param: [String: Any], ct: Int) async throws -> [String: Any] {
         let body: [String: Any] = [
-            "comm": ["ct": 11, "cv": "1003006", "uin": "0"],
-            "req": ["module": module, "method": method, "param": param],
+            "comm": ["ct": ct, "cv": ct == 11 ? "1003006" : "0", "uin": "0"],
+            key: ["module": module, "method": method, "param": param],
         ]
         var request = URLRequest(url: Self.endpoint, timeoutInterval: Self.timeout)
         request.httpMethod = "POST"
@@ -90,10 +107,6 @@ public struct QQMusicCatalog: MusicCatalogSource {
         }
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw SourceError.invalidResponse("QQ \(method): not JSON")
-        }
-        let code = root.jsonDict("req")?.jsonInt("code") ?? root.jsonInt("code")
-        guard code == 0 else {
-            throw SourceError.invalidResponse("QQ \(method) code \(code.map(String.init) ?? "-")")
         }
         return root
     }
@@ -159,6 +172,149 @@ public struct QQMusicCatalog: MusicCatalogSource {
             language: song.jsonInt("language").flatMap(MusicLanguage.init(qqCode:))
         )
     }
+}
+
+// MARK: - Music videos (Yingxia `MusicVideoFinder`)
+
+/// A song's music video: an MP4 the video player opens
+/// (Yingxia `MusicVideo`, `Sources/TVCore/MusicVideos.swift:5-10`).
+public struct MusicVideo: Hashable, Sendable {
+    public let url: URL
+    /// "720p", for the player's title line; nil when the catalog didn't say.
+    public let quality: String?
+    public init(url: URL, quality: String? = nil) { self.url = url; self.quality = quality }
+}
+
+/// Finds a song's music video the way Yingxia does
+/// (`MusicVideoFinder`, `Sources/TVCore/MusicVideos.swift:15-118`):
+/// QQ Music names an MV for many songs and hands out its MP4
+/// addresses without signing in, up to 720p — the song's own QQ
+/// entry when it has one, else the same recording found by a
+/// search. A song QQ lists no MV for has none: nil, and the
+/// caller says so instead of playing some other video that a
+/// title search happened to return. Answers are kept for an
+/// hour (the addresses last a day), "none" too, so Now Playing
+/// can ask for every song it plays.
+public actor MusicVideoFinder {
+    public static let shared = MusicVideoFinder()
+    private let session: URLSession
+    private var answers: [String: (video: MusicVideo?, date: Date)] = [:]
+
+    public init(session: URLSession = .shared) { self.session = session }
+
+    /// The song's music video, or nil when QQ lists none (or
+    /// none answered). Never for the listener's own server /
+    /// local songs (Yingxia `track.source == nil`, :29; Aloha's
+    /// equivalent is `isOwn`).
+    public func video(for track: PlaylistTrack) async -> MusicVideo? {
+        guard !track.isOwn else { return nil }
+        let key = "\(track.effectiveSource.rawValue):\(track.videoId)"
+        if let answer = answers[key], Date().timeIntervalSince(answer.date) < 3600 { return answer.video }
+        let video = await find(track)
+        guard !Task.isCancelled else { return nil }
+        answers[key] = (video, Date())
+        if answers.count > 200, let oldest = answers.min(by: { $0.value.date < $1.value.date })?.key { answers[oldest] = nil }
+        return video
+    }
+
+    private func find(_ track: PlaylistTrack) async -> MusicVideo? {
+        let catalog = QQMusicCatalog(session: session)
+        do {
+            var vid: String?
+            if let mid = track.songID(for: .qq) {
+                vid = Self.songVideoID(try await catalog.call(
+                    key: "songinfo", module: "music.pf_song_detail_svr", method: "get_song_detail_yqq",
+                    param: ["song_mid": mid], ct: 24))
+            }
+            if vid == nil {
+                let query = ([track.title] + MusicMatching.artistNames(track).prefix(1)).joined(separator: " ")
+                vid = Self.searchVideoID(try await catalog.call(
+                    key: "req", module: "music.search.SearchCgiService", method: "DoSearchForQQMusicMobile",
+                    param: ["query": query, "num_per_page": 10, "page_num": 1, "search_type": 0,
+                            "searchid": String(UInt64.random(in: 1_000_000_000...9_999_999_999))], ct: 11),
+                    for: track)
+            }
+            guard let vid else { return nil }
+            return Self.video(try await catalog.call(
+                key: "mv", module: "gosrf.Stream.MvUrlProxy", method: "GetMvUrls",
+                param: ["vids": [vid], "request_type": 10003, "addrtype": 3, "format": 264], ct: 24), vid: vid)
+        } catch {
+            return nil
+        }
+    }
+
+    /// The MV named in a song's details (MusicVideos.swift:80-84).
+    static func songVideoID(_ root: [String: Any]) -> String? {
+        guard root.jsonDict("songinfo")?.jsonInt("code") == 0 else { return nil }
+        return nonEmpty(root.jsonDict("songinfo")?.jsonDict("data")?
+            .jsonDict("track_info")?.jsonDict("mv")?.jsonString("vid"))
+    }
+
+    /// The MV of the first search result that is the same
+    /// recording as `track` (or, without durations to compare,
+    /// has the same title and an artist in common)
+    /// (MusicVideos.swift:88-102).
+    static func searchVideoID(_ root: [String: Any], for track: PlaylistTrack) -> String? {
+        guard root.jsonDict("req")?.jsonInt("code") == 0 else { return nil }
+        let body = root.jsonDict("req")?.jsonDict("data")?.jsonDict("body")
+        let songs = body?.jsonArray("item_song") ?? body?.jsonDict("song")?.jsonArray("list") ?? []
+        let title = MusicMatching.normalize(MusicMatching.baseTitle(track.title))
+        let artists = Set(MusicMatching.artistNames(track).map(MusicMatching.normalize))
+        for song in songs {
+            guard let vid = nonEmpty(song.jsonDict("mv")?.jsonString("vid")),
+                  var found = QQMusicCatalog.track(song) else { continue }
+            // QQ's listing names every singer; Aloha's track
+            // keeps the first, so a duet's second singer would
+            // never match — carry them all into the comparison.
+            let singers = (song["singer"] as? [[String: Any]] ?? []).compactMap { $0.jsonString("name") }
+            if singers.count > 1 {
+                found = PlaylistTrack(
+                    videoId: found.videoId, title: found.title,
+                    artist: singers.joined(separator: ", "),
+                    durationSeconds: found.durationSeconds,
+                    coverURLString: found.coverURLString, source: found.source,
+                    catalogIDs: found.catalogIDs, album: found.album,
+                    albumIDs: found.albumIDs, year: found.year,
+                    genre: found.genre, language: found.language)
+            }
+            if MusicMatching.sameRecording(track, found) != nil { return vid }
+            let sameTitle = MusicMatching.normalize(MusicMatching.baseTitle(found.title)) == title
+                && Set(found.tags) == Set(track.tags)
+            if sameTitle, !artists.isDisjoint(with: MusicMatching.artistNames(found).map(MusicMatching.normalize)) { return vid }
+        }
+        return nil
+    }
+
+    /// The best MP4 QQ hands out for the MV: the highest of its
+    /// sizes that came with an address (MusicVideos.swift:105-118).
+    static func video(_ root: [String: Any], vid: String) -> MusicVideo? {
+        guard root.jsonDict("mv")?.jsonInt("code") == 0,
+              let files = root.jsonDict("mv")?.jsonDict("data")?.jsonDict(vid)?.jsonArray("mp4") else { return nil }
+        let playable = files.compactMap { file -> (size: Int, url: URL)? in
+            let addresses = ((file["freeflow_url"] as? [Any]) ?? []) + ((file["url"] as? [Any]) ?? [])
+            guard file.jsonInt("code") ?? 0 == 0,
+                  let url = addresses.lazy.compactMap({ ($0 as? String).flatMap(URL.init(string:)) })
+                      .first(where: { $0.scheme == "https" || $0.scheme == "http" })
+            else { return nil }
+            return (file.jsonInt("filetype") ?? 0, url)
+        }
+        guard let best = playable.max(by: { $0.size < $1.size }) else { return nil }
+        return MusicVideo(url: best.url, quality: quality(best.size))
+    }
+
+    /// QQ's file types: 10 is 360p, 20 480p, 30 720p, 40 1080p
+    /// (MusicVideos.swift:121-130).
+    static func quality(_ type: Int) -> String? {
+        switch type {
+        case 10: "360p"
+        case 20: "480p"
+        case 30: "720p"
+        case 40: "1080p"
+        default: nil
+        }
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? { text.flatMap { $0.isEmpty ? nil : $0 } }
 }
 
 // MARK: - NetEase Cloud Music

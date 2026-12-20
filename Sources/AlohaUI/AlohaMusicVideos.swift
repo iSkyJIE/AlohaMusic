@@ -12,11 +12,14 @@ import SwiftUI
 // 元素(artwork 背景、中性色,同播客页/最近播放沉浸);
 // Coda 无 MV 页,不自创版式,只换背景与点缀色。
 // 功能接线是 Aloha 的:MV 查找走既有
-// PlayerViewModel.playMusicVideo(for:queue:at:)
-// (YouTube 搜「歌名 歌手 MV」解析 HLS;YouTube 曲目播
-// 它自己的视频),映匣的 MusicVideoFinder(源自带 MV
-// 优先、内置目录兜底)与最新 MV 货架
-// (MusicVideoShelf,:206-278)Aloha 无对应数据,未做。
+// PlayerViewModel.playMusicVideo(for:queue:at:),辨识按
+// 映匣 MusicVideoFinder(Sources/TVCore/MusicVideos.swift:
+// 15-118):QQ 目录里这首歌登记的 MV(自有 QQ 条目优先,
+// 否则 QQ 搜索同录音),取最高 MP4;QQ 没登记就是没有,
+// 弹窗明说(暂时无法完成/没有找到这首歌的 MV。/好,
+// 映匣 RootView.swift:231-233 的 store.error 弹窗形)。
+// YouTube 曲目播它自己的视频,无 HLS 同样弹窗。最新 MV
+// 货架(MusicVideoShelf,:206-278)Aloha 无对应数据,未做。
 
 /// Liked and recently played songs, each playing its music
 /// video when tapped (Yingxia `MusicVideosView`,
@@ -119,8 +122,13 @@ struct AlohaMusicVideosView: View {
         .navigationTitle(L.string("home.library.mv"))
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
-        .alert(L.string("mv.notFound"), isPresented: $showsNotFound) {
+        // 暂时无法完成 / 没有找到这首歌的 MV。/ 好 — Yingxia's
+        // error alert shape (`App/RootView.swift:231-233`:
+        // title "Unable to Complete", the message, OK).
+        .alert(L.string("mv.unableToComplete"), isPresented: $showsNotFound) {
             Button(L.string("plugin.ok"), role: .cancel) {}
+        } message: {
+            Text(L.string("mv.notFound"))
         }
         .task {
             historyTracks = await viewModel.loadAllHistory().compactMap(\.track)
@@ -202,6 +210,28 @@ struct AlohaMusicVideosView: View {
                 for: track, queue: queue, at: index)
             lookingID = nil
             if !played { showsNotFound = true }
+        }
+    }
+}
+
+/// The Play MV not-found alert for every entry that is not
+/// the MV page (row menus in search / artist / collection /
+/// downloads / own library / home, Now Playing): those call
+/// `PlayerViewModel.openMusicVideo()`, which sets
+/// `mvNotFoundPresented` when the lookup finds no MV, and
+/// this host — mounted once at the root, Yingxia's
+/// `store.error` alert position (`App/RootView.swift:
+/// 231-233`) — shows 暂时无法完成 / 没有找到这首歌的 MV。/ 好
+/// instead of the tap failing silently (Jack 2026-12-19).
+struct MusicVideoNotFoundAlert: ViewModifier {
+    @Bindable var player: PlayerViewModel
+
+    func body(content: Content) -> some View {
+        content.alert(L.string("mv.unableToComplete"),
+                      isPresented: $player.mvNotFoundPresented) {
+            Button(L.string("plugin.ok"), role: .cancel) {}
+        } message: {
+            Text(L.string("mv.notFound"))
         }
     }
 }

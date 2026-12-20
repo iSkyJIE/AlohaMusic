@@ -2049,3 +2049,4 @@
 "mv.emptyTitle" = "ミュージックビデオはまだありません";
 "mv.emptyMessage" = "曲をお気に入りにするか再生すると、ここに表示され、MV を見られます。";
 "mv.notFound" = "この曲の MV は見つかりませんでした。";
+"mv.unableToComplete" = "操作を完了できません";

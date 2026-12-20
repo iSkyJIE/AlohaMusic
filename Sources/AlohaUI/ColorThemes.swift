@@ -468,6 +468,36 @@ extension PluginSettings {
     }
 }
 
+/// The root appearance (Yingxia `ColorThemes.swift:425-428`,
+/// the same resolution the app root applies in
+/// `AlohaApp`): Custom's scheme wins, else the appearance
+/// pick, else the system's. Applied at the plugin root
+/// (`AlohaRootView`) and the host settings entry
+/// (`SettingsView` non-embedded) — `customScheme` was
+/// computed but never applied there, so a dark Custom
+/// canvas under a light system kept black navigation
+/// titles and text on the dark ground (Jack 2026-12-19);
+/// the appearance pick likewise reached no plugin root.
+/// Observes the store so a theme picked in Settings
+/// recolours the titles at once.
+struct AlohaResolvedColorScheme: ViewModifier {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @AppStorage("aloha.appearance") private var appearance = "system"
+
+    func body(content: Content) -> some View {
+        content.preferredColorScheme(
+            settingsStore.settings.customScheme
+                ?? (appearance == "light" ? .light
+                    : appearance == "dark" ? .dark : nil))
+    }
+}
+
+extension View {
+    func alohaResolvedColorScheme(settingsStore: PluginSettingsStore) -> some View {
+        modifier(AlohaResolvedColorScheme(settingsStore: settingsStore))
+    }
+}
+
 extension PluginSettingsStore {
     /// Whether the user has picked any of Custom's colours yet.
     var isColorThemeCustomized: Bool { !settings.customThemeColors.isEmpty }

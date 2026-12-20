@@ -631,6 +631,12 @@ struct SettingsView: View {
                 }
         }
         .tint(settingsStore.settings.themePalette.accent)
+        // Host settings entry / sheet root: no Aloha root
+        // above it applies the resolved scheme, so a dark
+        // Custom canvas kept black titles here too (Jack
+        // 2026-12-19). Embedded (pushed) settings already
+        // sit under the root's scheme and get no duplicate.
+        .alohaResolvedColorScheme(settingsStore: settingsStore)
         }
         #endif
     }
@@ -4827,8 +4833,9 @@ struct AlohaAppearancePage: View {
         .navigationBarTitleDisplayMode(.inline)
         // No page-level `preferredColorScheme`: Yingxia
         // applies the appearance once at the root
-        // (ColorThemes.swift:425-428), and Aloha's app root
-        // already does (AlohaApp). The duplicate on this
+        // (ColorThemes.swift:425-428), and Aloha's roots do
+        // (AlohaApp; plugin `AlohaRootView` /
+        // non-embedded `SettingsView`). The duplicate on this
         // pushed page also overrode the theme's custom
         // scheme and made the enclosing presentation
         // re-evaluate on every pick — the page visibly
