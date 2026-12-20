@@ -62,7 +62,8 @@ private enum LXUpdateCheckOutcome: Sendable {
 /// update address (their script's @updateUrl, else their import
 /// origin). Sources with no update address are not counted — they
 /// cannot be updated, which is expected, not a failure.
-/// Outcome of installing the whole pdone/lx-music-source set.
+/// Outcome of installing the whole catalog set
+/// (pdone/lx-music-source + liuyunss/LX-source).
 struct LXAllInstallResult: Equatable, Sendable {
     var installed: Int = 0
     var skipped: Int = 0
@@ -333,27 +334,51 @@ final class LXSourceLibraryStore: ObservableObject {
         return try await importScript(text)
     }
 
-    // MARK: Install all (pdone/lx-music-source)
+    // MARK: Install all (pdone/lx-music-source + liuyunss/LX-source)
 
-    /// The 18 sources in pdone/lx-music-source, by directory.
-    /// Only a few start enabled (the ones that still resolve);
+    /// Every bundled-catalog LX script, by raw GitHub path.
+    /// The first 18 are pdone/lx-music-source (by directory);
+    /// the last 7 are liuyunss/LX-source (root files, master):
+    /// juhe 多源聚合， fish-music, xingchen 星尘， kh K×H,
+    /// dialen, qingliang 轻量， sixyin 六音. fish-music
+    /// carries the same script name (fish_music) as pdone's
+    /// fish, so the name dedupe below skips whichever copy
+    /// comes second. Only a few start enabled (the ones
+    /// that still resolve; for liuyunss, its daily check
+    /// had juhe/dialen answering on NetEase/QQ/Kugou);
     /// the rest install switched off so the ask chain stays
-    /// short — the listener can switch any of them on in the
-    /// LX list. HYW needs a key, so it starts off too.
+    /// short — the listener can switch any of them on in
+    /// the LX list. HYW needs a key, so it starts off too.
     /// Scripts are fetched at install time, never bundled.
-    static let allCatalog: [(slug: String, enabledByDefault: Bool)] = [
-        ("changqing", true), ("doubao", false),
-        ("feichangdao", false), ("fish", true),
-        ("flower", false), ("grass", false),
-        ("helloworld", false), ("huanyin", false),
-        ("huibq", true), ("hyw", false),
-        ("jiexiang", false), ("juhe", false),
-        ("qdy", false), ("qingliang", true),
-        ("suyin", false), ("xinghai", true),
-        ("xinglan", false), ("yuningxi", false),
+    static let allCatalog: [(path: String, enabledByDefault: Bool)] = [
+        ("pdone/lx-music-source/main/changqing/latest.js", true),
+        ("pdone/lx-music-source/main/doubao/latest.js", false),
+        ("pdone/lx-music-source/main/feichangdao/latest.js", false),
+        ("pdone/lx-music-source/main/fish/latest.js", true),
+        ("pdone/lx-music-source/main/flower/latest.js", false),
+        ("pdone/lx-music-source/main/grass/latest.js", false),
+        ("pdone/lx-music-source/main/helloworld/latest.js", false),
+        ("pdone/lx-music-source/main/huanyin/latest.js", false),
+        ("pdone/lx-music-source/main/huibq/latest.js", true),
+        ("pdone/lx-music-source/main/hyw/latest.js", false),
+        ("pdone/lx-music-source/main/jiexiang/latest.js", false),
+        ("pdone/lx-music-source/main/juhe/latest.js", false),
+        ("pdone/lx-music-source/main/qdy/latest.js", false),
+        ("pdone/lx-music-source/main/qingliang/latest.js", true),
+        ("pdone/lx-music-source/main/suyin/latest.js", false),
+        ("pdone/lx-music-source/main/xinghai/latest.js", true),
+        ("pdone/lx-music-source/main/xinglan/latest.js", false),
+        ("pdone/lx-music-source/main/yuningxi/latest.js", false),
+        ("liuyunss/LX-source/master/juhe.js", true),
+        ("liuyunss/LX-source/master/fish-music.js", false),
+        ("liuyunss/LX-source/master/xingchen.js", false),
+        ("liuyunss/LX-source/master/kh.js", false),
+        ("liuyunss/LX-source/master/dialen.js", true),
+        ("liuyunss/LX-source/master/qingliang.js", false),
+        ("liuyunss/LX-source/master/sixyin-v1.2.1.js", false),
     ]
 
-    /// Install every pdone/lx-music-source script into the LX
+    /// Install every catalog script into the LX
     /// custom-source list, one by one. A source whose script
     /// name (or raw origin) is already in the list is skipped,
     /// so re-running only fills the gaps. The raw GitHub link
@@ -385,7 +410,7 @@ final class LXSourceLibraryStore: ObservableObject {
         var names = Set(existing.map { Self.normalizedName($0.info.name) })
         let origins = Set(existing.compactMap(\.origin))
         for entry in Self.allCatalog {
-            let raw = "https://raw.githubusercontent.com/pdone/lx-music-source/main/\(entry.slug)/latest.js"
+            let raw = "https://raw.githubusercontent.com/\(entry.path)"
             if origins.contains(raw) {
                 result.skipped += 1
                 continue
@@ -396,7 +421,7 @@ final class LXSourceLibraryStore: ObservableObject {
                     text = try await downloadScript(from: raw)
                 } catch {
                     text = try await downloadScript(
-                        from: "https://gh-proxy.org/raw.githubusercontent.com/pdone/lx-music-source/main/\(entry.slug)/latest.js")
+                        from: "https://gh-proxy.org/raw.githubusercontent.com/\(entry.path)")
                 }
                 let name = Self.normalizedName(
                     LXSourceInfo.parseHeader(script: text).name)
