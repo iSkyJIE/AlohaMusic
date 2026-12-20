@@ -2045,3 +2045,7 @@
 "podcast.searchInShow" = "エピソードを検索";
 "podcast.noMatchingEpisodes" = "一致するエピソードがありません";
 "podcast.noMatchingEpisodesHint" = "別のタイトルを試してください";
+"mv.tapHint" = "曲をタップしてミュージックビデオを再生します。";
+"mv.emptyTitle" = "ミュージックビデオはまだありません";
+"mv.emptyMessage" = "曲をお気に入りにするか再生すると、ここに表示され、MV を見られます。";
+"mv.notFound" = "この曲の MV は見つかりませんでした。";

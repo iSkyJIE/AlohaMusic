@@ -1,0 +1,207 @@
+import SwiftUI
+
+// MARK: - Music Videos (映匣 MV 页, Jack 2026-12-19)
+//
+// 框体、文案、列表来源逐项对照映匣 1.8.58
+// App/MusicVideoViews.swift 的 MusicVideosView
+// (:112-204):喜欢的歌曲在前、最近播放去重在后、上限
+// 100,点一首歌播放它的 MV,查找中行尾转圈且整表禁用,
+// 找不到明说。入口是资料库分组的 MV 磁贴
+// (App/MusicLibraryGroup.swift:68,116-117)。
+// 默认风格严格按映匣;沉浸风格框体同尺寸,皮肤换 Coda
+// 元素(artwork 背景、中性色,同播客页/最近播放沉浸);
+// Coda 无 MV 页,不自创版式,只换背景与点缀色。
+// 功能接线是 Aloha 的:MV 查找走既有
+// PlayerViewModel.playMusicVideo(for:queue:at:)
+// (YouTube 搜「歌名 歌手 MV」解析 HLS;YouTube 曲目播
+// 它自己的视频),映匣的 MusicVideoFinder(源自带 MV
+// 优先、内置目录兜底)与最新 MV 货架
+// (MusicVideoShelf,:206-278)Aloha 无对应数据,未做。
+
+/// Liked and recently played songs, each playing its music
+/// video when tapped (Yingxia `MusicVideosView`,
+/// App/MusicVideoViews.swift:112-204).
+struct AlohaMusicVideosView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var settingsStore: PluginSettingsStore
+    /// 沉浸 (Coda) or 默认 (Yingxia), the same style switch
+    /// as the rest of the music page.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+
+    /// Recently played tracks, loaded once on appear; liked
+    /// songs read live from the view model.
+    @State private var historyTracks: [PlaylistTrack] = []
+    @State private var isLoaded = false
+    /// The song whose MV is being looked up
+    /// (MusicVideoViews.swift:114 `lookingID`).
+    @State private var lookingID: String?
+    @State private var showsNotFound = false
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+    }
+
+    /// 默认: the theme accent where Yingxia puts its brand
+    /// accent (MusicVideoViews.swift:173); 沉浸: neutral
+    /// `.primary`, as the podcast page's accent does.
+    private var accent: Color {
+        immersive ? .primary : settingsStore.settings.themeAccent
+    }
+
+    /// Liked songs first, then recently played ones not
+    /// already listed, capped at 100
+    /// (MusicVideoViews.swift:118-129). Yingxia drops a
+    /// source's episodes (`track.source == nil`); Aloha's
+    /// equivalent is `isOwn` — server/local/drive/podcast
+    /// tracks carry a `.server`/`.local` ref and have no
+    /// MV lookup.
+    private var tracks: [PlaylistTrack] {
+        var seen: Set<String> = []
+        var tracks: [PlaylistTrack] = []
+        for track in viewModel.favorites.tracks + historyTracks {
+            guard !track.isOwn, seen.insert(track.videoId).inserted else { continue }
+            tracks.append(track)
+            if tracks.count >= 100 { break }
+        }
+        return tracks
+    }
+
+    var body: some View {
+        ScrollView {
+            // rowSpacing 2 (MusicLayout, App/MusicView.swift:422)
+            LazyVStack(alignment: .leading, spacing: 2) {
+                // MusicVideoViews.swift:140-150: the hint line
+                // over the list, 14 under it. The page title
+                // itself is the navigation title below
+                // (`screenTitle`, :186), as on Aloha's other
+                // library pages.
+                Text(L.string("mv.tapHint"))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .padding(.bottom, 14)
+                if tracks.isEmpty {
+                    if isLoaded {
+                        // EmptyResults (MusicVideoViews.swift:
+                        // 151-155), minHeight 320; Aloha's form
+                        // is the podcast page's glass disc.
+                        emptyResults
+                            .frame(minHeight: 320)
+                    }
+                } else {
+                    ForEach(Array(tracks.enumerated()), id: \.element.videoId) { index, track in
+                        Button { play(track, at: index) } label: {
+                            row(track)
+                        }
+                        .glassRow()
+                        .disabled(lookingID != nil)
+                        .accessibilityIdentifier("music.videos.row")
+                        .accessibilityLabel(Text([track.title, track.displayArtist ?? ""]
+                            .filter { !$0.isEmpty }.joined(separator: ", ")))
+                    }
+                }
+            }
+            // pageContainer (MusicVideoViews.swift:183-184):
+            // 16pt gutter, content at most 1240pt.
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
+        }
+        // 沉浸: Coda artwork backdrop from the first listed
+        // song (同 HistoryAllView / AlohaPodcastsView).
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: tracks.first?.coverURL, enabled: immersive))
+        .tint(accent)
+        .navigationTitle(L.string("home.library.mv"))
+        .navigationBarTitleDisplayMode(.inline)
+        .alohaPlayerInset(player: viewModel.player)
+        .alert(L.string("mv.notFound"), isPresented: $showsNotFound) {
+            Button(L.string("plugin.ok"), role: .cancel) {}
+        }
+        .task {
+            historyTracks = await viewModel.loadAllHistory().compactMap(\.track)
+            isLoaded = true
+        }
+    }
+
+    /// One song row (MusicVideoViews.swift:157-181):
+    /// artwork 48 (MusicLayout.art), gap 14, headline title
+    /// over subheadline artist, then the play glyph — or
+    /// the lookup spinner while this song is being looked
+    /// up. Yingxia's artwork placeholder symbol is
+    /// "music.note.tv" (:161).
+    private func row(_ track: PlaylistTrack) -> some View {
+        HStack(spacing: 14) {
+            CachedCoverImage(url: track.coverURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                ZStack {
+                    Color.secondary.opacity(0.15)
+                    Image(systemName: "music.note.tv")
+                        .font(.system(size: 48 * 0.32))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 48, height: 48)
+            .clipShape(RoundedRectangle(
+                cornerRadius: max(4, 48 * 0.12), style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(track.title).font(.headline).lineLimit(1)
+                    .foregroundStyle(.primary)
+                if let artist = track.displayArtist {
+                    Text(artist).font(.subheadline)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if lookingID == track.videoId {
+                ProgressView()
+            } else {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.title3).foregroundStyle(accent)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+
+    /// EmptyResults' Aloha form (同 PodcastEmptyResults):
+    /// glass disc + title + message.
+    private var emptyResults: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "music.note.tv")
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 84, height: 84)
+                .glassSurface(.regular, in: Circle())
+                .padding(.bottom, 4)
+            Text(L.string("mv.emptyTitle")).font(.title3.weight(.bold))
+                .multilineTextAlignment(.center)
+            Text(L.string("mv.emptyMessage"))
+                .font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 320)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 56)
+    }
+
+    /// Tap a song: look its MV up, then play it; a song
+    /// with no MV says so instead of failing silently
+    /// (MusicVideoViews.swift:190-204).
+    private func play(_ track: PlaylistTrack, at index: Int) {
+        guard lookingID == nil else { return }
+        lookingID = track.videoId
+        let queue = tracks
+        Task { @MainActor in
+            let played = await viewModel.player.playMusicVideo(
+                for: track, queue: queue, at: index)
+            lookingID = nil
+            if !played { showsNotFound = true }
+        }
+    }
+}

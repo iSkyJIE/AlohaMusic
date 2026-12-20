@@ -2072,3 +2072,7 @@
 "podcast.searchInShow" = "Search in podcast";
 "podcast.noMatchingEpisodes" = "No matching episodes";
 "podcast.noMatchingEpisodesHint" = "Try another episode title";
+"mv.tapHint" = "Tap a song to play its music video.";
+"mv.emptyTitle" = "No Music Videos Yet";
+"mv.emptyMessage" = "Like a song or play one, and it will show here, ready to watch its MV.";
+"mv.notFound" = "No music video was found for this song.";

@@ -4990,6 +4990,61 @@ public final class PlayerViewModel {
         }
     }
 
+    /// Play the MV of a song listed on the MV page (Yingxia
+    /// `MusicVideosView.play`, App/MusicVideoViews.swift:
+    /// 190-204): look the video up first — the row spins
+    /// while looking — and only then start the song, so a
+    /// song with no MV is reported by the page instead of
+    /// starting audio and failing silently. The lookup is
+    /// Aloha's finder (the same search + resolve
+    /// `openMusicVideo` does); Yingxia's `MusicVideoFinder`
+    /// (a source's own MV first, then the built-in catalog)
+    /// has no Aloha equivalent. A YouTube track's MV is its
+    /// own video, so it starts playing and opens once its
+    /// HLS master resolves. Returns whether a video opened.
+    public func playMusicVideo(for track: PlaylistTrack,
+                               queue tracks: [PlaylistTrack],
+                               at index: Int) async -> Bool {
+        videoErrorKey = nil
+        if track.effectiveSource == .youtube {
+            if currentTrack?.videoId != track.videoId {
+                play(playlist: SavedPlaylist(
+                    playlistId: "music-videos",
+                    title: L.string("home.library.mv"),
+                    sourceInput: "", isComplete: true,
+                    tracks: tracks, source: tracks.first?.source), at: index)
+            }
+            // The master resolves with the audio; wait for it
+            // rather than opening on nothing (`openVideoPlayer`
+            // stays silent while resolving).
+            for _ in 0..<20 {
+                if currentTrack?.videoId == track.videoId,
+                   resolvedMedia?.hlsMasterURL != nil {
+                    openVideoPlayer()
+                    return true
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            return false
+        }
+        let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
+        guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId,
+              let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
+              media.hlsMasterURL != nil else { return false }
+        if currentTrack?.videoId != track.videoId {
+            play(playlist: SavedPlaylist(
+                playlistId: "music-videos",
+                title: L.string("home.library.mv"),
+                sourceInput: "", isComplete: true,
+                tracks: tracks, source: tracks.first?.source), at: index)
+        }
+        foundMusicVideoMedia = media
+        foundMusicVideoTrackId = track.videoId
+        mvMedia = media
+        openVideoPlayer(with: media)
+        return true
+    }
+
     /// The delayed open shared by the track's own video and by an
     /// MV: Now Playing closes first; the video player opens after
     /// the dismissal finishes, so the presentations never overlap

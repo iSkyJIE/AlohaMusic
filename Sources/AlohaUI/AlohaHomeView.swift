@@ -1186,6 +1186,10 @@ enum AlohaHomeRoute: Hashable {
     case cache
     case myPlaylists
     case podcasts
+    /// The MV page, from its library tile (Yingxia
+    /// `MusicLibraryItem.Kind.videos` →
+    /// `MusicVideosView`, App/MusicLibraryGroup.swift:68).
+    case musicVideos
     case ownServers
     /// One server's page, from its own library tile
     /// (Yingxia 1.8.58 `MusicLibraryItem.Kind.server`,
@@ -1247,6 +1251,8 @@ private struct AlohaHomeRouteDestination: View {
             MyPlaylistsView(viewModel: viewModel, path: path)
         case .podcasts:
             AlohaPodcastsView(viewModel: viewModel)
+        case .musicVideos:
+            AlohaMusicVideosView(viewModel: viewModel)
         case .ownServers:
             // One server opens its page directly (the old
             // MusicOwnLinks row destination); several open
@@ -2420,7 +2426,6 @@ struct AlohaHomeView: View {
     /// name on its folded chip, a count where there is
     /// something to count, and a second tile line only
     /// where the count alone says too little (:68-78).
-    /// `route` is nil only for MV (see `libraryItems`).
     private struct LibraryItem: Identifiable {
         let id: String
         let title: String
@@ -2453,7 +2458,7 @@ struct AlohaHomeView: View {
         /// home rows did. 沉浸 draws the glyph untinted
         /// (see `libraryGlyph`), so no Aloha purple shows.
         let tint: Color
-        let route: AlohaHomeRoute?
+        let route: AlohaHomeRoute
         /// Servers and the local folder exist only once
         /// set up, so their chip always shows; every other
         /// chip shows only once it holds something — an
@@ -2546,19 +2551,16 @@ struct AlohaHomeView: View {
             count: shows,
             kubai: "k-radio-tower-red", symbol: "dot.radiowaves.left.and.right",
             tint: settings.themeAmber, route: .podcasts))
-        // Always as well: nothing to count, so a tile
-        // only, no chip (:116-117). Aloha has no MV page
-        // or shelf — MV exists only as the current
-        // track's Play MV action — so the tile opens the
-        // existing search with "MV" in the field (gap:
-        // no MV library page to open), rather than
-        // inventing a page.
+        // Always as well: the MVs of the songs the
+        // listener knows. Nothing to count, so a tile
+        // only, no chip (:116-117); it opens the MV page
+        // (App/MusicVideoViews.swift:112-204).
         items.append(LibraryItem(
             id: "music.videos", title: L.string("home.library.mv"),
             shortTitle: L.string("home.library.short.mv"),
             count: nil,
             kubai: "k-play-cyan", symbol: "play.rectangle.fill",
-            tint: settings.themeCyan, route: nil))
+            tint: settings.themeCyan, route: .musicVideos))
         // Cached: count of finished songs, detail the
         // running count while caching, else the total
         // size (:120-124).
@@ -2720,8 +2722,7 @@ struct AlohaHomeView: View {
             removal: .opacity.animation(.easeOut(duration: 0.14)))
     }
 
-    /// A tile/chip's link: its route page, except MV,
-    /// which fills the search field (no MV page exists).
+    /// A tile/chip's link to its route page.
     /// KubaiRowButtonStyle so a press plays the Kubai
     /// artwork once, where Yingxia's LiftButtonStyle
     /// (MusicLibraryGroup.swift:254,290) lifts the card
@@ -2730,13 +2731,7 @@ struct AlohaHomeView: View {
     @ViewBuilder
     private func libraryLink<Content: View>(_ item: LibraryItem, chip: Bool = false,
                                             @ViewBuilder content: () -> Content) -> some View {
-        Group {
-            if let route = item.route {
-                NavigationLink(value: route) { content() }
-            } else {
-                Button { searchQuery = "MV" } label: { content() }
-            }
-        }
+        NavigationLink(value: item.route) { content() }
         .buttonStyle(KubaiRowButtonStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)

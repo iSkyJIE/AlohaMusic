@@ -183,6 +183,7 @@ PLUGIN_FILES = [
     "AlohaLiquidGlassTabBar.swift",
     "SongCachePlayback.swift",
     "AlohaPodcasts.swift",
+    "AlohaMusicVideos.swift",
 ]
 
 # File-reference ids (3000... series) and build-file ids (2000... series).
