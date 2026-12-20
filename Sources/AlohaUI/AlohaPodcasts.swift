@@ -1026,7 +1026,15 @@ struct AlohaPodcastsView: View {
         .tint(accent)
         .navigationTitle(L.string("podcast.title"))
         .navigationBarTitleDisplayMode(.large)
-        .searchable(text: $query, prompt: L.string("podcast.searchPrompt"))
+        // Yingxia PodcastsView.swift:141 catalogSearchable
+        // (App/GlassKit.swift:11-25: drawer always shown,
+        // prompt「搜索播客，或粘贴订阅源链接」) — the plain
+        // .searchable here hid the bar until scroll (Jack
+        // 2026-12-19: 播客页少搜索条). Pushed from the
+        // home drawer, so the shared PushedSearchField
+        // form (iOS 26 pinned glass, below it the always
+        // drawer), both styles alike.
+        .modifier(PushedSearchField(query: $query, prompt: L.string("podcast.searchPrompt")))
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await store.refreshAll() }
         .task {

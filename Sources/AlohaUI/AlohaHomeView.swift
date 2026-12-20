@@ -2429,11 +2429,17 @@ struct AlohaHomeView: View {
         let count: Int?
         /// Kubai artwork, and the SF Symbol the system icon
         /// style draws instead — Yingxia's per-kind symbols
-        /// (MusicLibraryGroup.swift:17-28). Aloha's Kubai
-        /// mapping table has no `square.stack.fill` /
-        /// `music.mic` artwork, so those two map here to
-        /// shipped artwork (stacked images / audio lines);
-        /// the system style keeps the exact symbols.
+        /// (MusicLibraryGroup.swift:17-28) through its
+        /// `KubaiSymbols` table (App/SettingsView.swift:
+        /// 556-557 square.stack.fill/music.mic, 649 podcast,
+        /// 667 folder, 687/750 heart/MV, 772 server) and
+        /// the tinted variants (:829-831 heart/list/cache):
+        /// k-heart-rose, k-library-orange, k-users-teal,
+        /// k-playlist-indigo, k-radio-tower-red, k-play-cyan,
+        /// k-download-green, k-server-blue, k-folder-blue
+        /// (Jack 2026-12-19: 专辑和歌单图标用错 — the old
+        /// k-images-indigo/k-audio-lines-pink substitutes,
+        /// and coral/teal podcast/cache/server, are gone).
         let kubai: String
         let symbol: String
         /// Theme-derived, per Aloha's colour rule (normal
@@ -2509,7 +2515,7 @@ struct AlohaHomeView: View {
                 id: "music.likedCollections", title: L.string("home.likedCollections"),
                 shortTitle: L.string("home.library.short.likedCollections"),
                 count: viewModel.favorites.collections.count,
-                kubai: "k-images-indigo", symbol: "square.stack.fill",
+                kubai: "k-library-orange", symbol: "square.stack.fill",
                 tint: settings.themeAccent, route: .likedCollections))
         }
         if !viewModel.favorites.artists.isEmpty {
@@ -2517,7 +2523,7 @@ struct AlohaHomeView: View {
                 id: "music.likedArtists", title: L.string("home.likedArtists"),
                 shortTitle: L.string("home.library.short.likedArtists"),
                 count: viewModel.favorites.artists.count,
-                kubai: "k-audio-lines-pink", symbol: "music.mic",
+                kubai: "k-users-teal", symbol: "music.mic",
                 tint: settings.themeAccent, route: .likedArtists))
         }
         // Always, even with none yet: the way to make the
@@ -2538,7 +2544,7 @@ struct AlohaHomeView: View {
             shortTitle: L.string("home.library.short.podcasts"),
             detail: shows == 0 ? L.string("home.library.podcastsEmpty") : nil,
             count: shows,
-            kubai: "k-radio-tower-coral", symbol: "dot.radiowaves.left.and.right",
+            kubai: "k-radio-tower-red", symbol: "dot.radiowaves.left.and.right",
             tint: settings.themeAmber, route: .podcasts))
         // Always as well: nothing to count, so a tile
         // only, no chip (:116-117). Aloha has no MV page
@@ -2561,7 +2567,7 @@ struct AlohaHomeView: View {
             shortTitle: L.string("home.library.short.downloads"),
             detail: libraryCachedDetail,
             count: downloadsStore.tracks.count,
-            kubai: "k-download-teal", symbol: "arrow.down.circle.fill",
+            kubai: "k-download-green", symbol: "arrow.down.circle.fill",
             tint: settings.themeTeal, route: .cache))
         // The listener's own servers, one tile each, and
         // the local folder, once set up (:125-133).
@@ -2570,7 +2576,7 @@ struct AlohaHomeView: View {
                 id: "music.server.\(server.id)", title: server.displayName,
                 shortTitle: server.displayName,
                 detail: server.summary, count: nil,
-                kubai: "k-server-teal", symbol: "server.rack",
+                kubai: "k-server-blue", symbol: "server.rack",
                 tint: MusicOwnTint.server, route: .ownServer(server.id),
                 alwaysInSummary: true))
         }
@@ -2741,18 +2747,31 @@ struct AlohaHomeView: View {
 
     /// Kubai artwork or the system symbol, per Icon
     /// Style, at Yingxia's icon sizes (tileIcon 30 /
-    /// chipIcon 20, MusicLibraryGroup.swift:234).
-    /// 沉浸 draws it untinted — the artwork's own
-    /// colours, a monochrome system squircle — so no
-    /// Aloha purple shows on the Coda surface.
+    /// chipIcon 20, MusicLibraryGroup.swift:234),
+    /// drawn the way Yingxia's `SettingsIcon` draws
+    /// them (App/SettingsView.swift:838-869, Jack
+    /// 2026-12-19: 框体左上小图标偏小): the Kubai
+    /// artwork at side * 1.12 overflowing its side
+    /// frame, the system symbol at FormMetrics.symbol
+    /// 14 scaled by side / icon 30 on a tertiary fill
+    /// squircle of corner side * 0.26. 沉浸 keeps the
+    /// same geometry; only the system tile's tint
+    /// goes primary so no Aloha purple shows.
     @ViewBuilder
     private func libraryGlyph(_ item: LibraryItem, size: CGFloat) -> some View {
-        let tint = libraryImmersive ? Color.primary : item.tint
         if iconStyle == .kubai {
-            GlyphTile(symbol: item.kubai, tint: tint, size: size)
+            // GlyphTile bold is the 1.12 artwork overflow.
+            GlyphTile(symbol: item.kubai,
+                      tint: libraryImmersive ? Color.primary : item.tint,
+                      size: size, bold: true)
         } else {
-            SectionGlyph(icon: item.symbol, tint: tint, size: size * 0.9)
+            Image(systemName: item.symbol)
+                .font(.system(size: 14 * size / 30, weight: .semibold))
+                .foregroundStyle(libraryImmersive ? Color.primary : item.tint)
                 .frame(width: size, height: size)
+                .background(Color(uiColor: .tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+                .accessibilityHidden(true)
         }
     }
 

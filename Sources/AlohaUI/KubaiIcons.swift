@@ -119,7 +119,7 @@ enum IconStyle: String, CaseIterable, Identifiable {
         "k-music-pink", "k-compass-violet", "k-search-blue", "k-history-amber", "k-heart-rose",
         "k-download-teal", "k-settings-gray", "k-cloud-blue", "k-palette-purple", "k-puzzle-purple",
         "k-folder-blue", "k-sort-indigo", "k-grid-indigo", "k-rotate-cw-green", "k-sliders-indigo",
-        "k-trash-red", "k-radio-tower-coral",
+        "k-trash-red", "k-radio-tower-coral", "k-radio-tower-red",
         // Colour variants Yingxia ships motion for, found
         // by the 2026-12-17 whole-project audit (the first
         // pass only scanned literal k- names and missed
@@ -258,6 +258,9 @@ enum KubaiSymbols {
         "gearshape": "k-settings-gray",
         "list.bullet": "k-list-blue",
         "music.note.list": "k-music-pink",
+        "square.stack.fill": "k-library-orange",
+        "music.mic": "k-users-teal",
+        "dot.radiowaves.left.and.right": "k-radio-tower-red",
         "network": "k-network-indigo",
         "paintbrush.fill": "k-paintbrush-purple",
         "photo.on.rectangle": "k-images-indigo",
