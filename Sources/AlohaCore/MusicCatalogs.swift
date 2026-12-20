@@ -182,19 +182,30 @@ public struct MusicVideo: Hashable, Sendable {
     public let url: URL
     /// "720p", for the player's title line; nil when the catalog didn't say.
     public let quality: String?
-    public init(url: URL, quality: String? = nil) { self.url = url; self.quality = quality }
+    /// Which platform named this MV: "qq" (Yingxia's finder) or
+    /// "netease" (the fallback below). Defaults to "qq" so the
+    /// existing call sites read as before.
+    public let platform: String
+    public init(url: URL, quality: String? = nil, platform: String = "qq") {
+        self.url = url; self.quality = quality; self.platform = platform
+    }
 }
 
-/// Finds a song's music video the way Yingxia does
+/// Finds a song's music video. The first leg is Yingxia's way
 /// (`MusicVideoFinder`, `Sources/TVCore/MusicVideos.swift:15-118`):
 /// QQ Music names an MV for many songs and hands out its MP4
 /// addresses without signing in, up to 720p — the song's own QQ
 /// entry when it has one, else the same recording found by a
-/// search. A song QQ lists no MV for has none: nil, and the
-/// caller says so instead of playing some other video that a
-/// title search happened to return. Answers are kept for an
-/// hour (the addresses last a day), "none" too, so Now Playing
-/// can ask for every song it plays.
+/// search. Jack 2026-12-19: a song QQ lists no MV for is not
+/// the end — try the other platforms, and YouTube, before
+/// saying there is none. So the order is QQ → NetEase (here)
+/// → YouTube (the UI layer, `PlayerViewModel`, because Core
+/// has no plugins) → nil, and only then does the caller say
+/// so instead of playing some other video that a title search
+/// happened to return. Kuwo / Migu have no anonymous MV
+/// endpoint, so they are a stated gap, not a leg. Answers are
+/// kept for an hour (the addresses last a day), "none" too,
+/// so Now Playing can ask for every song it plays.
 /// One MV as QQ lists it on the latest shelf (Yingxia
 /// `MusicVideoListing`, Sources/TVCore/MusicVideos.swift:14-21;
 /// Aloha has no Listenify extensions, so the shelf lists QQ's
@@ -216,10 +227,12 @@ public actor MusicVideoFinder {
 
     public init(session: URLSession = .shared) { self.session = session }
 
-    /// The song's music video, or nil when QQ lists none (or
-    /// none answered). Never for the listener's own server /
-    /// local songs (Yingxia `track.source == nil`, :29; Aloha's
-    /// equivalent is `isOwn`).
+    /// The song's music video, or nil when neither QQ nor
+    /// NetEase lists one (or none answered); the YouTube leg
+    /// is the caller's (`PlayerViewModel`). Never for the
+    /// listener's own server / local songs (Yingxia
+    /// `track.source == nil`, :29; Aloha's equivalent is
+    /// `isOwn`).
     public func video(for track: PlaylistTrack) async -> MusicVideo? {
         guard !track.isOwn else { return nil }
         let key = "\(track.effectiveSource.rawValue):\(track.videoId)"
@@ -266,7 +279,22 @@ public actor MusicVideoFinder {
         return Self.video(root, vid: vid)
     }
 
+    /// QQ first (Yingxia's finder), then NetEase (Jack
+    /// 2026-12-19). A QQ miss — no MV named, no address handed
+    /// out, or the call failing — falls through to NetEase
+    /// instead of ending the lookup; YouTube is the UI layer's
+    /// leg after this returns nil.
     private func find(_ track: PlaylistTrack) async -> MusicVideo? {
+        if let video = await findQQ(track) { return video }
+        guard !Task.isCancelled else { return nil }
+        return await findNetease(track)
+    }
+
+    /// Yingxia's leg (`MusicVideos.swift:15-118`): the MV QQ
+    /// names for the song — its own QQ entry first, else the
+    /// same recording in QQ search — and the best MP4 address
+    /// QQ hands out for it.
+    private func findQQ(_ track: PlaylistTrack) async -> MusicVideo? {
         let catalog = QQMusicCatalog(session: session)
         do {
             var vid: String?
@@ -290,6 +318,101 @@ public actor MusicVideoFinder {
         } catch {
             return nil
         }
+    }
+
+    /// NetEase's leg (Jack 2026-12-19), on its anonymous
+    /// endpoints, verified live without encryption or login:
+    /// cloudsearch (`/api/cloudsearch/pc`, the endpoint
+    /// `NeteaseMusicCatalog.search` already uses) lists each
+    /// song's `mv` id (0 = none), and
+    /// `/api/song/enhance/play/mv/url?id=<mvid>&r=1080` answers
+    /// `data.url` (MP4) with `data.r`, the height it served.
+    /// The catalog's `search` drops the `mv` field, so this
+    /// reads the raw JSON itself and matches the same
+    /// recording the way QQ's `searchVideoID` does — the
+    /// track's own NetEase entry first when it has one, else
+    /// `sameRecording`, else same title and an artist in
+    /// common. 1080 first, 720 when 1080 doesn't answer.
+    /// Kuwo / Migu have no anonymous MV endpoint: no leg.
+    private func findNetease(_ track: PlaylistTrack) async -> MusicVideo? {
+        let catalog = NeteaseMusicCatalog(session: session)
+        let query = ([track.title] + MusicMatching.artistNames(track).prefix(1)).joined(separator: " ")
+        var components = URLComponents(url: NeteaseMusicCatalog.searchEndpoint, resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "s", value: query),
+            URLQueryItem(name: "type", value: "1"),
+            URLQueryItem(name: "limit", value: "10"),
+            URLQueryItem(name: "offset", value: "0"),
+        ]
+        guard let root = try? await catalog.neteaseJSON(components.url!),
+              let mvid = Self.neteaseVideoID(root, for: track) else { return nil }
+        for height in [1080, 720] {
+            guard !Task.isCancelled else { return nil }
+            var urlComponents = URLComponents(string: "https://music.163.com/api/song/enhance/play/mv/url")!
+            urlComponents.queryItems = [
+                URLQueryItem(name: "id", value: String(mvid)),
+                URLQueryItem(name: "r", value: String(height)),
+            ]
+            guard let answer = try? await catalog.neteaseJSON(urlComponents.url!),
+                  let video = Self.neteaseVideo(answer, requestedHeight: height) else { continue }
+            return video
+        }
+        return nil
+    }
+
+    /// The MV id of the cloudsearch result that is the same
+    /// recording as `track` and has an MV (`mv` != 0), or nil.
+    /// Pure, like `searchVideoID`.
+    static func neteaseVideoID(_ root: [String: Any], for track: PlaylistTrack) -> Int? {
+        let songs = root.jsonDict("result")?.jsonArray("songs") ?? []
+        let candidates: [(mvid: Int, found: PlaylistTrack)] = songs.compactMap { song in
+            guard let mvid = song.jsonInt("mv"), mvid != 0,
+                  var found = NeteaseMusicCatalog.track(song) else { return nil }
+            // NetEase lists every singer; Aloha's track keeps
+            // the first, so a duet's second singer would never
+            // match — carry them all, as `searchVideoID` does.
+            let singers = (song.jsonArray("ar") ?? song.jsonArray("artists") ?? [])
+                .compactMap { $0.jsonString("name") }
+            if singers.count > 1 {
+                found = PlaylistTrack(
+                    videoId: found.videoId, title: found.title,
+                    artist: singers.joined(separator: ", "),
+                    durationSeconds: found.durationSeconds,
+                    coverURLString: found.coverURLString, source: found.source,
+                    catalogIDs: found.catalogIDs, album: found.album,
+                    albumIDs: found.albumIDs)
+            }
+            return (mvid, found)
+        }
+        // The track's own NetEase entry names its MV outright.
+        if let id = track.songID(for: .netease),
+           let own = candidates.first(where: { $0.found.videoId == id }) {
+            return own.mvid
+        }
+        let title = MusicMatching.normalize(MusicMatching.baseTitle(track.title))
+        let artists = Set(MusicMatching.artistNames(track).map(MusicMatching.normalize))
+        for candidate in candidates {
+            if MusicMatching.sameRecording(track, candidate.found) != nil { return candidate.mvid }
+            let sameTitle = MusicMatching.normalize(MusicMatching.baseTitle(candidate.found.title)) == title
+                && Set(candidate.found.tags) == Set(track.tags)
+            if sameTitle, !artists.isDisjoint(with: MusicMatching.artistNames(candidate.found).map(MusicMatching.normalize)) {
+                return candidate.mvid
+            }
+        }
+        return nil
+    }
+
+    /// The MP4 in an `mv/url` answer: `data.url`, with
+    /// `data.r` the height actually served. NetEase hands out
+    /// `http://` addresses; the same CDN serves them over
+    /// HTTPS, which AVPlayer requires. Pure.
+    static func neteaseVideo(_ root: [String: Any], requestedHeight: Int) -> MusicVideo? {
+        guard let data = root.jsonDict("data"),
+              let address = nonEmpty(data.jsonString("url")) else { return nil }
+        let secure = address.replacingOccurrences(of: "http://", with: "https://", options: .anchored)
+        guard let url = URL(string: secure), url.scheme == "https" else { return nil }
+        let height = data.jsonInt("r") ?? requestedHeight
+        return MusicVideo(url: url, quality: height > 0 ? "\(height)p" : nil, platform: "netease")
     }
 
     /// The MV named in a song's details (MusicVideos.swift:80-84).

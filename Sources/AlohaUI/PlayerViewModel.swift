@@ -647,6 +647,16 @@ public final class PlayerViewModel {
     /// Spotify tracks resolved to YouTube videoIds, in memory for
     /// the session only (track id -> YouTube videoId).
     private var resolvedVideoIDs: [String: String] = [:]
+    /// Songs whose MV fell back to YouTube (Jack 2026-12-19),
+    /// resolved to the videoId that matched, in memory for the
+    /// session only ("source:track id" -> YouTube videoId).
+    /// Separate from `resolvedVideoIDs`: that one is Spotify
+    /// playback matching, this one is the MV lookup, and the
+    /// two must not serve each other's answers. The misses are
+    /// kept too, so the per-track MV lookup does not re-run a
+    /// YouTube search for a song that already had none.
+    private var resolvedMusicVideoYouTubeIDs: [String: String] = [:]
+    private var musicVideoYouTubeMisses: Set<String> = []
     /// The channel upstream that resolved the current sourced track
     /// ("vkeys · QQ"), shown as the audio source label; nil for
     /// YouTube / Spotify tracks (their label comes from
@@ -3955,10 +3965,12 @@ public final class PlayerViewModel {
     }
 
     /// Whether the "Play MV" action applies to the current track:
-    /// sourced tracks are audio-only, so their video is the MV
-    /// QQ Music lists for the song (Yingxia `MusicVideoFinder`,
-    /// `Sources/TVCore/MusicVideos.swift:15-118`). YouTube /
-    /// Spotify tracks already have their own video.
+    /// sourced tracks are audio-only, so their video is the
+    /// song's MV — QQ, then NetEase, then YouTube (Jack
+    /// 2026-12-19; Yingxia's finder is the QQ leg,
+    /// `MusicVideoFinder`, `Sources/TVCore/MusicVideos.swift:
+    /// 15-118`). YouTube / Spotify tracks already have their
+    /// own video.
     public var showsMVAction: Bool {
         guard let track = currentTrack else { return false }
         switch track.effectiveSource {
@@ -4952,17 +4964,97 @@ public final class PlayerViewModel {
                       trueDurationSeconds: track.durationSeconds)
     }
 
+    /// The song's MV media, in Jack's order (2026-12-19): QQ,
+    /// then NetEase — both inside Core's `MusicVideoFinder` —
+    /// then YouTube here, because Core has no plugins. Nil
+    /// only when every leg came up empty (or YouTube has no
+    /// plugin / no match / no HLS master); only then does the
+    /// caller report "no MV". Kuwo / Migu have no anonymous
+    /// MV endpoint, so there is no leg for them.
+    private func resolvedMusicVideoMedia(for track: PlaylistTrack) async -> ResolvedMedia? {
+        if let video = await MusicVideoFinder.shared.video(for: track) {
+            return musicVideoMedia(video, for: track)
+        }
+        guard !Task.isCancelled else { return nil }
+        return await youTubeMusicVideoMedia(for: track)
+    }
+
+    /// The YouTube leg of the MV lookup (Jack 2026-12-19):
+    /// search "<title> <artist> MV" through the YouTube
+    /// plugin and open the match's HLS master. A verified
+    /// same-recording candidate wins (the `youTubeVideoID`
+    /// matching: strip the "Artist - " title prefix, the
+    /// channel counts as the artist when it names them,
+    /// `sameRecording` decides); with none verified, the
+    /// first result whose title still contains the song's
+    /// name plays — Jack wants an MV, not silence — but a
+    /// title without the song's name never does, so an
+    /// unrelated first hit is not played under this song.
+    /// The matched videoId (and a miss) is cached per track
+    /// for the session: the MV lookup runs for every song,
+    /// and a YouTube search is too heavy to repeat. A failed
+    /// search is not cached — it may answer next time.
+    private func youTubeMusicVideoMedia(for track: PlaylistTrack) async -> ResolvedMedia? {
+        guard !track.isOwn, AlohaYouTubePlugin.isAvailable else { return nil }
+        let key = "\(track.effectiveSource.rawValue):\(track.videoId)"
+        if musicVideoYouTubeMisses.contains(key) { return nil }
+        let videoId: String
+        if let cached = resolvedMusicVideoYouTubeIDs[key] {
+            videoId = cached
+        } else {
+            let query = ([track.title] + MusicMatching.artistNames(track).prefix(1) + ["MV"])
+                .joined(separator: " ")
+            guard let candidates = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 10),
+                  !Task.isCancelled else { return nil }
+            let verified = candidates.first { candidate in
+                var title = candidate.title
+                if let artist = track.artist, !artist.isEmpty,
+                   title.lowercased().hasPrefix(artist.lowercased() + " - ") {
+                    title = String(title.dropFirst(artist.count + 3))
+                }
+                var artist = candidate.artist
+                if let trackArtist = track.artist, !trackArtist.isEmpty,
+                   let channel = candidate.artist,
+                   MusicMatching.normalize(channel).contains(MusicMatching.normalize(trackArtist)) {
+                    artist = trackArtist
+                }
+                let cleaned = PlaylistTrack(
+                    videoId: candidate.videoId, title: title, artist: artist,
+                    durationSeconds: candidate.durationSeconds, coverURLString: nil, source: .youtube)
+                return MusicMatching.sameRecording(cleaned, track) != nil
+            }
+            let wanted = MusicMatching.normalize(MusicMatching.baseTitle(track.title))
+            let titled = wanted.isEmpty ? nil : candidates.first {
+                MusicMatching.normalize($0.title).contains(wanted)
+            }
+            guard let chosen = verified ?? titled else {
+                if musicVideoYouTubeMisses.count > 200 { musicVideoYouTubeMisses.removeAll() }
+                musicVideoYouTubeMisses.insert(key)
+                return nil
+            }
+            if resolvedMusicVideoYouTubeIDs.count > 200 { resolvedMusicVideoYouTubeIDs.removeAll() }
+            resolvedMusicVideoYouTubeIDs[key] = chosen.videoId
+            videoId = chosen.videoId
+        }
+        guard let media = try? await AlohaYouTubePlugin.media(videoId: videoId),
+              media.hlsMasterURL != nil else { return nil }
+        return media
+    }
+
     /// Look up the current track's music video, as Yingxia's
     /// `MusicVideoLookup` does whenever the track changes
     /// (`App/MusicVideoViews.swift:25-40`): nil while looking
     /// and when there is none, so the menu item appears only
-    /// once a video is found. The finder is Yingxia's
-    /// (`MusicVideoFinder`, `Sources/TVCore/MusicVideos.swift:
-    /// 15-118`): the MV QQ Music names for the song — its own
-    /// QQ entry first, else the same recording in QQ search —
-    /// never a title search's first hit. Run from Now Playing's
-    /// `.task(id:)`, so a track change or the page closing
-    /// cancels the lookup.
+    /// once a video is found. The order is QQ → NetEase →
+    /// YouTube (Jack 2026-12-19; Yingxia's finder is the QQ
+    /// leg, `MusicVideoFinder`, `Sources/TVCore/MusicVideos.
+    /// swift:15-118`) — see `resolvedMusicVideoMedia`. The
+    /// YouTube leg runs only when QQ and NetEase both missed
+    /// and the plugin is there, and its answer is cached per
+    /// track, so this per-song lookup does not search YouTube
+    /// again for a song it already answered. Run from Now
+    /// Playing's `.task(id:)`, so a track change or the page
+    /// closing cancels the lookup.
     public func lookupMusicVideoForCurrentTrack() async {
         guard let track = currentTrack, showsMVAction else {
             foundMusicVideoTrackId = nil
@@ -4972,21 +5064,22 @@ public final class PlayerViewModel {
         if foundMusicVideoTrackId == track.videoId { return }
         foundMusicVideoTrackId = nil
         foundMusicVideoMedia = nil
-        guard let video = await MusicVideoFinder.shared.video(for: track),
+        guard let media = await resolvedMusicVideoMedia(for: track),
               !Task.isCancelled, currentTrack?.videoId == track.videoId else { return }
-        foundMusicVideoMedia = musicVideoMedia(video, for: track)
+        foundMusicVideoMedia = media
         foundMusicVideoTrackId = track.videoId
     }
 
     /// Play the current track's music video: the one the lookup
     /// found, opened through the same delayed-open path; with
     /// none found yet (a row menu starting the song first, where
-    /// no lookup has run), ask the finder now. A YouTube track's
-    /// MV is its own video. No MV — QQ lists none, or the
-    /// YouTube video has no HLS master — is said out loud
-    /// (`mvNotFoundPresented`, Jack 2026-12-19), never silently
-    /// swallowed; the audio keeps playing either way. Closing
-    /// swaps back to the saved audio item.
+    /// no lookup has run), look it up now — QQ → NetEase →
+    /// YouTube (Jack 2026-12-19). A YouTube track's MV is its
+    /// own video. No MV on any leg — or the YouTube video has
+    /// no HLS master — is said out loud (`mvNotFoundPresented`,
+    /// Jack 2026-12-19), never silently swallowed; the audio
+    /// keeps playing either way. Closing swaps back to the
+    /// saved audio item.
     public func openMusicVideo() {
         guard let track = currentTrack else { return }
         videoErrorKey = nil
@@ -5023,14 +5116,13 @@ public final class PlayerViewModel {
             return
         }
         Task {
-            guard let video = await MusicVideoFinder.shared.video(for: track) else {
+            guard let media = await resolvedMusicVideoMedia(for: track) else {
                 if currentTrack?.videoId == track.videoId {
                     mvNotFoundPresented = true
                 }
                 return
             }
             guard currentTrack?.videoId == track.videoId else { return }
-            let media = musicVideoMedia(video, for: track)
             foundMusicVideoMedia = media
             foundMusicVideoTrackId = track.videoId
             mvMedia = media
@@ -5043,12 +5135,12 @@ public final class PlayerViewModel {
     /// 190-204): look the video up first — the row spins while
     /// looking — and only then start the song, so a song with
     /// no MV is reported by the page instead of starting audio
-    /// and failing silently. The lookup is Yingxia's finder
-    /// (`MusicVideoFinder`): the MV QQ Music names for the
-    /// song, or none. A YouTube track's MV is its own video, so
-    /// it starts playing and opens once its HLS master
-    /// resolves; no master is a failure, not a silent audio
-    /// start. Returns whether a video opened.
+    /// and failing silently. The lookup runs QQ → NetEase →
+    /// YouTube (Jack 2026-12-19; Yingxia's finder is the QQ
+    /// leg). A YouTube track's MV is its own video, so it
+    /// starts playing and opens once its HLS master resolves;
+    /// no master is a failure, not a silent audio start.
+    /// Returns whether a video opened.
     public func playMusicVideo(for track: PlaylistTrack,
                                queue tracks: [PlaylistTrack],
                                at index: Int) async -> Bool {
@@ -5076,8 +5168,7 @@ public final class PlayerViewModel {
             }
             return false
         }
-        guard let video = await MusicVideoFinder.shared.video(for: track) else { return false }
-        let media = musicVideoMedia(video, for: track)
+        guard let media = await resolvedMusicVideoMedia(for: track) else { return false }
         if currentTrack?.videoId != track.videoId {
             play(playlist: SavedPlaylist(
                 playlistId: "music-videos",
