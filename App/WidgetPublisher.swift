@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Vision
 import WidgetKit
 
 // MARK: - Widget publisher (app side)
@@ -43,6 +44,11 @@ final class AlohaWidgetPublisher {
     /// cover (or a file a failed fetch deleted) as this track's.
     private var artworkReadyKey: String?
     private var artworkTask: Task<Void, Never>?
+    /// Face focal point per artwork key, detected once when a
+    /// cover is fetched and cached (empty = no face found), so
+    /// the poll loop and repeat tracks never re-run Vision
+    /// (Jack 2026-12-19: 封面优先显示人脸，注意发热).
+    private var focusCache: [String: [Double]] = [:]
     /// A failed fetch retries, but not on every 500 ms tick.
     private var artworkRetryAfter = Date.distantPast
     private var lastReload = Date.distantPast
@@ -140,6 +146,11 @@ final class AlohaWidgetPublisher {
                 ? AlohaWidgetShared.artworkFileName : nil,
             isPlaying: player.isPlaying,
             canPlay: track != nil)
+        if let coverKey, artworkReadyKey == coverKey,
+           let focus = focusCache[coverKey], focus.count == 2 {
+            state.artworkFocusX = focus[0]
+            state.artworkFocusY = focus[1]
+        }
         let settings = settingsStore.settings
         let key = settings.colorTheme + "|" + settings.customThemeColors
             .sorted { $0.key < $1.key }.map { $0.key + "=" + $0.value }.joined(separator: ",")
@@ -235,6 +246,18 @@ final class AlohaWidgetPublisher {
                 self.publishIfChanged()
                 return
             }
+            // Face focal point, once per cover: the detection
+            // runs off the main actor on the downscaled JPEG
+            // and the result is cached by artwork key, so a
+            // repeat track reuses it and the poll loop never
+            // touches Vision.
+            if let jpeg, self.focusCache[key] == nil {
+                let focus = await Task.detached(priority: .utility) {
+                    Self.faceFocus(jpeg: jpeg)
+                }.value
+                if self.focusCache.count > 50 { self.focusCache.removeAll() }
+                self.focusCache[key] = focus ?? []
+            }
             if let jpeg, let container = AlohaWidgetShared.containerURL,
                (try? jpeg.write(
                    to: container.appendingPathComponent(AlohaWidgetShared.artworkFileName),
@@ -287,6 +310,31 @@ final class AlohaWidgetPublisher {
         let renderer = UIGraphicsImageRenderer(size: target)
         let scaled = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
         return scaled.jpegData(compressionQuality: 0.82)
+    }
+
+    /// Centre of the faces in a cover JPEG, normalised 0...1
+    /// from the top-left, or nil when Vision finds no face
+    /// (the widget then crops centred). The union of all faces
+    /// is used so a group cover keeps everyone in frame.
+    /// Vision's bounding boxes are normalised with a
+    /// bottom-left origin, hence the flipped y.
+    nonisolated private static func faceFocus(jpeg: Data) -> [Double]? {
+        guard let image = UIImage(data: jpeg) else { return nil }
+        // Redraw upright first: the JPEG may carry an EXIF
+        // orientation the widget honours, and the focal point
+        // must be in the displayed image's coordinates.
+        let upright = UIGraphicsImageRenderer(size: image.size).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+        guard let cgImage = upright.cgImage else { return nil }
+        let request = VNDetectFaceRectanglesRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage)
+        guard (try? handler.perform([request])) != nil,
+              let faces = request.results, !faces.isEmpty
+        else { return nil }
+        var union = faces[0].boundingBox
+        for face in faces.dropFirst() { union = union.union(face.boundingBox) }
+        return [Double(union.midX), Double(1 - union.midY)]
     }
 
     /// sRGB components of a theme colour (Yingxia `theme()`,
