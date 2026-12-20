@@ -709,7 +709,13 @@ enum AlohaYouTubePlugin {
         guard let address = value["url"]?.string, let url = URL(string: address) else {
             throw SourceError.noResource
         }
+        // The video slot: HLS master, or a direct muxed
+        // file (video+audio) under videoUrl/muxedUrl — the
+        // MV leg plays either; the progressive AAC alone
+        // is audio-only and never counts as a video.
         let hlsMaster = value["hlsUrl"]?.string.flatMap(URL.init(string:))
+            ?? value["videoUrl"]?.string.flatMap(URL.init(string:))
+            ?? value["muxedUrl"]?.string.flatMap(URL.init(string:))
         let progressive = value["progressiveUrl"]?.string.flatMap(URL.init(string:))
         // HLS-first, as the built-in was (InnerTubeClient
         // resolveMediaAttempt: master -> default audio

@@ -4981,64 +4981,90 @@ public final class PlayerViewModel {
 
     /// The YouTube leg of the MV lookup (Jack 2026-12-19):
     /// search "<title> <artist> MV" through the YouTube
-    /// plugin and open the match's HLS master. A verified
-    /// same-recording candidate wins (the `youTubeVideoID`
+    /// plugin and open a match's playable video (HLS master
+    /// or a direct muxed file the plugin hands over in the
+    /// same slot). Candidates are tried in rank order —
+    /// verified same-recording first (the `youTubeVideoID`
     /// matching: strip the "Artist - " title prefix, the
     /// channel counts as the artist when it names them,
-    /// `sameRecording` decides); with none verified, the
-    /// first result whose title still contains the song's
-    /// name plays — Jack wants an MV, not silence — but a
-    /// title without the song's name never does, so an
-    /// unrelated first hit is not played under this song.
-    /// The matched videoId (and a miss) is cached per track
-    /// for the session: the MV lookup runs for every song,
-    /// and a YouTube search is too heavy to repeat. A failed
-    /// search is not cached — it may answer next time.
+    /// `sameRecording` decides), then titles containing the
+    /// song's name, then the rest of the search order — and
+    /// a candidate whose media has no video stream (the
+    /// plugin's direct resolve often returns only the
+    /// progressive AAC, no `hlsManifestUrl`) no longer ends
+    /// the leg: the next candidate is tried, then a second
+    /// "video:" search, which the plugin answers with
+    /// actual videos. Jack wants an MV, not silence
+    /// (2026-12-19 真机：兜底了也没 MV — the old leg picked
+    /// one candidate, required its HLS master, and cached
+    /// the miss for the session). Only a search that
+    /// answers with nothing at all is cached as a miss; a
+    /// cached videoId that stops resolving is evicted and
+    /// the search runs again.
     private func youTubeMusicVideoMedia(for track: PlaylistTrack) async -> ResolvedMedia? {
         guard !track.isOwn, AlohaYouTubePlugin.isAvailable else { return nil }
         let key = "\(track.effectiveSource.rawValue):\(track.videoId)"
         if musicVideoYouTubeMisses.contains(key) { return nil }
-        let videoId: String
+        // A cached match first; if it no longer resolves to
+        // a video, forget it and search afresh below.
         if let cached = resolvedMusicVideoYouTubeIDs[key] {
-            videoId = cached
-        } else {
-            let query = ([track.title] + MusicMatching.artistNames(track).prefix(1) + ["MV"])
-                .joined(separator: " ")
+            if let media = try? await AlohaYouTubePlugin.media(videoId: cached),
+               media.hlsMasterURL != nil {
+                return media
+            }
+            resolvedMusicVideoYouTubeIDs[key] = nil
+            guard !Task.isCancelled else { return nil }
+        }
+        let artist = MusicMatching.artistNames(track).prefix(1)
+        let queries = [
+            ([track.title] + artist + ["MV"]).joined(separator: " "),
+            "video:" + ([track.title] + artist).joined(separator: " "),
+        ]
+        var tried: Set<String> = []
+        var sawAnyCandidate = false
+        for query in queries {
             guard let candidates = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 10),
-                  !Task.isCancelled else { return nil }
-            let verified = candidates.first { candidate in
+                  !Task.isCancelled else { continue }
+            if !candidates.isEmpty { sawAnyCandidate = true }
+            let wanted = MusicMatching.normalize(MusicMatching.baseTitle(track.title))
+            func rank(_ candidate: PlaylistTrack) -> Int {
                 var title = candidate.title
-                if let artist = track.artist, !artist.isEmpty,
-                   title.lowercased().hasPrefix(artist.lowercased() + " - ") {
-                    title = String(title.dropFirst(artist.count + 3))
+                if let trackArtist = track.artist, !trackArtist.isEmpty,
+                   title.lowercased().hasPrefix(trackArtist.lowercased() + " - ") {
+                    title = String(title.dropFirst(trackArtist.count + 3))
                 }
-                var artist = candidate.artist
+                var candidateArtist = candidate.artist
                 if let trackArtist = track.artist, !trackArtist.isEmpty,
                    let channel = candidate.artist,
                    MusicMatching.normalize(channel).contains(MusicMatching.normalize(trackArtist)) {
-                    artist = trackArtist
+                    candidateArtist = trackArtist
                 }
                 let cleaned = PlaylistTrack(
-                    videoId: candidate.videoId, title: title, artist: artist,
+                    videoId: candidate.videoId, title: title, artist: candidateArtist,
                     durationSeconds: candidate.durationSeconds, coverURLString: nil, source: .youtube)
-                return MusicMatching.sameRecording(cleaned, track) != nil
+                if MusicMatching.sameRecording(cleaned, track) != nil { return 0 }
+                if !wanted.isEmpty,
+                   MusicMatching.normalize(candidate.title).contains(wanted) { return 1 }
+                return 2
             }
-            let wanted = MusicMatching.normalize(MusicMatching.baseTitle(track.title))
-            let titled = wanted.isEmpty ? nil : candidates.first {
-                MusicMatching.normalize($0.title).contains(wanted)
+            let ordered = candidates.enumerated()
+                .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+                .map(\.element)
+            for candidate in ordered.prefix(6) {
+                guard tried.insert(candidate.videoId).inserted,
+                      !Task.isCancelled else { continue }
+                guard let media = try? await AlohaYouTubePlugin.media(videoId: candidate.videoId),
+                      media.hlsMasterURL != nil else { continue }
+                if resolvedMusicVideoYouTubeIDs.count > 200 { resolvedMusicVideoYouTubeIDs.removeAll() }
+                resolvedMusicVideoYouTubeIDs[key] = candidate.videoId
+                return media
             }
-            guard let chosen = verified ?? titled else {
-                if musicVideoYouTubeMisses.count > 200 { musicVideoYouTubeMisses.removeAll() }
-                musicVideoYouTubeMisses.insert(key)
-                return nil
-            }
-            if resolvedMusicVideoYouTubeIDs.count > 200 { resolvedMusicVideoYouTubeIDs.removeAll() }
-            resolvedMusicVideoYouTubeIDs[key] = chosen.videoId
-            videoId = chosen.videoId
         }
-        guard let media = try? await AlohaYouTubePlugin.media(videoId: videoId),
-              media.hlsMasterURL != nil else { return nil }
-        return media
+        if !sawAnyCandidate {
+            if musicVideoYouTubeMisses.count > 200 { musicVideoYouTubeMisses.removeAll() }
+            musicVideoYouTubeMisses.insert(key)
+        }
+        return nil
     }
 
     /// Look up the current track's music video, as Yingxia's
