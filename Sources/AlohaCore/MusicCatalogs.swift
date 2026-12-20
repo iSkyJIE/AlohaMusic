@@ -245,8 +245,8 @@ public actor MusicVideoFinder {
               let list = root.jsonDict("mv")?.jsonDict("data")?.jsonArray("list")
         else { return [] }
         return list.compactMap { item in
-            guard let vid = nonEmpty(item.jsonString("vid")),
-                  let title = nonEmpty(item.jsonString("title")) else { return nil }
+            guard let vid = Self.nonEmpty(item.jsonString("vid")),
+                  let title = Self.nonEmpty(item.jsonString("title")) else { return nil }
             let artist = ((item["singers"] as? [[String: Any]]) ?? [])
                 .compactMap { $0.jsonString("name") }.joined(separator: ", ")
             return MusicVideoListing(
