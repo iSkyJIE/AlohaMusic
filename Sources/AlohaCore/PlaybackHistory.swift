@@ -134,6 +134,13 @@ public struct PlaybackHistory: Codable, Sendable {
 
 public actor PlaybackHistoryStore {
     public let directory: URL
+    /// In-memory copy (heat, Jack 2026-12-19): the resume
+    /// point saves every few seconds of playback, and each
+    /// save used to re-read and re-decode the whole file,
+    /// then the home reload decoded it twice more. One
+    /// store instance serves the process, so the cache is
+    /// the truth after the first load; every save updates it.
+    private var cached: PlaybackHistory?
     private var fileURL: URL { directory.appendingPathComponent("playback-history.json") }
     /// How many entries the history keeps (newest first).
     public static let maxEntries = 50
@@ -144,12 +151,16 @@ public actor PlaybackHistoryStore {
 
     /// All entries, newest first.
     public func load() -> PlaybackHistory {
-        guard let data = try? Data(contentsOf: fileURL) else { return PlaybackHistory() }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let history = try? decoder.decode(PlaybackHistory.self, from: data) else {
-            return PlaybackHistory()
+        if let cached { return cached }
+        let history: PlaybackHistory
+        if let data = try? Data(contentsOf: fileURL) {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            history = (try? decoder.decode(PlaybackHistory.self, from: data)) ?? PlaybackHistory()
+        } else {
+            history = PlaybackHistory()
         }
+        cached = history
         return history
     }
 
@@ -268,9 +279,12 @@ public actor PlaybackHistoryStore {
     private func save(_ history: PlaybackHistory) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        // Compact, not pretty (heat): this file is rewritten
+        // throughout playback; nobody reads it by eye.
+        encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(history)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: fileURL, options: .atomic)
+        cached = history
     }
 }

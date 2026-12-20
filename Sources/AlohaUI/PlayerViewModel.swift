@@ -760,6 +760,7 @@ public final class PlayerViewModel {
     /// the track model stores only the cover URL, not image data.
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
     private var lastNowPlayingUpdate = Date.distantPast
+    private var lastNowPlayingLyricIndex: Int?
     private static let nowPlayingUpdateInterval: TimeInterval = 1.0
 
     init(
@@ -1181,9 +1182,22 @@ public final class PlayerViewModel {
             }
             self.wasWaitingAtEnd = waitingAtEnd
         }
-        // Keep lock screen / Control Center progress fresh,
-        // throttled to ~1 s (this observer fires every 0.5 s).
-        if Date().timeIntervalSince(self.lastNowPlayingUpdate) >= Self.nowPlayingUpdateInterval {
+        // Heat (Jack 2026-12-19): the lock screen extrapolates
+        // progress from elapsed + rate, so republishing the
+        // whole info dictionary every second (IPC to the
+        // system, background included) bought nothing. Only
+        // the lyrics-in-Now-Playing line needs the tick, and
+        // only when the line actually changes; a 30 s safety
+        // refresh re-anchors elapsed after a long stall.
+        // Pause / seek / track change still publish at once.
+        if self.settingsStore?.settings.lyricsInNowPlaying == true,
+           let lyrics = self.lyricsStore?.lyrics, lyrics.synced {
+            let index = lyrics.lineIndex(at: self.currentTime + (self.lyricsStore?.timeOffset ?? 0))
+            if index != self.lastNowPlayingLyricIndex {
+                self.lastNowPlayingLyricIndex = index
+                self.updateNowPlaying()
+            }
+        } else if Date().timeIntervalSince(self.lastNowPlayingUpdate) >= 30 {
             self.updateNowPlaying()
         }
     }
@@ -4517,7 +4531,12 @@ public final class PlayerViewModel {
     private func saveResumePoint(force: Bool) {
         guard let queue, queue.currentTrack != nil else { return }
         let position = currentTime
-        guard force || abs(position - lastSavedResumePosition) >= 5 else { return }
+        // Heat (Jack 2026-12-19): every 5 s this rewrote the
+        // whole history file and reloaded the home history,
+        // background included. Ten seconds still bounds the
+        // loss if the app is killed mid-track; pause / stop /
+        // track change save at once (force).
+        guard force || abs(position - lastSavedResumePosition) >= 10 else { return }
         lastSavedResumePosition = position
         let point = PlaybackResumePoint(
             tracks: queue.tracks,
@@ -4530,7 +4549,11 @@ public final class PlayerViewModel {
         )
         Task {
             try? await historyStore?.saveResumePoint(point)
-            onHistoryChanged?()
+            // The periodic position save must not reload the
+            // home history (heat, Jack 2026-12-19): while a
+            // track is current the continue card is not on
+            // screen. Forced saves (pause / stop) still do.
+            if force { onHistoryChanged?() }
         }
     }
 

@@ -322,7 +322,16 @@ final class PodcastStore {
         guard watchTask == nil else { return }
         watchTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
+                // Heat (Jack 2026-12-19): once attached this
+                // polled every 2 s forever, music included.
+                // With no episode playing or watched there is
+                // nothing to sample — check rarely; while an
+                // episode plays, 2 s in front and 5 s behind
+                // (the position is kept every 15 s below).
+                let active = self?.watchedKey != nil
+                    || self?.player?.currentTrack.flatMap { AlohaPodcastPlayback.ref(for: $0) } != nil
+                let background = UIApplication.shared.applicationState == .background
+                try? await Task.sleep(for: .seconds(active ? (background ? 5 : 2) : 10))
                 self?.samplePlayer()
             }
         }
@@ -366,7 +375,7 @@ final class PodcastStore {
         // Keep the place every few seconds, not on every
         // sample; a finish always lands at once.
         if previous == nil || progress.finished != previous?.finished
-            || abs(position - (previous?.position ?? 0)) >= 5 {
+            || abs(position - (previous?.position ?? 0)) >= 15 {
             progressByEpisode[key] = progress
             persist()
         }

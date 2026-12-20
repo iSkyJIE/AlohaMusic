@@ -8148,7 +8148,11 @@ final class AlohaFluidNativeView: UIView {
         if surface?.frame != bounds { surface?.frame = bounds }
         CATransaction.commit()
         guard let surface, bounds.width > 0, bounds.height > 0 else { return }
-        let limit: CGFloat = ProcessInfo.processInfo.isLowPowerModeEnabled ? 640 : 960
+        // Heat (Jack 2026-12-19): the fluid background is a
+        // blurred wash — 640 on the long side is
+        // indistinguishable from 960 and renders 2.25x fewer
+        // Metal pixels at 30 fps while the player is open.
+        let limit: CGFloat = ProcessInfo.processInfo.isLowPowerModeEnabled ? 480 : 640
         let fit = min(1, limit / max(bounds.width, bounds.height))
         let size = CGSize(width: max(1, (bounds.width * fit).rounded()),
                           height: max(1, (bounds.height * fit).rounded()))

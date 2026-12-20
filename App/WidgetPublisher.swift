@@ -49,6 +49,11 @@ final class AlohaWidgetPublisher {
     private var reloadTask: Task<Void, Never>?
     private var commandObserver: UnsafeMutableRawPointer?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    /// Palette RGBs cached by theme identity (Jack 2026-12-19
+    /// heat): resolving eight colours every poll tick was
+    /// pure waste — they only change with the theme.
+    private var paletteKey: String?
+    private var paletteRGBs: [[Double]] = []
 
     func start(player: PlayerViewModel, settingsStore: PluginSettingsStore) {
         guard self.player == nil else { return }
@@ -70,7 +75,17 @@ final class AlohaWidgetPublisher {
         watchTask = Task { [weak self] in
             while !Task.isCancelled {
                 self?.publishIfChanged()
-                try? await Task.sleep(for: .milliseconds(500))
+                // Heat (Jack 2026-12-19): the tile only changes
+                // on track / play-state / theme, and reloads
+                // already fire only on a real change below.
+                // Polling twice a second forever — background
+                // audio keeps the process alive — kept waking
+                // the main actor for nothing. One second in
+                // front, four behind; a widget-button command
+                // and the scenePhase flush still publish at
+                // once, so only a lock-screen pause waits.
+                let background = UIApplication.shared.applicationState == .background
+                try? await Task.sleep(for: .seconds(background ? 4 : 1))
             }
         }
     }
@@ -125,15 +140,25 @@ final class AlohaWidgetPublisher {
                 ? AlohaWidgetShared.artworkFileName : nil,
             isPlaying: player.isPlaying,
             canPlay: track != nil)
-        let palette = settingsStore.settings.themePalette
-        state.accentLight = Self.rgb(palette.accentLight)
-        state.accentDark = Self.rgb(palette.accentDark)
-        state.onAccentLight = Self.rgb(palette.onAccentLight)
-        state.onAccentDark = Self.rgb(palette.onAccentDark)
-        state.canvasLight = Self.rgb(palette.backdropLight)
-        state.canvasDark = Self.rgb(palette.backdropDark)
-        state.panelLight = Self.rgb(palette.surfaceLight)
-        state.panelDark = Self.rgb(palette.surfaceDark)
+        let settings = settingsStore.settings
+        let key = settings.colorTheme + "|" + settings.customThemeColors
+            .sorted { $0.key < $1.key }.map { $0.key + "=" + $0.value }.joined(separator: ",")
+        if key != paletteKey || paletteRGBs.count != 8 {
+            let palette = settings.themePalette
+            paletteRGBs = [palette.accentLight, palette.accentDark,
+                           palette.onAccentLight, palette.onAccentDark,
+                           palette.backdropLight, palette.backdropDark,
+                           palette.surfaceLight, palette.surfaceDark].map(Self.rgb)
+            paletteKey = key
+        }
+        state.accentLight = paletteRGBs[0]
+        state.accentDark = paletteRGBs[1]
+        state.onAccentLight = paletteRGBs[2]
+        state.onAccentDark = paletteRGBs[3]
+        state.canvasLight = paletteRGBs[4]
+        state.canvasDark = paletteRGBs[5]
+        state.panelLight = paletteRGBs[6]
+        state.panelDark = paletteRGBs[7]
 
         if let track, let coverKey, artworkReadyKey != coverKey,
            artworkTask == nil, Date() >= artworkRetryAfter {
