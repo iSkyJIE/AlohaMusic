@@ -895,7 +895,46 @@ public actor SongCacheStore {
             try removeEntry(entry)
             return nil
         }
+        // A folder entry localized before the packed-audio fix
+        // names ID3-ADTS AAC parts `.ts`; AVPlayer parses them
+        // as MPEG-TS and the item dies on every mount, and the
+        // cache-first lookup would serve that copy forever
+        // (Jack 2026-12-20: saved public playlists unplayable).
+        // Such an entry is invalid: drop it, resolve fresh.
+        if Self.isMisnamedPackedAudio(entry, fileManager: fileManager) {
+            try removeEntry(entry)
+            return nil
+        }
         return entry
+    }
+
+    /// An HLS folder whose playlist names `.ts` parts that are
+    /// really packed audio (ID3 tag or ADTS sync at the head).
+    private static func isMisnamedPackedAudio(
+        _ entry: SongCacheEntry, fileManager: FileManager
+    ) -> Bool {
+        guard entry.fileURL.lastPathComponent == "index.m3u8",
+              let text = try? String(contentsOf: entry.fileURL, encoding: .utf8)
+        else { return false }
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasSuffix(".ts"), !line.hasPrefix("#") else { continue }
+            let partURL = entry.fileURL.deletingLastPathComponent()
+                .appendingPathComponent(line)
+            guard let handle = try? FileHandle(forReadingFrom: partURL),
+                  let head = try? handle.read(upToCount: 4), head.count >= 2
+            else { continue }
+            try? handle.close()
+            let bytes = [UInt8](head)
+            if bytes.count >= 3, bytes[0] == 0x49, bytes[1] == 0x44, bytes[2] == 0x33 {
+                return true // "ID3"
+            }
+            if bytes[0] == 0xFF, (bytes[1] & 0xF6) == 0xF0 {
+                return true // ADTS sync
+            }
+            return false
+        }
+        return false
     }
 
     /// Every complete entry on disk, sweeping invalid metadata,
