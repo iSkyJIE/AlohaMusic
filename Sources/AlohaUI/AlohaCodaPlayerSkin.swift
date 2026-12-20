@@ -374,23 +374,33 @@ struct CodaPlayerSkinView: View {
                 // dismisses by drag/handle only.
                 .overlay(alignment: .top) { dismissIndicator(size: geo.size) }
                 .overlay(alignment: .top) {
-                    if let toast = toasts.current {
-                        Text(toast.message)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 9)
-                            .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
-                            .frame(maxWidth: 460)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 48)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                    // Coda surfaces playback failure as a top
+                    // toast (PlayerService.swift:961,978,1035
+                    // ToastCenter.show; ToastView
+                    // MainWindow.swift:1192-1205, ToastOverlay
+                    // :1210-1228 hosted by the now-playing page
+                    // itself). Aloha's failure lives in
+                    // player.errorKey — the same copy the
+                    // standard player's status row shows
+                    // (NowPlayingView NowPlayingStatusRow) — so
+                    // it rides this same capsule, stacked under
+                    // any plugin toast (PlayerChromeTopOverlay
+                    // VStack spacing 8, IOSMainWindow.swift:
+                    // 1567-1585), and stays while the error
+                    // stands instead of auto-dismissing.
+                    VStack(spacing: 8) {
+                        if let toast = toasts.current {
+                            topCapsule(toast.message)
+                        }
+                        if let errorKey = player.errorKey {
+                            topCapsule(L.string(errorKey))
+                        }
                     }
+                    .padding(.top, 48)
+                    .allowsHitTesting(false)
                 }
-                .animation(.spring(duration: 0.35), value: toasts.current),
+                .animation(.spring(duration: 0.35), value: toasts.current)
+                .animation(.spring(duration: 0.35), value: player.errorKey),
                 showsArtwork: portraitLayout && showsArtwork,
                 autoHide: !splitLayout)
             // Coda: system zoom presentation owns pull-down
@@ -465,6 +475,23 @@ struct CodaPlayerSkinView: View {
                 }
             }
         }
+    }
+
+
+    /// Coda's ToastView capsule (MainWindow.swift:1192-1205).
+    private func topCapsule(_ message: String) -> some View {
+        Text(message)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+            .frame(maxWidth: 460)
+            .padding(.horizontal, 16)
+            .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     private var currentTrackKey: String? {
