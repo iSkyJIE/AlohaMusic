@@ -3380,9 +3380,23 @@ public final class PlayerViewModel {
                 // has nothing.
                 guard playGeneration == run, !Task.isCancelled else { throw error }
                 log("YouTube direct failed for \(track.videoId): \(error); matching by title")
-                let resolved = try await resolveSourced(track)
-                guard playGeneration == run else { return }
-                startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
+                do {
+                    let resolved = try await resolveSourced(track)
+                    guard playGeneration == run else { return }
+                    startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
+                } catch let fallbackError as SourceError {
+                    // The fallback's generic noResource masked
+                    // why direct failed (plugin missing /
+                    // bot-check / network), so the screen said
+                    // "这个渠道没有这首歌的音频" for a whole
+                    // public playlist (Jack 2026-12-20). When
+                    // matching found nothing, the direct
+                    // error is the honest one to show.
+                    if fallbackError == .noResource || fallbackError == .noChannels {
+                        throw error
+                    }
+                    throw fallbackError
+                }
               }
             case .qq, .netease, .kuwo, .migu, .ext:
                 let resolved: ResolvedSource

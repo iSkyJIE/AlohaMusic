@@ -461,10 +461,25 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
     func resolve(_ songID: String, platform _: MusicPlatform,
                  quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
         let parts = songID.split(separator: "\u{1}", maxSplits: 1).map(String.init)
-        guard parts.count == 2, parts[0] == platform.provider,
-              let song = AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1]) else {
+        guard parts.count == 2, parts[0] == platform.provider else {
             throw SourceError.noResource
         }
+        // The registry is in-memory only: a persisted .ext
+        // track (liked / local playlist / restored queue)
+        // after a relaunch has no registered song, and
+        // throwing noResource here meant the plugin was
+        // never asked -- a whole saved public playlist
+        // unplayable (Jack 2026-12-20). The id in the
+        // catalog ID is the plugin's own song id, so
+        // synthesize the record the plugin needs (the
+        // YouTube plugin reads data.videoId / id).
+        let song = AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1])
+            ?? AlohaPluginSong(
+                id: parts[1], title: "", artists: "", album: "",
+                coverURL: nil, duration: 0, fee: 0,
+                data: parts[0] == "youtube"
+                    ? ["videoId": .string(parts[1])] : [:],
+                provider: parts[0])
         return try await stream(song, quality: quality)
     }
 

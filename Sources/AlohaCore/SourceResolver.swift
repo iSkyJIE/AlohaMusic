@@ -692,8 +692,11 @@ public actor SourceResolver {
         if preference != .losslessOnly,
            preferredProvider == nil || preferredProvider == "plugin:youtube",
            let direct = queue.first(where: {
+               // Cooling must not demote direct-first: after
+               // a few failures the route cools, direct was
+               // skipped, and every later song went to title
+               // matching first (Jack 2026-12-20).
                $0.provider == "plugin:youtube" && $0.songID.hasPrefix("youtube\u{1}")
-                   && !cooling.contains($0)
            }) {
             queue.removeAll { $0.id == direct.id }
             let (_, result, _) = await attempt(
@@ -1153,7 +1156,12 @@ public actor SourceResolver {
         }
         do {
             guard let provider = providers[candidate.provider] else { throw SourceError.authRequired }
-            let stream = try await MusicTimeout.withTimeout(min(8, timeout)) {
+            // The YouTube direct resolve races three clients
+            // over visitorData rounds; on a slow network the
+            // flat 8 s cap cut it off and title matching won
+            // (Jack 2026-12-20). It gets the selection budget.
+            let cap = candidate.provider == "plugin:youtube" ? timeout : min(8, timeout)
+            let stream = try await MusicTimeout.withTimeout(cap) {
                 try await provider.resolve(candidate.songID, platform: candidate.platform, track: track, quality: quality, key: key)
             }
             // The channel answered: that is a success for its
