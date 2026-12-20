@@ -228,17 +228,33 @@ struct AlohaNowPlayingWidgetView: View {
         Group {
             switch family {
             case .systemSmall:
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top) {
-                        ArtworkView(entry: entry, cornerRadius: 10)
-                            .frame(width: 52, height: 52)
-                        Spacer()
-                        TransportButtons(entry: entry, compact: true)
+                // Cover larger and text lower, filling the empty
+                // lower half (Jack 2026-12-19: 文字向下移一点，
+                // 封面大一些). Cover scales with the tile (about
+                // 66pt on a 158pt tile, 71pt on a 170pt tile, was
+                // a fixed 52), which moves the text down by the
+                // same amount; the transport button keeps its
+                // size and top-trailing place.
+                GeometryReader { geo in
+                    let cover = min(72, max(60, geo.size.height * 0.42))
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top) {
+                            ArtworkView(entry: entry, cornerRadius: 10)
+                                .frame(width: cover, height: cover)
+                            Spacer()
+                            TransportButtons(entry: entry, compact: true)
+                        }
+                        // One title line (as medium/large already
+                        // are): two lines plus the larger cover
+                        // would squeeze the artist off the tile.
+                        TrackText(entry: entry, titleFont: .subheadline.weight(.semibold),
+                                  titleLineLimit: 1)
+                        Spacer(minLength: 0)
                     }
-                    TrackText(entry: entry, titleFont: .subheadline.weight(.semibold))
-                    Spacer(minLength: 0)
+                    .padding(contentMargins)
+                    .frame(width: geo.size.width, height: geo.size.height,
+                           alignment: .topLeading)
                 }
-                .padding(contentMargins)
             case .systemLarge:
                 // One inset on all four sides and the same value
                 // between artwork and the bottom row (Jack
@@ -271,8 +287,10 @@ struct AlohaNowPlayingWidgetView: View {
                 }
             default: // systemMedium
                 HStack(spacing: 14) {
+                    // 104 -> 116: same empty band above/below the
+                    // cover as the small tile had (Jack 2026-12-19).
                     ArtworkView(entry: entry, cornerRadius: 12)
-                        .frame(width: 104, height: 104)
+                        .frame(width: 116, height: 116)
                     VStack(alignment: .leading, spacing: 8) {
                         // One title line here: two lines plus
                         // artist/collection left no room for the
