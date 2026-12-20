@@ -5124,32 +5124,25 @@ public final class PlayerViewModel {
         guard let track = currentTrack else { return }
         videoErrorKey = nil
         if foundMusicVideoTrackId == track.videoId, let media = foundMusicVideoMedia {
-            mvMedia = media
-            openVideoPlayer(with: media)
+            Task { await openMusicVideoAfterLoadSettles(media, for: track) }
             return
         }
         if track.effectiveSource == .youtube {
             Task {
                 // The master resolves with the audio; wait for
-                // it rather than opening on nothing
-                // (`openVideoPlayer` stays silent while
-                // resolving). `isResolving` tells the current
-                // track's media from the previous track's,
-                // which `resolvedMedia` still holds until the
-                // new load lands; settled with no master is a
+                // the load to settle rather than opening on
+                // nothing (`openVideoPlayer` stays silent while
+                // resolving). Settled with no master is a
                 // failure — no master is coming.
-                for _ in 0..<20 {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    guard currentTrack?.videoId == track.videoId else { return }
-                    if isResolving { continue }
-                    if resolvedMedia?.hlsMasterURL != nil {
-                        openVideoPlayer()
-                    } else {
+                guard await waitForLoadToSettle(trackId: track.videoId) else {
+                    if currentTrack?.videoId == track.videoId {
                         mvNotFoundPresented = true
                     }
                     return
                 }
-                if currentTrack?.videoId == track.videoId {
+                if resolvedMedia?.hlsMasterURL != nil {
+                    openVideoPlayer()
+                } else {
                     mvNotFoundPresented = true
                 }
             }
@@ -5163,10 +5156,7 @@ public final class PlayerViewModel {
                 return
             }
             guard currentTrack?.videoId == track.videoId else { return }
-            foundMusicVideoMedia = media
-            foundMusicVideoTrackId = track.videoId
-            mvMedia = media
-            openVideoPlayer(with: media)
+            await openMusicVideoAfterLoadSettles(media, for: track)
         }
     }
 
@@ -5193,20 +5183,14 @@ public final class PlayerViewModel {
                     sourceInput: "", isComplete: true,
                     tracks: tracks, source: tracks.first?.source), at: index)
             }
-            // The master resolves with the audio; wait for it
-            // rather than opening on nothing (`openVideoPlayer`
-            // stays silent while resolving). `isResolving`
-            // tells the current track's media from the previous
-            // track's; settled with no master fails.
-            for _ in 0..<20 {
-                try? await Task.sleep(for: .milliseconds(300))
-                guard currentTrack?.videoId == track.videoId else { return false }
-                if isResolving { continue }
-                guard resolvedMedia?.hlsMasterURL != nil else { return false }
-                openVideoPlayer()
-                return true
-            }
-            return false
+            // The master resolves with the audio; wait for
+            // the load to settle rather than opening on
+            // nothing (`openVideoPlayer` stays silent while
+            // resolving). Settled with no master fails.
+            guard await waitForLoadToSettle(trackId: track.videoId),
+                  resolvedMedia?.hlsMasterURL != nil else { return false }
+            openVideoPlayer()
+            return true
         }
         guard let media = await resolvedMusicVideoMedia(for: track) else { return false }
         if currentTrack?.videoId != track.videoId {
@@ -5216,10 +5200,32 @@ public final class PlayerViewModel {
                 sourceInput: "", isComplete: true,
                 tracks: tracks, source: tracks.first?.source), at: index)
         }
+        // One tap opens the video (Jack 2026-12-20): the
+        // audio load `play` just launched must settle — or be
+        // set aside — before the video opens, or its prologue
+        // clears the MV state and invalidates the pending
+        // open, and the first tap only plays the song.
+        if await waitForLoadToSettle(trackId: track.videoId) {
+            foundMusicVideoMedia = media
+            foundMusicVideoTrackId = track.videoId
+            mvMedia = media
+            openVideoPlayer(with: media)
+            return true
+        }
+        // The load timed out, or the audio failed and the
+        // queue advanced: the MV tap still wins — stage the
+        // song again, set its audio load aside, and open the
+        // video directly. Closing loads the audio then.
+        play(playlist: SavedPlaylist(
+            playlistId: "music-videos",
+            title: L.string("home.library.mv"),
+            sourceInput: "", isComplete: true,
+            tracks: tracks, source: tracks.first?.source), at: index)
+        setAudioLoadAside(for: track)
         foundMusicVideoMedia = media
         foundMusicVideoTrackId = track.videoId
         mvMedia = media
-        openVideoPlayer(with: media)
+        openVideoPlayer(with: media, keepAudioItem: false)
         return true
     }
 
@@ -5239,11 +5245,95 @@ public final class PlayerViewModel {
             playlistId: "music-videos", title: L.string("home.library.mv"),
             sourceInput: "", isComplete: true, tracks: [track], source: .qq), at: 0)
         let media = musicVideoMedia(video, for: track)
+        // Same one-tap rule as the MV page: settle or set
+        // aside the audio load `play` launched, then open.
+        if await waitForLoadToSettle(trackId: track.videoId) {
+            foundMusicVideoMedia = media
+            foundMusicVideoTrackId = track.videoId
+            mvMedia = media
+            openVideoPlayer(with: media)
+            return true
+        }
+        play(playlist: SavedPlaylist(
+            playlistId: "music-videos", title: L.string("home.library.mv"),
+            sourceInput: "", isComplete: true, tracks: [track], source: .qq), at: 0)
+        setAudioLoadAside(for: track)
         foundMusicVideoMedia = media
         foundMusicVideoTrackId = track.videoId
         mvMedia = media
-        openVideoPlayer(with: media)
+        openVideoPlayer(with: media, keepAudioItem: false)
         return true
+    }
+
+    /// Whether the audio load for `trackId` has settled:
+    /// its prologue ran (`stagedRun` consumed) and resolving
+    /// finished. A load that has not started yet still holds
+    /// `stagedRun`, and one still resolving holds
+    /// `isResolving` — neither is settled, and opening a
+    /// video over either loses to the load: the prologue
+    /// clears the MV state and bumps `videoOpenGeneration`,
+    /// and a late audio mount replaces the video item. That
+    /// is why the MV page's first tap only played the song
+    /// and the second opened the video (Jack 2026-12-20).
+    /// False on timeout or when the track is no longer
+    /// current (the queue advanced past a failed load).
+    private func waitForLoadToSettle(trackId: String,
+                                     timeout: TimeInterval = 10) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            guard currentTrack?.videoId == trackId else { return false }
+            if stagedRun == nil && !isResolving { return true }
+            if Date() >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(200))
+            if Task.isCancelled { return false }
+        }
+    }
+
+    /// Set the current track's pending audio load aside so
+    /// its MV can open now: rotate the generation the way
+    /// `stop()` does, so the load abandons at its next guard
+    /// instead of clearing the MV state or mounting audio
+    /// over the video. `stagedRun` is left in place — the
+    /// load consumes it and abandons on the generation
+    /// mismatch; clearing it here would let the load stage
+    /// itself afresh. Closing the video loads the audio.
+    private func setAudioLoadAside(for track: PlaylistTrack) {
+        playGeneration += 1
+        loadTask?.cancel()
+        loadTask = nil
+        isResolving = false
+        errorKey = nil
+        notice = nil
+        cancelStartWatch()
+        itemStatusObservation = nil
+        backgroundGrace.release()
+        resolvedMedia = nil
+        resolvedChannelLabel = nil
+        trustedDuration = track.durationSeconds
+        duration = track.durationSeconds ?? 0
+        currentTime = 0
+        Task { await lyricsStore?.load(for: track) }
+    }
+
+    /// Open `media` for the current track once its audio
+    /// load settles; a load that will not settle is set
+    /// aside and the video opens directly. A track change
+    /// while waiting abandons the open.
+    private func openMusicVideoAfterLoadSettles(_ media: ResolvedMedia,
+                                                for track: PlaylistTrack) async {
+        if await waitForLoadToSettle(trackId: track.videoId) {
+            foundMusicVideoMedia = media
+            foundMusicVideoTrackId = track.videoId
+            mvMedia = media
+            openVideoPlayer(with: media)
+            return
+        }
+        guard currentTrack?.videoId == track.videoId else { return }
+        setAudioLoadAside(for: track)
+        foundMusicVideoMedia = media
+        foundMusicVideoTrackId = track.videoId
+        mvMedia = media
+        openVideoPlayer(with: media, keepAudioItem: false)
     }
 
     /// The delayed open shared by the track's own video and by an
@@ -5251,7 +5341,8 @@ public final class PlayerViewModel {
     /// the dismissal finishes, so the presentations never overlap
     /// (Yingxia's playMusicVideo does the same 700 ms wait; 500 ms
     /// is enough for our cover animation).
-    private func openVideoPlayer(with media: ResolvedMedia) {
+    private func openVideoPlayer(with media: ResolvedMedia,
+                                 keepAudioItem: Bool = true) {
         guard let masterURL = media.hlsMasterURL else {
             videoErrorKey = "nowplaying.videoUnavailable"
             return
@@ -5265,7 +5356,15 @@ public final class PlayerViewModel {
         // sourced track has no resolvedMedia to rebuild from, so
         // the MV path depends on this; the YouTube path keeps its
         // rebuild fallback below.
-        if audioItemBeforeVideo == nil { audioItemBeforeVideo = player.currentItem }
+        if keepAudioItem {
+            if audioItemBeforeVideo == nil { audioItemBeforeVideo = player.currentItem }
+        } else {
+            // No audio item of this track's to swap back to
+            // (its load was set aside): closing loads the
+            // audio instead of swapping in the previous
+            // song's item.
+            audioItemBeforeVideo = nil
+        }
         Task {
             try? await Task.sleep(for: .milliseconds(500))
             // A track change, a stop, or a close while waiting
@@ -5320,7 +5419,19 @@ public final class PlayerViewModel {
             updateNowPlaying()
             return
         }
-        guard let media = resolvedMedia, let track = currentTrack else { return }
+        guard let media = resolvedMedia, let track = currentTrack else {
+            // The MV opened with the audio load set aside, so
+            // there is no item to swap back to: load the
+            // song's audio now, resuming where the video
+            // stopped. `stagedRun` is cleared so the load
+            // stages itself afresh.
+            if mvMedia != nil, currentTrack != nil {
+                mvMedia = nil
+                stagedRun = nil
+                launchLoad(resumePosition: position > 0 ? position : nil)
+            }
+            return
+        }
         let item = songCacheItem(
             url: media.audio.url, isHLS: media.audio.isHLS,
             track: track, requestedQuality: "standard",
