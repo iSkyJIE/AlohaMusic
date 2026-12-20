@@ -19,7 +19,8 @@ import SwiftUI
 // 弹窗明说(暂时无法完成/没有找到这首歌的 MV。/好,
 // 映匣 RootView.swift:231-233 的 store.error 弹窗形)。
 // YouTube 曲目播它自己的视频,无 HLS 同样弹窗。最新 MV
-// 货架(MusicVideoShelf,:206-278)Aloha 无对应数据,未做。
+// 货架(MusicVideoShelf,:206-278)列 QQ 最新 MV 清单
+// (Aloha 无 Listenify 扩展源),点播同映匣。
 
 /// Liked and recently played songs, each playing its music
 /// video when tapped (Yingxia `MusicVideosView`,
@@ -232,6 +233,87 @@ struct MusicVideoNotFoundAlert: ViewModifier {
             Button(L.string("plugin.ok"), role: .cancel) {}
         } message: {
             Text(L.string("mv.notFound"))
+        }
+    }
+}
+
+/// The newest music videos QQ lists, as a shelf on the Music
+/// page beside the catalogs' charts and playlists (Yingxia
+/// `MusicVideoShelf`, App/MusicVideoViews.swift:206-278): a
+/// shelf that can't load shows nothing at all, leaving no
+/// hole in the page. 默认 draws Yingxia's card; 沉浸 keeps
+/// the same frame with neutral colours (Coda has no MV
+/// shelf, so no layout is invented).
+struct LatestMusicVideoShelf: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
+    @State private var listings: [MusicVideoListing] = []
+    @State private var lookingID: String?
+    @State private var showsNotFound = false
+
+    var body: some View {
+        Group {
+            if !listings.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(L.string("mv.latest"))
+                        .font(immersive ? .title2.weight(.semibold) : .title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(listings) { listing in card(listing) }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                .padding(.bottom, 28)
+            }
+        }
+        .task {
+            if listings.isEmpty { listings = await MusicVideoFinder.shared.latest() }
+        }
+        .alert(L.string("mv.unableToComplete"), isPresented: $showsNotFound) {
+            Button(L.string("plugin.ok"), role: .cancel) {}
+        } message: {
+            Text(L.string("mv.notFound"))
+        }
+        .accessibilityIdentifier("music.videos.shelf")
+    }
+
+    private func card(_ listing: MusicVideoListing) -> some View {
+        let width: CGFloat = 200
+        return Button { play(listing) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
+                    AsyncImage(url: listing.artwork) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Image(systemName: "music.note.tv").foregroundStyle(.secondary)
+                    }
+                    if lookingID == listing.id { ProgressView() }
+                }
+                .frame(width: width, height: width * 9 / 16)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Text(listing.title).font(.headline).lineLimit(1).foregroundStyle(.primary)
+                Text(listing.artist).font(.subheadline).lineLimit(1).foregroundStyle(.secondary)
+            }
+            .frame(width: width, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(lookingID != nil)
+        .accessibilityIdentifier("music.videos.shelf.row")
+        .accessibilityLabel(Text([listing.title, listing.artist].joined(separator: ", ")))
+    }
+
+    private func play(_ listing: MusicVideoListing) {
+        guard lookingID == nil else { return }
+        lookingID = listing.id
+        Task { @MainActor in
+            let opened = await viewModel.player.playMusicVideo(listing)
+            lookingID = nil
+            if !opened { showsNotFound = true }
         }
     }
 }

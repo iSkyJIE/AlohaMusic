@@ -195,6 +195,20 @@ public struct MusicVideo: Hashable, Sendable {
 /// title search happened to return. Answers are kept for an
 /// hour (the addresses last a day), "none" too, so Now Playing
 /// can ask for every song it plays.
+/// One MV as QQ lists it on the latest shelf (Yingxia
+/// `MusicVideoListing`, Sources/TVCore/MusicVideos.swift:14-21;
+/// Aloha has no Listenify extensions, so the shelf lists QQ's
+/// own MV list instead of a source's `getMusicVideos`).
+public struct MusicVideoListing: Identifiable, Hashable, Sendable {
+    public let id: String  // QQ vid
+    public let title: String
+    public let artist: String
+    public let artwork: URL?
+    public init(id: String, title: String, artist: String, artwork: URL? = nil) {
+        self.id = id; self.title = title; self.artist = artist; self.artwork = artwork
+    }
+}
+
 public actor MusicVideoFinder {
     public static let shared = MusicVideoFinder()
     private let session: URLSession
@@ -215,6 +229,41 @@ public actor MusicVideoFinder {
         answers[key] = (video, Date())
         if answers.count > 200, let oldest = answers.min(by: { $0.value.date < $1.value.date })?.key { answers[oldest] = nil }
         return video
+    }
+
+    /// The newest MVs QQ lists (MvService.MvInfoProServer
+    /// GetAllocMvInfo, order 0 = latest), for the Music page
+    /// shelf (Yingxia `MusicVideoShelf`,
+    /// App/MusicVideoViews.swift:206-278). Empty on failure:
+    /// a shelf that can't load leaves no hole in the page.
+    public func latest(limit: Int = 20) async -> [MusicVideoListing] {
+        let catalog = QQMusicCatalog(session: session)
+        guard let root = try? await catalog.call(
+            key: "mv", module: "MvService.MvInfoProServer", method: "GetAllocMvInfo",
+            param: ["area": 15, "version": 7, "order": 0, "start": 0, "size": limit], ct: 24),
+              root.jsonDict("mv")?.jsonInt("code") == 0,
+              let list = root.jsonDict("mv")?.jsonDict("data")?.jsonArray("list")
+        else { return [] }
+        return list.compactMap { item in
+            guard let vid = nonEmpty(item.jsonString("vid")),
+                  let title = nonEmpty(item.jsonString("title")) else { return nil }
+            let artist = ((item["singers"] as? [[String: Any]]) ?? [])
+                .compactMap { $0.jsonString("name") }.joined(separator: ", ")
+            return MusicVideoListing(
+                id: vid, title: title, artist: artist,
+                artwork: item.jsonString("picurl").flatMap(URL.init(string:)))
+        }
+    }
+
+    /// A listed MV's playable address by its QQ vid
+    /// (GetMvUrls, as `find` ends).
+    public func video(vid: String) async -> MusicVideo? {
+        let catalog = QQMusicCatalog(session: session)
+        guard let root = try? await catalog.call(
+            key: "mv", module: "gosrf.Stream.MvUrlProxy", method: "GetMvUrls",
+            param: ["vids": [vid], "request_type": 10003, "addrtype": 3, "format": 264], ct: 24)
+        else { return nil }
+        return Self.video(root, vid: vid)
     }
 
     private func find(_ track: PlaylistTrack) async -> MusicVideo? {

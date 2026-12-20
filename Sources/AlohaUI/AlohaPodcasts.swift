@@ -31,6 +31,9 @@ struct PodcastShow: Identifiable, Codable, Hashable {
     var summary: String
     /// The Apple Podcasts collection id, when search named one.
     var itunesID: String?
+    /// iTunes primary genre, on search rows (Yingxia
+    /// PodcastViews.swift:359 author · genre).
+    var genre: String? = nil
 }
 
 struct PodcastEpisode: Identifiable, Codable, Hashable {
@@ -485,6 +488,7 @@ enum PodcastFeed {
             var feedUrl: String?
             var artworkUrl600: String?
             var artworkUrl100: String?
+            var primaryGenreName: String?
         }
         var results: [Result]
     }
@@ -500,7 +504,8 @@ enum PodcastFeed {
                 author: result.artistName ?? "",
                 artworkURLString: result.artworkUrl600 ?? result.artworkUrl100,
                 summary: "",
-                itunesID: result.collectionId.map(String.init))
+                itunesID: result.collectionId.map(String.init),
+                genre: result.primaryGenreName)
         }
     }
 
@@ -1312,8 +1317,10 @@ private struct PodcastShowLabel: View {
                 if failed {
                     Text(L.string("podcast.couldntRefresh"))
                         .font(.subheadline).foregroundStyle(amber).lineLimit(1)
-                } else if !show.author.isEmpty {
-                    Text(show.author).font(.subheadline)
+                } else if !show.author.isEmpty || show.genre != nil {
+                    // 作者 · 分类 (Yingxia PodcastViews.swift:359)
+                    Text([show.author.isEmpty ? nil : show.author, show.genre]
+                        .compactMap { $0 }.joined(separator: " · ")).font(.subheadline)
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
             }

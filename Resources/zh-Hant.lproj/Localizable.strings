@@ -2045,6 +2045,7 @@
 "podcast.searchInShow" = "搜尋單集";
 "podcast.noMatchingEpisodes" = "沒有符合的單集";
 "podcast.noMatchingEpisodesHint" = "換個單集標題試試";
+"mv.latest" = "最新 MV";
 "mv.tapHint" = "點一首歌播放它的 MV。";
 "mv.emptyTitle" = "還沒有 MV";
 "mv.emptyMessage" = "喜歡一首歌或播放一首歌後，它會出現在這裡，可以看 MV。";

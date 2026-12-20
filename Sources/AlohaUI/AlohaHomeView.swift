@@ -2373,6 +2373,7 @@ struct AlohaHomeView: View {
                 sectionView(.browse)
                     .padding(.bottom, sectionBottomPadding(.browse))
             }
+            LatestMusicVideoShelf(viewModel: viewModel)
             if sections.contains(.history), !viewModel.recentHistory.isEmpty {
                 recentSectionHeader
                 ForEach(viewModel.recentHistory, id: \.id) { entry in
@@ -2508,15 +2509,11 @@ struct AlohaHomeView: View {
     /// liked songs / albums & playlists / artists only
     /// once they hold something; playlists, podcasts
     /// and MV always; then each server, then local.
-    /// One Aloha difference kept: the cached tile stays
-    /// even at zero — it is the only way into the
-    /// cached-songs page (1.0.83, as the old downloads
-    /// row was), where Yingxia shows it only once a
-    /// download exists (:120-124). Its chip still
-    /// follows the count rule above, so folded it hides
-    /// at zero exactly as Yingxia's does.
+    /// The cached tile shows only once a download exists
+    /// or is running, as Yingxia's does (:120-124); the
+    /// cached-songs page stays reachable from the music
+    /// library page, so hiding it loses no entry.
     private var libraryItems: [LibraryItem] {
-        let settings = viewModel.settingsStore.settings
         let own = MusicOwnModel.shared
         var items: [LibraryItem] = []
         if !viewModel.favorites.tracks.isEmpty {
@@ -2525,7 +2522,7 @@ struct AlohaHomeView: View {
                 shortTitle: L.string("home.library.short.likedSongs"),
                 count: viewModel.favorites.tracks.count,
                 kubai: "k-heart-rose", symbol: "heart.fill",
-                tint: settings.themeAccent, route: .likedSongs))
+                tint: .red, route: .likedSongs))
         }
         if !viewModel.favorites.collections.isEmpty {
             items.append(LibraryItem(
@@ -2533,7 +2530,7 @@ struct AlohaHomeView: View {
                 shortTitle: L.string("home.library.short.likedCollections"),
                 count: viewModel.favorites.collections.count,
                 kubai: "k-library-orange", symbol: "square.stack.fill",
-                tint: settings.themeAccent, route: .likedCollections))
+                tint: .orange, route: .likedCollections))
         }
         if !viewModel.favorites.artists.isEmpty {
             items.append(LibraryItem(
@@ -2541,7 +2538,7 @@ struct AlohaHomeView: View {
                 shortTitle: L.string("home.library.short.likedArtists"),
                 count: viewModel.favorites.artists.count,
                 kubai: "k-users-teal", symbol: "music.mic",
-                tint: settings.themeAccent, route: .likedArtists))
+                tint: .teal, route: .likedArtists))
         }
         // Always, even with none yet: the way to make the
         // first playlist (MusicLibraryGroup.swift:110-112).
@@ -2550,7 +2547,7 @@ struct AlohaHomeView: View {
             shortTitle: L.string("home.library.short.myPlaylists"),
             count: viewModel.playlists.count,
             kubai: "k-playlist-indigo", symbol: "music.note.list",
-            tint: settings.themeCyan, route: .myPlaylists))
+            tint: .cyan, route: .myPlaylists))
         // Always too, with its one detail line while no
         // show is subscribed (:113-115; Aloha's string is
         // 「订阅第一个节目」, Yingxia's "Find shows and
@@ -2562,7 +2559,7 @@ struct AlohaHomeView: View {
             detail: shows == 0 ? L.string("home.library.podcastsEmpty") : nil,
             count: shows,
             kubai: "k-radio-tower-red", symbol: "dot.radiowaves.left.and.right",
-            tint: settings.themeAmber, route: .podcasts))
+            tint: .red, route: .podcasts))
         // Always as well: the MVs of the songs the
         // listener knows. Nothing to count, so a tile
         // only, no chip (:116-117); it opens the MV page
@@ -2572,17 +2569,19 @@ struct AlohaHomeView: View {
             shortTitle: L.string("home.library.short.mv"),
             count: nil,
             kubai: "k-play-cyan", symbol: "play.rectangle.fill",
-            tint: settings.themeCyan, route: .musicVideos))
-        // Cached: count of finished songs, detail the
-        // running count while caching, else the total
-        // size (:120-124).
+            tint: .pink, route: .musicVideos))
+        // Cached, only once something is downloaded or
+        // caching (:120-124): count of finished songs,
+        // detail the running count, else the total size.
+        if !downloadsStore.tracks.isEmpty || libraryCachedDetail != nil {
         items.append(LibraryItem(
             id: "music.cached", title: L.string("home.downloads"),
             shortTitle: L.string("home.library.short.downloads"),
             detail: libraryCachedDetail,
             count: downloadsStore.tracks.count,
             kubai: "k-download-green", symbol: "arrow.down.circle.fill",
-            tint: settings.themeTeal, route: .cache))
+            tint: .green, route: .cache))
+        }
         // The listener's own servers, one tile each, and
         // the local folder, once set up (:125-133).
         for server in own.servers {

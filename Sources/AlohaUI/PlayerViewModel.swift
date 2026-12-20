@@ -5092,6 +5092,29 @@ public final class PlayerViewModel {
         return true
     }
 
+    /// Play a listed MV from the latest shelf (Yingxia
+    /// `MusicVideoShelf.play`, App/MusicVideoViews.swift:
+    /// 262-278): ask for its address first, then start it as
+    /// the current track and open the video; no address is a
+    /// failure the shelf reports, not a silent audio start.
+    public func playMusicVideo(_ listing: MusicVideoListing) async -> Bool {
+        videoErrorKey = nil
+        guard let video = await MusicVideoFinder.shared.video(vid: listing.id) else { return false }
+        let track = PlaylistTrack(
+            videoId: "mv:\(listing.id)", title: listing.title,
+            artist: listing.artist, durationSeconds: nil,
+            coverURLString: listing.artwork?.absoluteString, source: .qq)
+        play(playlist: SavedPlaylist(
+            playlistId: "music-videos", title: L.string("home.library.mv"),
+            sourceInput: "", isComplete: true, tracks: [track], source: .qq), at: 0)
+        let media = musicVideoMedia(video, for: track)
+        foundMusicVideoMedia = media
+        foundMusicVideoTrackId = track.videoId
+        mvMedia = media
+        openVideoPlayer(with: media)
+        return true
+    }
+
     /// The delayed open shared by the track's own video and by an
     /// MV: Now Playing closes first; the video player opens after
     /// the dismissal finishes, so the presentations never overlap

@@ -2045,6 +2045,7 @@
 "podcast.searchInShow" = "에피소드 검색";
 "podcast.noMatchingEpisodes" = "일치하는 에피소드 없음";
 "podcast.noMatchingEpisodesHint" = "다른 에피소드 제목으로 검색하세요";
+"mv.latest" = "최신 뮤직비디오";
 "mv.tapHint" = "곡을 탭하면 뮤직비디오를 재생합니다.";
 "mv.emptyTitle" = "아직 뮤직비디오가 없습니다";
 "mv.emptyMessage" = "곡에 좋아요를 누르거나 재생하면 여기에 표시되어 MV를 볼 수 있습니다.";
