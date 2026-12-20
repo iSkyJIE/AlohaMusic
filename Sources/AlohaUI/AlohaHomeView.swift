@@ -1185,6 +1185,9 @@ enum AlohaHomeRoute: Hashable {
     case likedArtists
     case cache
     case myPlaylists
+    case podcasts
+    case ownServers
+    case ownLocal
     case historyAll
     case playlist(SavedPlaylist)
     case collection(MusicCollection)
@@ -1238,6 +1241,20 @@ private struct AlohaHomeRouteDestination: View {
                                player: viewModel.player, viewModel: viewModel)
         case .myPlaylists:
             MyPlaylistsView(viewModel: viewModel, path: path)
+        case .podcasts:
+            AlohaPodcastsView(viewModel: viewModel)
+        case .ownServers:
+            // One server opens its page directly (the old
+            // MusicOwnLinks row destination); several open
+            // the list, each row keeping that destination.
+            if MusicOwnModel.shared.servers.count == 1,
+               let server = MusicOwnModel.shared.servers.first {
+                MusicServerView(serverID: server.id, viewModel: viewModel)
+            } else {
+                AlohaOwnServersView(viewModel: viewModel)
+            }
+        case .ownLocal:
+            MusicLocalView(viewModel: viewModel)
         case .historyAll:
             HistoryAllView(viewModel: viewModel)
         case .playlist(let playlist):
@@ -1263,6 +1280,39 @@ private struct AlohaHomeRouteDestination: View {
             startsAtMusicSettings: route == nil && AlohaPluginNavPathStore.shared.settingsStartsAtMusic,
             startsAtRoute: route
         )
+    }
+}
+
+/// The servers list behind the library group's 服务器
+/// tile when more than one server is set up: one row per
+/// server, each opening its page — the rows `MusicOwnLinks`
+/// used to put on the home page (MusicOwnViews.swift).
+private struct AlohaOwnServersView: View {
+    let viewModel: AlohaViewModel
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(MusicOwnModel.shared.servers) { server in
+                    NavigationLink {
+                        MusicServerView(serverID: server.id, viewModel: viewModel)
+                    } label: {
+                        MusicOwnLinkLabel(symbol: "k-server-teal", tint: MusicOwnTint.server,
+                                          title: server.displayName, detail: server.summary)
+                    }
+                    .buttonStyle(KubaiRowButtonStyle())
+                    .accessibilityIdentifier("music.server.\(server.id)")
+                    .padding(.bottom, 20)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
+        .alohaPlayerInset(player: viewModel.player)
+        .navigationTitle(L.string("music.platform.server"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -1596,6 +1646,13 @@ struct AlohaHomeView: View {
     /// interface, 经典 the Yingxia inline search (Jack
     /// 2026-12-17); switching style applies at once.
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    /// 「我的资料库」group expanded or folded to capsules
+    /// (Yingxia 1.8.58 #8106), remembered per device once
+    /// the first playlist exists; before that the group is
+    /// always expanded (see `libraryExpanded`).
+    @AppStorage("music.library.expanded") private var libraryExpandedStored = false
+    @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var pathBinding: Binding<NavigationPath> {
         externalPath ?? Binding(get: { navPathStore.path },
                                 set: { navPathStore.path = $0 })
@@ -2253,24 +2310,18 @@ struct AlohaHomeView: View {
 
     /// The home as one block (1.0.135, Yingxia `MusicHome`,
     /// `App/MusicView.swift:427-524`, HEAD 65973f8): every
-    /// section a conditional view inside a single VStack, in
-    /// `MusicHomeSections` order — resume → likedSongs →
-    /// likedCollections → likedArtists → downloads →
-    /// playlists → own → browse → history (→ empty). Gating
-    /// stays the model's (`homeSections`); this only renders
-    /// what it returns, each section with its own bottom
-    /// padding (20, shelves 28) and the stack's 2pt spacing,
-    /// exactly the layout the per-section lazy children had.
-    /// History rows are a conditional ForEach inside the
-    /// block, as Yingxia's (`:495-516`: header, rows, See
-    /// All) — no longer direct LazyVStack children (1.0.66).
-    /// That split cured the tap blank when the history
-    /// VStack was one ~1300pt lazy item that could unload
-    /// whole; the whole-home block cannot unload while any
-    /// of the page shows, so the mechanism does not return
-    /// (device check still required — see the version
-    /// report). "My Playlists" keeps its eager shelf inside
-    /// the block, unchanged (Jack's own shelf).
+    /// section a conditional view inside a single VStack.
+    /// Order since the 「我的资料库」group (Yingxia 1.8.58
+    /// #8106, Jack agreed to sync it, superseding the old
+    /// liked/downloads/playlists-shelf/own rows): resume →
+    /// library group → browse (the Popular shelves under
+    /// the group) → history (→ empty). The group absorbs
+    /// the liked, downloads, my-playlists and own rows, so
+    /// those `HomeSection` cases no longer render here;
+    /// gating for browse/history/empty stays the model's
+    /// (`homeSections`). History rows are a conditional
+    /// ForEach inside the block, as Yingxia's
+    /// (`:495-516`: header, rows, See All).
     private var homeContent: some View {
         let sections = homeSections
         return VStack(alignment: .leading, spacing: 2) {
@@ -2278,30 +2329,8 @@ struct AlohaHomeView: View {
                 sectionView(.resume)
                     .padding(.bottom, sectionBottomPadding(.resume))
             }
-            if sections.contains(.likedSongs) {
-                sectionView(.likedSongs)
-                    .padding(.bottom, sectionBottomPadding(.likedSongs))
-            }
-            if sections.contains(.likedCollections) {
-                sectionView(.likedCollections)
-                    .padding(.bottom, sectionBottomPadding(.likedCollections))
-            }
-            if sections.contains(.likedArtists) {
-                sectionView(.likedArtists)
-                    .padding(.bottom, sectionBottomPadding(.likedArtists))
-            }
-            if sections.contains(.downloads) {
-                sectionView(.downloads)
-                    .padding(.bottom, sectionBottomPadding(.downloads))
-            }
-            if sections.contains(.playlists) {
-                sectionView(.playlists)
-                    .padding(.bottom, sectionBottomPadding(.playlists))
-            }
-            if sections.contains(.own) {
-                sectionView(.own)
-                    .padding(.bottom, sectionBottomPadding(.own))
-            }
+            libraryGroup
+                .padding(.bottom, 20)
             if sections.contains(.browse) {
                 sectionView(.browse)
                     .padding(.bottom, sectionBottomPadding(.browse))
@@ -2330,81 +2359,6 @@ struct AlohaHomeView: View {
             if let point = viewModel.resumablePoint {
                 continueCard(point)
             }
-        case .likedSongs:
-            if !viewModel.favorites.tracks.isEmpty {
-                NavigationLink(value: AlohaHomeRoute.likedSongs) {
-                    homeLinkRow(
-                        glyph: SectionGlyph(icon: "heart.fill", tint: viewModel.settingsStore.settings.themeAccent),
-                        title: L.string("home.likedSongs"),
-                        subtitle: String(format: L.string("home.likedSongsCount"), viewModel.favorites.tracks.count)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        case .likedCollections:
-            if !viewModel.favorites.collections.isEmpty {
-                NavigationLink(value: AlohaHomeRoute.likedCollections) {
-                    homeLinkRow(
-                        glyph: likedCollectionsGlyph,
-                        title: L.string("home.likedCollections"),
-                        subtitle: String(format: L.string("home.likedCollectionsCount"), viewModel.favorites.collections.count)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        case .likedArtists:
-            // (1.0.107) Liked Artists (Yingxia #5389:
-            // `MusicLikedArtistsLink`, `App/MusicLikedArtistsView.swift:31-51`,
-            // gated on a non-empty list at `App/MusicView.swift:462-463`):
-            // after liked collections, before playlists. The count
-            // is Yingxia `MusicCount.artists`
-            // (`Sources/TVCore/Localization.swift:65-67`), singular
-            // included.
-            if !viewModel.favorites.artists.isEmpty {
-                NavigationLink(value: AlohaHomeRoute.likedArtists) {
-                    homeLinkRow(
-                        glyph: likedArtistsGlyph,
-                        title: L.string("home.likedArtists"),
-                        subtitle: viewModel.favorites.artists.count == 1
-                            ? L.string("home.likedArtistCountOne")
-                            : String(format: L.string("home.likedArtistsCount"), viewModel.favorites.artists.count)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("music.likedArtists")
-            }
-        case .playlists:
-            if !viewModel.playlists.isEmpty {
-                playlistsShelf
-            }
-        case .downloads:
-            // (1.0.83) Always shown, even with zero cached songs —
-            // the link is the only way into the cached-songs page,
-            // and gating it on `hasDownloads` made the empty page
-            // unreachable. Yingxia's own Music page does gate it
-            // (`App/MusicView.swift:356, 381`), but its
-            // always-visible route is the app-level Downloads tab
-            // (`App/MoreView.swift:35, 37`), which this plugin does
-            // not have; the link component itself has no internal
-            // gating (`App/MusicDownloadsView.swift:442-483`), and
-            // the empty subtitle reads "0 songs" per `details`
-            // (`:474-475`).
-            NavigationLink(value: AlohaHomeRoute.cache) {
-                homeLinkRow(
-                    glyph: SectionGlyph(icon: "arrow.down.circle.fill", tint: viewModel.settingsStore.settings.themeTeal),
-                    title: L.string("home.downloads"),
-                    subtitle: downloadsSubtitle
-                )
-            }
-            .buttonStyle(.plain)
-        case .own:
-            // (1.0.93) The listener's own servers and folders
-            // (Yingxia `MusicOwnLinks`, `MusicView.swift:451`,
-            // 65b207d): one row per server plus the local row,
-            // nothing until set up in Settings — the gating lives
-            // in `MusicHomeSections.sections`, this only renders.
-            // The "我的歌单" shelf above is untouched.
-            MusicOwnLinks(viewModel: viewModel)
         case .browse:
             VStack(alignment: .leading, spacing: 28) {
             if hasChannelBrowse {
@@ -2425,89 +2379,356 @@ struct AlohaHomeView: View {
             // blocks, so it never appears here.
             AlohaPluginHomeShelves(viewModel: viewModel)
             }
-        case .history:
-            // `.history` never reaches here: its title row, rows
-            // and See All render in `homeContent` (1.0.135),
-            // conditional views inside the one home block.
-            // This case exists only so the switch stays
-            // exhaustive (1.0.67).
-            EmptyView()
         case .empty:
             emptyState
+        default:
+            // Liked songs/collections/artists, downloads,
+            // my playlists and the own servers/local rows
+            // render inside `libraryGroup` now (Yingxia
+            // 1.8.58 #8106); history renders in
+            // `homeContent`. These cases exist only so the
+            // switch stays exhaustive over `HomeSection`.
+            EmptyView()
         }
     }
 
-    /// "我的歌单" as a horizontal shelf (1.0.12): Jack asked for
-    /// the saved playlists to be laid out like the other home
-    /// categories (the browse shelves), not hidden behind a single
-    /// link row. Same shelf metrics as the browse shelves (148pt
-    /// covers, 14pt spacing, title row with chevron opening the
-    /// full list page). Tap a card opens that playlist;
-    /// long-press refreshes or deletes it, as on the list page.
-    private var playlistsShelf: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // (1.0.53) A plain NavigationLink, like the liked and
-            // downloads rows and like Yingxia's `RouteLink` for
-            // this shelf (`App/MusicView.swift:489`) — the old
-            // Button + `.navigationDestination(isPresented:)` is
-            // the same mixed-mechanism pattern that sent the
-            // history See All to the wrong page (Bug 1).
-            NavigationLink(value: AlohaHomeRoute.myPlaylists) {
-                HStack(spacing: 4) {
-                    Text(L.string("home.myPlaylists"))
-                        .font(.title3.bold())
-                    Image(systemName: "chevron.right")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+    // MARK: 我的资料库 group (Yingxia 1.8.58 #8106)
+
+    /// One entry of the 「我的资料库」group: liked songs /
+    /// liked albums & playlists / liked artists / my
+    /// playlists / podcasts / MV / cached / servers /
+    /// local music. `route` is nil only for MV (see
+    /// `libraryItems`).
+    private struct LibraryItem: Identifiable {
+        let id: String
+        let title: String
+        let shortTitle: String
+        let detail: String
+        let count: Int?
+        /// Kubai artwork, and the SF Symbol the system icon
+        /// style draws instead. #8106 adds Kubai mappings
+        /// for `square.stack.fill` and `music.mic`; Aloha's
+        /// mapping table (`KubaiSymbols`) is outside this
+        /// file's scope, so the two map here to shipped
+        /// artwork (stacked images / audio lines) and the
+        /// system style keeps the exact symbols.
+        let kubai: String
+        let symbol: String
+        /// Theme-derived, per Aloha's colour rule (normal
+        /// text/icons primary/secondary, theme colour only
+        /// accents): #8106's fixed rose heart / indigo
+        /// playlist / green download become the theme
+        /// accent / cyan decor / teal decor, the same
+        /// derivation `AlohaMainTab.glyphTint` already
+        /// uses; servers/local keep `MusicOwnTint`, as
+        /// their old home rows did.
+        let tint: Color
+        let route: AlohaHomeRoute?
+        /// Whether the folded capsule row shows this item.
+        /// Playlists and podcasts fold away until they hold
+        /// something (#8106); every other item's capsule
+        /// follows its tile.
+        let showsCapsule: Bool
+    }
+
+    /// Expanded for real: before the first playlist the
+    /// group is always expanded (#8106), so the playlists
+    /// tile — the way to the first playlist — is one tap
+    /// away without unfolding; afterwards the per-device
+    /// `music.library.expanded` choice rules.
+    private var libraryExpanded: Bool {
+        viewModel.playlists.isEmpty || libraryExpandedStored
+    }
+
+    /// One spring for the height, the tiles' staggered
+    /// entrance and the chevron's turn; Reduce Motion
+    /// swaps it for a plain fade (#8106).
+    private var libraryAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.2)
+                     : .spring(response: 0.45, dampingFraction: 0.86)
+    }
+
+    private var libraryItems: [LibraryItem] {
+        let settings = viewModel.settingsStore.settings
+        let own = MusicOwnModel.shared
+        var items: [LibraryItem] = []
+        if !viewModel.favorites.tracks.isEmpty {
+            items.append(LibraryItem(
+                id: "likedSongs", title: L.string("home.likedSongs"),
+                shortTitle: L.string("home.library.short.likedSongs"),
+                detail: String(format: L.string("home.likedSongsCount"), viewModel.favorites.tracks.count),
+                count: viewModel.favorites.tracks.count,
+                kubai: "k-heart-rose", symbol: "heart.fill",
+                tint: settings.themeAccent, route: .likedSongs, showsCapsule: true))
+        }
+        if !viewModel.favorites.collections.isEmpty {
+            items.append(LibraryItem(
+                id: "likedCollections", title: L.string("home.likedCollections"),
+                shortTitle: L.string("home.library.short.likedCollections"),
+                detail: String(format: L.string("home.likedCollectionsCount"), viewModel.favorites.collections.count),
+                count: viewModel.favorites.collections.count,
+                kubai: "k-images-indigo", symbol: "square.stack.fill",
+                tint: settings.themeAccent, route: .likedCollections, showsCapsule: true))
+        }
+        if !viewModel.favorites.artists.isEmpty {
+            items.append(LibraryItem(
+                id: "likedArtists", title: L.string("home.likedArtists"),
+                shortTitle: L.string("home.library.short.likedArtists"),
+                detail: viewModel.favorites.artists.count == 1
+                    ? L.string("home.likedArtistCountOne")
+                    : String(format: L.string("home.likedArtistsCount"), viewModel.favorites.artists.count),
+                count: viewModel.favorites.artists.count,
+                kubai: "k-audio-lines-pink", symbol: "music.mic",
+                tint: settings.themeAccent, route: .likedArtists, showsCapsule: true))
+                // (was .accessibilityIdentifier("music.likedArtists")
+                // on the old row; the tile/capsule carry
+                // "music.library.likedArtists" instead.)
+        }
+        // Playlists and podcasts: the square tile is always
+        // there, even empty, so the first playlist / show
+        // is one tap away; the capsule only appears once
+        // there is something to count (#8106).
+        items.append(LibraryItem(
+            id: "myPlaylists", title: L.string("home.myPlaylists"),
+            shortTitle: L.string("home.library.short.myPlaylists"),
+            detail: viewModel.playlists.isEmpty
+                ? L.string("home.library.playlistsEmpty")
+                : String(format: L.string("home.playlistsCount"), viewModel.playlists.count),
+            count: viewModel.playlists.count,
+            kubai: "k-playlist-indigo", symbol: "music.note.list",
+            tint: settings.themeCyan, route: .myPlaylists,
+            showsCapsule: !viewModel.playlists.isEmpty))
+        items.append(LibraryItem(
+            id: "podcasts", title: L.string("home.library.podcasts"),
+            shortTitle: L.string("home.library.short.podcasts"),
+            detail: PodcastStore.shared.subscribedCount == 0
+                ? L.string("home.library.podcastsEmpty")
+                : String(format: L.string("home.library.podcastsCount"), PodcastStore.shared.subscribedCount),
+            count: PodcastStore.shared.subscribedCount,
+            kubai: "k-radio-tower-coral", symbol: "antenna.radiowaves.left.and.right",
+            tint: settings.themeAmber, route: .podcasts,
+            showsCapsule: PodcastStore.shared.subscribedCount > 0))
+        // MV: Aloha has no MV page or shelf — MV exists
+        // only as the current track's Play MV action
+        // (PlayerViewModel.showsMVAction) and menu items.
+        // The tile/capsule therefore open the existing
+        // search with "MV" in the field (gap: no MV
+        // library/count to show), rather than inventing a
+        // page.
+        items.append(LibraryItem(
+            id: "mv", title: L.string("home.library.mv"),
+            shortTitle: L.string("home.library.short.mv"),
+            detail: L.string("home.library.mvDetail"),
+            count: nil,
+            kubai: "k-play-cyan", symbol: "music.note.tv",
+            tint: settings.themeCyan, route: nil, showsCapsule: true))
+        // Cached: always shown, even at zero — the tile is
+        // the only way into the cached-songs page (1.0.83,
+        // as the old downloads row was).
+        items.append(LibraryItem(
+            id: "downloads", title: L.string("home.downloads"),
+            shortTitle: L.string("home.library.short.downloads"),
+            detail: downloadsSubtitle,
+            count: downloadsStore.tracks.count,
+            kubai: "k-download-teal", symbol: "arrow.down.circle.fill",
+            tint: settings.themeTeal, route: .cache, showsCapsule: true))
+        // Servers / local: the old MusicOwnLinks rows,
+        // split into two items, each entering its page;
+        // nothing until set up, as before.
+        if !own.servers.isEmpty {
+            items.append(LibraryItem(
+                id: "servers", title: L.string("music.platform.server"),
+                shortTitle: L.string("home.library.short.servers"),
+                detail: own.servers.count == 1
+                    ? (own.servers.first?.summary ?? "")
+                    : String(format: L.string("home.library.serversCount"), own.servers.count),
+                count: own.servers.count,
+                kubai: "k-server-teal", symbol: "server.rack",
+                tint: MusicOwnTint.server, route: .ownServers, showsCapsule: true))
+        }
+        if own.showsLocal {
+            items.append(LibraryItem(
+                id: "local", title: L.string("music.platform.local"),
+                shortTitle: L.string("home.library.short.local"),
+                detail: own.scan.map { String(format: L.string("own.indexing"), $0.found) }
+                    ?? String(format: L.string("home.tracksCount"), own.localSongs),
+                count: own.localSongs,
+                kubai: "k-folder-blue", symbol: "folder.fill",
+                tint: MusicOwnTint.local, route: .ownLocal, showsCapsule: true))
+        }
+        return items
+    }
+
+    /// The 「我的资料库」group (#8106): a shelf-style title
+    /// (shelf font size, trailing chevron) that folds and
+    /// unfolds the group. Folded, one row of quiet grey
+    /// capsules (small Kubai glyph, short name, count),
+    /// each opening its page. Expanded, the capsules
+    /// crossfade into a square-tile grid (glyph, count,
+    /// name, one-line detail), tiles springing in one by
+    /// one on the same spring that animates the height
+    /// and turns the chevron; Reduce Motion is a plain
+    /// fade. The browse (Popular) shelves sit under the
+    /// group in `homeContent`.
+    private var libraryGroup: some View {
+        let items = libraryItems
+        let expanded = libraryExpanded
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                // Always expanded before the first playlist
+                // (#8106): the title does not fold it then,
+                // and the stored choice is left untouched
+                // for when the first playlist lands.
+                guard !viewModel.playlists.isEmpty else { return }
+                withAnimation(libraryAnimation) {
+                    libraryExpandedStored.toggle()
                 }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(L.string("home.library.title"))
+                        .font(.title3.bold())
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            ScrollStrip {
-                // Lazy, like every other home shelf strip
-                // (Yingxia `App/MusicMacBrowse.swift:173`;
-                // Coda `Cards.swift:114` LazyHStack): the
-                // eager HStack built every playlist card —
-                // artwork view, context menu, cover load —
-                // in the frame the home block materialized,
-                // however many playlists were saved (perf
-                // audit A, 2026-12-14). Metrics unchanged.
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(viewModel.playlists) { playlist in
-                        NavigationLink(value: AlohaHomeRoute.playlist(playlist)) {
-                            PlaylistShelfCard(playlist: playlist, directory: viewModel.context.dataDirectory, revision: viewModel.artworkRevision)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                // (1.0.99, G5) The new name is asked
-                                // for at the root (`MusicPlaylistPrompt`),
-                                // not by an alert on this page.
-                                viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
-                            } label: {
-                                Label(L.string("home.rename"), menuIcon: "pencil")
-                            }
-                            Button {
-                                Task { await viewModel.refresh(playlist) }
-                            } label: {
-                                Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
-                            }
-                            Button(role: .destructive) {
-                                viewModel.delete(playlist)
-                            } label: {
-                                Label(L.string("home.delete"), menuIcon: "trash")
-                            }
-                        }
+            .accessibilityLabel(L.string("home.library.title"))
+            .accessibilityValue(L.string(expanded ? "home.library.expanded" : "home.library.collapsed"))
+            .accessibilityIdentifier("music.library.toggle")
+            if expanded {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 12)],
+                          alignment: .leading, spacing: 12) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        libraryLink(item) { libraryTile(item) }
+                            .transition(reduceMotion
+                                ? .opacity
+                                : .opacity
+                                    .combined(with: .scale(scale: 0.92, anchor: .topLeading))
+                                    .combined(with: .offset(y: 8)))
+                            .animation(reduceMotion ? libraryAnimation
+                                       : libraryAnimation.delay(Double(index) * 0.035),
+                                       value: expanded)
                     }
                 }
-                .padding(.horizontal, 2)
-                .padding(.vertical, 2)
+                .transition(.opacity)
+            } else {
+                ScrollStrip {
+                    HStack(spacing: 8) {
+                        ForEach(items.filter(\.showsCapsule)) { item in
+                            libraryLink(item) { libraryCapsule(item) }
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 2)
+                }
+                .transition(.opacity)
             }
+        }
+        .animation(libraryAnimation, value: expanded)
+    }
+
+    /// A tile/capsule's link: its route page, except MV,
+    /// which fills the search field (no MV page exists).
+    /// KubaiRowButtonStyle so a press plays the Kubai
+    /// artwork once, as on the old own rows.
+    @ViewBuilder
+    private func libraryLink<Content: View>(_ item: LibraryItem,
+                                            @ViewBuilder content: () -> Content) -> some View {
+        Group {
+            if let route = item.route {
+                NavigationLink(value: route) { content() }
+            } else {
+                Button { searchQuery = "MV" } label: { content() }
+            }
+        }
+        .buttonStyle(KubaiRowButtonStyle())
+        .accessibilityLabel(item.title)
+        .accessibilityValue(item.detail)
+        .accessibilityIdentifier("music.library.\(item.id)")
+    }
+
+    /// Kubai artwork or the system symbol on its tile, per
+    /// Icon Style — the More tiles' choice, at this size.
+    @ViewBuilder
+    private func libraryGlyph(_ item: LibraryItem, size: CGFloat) -> some View {
+        if iconStyle == .kubai {
+            GlyphTile(symbol: item.kubai, tint: item.tint, size: size)
+        } else {
+            SectionGlyph(icon: item.symbol, tint: item.tint, size: size * 0.9)
+                .frame(width: size, height: size)
         }
     }
 
-    /// The favorites glyph tint: the colour theme's accent
-    /// (Jack 2026-12-13: one app, one theme — no fixed rose).
-    private var favoritesTint: Color { viewModel.settingsStore.settings.themeAccent }
+    /// The folded form (#8106): a quiet grey capsule —
+    /// small Kubai glyph, short name, count. Text stays
+    /// primary/secondary; the glyph carries the tint.
+    private func libraryCapsule(_ item: LibraryItem) -> some View {
+        HStack(spacing: 6) {
+            libraryGlyph(item, size: 20)
+            Text(item.shortTitle)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if let count = item.count {
+                Text(count, format: .number)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(.primary.opacity(0.06)))
+        .contentShape(Capsule())
+    }
+
+    /// The expanded form (#8106): a square tile — glyph
+    /// and count on top, name and a one-line detail at
+    /// the bottom, washed in the item's theme tint the
+    /// way the More tiles are.
+    private func libraryTile(_ item: LibraryItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                libraryGlyph(item, size: 42)
+                Spacer(minLength: 0)
+                if let count = item.count {
+                    Text(count, format: .number)
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .monospacedDigit().lineLimit(1)
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+                }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Text(item.detail)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .aspectRatio(1, contentMode: .fit)
+        .background {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(LinearGradient(colors: [item.tint.opacity(0.24), item.tint.opacity(0.03)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        .contentPanel(cornerRadius: 22)
+        .contentShape(.rect(cornerRadius: 22))
+    }
 
     /// The downloads subtitle (Yingxia `MusicDownloadsLink.
     /// details`, `App/MusicDownloadsView.swift:474-483`): "%lld
@@ -2534,72 +2755,6 @@ struct AlohaHomeView: View {
         formatter.countStyle = .file
         return formatter
     }()
-
-    /// The liked-collections tile (Yingxia
-    /// `MusicLikedCollectionsLink`, App/MusicView.swift:705):
-    /// `square.stack.fill`, white, size art*0.42, semibold,
-    /// on a `Brand.rose.gradient` squircle, corner radius
-    /// art*0.3 — the collections link does NOT use
-    /// `SectionGlyph` (only the songs link does).
-    private var likedCollectionsGlyph: some View {
-        Image(systemName: "square.stack.fill")
-            .font(.system(size: 48 * 0.42, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 48, height: 48)
-            .background(favoritesTint.gradient, in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
-            .accessibilityHidden(true)
-    }
-
-    /// The liked-artists tile (Yingxia `MusicLikedArtistsLink`,
-    /// App/MusicLikedArtistsView.swift:36-42): `music.mic`, white,
-    /// size art*0.42, semibold, on a `Brand.rose.gradient`
-    /// squircle, corner radius art*0.3 — like the collections
-    /// link, it does NOT use `SectionGlyph`.
-    private var likedArtistsGlyph: some View {
-        Image(systemName: "music.mic")
-            .font(.system(size: 48 * 0.42, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 48, height: 48)
-            .background(favoritesTint.gradient, in: RoundedRectangle(cornerRadius: 48 * 0.3, style: .continuous))
-            .accessibilityHidden(true)
-    }
-
-    /// A home link row (Yingxia `MusicLikedLink` /
-    /// `MusicLikedCollectionsLink` / `MusicDownloadsLink`,
-    /// App/MusicView.swift:972, :705 and
-    /// App/MusicDownloadsView.swift:442): the glyph, title
-    /// `.headline`, subtitle `.subheadline` +
-    /// `.monospacedDigit()`, chevron `.subheadline`
-    /// semibold + `.tertiary`, vertical padding 6. The
-    /// 1.0.12–1.0.39 version was self-drawn (44pt tile,
-    /// corner radius 10, invented pink→red / blue→teal
-    /// gradients, `.subheadline` title, `.footnote`
-    /// subtitle, `.secondary` chevron) — Jack 2026-12-08
-    /// 15:48/15:54 HST. The NavigationLink around the row
-    /// already carries `.buttonStyle(.plain)`, which IS
-    /// Yingxia's `glassRow()` on iOS (see GlassKit).
-    private func homeLinkRow<Glyph: View>(glyph: Glyph, title: String, subtitle: String) -> some View {
-        HStack(spacing: 14) {
-            glyph
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .foregroundStyle(.primary)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, 6)
-        .contentShape(Rectangle())
-    }
 
     /// The continue-playing card (spec §1): 67pt cover, three
     /// lines (theme-accent "Continue playing" / title .headline /
@@ -2939,67 +3094,6 @@ private struct WhileSearching<Content: View>: View {
 
     var body: some View {
         if isSearching { content }
-    }
-}
-
-/// A saved-playlist card for the home shelf (1.0.12): first
-/// track's cover (Yingxia's rule for playlist covers), title,
-/// "N 首歌曲". Same 148pt metrics as the browse shelf cards.
-private struct PlaylistShelfCard: View {
-    let playlist: SavedPlaylist
-    let directory: URL
-    var revision = 0
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            // (1.0.99) Yingxia `PlaylistArtwork` (G1): the photo the list was given,
-            // else the first song's cover, as before. The shadow stays on the artwork
-            // itself, so a custom photo lifts off the canvas like a cover does.
-            PlaylistArtwork(playlistId: playlist.playlistId, directory: directory, size: 148, revision: revision) {
-                if let cover = playlist.tracks.first?.coverURL {
-                    // (1.0.87) The cover goes through the shared cache
-                    // (Yingxia `PosterImage`, `App/GlassKit.swift:2862`),
-                    // not a bare `AsyncImage`: a rebuilt row draws the
-                    // cached cover at once instead of re-downloading it
-                    // while the card shows the grey block.
-                    CachedCoverImage(url: cover) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.secondary.opacity(0.2)
-                    }
-                    .frame(width: 148, height: 148)
-                    .clipped()
-                    // Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:6-40):
-                    // a cover's corner radius is `max(4, size * 0.12)` —
-                    // 17.76 here. (The spec §1 "圆角 12" is the tile's
-                    // hover overlay, App/MusicMacBrowse.swift:116, not
-                    // the cover's own clip.)
-                    .clipShape(RoundedRectangle(cornerRadius: 148 * 0.12, style: .continuous))
-                } else {
-                    Image(systemName: "music.note.list")
-                        .font(.title)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 148, height: 148)
-                        .background(Color.secondary.opacity(0.2))
-                        .clipShape(RoundedRectangle(cornerRadius: 148 * 0.12, style: .continuous))
-                }
-            }
-            // The cover lifts off the canvas, as Yingxia's
-            // shelf tile does (`MusicCollectionTile`,
-            // App/MusicMacBrowse.swift: `.shadow(color:
-            // .black.opacity(0.12), radius: 6, y: 3)`).
-            .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(AlohaContentText.display(playlist.displayTitle))
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .frame(width: 148, alignment: .top)
     }
 }
 
