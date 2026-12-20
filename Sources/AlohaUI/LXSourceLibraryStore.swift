@@ -69,6 +69,14 @@ struct LXAllInstallResult: Equatable, Sendable {
     var failed: Int = 0
 }
 
+/// One source's latency check (Coda `CustomSourceStore.Latency`,
+/// CustomSourceStore.swift:40-44); not stored.
+enum LXLatency: Equatable {
+    case measuring
+    case measured(milliseconds: Int)
+    case failed(String)
+}
+
 struct LXUpdateCheckResult: Equatable, Sendable {
     var updated: Int = 0
     var upToDate: Int = 0
@@ -99,6 +107,11 @@ final class LXSourceLibraryStore: ObservableObject {
     private var updateCheckTask: Task<LXUpdateCheckResult, Never>?
     private var installAllTask: Task<LXAllInstallResult, Never>?
     @Published private(set) var installingAll = false
+    /// Last latency check per source (Coda
+    /// CustomSourceStore.swift:67-68).
+    @Published private(set) var latencies: [String: LXLatency] = [:]
+    private var latencyTasks: [String: Task<Void, Never>] = [:]
+    var isMeasuringLatency: Bool { latencies.values.contains(.measuring) }
     /// Whether the once-per-launch startup check already ran.
     private var didRunStartupUpdateCheck = false
 
@@ -409,11 +422,166 @@ final class LXSourceLibraryStore: ObservableObject {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    // MARK: Latency (Coda CustomSourceStore.swift:203-235,
+    // CustomAudioSource.swift:670-728)
+
+    /// Measures every enabled script. Only runs when the user
+    /// asks: each check is a real request to the script's
+    /// service (Coda CustomSourceStore.swift:207-211).
+    func measureLatencies() {
+        for source in sources where source.enabled {
+            measureLatency(source)
+        }
+    }
+
+    @discardableResult
+    func measureLatency(_ source: LXSource) -> Task<Void, Never>? {
+        if let running = latencyTasks[source.id] { return running }
+        guard source.enabled else { return nil }
+        latencies[source.id] = .measuring
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result: LXLatency
+            do {
+                result = .measured(milliseconds: try await self.measureLatency(of: source))
+            } catch is CancellationError {
+                return
+            } catch {
+                result = .failed(Self.latencyReason(error))
+            }
+            guard !Task.isCancelled else { return }
+            self.latencyTasks[source.id] = nil
+            self.latencies[source.id] = result
+        }
+        latencyTasks[source.id] = task
+        return task
+    }
+
+    /// Milliseconds from asking the script for an address to
+    /// the first audio bytes, on the first platform that
+    /// answers (Coda CustomAudioSource.swift:683-728). The
+    /// test song is Coda's: Beyond《海阔天空》, NetEase
+    /// 347230 (CustomAudioSource.swift:672-680); other
+    /// platforms find it in Aloha's catalog first, untimed,
+    /// as Coda's own song search is untimed. Platform order
+    /// follows Coda's searchable order wy/tx/kw/mg
+    /// (CustomAudioSource.swift:17; kg/qs have no Aloha
+    /// catalog). Standard tier, as Coda asks.
+    private func measureLatency(of source: LXSource) async throws -> Int {
+        let platforms: [MusicPlatform] = [.netease, .qq, .kuwo, .migu]
+            .filter { source.platforms.contains($0) }
+        guard !platforms.isEmpty else {
+            throw SourceError.invalidResponse(L.string("lx.latency.noPlatform"))
+        }
+        var firstError: Error?
+        for platform in platforms {
+            try Task.checkCancellation()
+            do {
+                guard let key = LXSourceKey.key(for: platform),
+                      let quality = LXSourceInfo.qualityFor(
+                        requested: .standard,
+                        declared: source.declaredQualities(for: key))
+                else { continue }
+                let track = try await Self.latencyTrack(platform)
+                let clock = ContinuousClock()
+                let start = clock.now
+                let address = try await runtime.musicUrl(
+                    source: source, key: key, quality: quality,
+                    musicInfo: LXMusicInfo.build(track: track, platform: platform))
+                guard let url = URL(string: address), url.host != nil else {
+                    throw SourceError.invalidResponse(L.string("lx.latency.badAddress"))
+                }
+                try await Self.probeFirstBytes(url)
+                let elapsed = (clock.now - start).components
+                return max(1, Int(elapsed.seconds * 1000
+                    + elapsed.attoseconds / 1_000_000_000_000_000))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if firstError == nil {
+                    firstError = SourceError.invalidResponse(
+                        "\(L.platformName(platform)) \(Self.latencyReason(error))")
+                }
+            }
+        }
+        throw firstError ?? SourceError.noResource
+    }
+
+    /// The test song on one platform. NetEase is Coda's known
+    /// id; the rest search Aloha's catalog for the same
+    /// recording (title + artist + near duration).
+    private static func latencyTrack(_ platform: MusicPlatform) async throws -> PlaylistTrack {
+        if platform == .netease {
+            return PlaylistTrack(
+                videoId: "347230", title: "海阔天空", artist: "Beyond",
+                durationSeconds: 326, source: .netease,
+                catalogIDs: [.netease: "347230"], album: "海阔天空")
+        }
+        let tracks = try await AlohaChannelPlugin.searchTracks(
+            platform, query: "海阔天空 Beyond", limit: 20)
+        let match = tracks.first {
+            $0.title.contains("海阔天空")
+                && ($0.artist ?? "").localizedCaseInsensitiveContains("Beyond")
+        } ?? tracks.first { $0.title.contains("海阔天空") }
+        guard let match else { throw SourceError.noResource }
+        return match
+    }
+
+    /// First audio bytes of the resolved address (Coda
+    /// `audioFile` probe, CustomAudioSource.swift:702-706):
+    /// a ranged request, retried unranged when refused; a
+    /// definite refusal or non-audio answer fails the check.
+    private static func probeFirstBytes(_ url: URL) async throws {
+        for ranged in [true, false] {
+            var request = URLRequest(url: url, timeoutInterval: 8)
+            if ranged { request.setValue("bytes=0-41", forHTTPHeaderField: "Range") }
+            request.setValue(
+                "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36",
+                forHTTPHeaderField: "User-Agent")
+            let session = URLSession(configuration: .ephemeral)
+            guard let (bytes, response) = try? await session.bytes(for: request),
+                  let http = response as? HTTPURLResponse else {
+                throw SourceError.invalidResponse(L.string("lx.latency.noData"))
+            }
+            if (200...299).contains(http.statusCode) {
+                let type = http.mimeType?.lowercased() ?? ""
+                if type == "text/html" || type == "application/json" {
+                    throw SourceError.invalidResponse(L.string("lx.latency.notAudio"))
+                }
+                for try await _ in bytes { return }
+                throw SourceError.invalidResponse(L.string("lx.latency.noData"))
+            }
+            if ranged, (400...499).contains(http.statusCode) { continue }
+            throw SourceError.invalidResponse(
+                String(format: L.string("lx.latency.http"), http.statusCode))
+        }
+    }
+
+    /// Failure text for the row. A script's own error text is
+    /// never surfaced (it may carry API addresses or keys —
+    /// JSCSourceRuntime.musicUrl), so reasons stay generic.
+    private static func latencyReason(_ error: Error) -> String {
+        if let sourceError = error as? SourceError {
+            switch sourceError {
+            case .invalidResponse(let detail): return detail
+            case .timeout: return L.string("lx.latency.timeout")
+            case .authRequired: return L.string("lx.latency.auth")
+            case .noChannels: return L.string("lx.latency.loadFailed")
+            default: return L.string("lx.latency.resolveFailed")
+            }
+        }
+        return L.string("lx.latency.resolveFailed")
+    }
+
+
     // MARK: Management
 
     func setEnabled(_ source: LXSource, enabled: Bool) async {
         sources = (try? await library.setEnabled(id: source.id, enabled: enabled)) ?? sources
         if !enabled {
+            latencyTasks[source.id]?.cancel()
+            latencyTasks[source.id] = nil
+            latencies[source.id] = nil
             await runtime.drop(sourceID: source.id)
         } else if let script = await library.scriptText(source.id) {
             _ = try? await runtime.load(source: source, script: script)
@@ -444,6 +612,9 @@ final class LXSourceLibraryStore: ObservableObject {
     }
 
     func remove(_ source: LXSource) async {
+        latencyTasks[source.id]?.cancel()
+        latencyTasks[source.id] = nil
+        latencies[source.id] = nil
         await runtime.drop(sourceID: source.id)
         sources = (try? await library.remove(id: source.id)) ?? sources
     }

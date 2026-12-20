@@ -2092,3 +2092,17 @@
 "coda.selectAll" = "全选";
 
 "coda.deselectAll" = "取消全选";
+
+"lx.latency" = "检测延迟";
+"lx.latency.measuring" = "正在检测延迟…";
+"lx.latency.failed" = "检测失败";
+"lx.latency.ms" = "延迟 %d 毫秒";
+"lx.latency.noPlatform" = "脚本不支持可匹配的平台";
+"lx.latency.badAddress" = "返回的播放地址无效";
+"lx.latency.noData" = "音频服务器没有返回数据";
+"lx.latency.notAudio" = "返回的不是音频文件";
+"lx.latency.http" = "播放地址已失效（HTTP %d）";
+"lx.latency.timeout" = "请求超时";
+"lx.latency.auth" = "需要密钥";
+"lx.latency.loadFailed" = "脚本加载失败";
+"lx.latency.resolveFailed" = "播放地址解析失败";

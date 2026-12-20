@@ -2092,3 +2092,17 @@
 "coda.selectAll" = "Select All";
 
 "coda.deselectAll" = "Deselect All";
+
+"lx.latency" = "Check Latency";
+"lx.latency.measuring" = "Checking latency…";
+"lx.latency.failed" = "Check failed";
+"lx.latency.ms" = "Latency %d ms";
+"lx.latency.noPlatform" = "Script supports no matchable platform";
+"lx.latency.badAddress" = "Returned playback address is invalid";
+"lx.latency.noData" = "Audio server returned no data";
+"lx.latency.notAudio" = "Returned file is not audio";
+"lx.latency.http" = "Playback address expired (HTTP %d)";
+"lx.latency.timeout" = "Request timed out";
+"lx.latency.auth" = "A key is required";
+"lx.latency.loadFailed" = "Script failed to load";
+"lx.latency.resolveFailed" = "Could not resolve a playback address";

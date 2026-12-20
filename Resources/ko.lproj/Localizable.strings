@@ -2065,3 +2065,17 @@
 "coda.selectAll" = "모두 선택";
 
 "coda.deselectAll" = "선택 해제";
+
+"lx.latency" = "지연 측정";
+"lx.latency.measuring" = "지연 측정 중…";
+"lx.latency.failed" = "측정 실패";
+"lx.latency.ms" = "지연 %d밀리초";
+"lx.latency.noPlatform" = "스크립트가 지원하는 플랫폼이 없습니다";
+"lx.latency.badAddress" = "반환된 재생 주소가 유효하지 않습니다";
+"lx.latency.noData" = "오디오 서버가 데이터를 반환하지 않았습니다";
+"lx.latency.notAudio" = "반환된 파일이 오디오가 아닙니다";
+"lx.latency.http" = "재생 주소가 만료되었습니다(HTTP %d)";
+"lx.latency.timeout" = "요청 시간 초과";
+"lx.latency.auth" = "키가 필요합니다";
+"lx.latency.loadFailed" = "스크립트 로드 실패";
+"lx.latency.resolveFailed" = "재생 주소를 확인할 수 없습니다";

@@ -2065,3 +2065,17 @@
 "coda.selectAll" = "すべて選択";
 
 "coda.deselectAll" = "選択を解除";
+
+"lx.latency" = "遅延を測定";
+"lx.latency.measuring" = "遅延を測定中…";
+"lx.latency.failed" = "測定失敗";
+"lx.latency.ms" = "遅延 %d ミリ秒";
+"lx.latency.noPlatform" = "スクリプトが対応プラットフォームを持ちません";
+"lx.latency.badAddress" = "返された再生アドレスが無効です";
+"lx.latency.noData" = "オーディオサーバーからデータが返りません";
+"lx.latency.notAudio" = "返されたのはオーディオファイルではありません";
+"lx.latency.http" = "再生アドレスが無効です（HTTP %d）";
+"lx.latency.timeout" = "リクエストがタイムアウトしました";
+"lx.latency.auth" = "キーが必要です";
+"lx.latency.loadFailed" = "スクリプトの読み込みに失敗しました";
+"lx.latency.resolveFailed" = "再生アドレスを解決できませんでした";

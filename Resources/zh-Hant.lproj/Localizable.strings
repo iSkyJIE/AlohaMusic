@@ -2065,3 +2065,17 @@
 "coda.selectAll" = "全選";
 
 "coda.deselectAll" = "取消全選";
+
+"lx.latency" = "檢測延遲";
+"lx.latency.measuring" = "正在檢測延遲…";
+"lx.latency.failed" = "檢測失敗";
+"lx.latency.ms" = "延遲 %d 毫秒";
+"lx.latency.noPlatform" = "腳本不支援可匹配的平台";
+"lx.latency.badAddress" = "返回的播放地址無效";
+"lx.latency.noData" = "音訊伺服器沒有返回資料";
+"lx.latency.notAudio" = "返回的不是音訊檔案";
+"lx.latency.http" = "播放地址已失效（HTTP %d）";
+"lx.latency.timeout" = "請求逾時";
+"lx.latency.auth" = "需要金鑰";
+"lx.latency.loadFailed" = "腳本載入失敗";
+"lx.latency.resolveFailed" = "播放地址解析失敗";
