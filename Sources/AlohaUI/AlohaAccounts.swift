@@ -413,8 +413,9 @@ final class AlohaAggregateMode: ObservableObject {
         }
     }
 
-    /// Group card (原始 aloha-channels, Jack 2026-12-12):
-    /// one card toggles every source of the plugin together,
+    /// Toggle several guest sources together (the
+    /// 默认音源 使用此音源 switch in 推荐音源， Jack
+    /// 2026-12-19; formerly its account group card),
     /// guest semantics as in `toggle` above.
     func setUsingGuest(_ sources: [String], on: Bool) {
         if on {
@@ -509,27 +510,22 @@ struct AlohaAccountCardsSection: View {
     /// (Jack 2026-12-18: 横屏宽屏卡片太长, 分两列).
     @State private var sectionWidth: CGFloat = 0
 
-    /// Card entries: 原始 (aloha-channels) collapses its
-    /// five sources into ONE card (Jack 2026-12-12); every
-    /// other plugin keeps one card per source.
+    /// Card entries: one card per platform source. The
+    /// 默认音源 plugin (aloha-channels) is parse-only and
+    /// gets NO account card (Jack 2026-12-19: 账户卡片不再
+    /// 出现它，它只是解析）; its channels live under
+    /// 音乐类 推荐音源， where 使用此音源 still toggles it.
     private struct CardEntry: Identifiable {
         let plugin: AlohaInstalledPlugin
         let sources: [AlohaPluginManifest.Source]
-        var id: String { sources.count == 1 && plugin.id != "aloha-channels" ? sources[0].id : plugin.id }
-        var isGroup: Bool { plugin.id == "aloha-channels" }
+        var id: String { sources[0].id }
     }
 
     private var cardEntries: [CardEntry] {
         let needle = query.trimmingCharacters(in: .whitespaces)
         var entries: [CardEntry] = []
-        for entry in manager.cardSources {
-            if entry.plugin.id == "aloha-channels",
-               let index = entries.firstIndex(where: { $0.plugin.id == "aloha-channels" }) {
-                entries[index] = CardEntry(plugin: entries[index].plugin,
-                                           sources: entries[index].sources + [entry.source])
-            } else {
-                entries.append(CardEntry(plugin: entry.plugin, sources: [entry.source]))
-            }
+        for entry in manager.cardSources where entry.plugin.id != "aloha-channels" {
+            entries.append(CardEntry(plugin: entry.plugin, sources: [entry.source]))
         }
         // User card order first (Coda aggregate.order);
         // entries never moved keep registry order after.
@@ -560,9 +556,7 @@ struct AlohaAccountCardsSection: View {
                         : [GridItem(.flexible(), spacing: 12, alignment: .top)],
                       alignment: .leading, spacing: 12) {
                 ForEach(cardEntries) { entry in
-                    if entry.isGroup {
-                        groupCard(entry)
-                    } else if let source = entry.sources.first {
+                    if let source = entry.sources.first {
                         card(source)
                     }
                 }
@@ -684,44 +678,6 @@ struct AlohaAccountCardsSection: View {
         guard target != index else { return }
         ids.swapAt(index, target)
         withAnimation(.easeInOut(duration: 0.2)) { aggregate.setCardOrder(ids) }
-    }
-
-    /// 映匣 group card (Jack 2026-12-17: 账户类官方源改为
-    /// 映匣): the card name is 映匣 whatever the installed
-    /// plugin build still calls itself, first source's
-    /// palette; on only while all its sources are used,
-    /// tap switches them together. No login (the sources
-    /// carry no auth@1), so no login/remove menu.
-    @ViewBuilder
-    private func groupCard(_ entry: CardEntry) -> some View {
-        let ids = entry.sources.map(\.id)
-        let isOn = ids.allSatisfy { aggregate.isUsing($0, signedIn: false, noAuth: true) }
-        let yingxiaName = AlohaPluginManifest.Text(L.string("sources.official"))
-        let display = AlohaPluginManifest.Source(
-            id: entry.plugin.id, name: yingxiaName,
-            shortName: yingxiaName,
-            mark: entry.sources.first?.mark, requires: [])
-        Button {
-            aggregate.setUsingGuest(ids, on: !isOn)
-        } label: {
-            AlohaAccountSwitcherCard(source: display, record: nil, isOn: isOn,
-                                     validity: .unknown,
-                                     accent: settingsStore.settings.themeAccent,
-                                     amber: settingsStore.settings.themeAmber)
-        }
-        .buttonStyle(AlohaAccountCardButtonStyle())
-        .contextMenu {
-            Button(isOn ? L.string("accounts.disablePlatform") : L.string("accounts.enablePlatform"),
-                   menuIcon: isOn ? "minus" : "checkmark") {
-                aggregate.setUsingGuest(ids, on: !isOn)
-            }
-            moveButtons(entry.id)
-        }
-        .accessibilityIdentifier("accounts." + entry.plugin.id)
-        .accessibilityLabel(L.string("sources.official"))
-        .accessibilityValue(isOn ? L.string("accounts.enabled") : L.string("accounts.disabled"))
-        .accessibilityHint(isOn ? L.string("accounts.hint.disable") : L.string("accounts.hint.enable"))
-        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : [.isButton])
     }
 
     private struct LoginRequest: Identifiable {

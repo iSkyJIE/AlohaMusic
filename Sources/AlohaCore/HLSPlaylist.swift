@@ -190,11 +190,34 @@ public enum HLSPlaylist {
 
     /// Segment files keep a real media extension; disguised ones
     /// (.png, .jpg, none) are MPEG-TS — Yingxia `segmentExtension`
-    /// (`DownloadTransfer.swift:1177-1183`).
+    /// (`DownloadTransfer.swift:1177-1183`). One exception, and it
+    /// is the whole saved-public-playlist failure (Jack
+    /// 2026-12-20, Hawaii, no proxy needed -- direct play died
+    /// anyway): YouTube's HLS audio renditions (itag 233/234)
+    /// serve packed audio -- ID3-tagged ADTS AAC behind an
+    /// extensionless signed CDN address (verified live: segment
+    /// head `ID3`, ADTS sync `fff1` after the tag). Naming those
+    /// parts `.ts` (and serving them `video/mp2t`) makes
+    /// AVPlayer parse AAC as MPEG-TS and the item dies on mount,
+    /// while the origin address (no extension, octet-stream)
+    /// plays. Packed-audio segments must carry `.aac`.
     static func segmentExtension(_ url: URL, fallback: String) -> String {
         let value = url.pathExtension.lowercased()
-        return ["ts", "m4s", "mp4", "m4a", "m4v", "aac", "mp3", "cmfv", "cmfa", "vtt", "webvtt"].contains(value)
-            ? value : fallback
+        if ["ts", "m4s", "mp4", "m4a", "m4v", "aac", "mp3", "cmfv", "cmfa", "vtt", "webvtt"].contains(value) {
+            return value
+        }
+        if isYouTubePackedAudio(url) { return "aac" }
+        return fallback
+    }
+
+    /// A YouTube HLS audio-rendition segment: the itag rides in
+    /// the address path (`/itag/233/`, `/itag/234/`), and both
+    /// renditions are packed AAC, never MPEG-TS.
+    static func isYouTubePackedAudio(_ url: URL) -> Bool {
+        let parts = url.pathComponents
+        guard let index = parts.firstIndex(of: "itag"),
+              index + 1 < parts.count else { return false }
+        return parts[index + 1] == "233" || parts[index + 1] == "234"
     }
 
     /// `length[@offset]`, from EXT-X-BYTERANGE or a BYTERANGE

@@ -296,6 +296,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         // load failures in health, and extensions ask LX sources
         // through the bridge.
         lxSources.health = healthStore
+        AlohaPluginManager.shared.linkLXSources(lxSources)
         extSources.lxBridge = ExtLXBridge(lxSources: lxSources)
         let historyStore = PlaybackHistoryStore(directory: context.storage.dataDirectory)
         let lyricsStore = LyricsStore(mirror: LyricsMirrorStore(directory: context.storage.dataDirectory),

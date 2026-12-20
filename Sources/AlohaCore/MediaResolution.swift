@@ -51,12 +51,16 @@ public struct ResolvedMedia: Sendable {
     public let progressiveAudioURL: URL?
     public let hlsMasterURL: URL?
     public let trueDurationSeconds: Double?
+    /// Which direct client answered (YouTube plugin
+    /// `directClient`), for the dead-item diagnostic line.
+    public let diagnostic: String?
 
-    public init(audio: AudioSource, progressiveAudioURL: URL?, hlsMasterURL: URL?, trueDurationSeconds: Double?) {
+    public init(audio: AudioSource, progressiveAudioURL: URL?, hlsMasterURL: URL?, trueDurationSeconds: Double?, diagnostic: String? = nil) {
         self.audio = audio
         self.progressiveAudioURL = progressiveAudioURL
         self.hlsMasterURL = hlsMasterURL
         self.trueDurationSeconds = trueDurationSeconds
+        self.diagnostic = diagnostic
     }
 }
 

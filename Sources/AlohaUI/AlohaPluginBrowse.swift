@@ -435,6 +435,23 @@ extension AlohaPluginSong {
     /// plugin provider; qq/netease ids ride along so the
     /// existing channels can answer too.
     var playlistTrack: PlaylistTrack {
+        // A YouTube song is a YouTube track, full stop: as
+        // `.ext` it went through the channel resolver --
+        // probe, companion title matching, the lot -- and
+        // Jack read that as matching-platform playback, not
+        // direct YouTube (2026-12-20). `.youtube` with the
+        // bare videoId takes the direct branch first; title
+        // matching stays as the fallback when direct fails
+        // (Jack 2026-12-20: 匹配不能去除).
+        if provider == "youtube" {
+            return PlaylistTrack(
+                videoId: id, title: title,
+                artist: artists.isEmpty ? nil : artists,
+                durationSeconds: duration > 0 ? duration : nil,
+                coverURLString: coverURL?.absoluteString,
+                source: .youtube,
+                album: album.isEmpty ? nil : album)
+        }
         var catalogIDs: [MusicPlatform: String] = [.ext: provider + "\u{1}" + id]
         if provider == "qq" || provider == "aloha-qq" { catalogIDs[.qq] = id }
         if provider == "netease" || provider == "aloha-netease" { catalogIDs[.netease] = id }
@@ -461,10 +478,25 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
     func resolve(_ songID: String, platform _: MusicPlatform,
                  quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
         let parts = songID.split(separator: "\u{1}", maxSplits: 1).map(String.init)
-        guard parts.count == 2, parts[0] == platform.provider,
-              let song = AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1]) else {
+        guard parts.count == 2, parts[0] == platform.provider else {
             throw SourceError.noResource
         }
+        // The registry is in-memory only: a persisted .ext
+        // track (liked / local playlist / restored queue)
+        // after a relaunch has no registered song, and
+        // throwing noResource here meant the plugin was
+        // never asked -- a whole saved public playlist
+        // unplayable (Jack 2026-12-20). The id in the
+        // catalog ID is the plugin's own song id, so
+        // synthesize the record the plugin needs (the
+        // YouTube plugin reads data.videoId / id).
+        let song = AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1])
+            ?? AlohaPluginSong(
+                id: parts[1], title: "", artists: "", album: "",
+                coverURL: nil, duration: 0, fee: 0,
+                data: parts[0] == "youtube"
+                    ? ["videoId": .string(parts[1])] : [:],
+                provider: parts[0])
         return try await stream(song, quality: quality)
     }
 
@@ -563,7 +595,8 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
         let address = value["hlsAudioUrl"]?.string ?? value["url"]?.string
         guard let address,
               let url = URL(string: address) ?? AlohaPluginURL.url(address) else {
-            throw SourceError.noResource
+            throw AlohaPluginError.host(
+                "no-url", "插件未返回播放地址（\(platform.provider)）")
         }
         var headers: [String: String] = [:]
         if let raw = value["headers"]?.object {
@@ -638,7 +671,8 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
             timeout: runtime.streamTimeout(source: sourceID))
         guard let address = value["url"]?.string,
               let url = URL(string: address) ?? AlohaPluginURL.url(address) else {
-            throw SourceError.noResource
+            throw AlohaPluginError.host(
+                "no-url", "插件未返回播放地址（\(sourceID)）")
         }
         var headers: [String: String] = [:]
         if let raw = value["headers"]?.object {
@@ -707,9 +741,19 @@ enum AlohaYouTubePlugin {
             "playback.audio@1", "getAudioSource", AlohaPluginModels.json(song),
             .string(preferHighQuality ? "exhigh" : "standard"))
         guard let address = value["url"]?.string, let url = URL(string: address) else {
-            throw SourceError.noResource
+            // Not noResource: that line ("这个渠道没有这首歌
+            // 的音频") masked a plugin answer with no
+            // address in it (Jack 2026-12-20).
+            throw AlohaPluginError.host(
+                "no-url", "YouTube 插件未返回播放地址")
         }
+        // The video slot: HLS master, or a direct muxed
+        // file (video+audio) under videoUrl/muxedUrl — the
+        // MV leg plays either; the progressive AAC alone
+        // is audio-only and never counts as a video.
         let hlsMaster = value["hlsUrl"]?.string.flatMap(URL.init(string:))
+            ?? value["videoUrl"]?.string.flatMap(URL.init(string:))
+            ?? value["muxedUrl"]?.string.flatMap(URL.init(string:))
         let progressive = value["progressiveUrl"]?.string.flatMap(URL.init(string:))
         // HLS-first, as the built-in was (InnerTubeClient
         // resolveMediaAttempt: master -> default audio
@@ -728,7 +772,8 @@ enum AlohaYouTubePlugin {
                 ?? (isHLS ? .hls(url) : .progressive(url, itag: 140)),
             progressiveAudioURL: progressive,
             hlsMasterURL: hlsMaster,
-            trueDurationSeconds: value["durationMs"]?.double.map { $0 / 1000 })
+            trueDurationSeconds: value["durationMs"]?.double.map { $0 / 1000 },
+            diagnostic: value["directClient"]?.string)
     }
 
     static func fetchPlaylist(playlistId: String, sourceInput: String) async throws -> SavedPlaylist {
@@ -4762,6 +4807,7 @@ struct AlohaExploreView: View {
     @ObservedObject private var manager = AlohaPluginManager.shared
     @ObservedObject private var aggregate = AlohaAggregateMode.shared
     @ObservedObject private var state: AlohaExploreSearchState
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var searchFocused: Bool
     private var searchText: String {
         get { state.searchText } nonmutating set { state.searchText = newValue }
@@ -5041,12 +5087,22 @@ struct AlohaExploreView: View {
     }
 
     /// End text input before replacing the query, then search
-    /// at once (SearchView.swift:518-522).
+    /// at once (SearchView.swift:528-535: Coda also sets the
+    /// session query explicitly, so the search runs even if
+    /// the field's input session keeps its own text). Aloha's
+    /// search is driven by searchText alone, so the keyword
+    /// is applied on the next runloop turn, after the field
+    /// has resigned: setting it synchronously let the ending
+    /// input session write its old text back over the chip
+    /// word, and the tap searched nothing (Jack 2026-12-19,
+    /// 沉浸 global search).
     private func applyKeyword(_ keyword: String) {
         searchFocused = false
-        immediateSearch = true
-        searchText = keyword
-        searchNonce += 1
+        DispatchQueue.main.async {
+            immediateSearch = true
+            searchText = keyword
+            searchNonce += 1
+        }
     }
 
     /// Debounce 250ms, limit 8, current word filtered out
@@ -5077,20 +5133,67 @@ struct AlohaExploreView: View {
         searchKeywords = Array(merged.prefix(8))
     }
 
-    /// Scope segmented picker (SearchView.swift:524-534):
-    /// 综合 + platform short names.
+    /// Scope row (SearchView.swift:537-548): 综合 +
+    /// platform short names in Coda's segmented form. A
+    /// segmented Picker never scrolls — it compresses and
+    /// truncates its segments to the screen width, so with
+    /// many platforms the later ones cannot be reached
+    /// (Jack 2026-12-19). The same segmented track is
+    /// therefore laid out at its natural width inside a
+    /// horizontal scroller, like the keyword chips above
+    /// it (SearchView.swift:500-515), and the selected
+    /// segment is scrolled into view.
     private var scopePicker: some View {
-        Picker("", selection: $state.scopeProvider) {
-            Text(L.string("coda.search.all")).tag("")
-            ForEach(platforms, id: \.provider) { platform in
-                Text(platform.descriptor.shortName).tag(platform.provider)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    scopeSegment(title: L.string("coda.search.all"), provider: "")
+                    ForEach(platforms, id: \.provider) { platform in
+                        scopeSegment(title: platform.descriptor.shortName,
+                                     provider: platform.provider)
+                    }
+                }
+                .padding(2)
+                .background(Color.primary.opacity(0.08), in: Capsule())
+                .padding(.horizontal, inset)
+            }
+            .scrollClipDisabled()
+            .onAppear { proxy.scrollTo(scopeScrollID(scopeProvider), anchor: .center) }
+            .onChange(of: scopeProvider) { _, newValue in
+                withAnimation(.snappy) {
+                    proxy.scrollTo(scopeScrollID(newValue), anchor: .center)
+                }
             }
         }
-        .pickerStyle(.segmented)
-        .tint(accent)
-        .labelsHidden()
-        .padding(.horizontal, inset)
         .accessibilityIdentifier("searchScopePicker")
+    }
+
+    private func scopeScrollID(_ provider: String) -> String {
+        provider.isEmpty ? "scope-all" : "scope-\(provider)"
+    }
+
+    private func scopeSegment(title: String, provider: String) -> some View {
+        let selected = scopeProvider == provider
+        return Button {
+            withAnimation(.snappy) { scopeProvider = provider }
+        } label: {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 28)
+                .background(selected
+                            ? (colorScheme == .dark ? Color(white: 0.32) : Color.white)
+                            : Color.clear,
+                            in: Capsule())
+                .shadow(color: selected ? Color.black.opacity(0.12) : .clear,
+                        radius: 2, y: 1)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .id(scopeScrollID(provider))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -5342,7 +5445,6 @@ struct AlohaExploreView: View {
     private func performSearch() async {
         let keyword = trimmedQuery
         let scope = scopeProvider
-        let generation = searchGeneration
         guard !keyword.isEmpty else { return }
         searching = true
         let targets = scope.isEmpty ? platforms
@@ -5370,7 +5472,15 @@ struct AlohaExploreView: View {
             }
         }
         let host = await hostTask.value
-        guard generation == searchGeneration, keyword == trimmedQuery,
+        // Keyword + scope identify the current search. The
+        // generation counter also bumps in onChange(of:
+        // searchText), which a chip tap triggers together
+        // with the immediate search: comparing it here could
+        // discard that search's results and leave `searching`
+        // set forever (skeleton never clears, Jack
+        // 2026-12-19). A stale answer for a superseded query
+        // or scope still fails the two checks below.
+        guard keyword == trimmedQuery,
               scope == scopeProvider else { return }
         let ordered = targets.compactMap { byProvider[$0.provider] }
         var seenSongs = Set<String>()
@@ -6903,6 +7013,15 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var onToggleSaved: () -> Void = {}
     var canPlay = true
     var onPlay: () -> Void = {}
+    /// Coda leadingMenu slot left of Play
+    /// (PlaylistDetailHero.swift:437-517 leadingMenu,
+    /// TrackListScrollView.swift:618-620
+    /// DownloadTasksButton): a 56 glass circle; nil hides it.
+    var leadingIcon: String? = nil
+    var leadingBadge = 0
+    var leadingBadgeColor: Color = .primary
+    var leadingAccessibilityLabel: String? = nil
+    var onLeading: () -> Void = {}
     var showsActions = true
     let accent: Color
     @ViewBuilder var more: () -> More
@@ -7058,6 +7177,35 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 .disabled(!canSave)
                 .opacity(canSave ? 1 : 0.4)
                 .accessibilityLabel(saveAccessibilityLabel ?? L.string(isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist"))
+            }
+
+            if let leadingIcon {
+                Button { onLeading() } label: {
+                    Image(systemName: leadingIcon)
+                        .font(.title2.weight(.semibold))
+                        .frame(width: 56, height: 56)
+                        .glassSurface(.regular.interactive(), in: Circle())
+                        .contentShape(Circle())
+                        .overlay(alignment: .topTrailing) {
+                            // DownloadTasksButton badge
+                            // (TrackListScrollView.swift:686-699):
+                            // caption semibold monospacedDigit
+                            // white, min 18, accent capsule,
+                            // offset (2,-2), 99+ cap.
+                            if leadingBadge > 0 {
+                                Text(leadingBadge > 99 ? "99+" : "\(leadingBadge)")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .frame(minWidth: 18, minHeight: 18)
+                                    .background(leadingBadgeColor, in: Capsule())
+                                    .offset(x: 2, y: -2)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(leadingAccessibilityLabel ?? "")
+                .accessibilityIdentifier("download-tasks")
             }
 
             Button { onPlay() } label: {
@@ -9376,7 +9524,7 @@ struct AlohaDetailArtworkBackground: ViewModifier {
                 }
             }
             .environment(\.colorScheme, enabled ? (foregroundScheme ?? systemScheme) : systemScheme)
-            .modifier(AlohaLegacyBarColorScheme(scheme: enabled ? (foregroundScheme ?? systemScheme) : systemScheme))
+            .modifier(AlohaBarColorScheme(scheme: enabled ? (foregroundScheme ?? systemScheme) : systemScheme))
             .task(id: "\(artworkURL?.absoluteString ?? ""):\(enabled)") {
                 guard enabled, let url = artworkURL else { return }
                 let provider = AlohaDetailArtworkProvider.shared
@@ -9420,17 +9568,19 @@ struct AlohaDetailArtworkBackground: ViewModifier {
 }
 
 /// Coda `LegacyBarColorScheme` (DetailArtworkBackground
-/// .swift:205-227): before iOS 26 the bars follow the
-/// artwork verdict; Liquid Glass picks from beneath.
-private struct AlohaLegacyBarColorScheme: ViewModifier {
+/// .swift:205-227), with its iOS 26 gate removed: Coda
+/// leaves the bars to Liquid Glass there, but on Jack's
+/// device the glass did not pick from the artwork
+/// beneath — the MV page showed white rows on a black
+/// ground under a black 「MV」 navigation title
+/// (2026-12-19), because the environment scheme above
+/// recolours the content while the toolbar, outside it,
+/// kept the system scheme. The bars therefore follow
+/// the artwork verdict on every iOS version.
+private struct AlohaBarColorScheme: ViewModifier {
     let scheme: ColorScheme
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.toolbarColorScheme(scheme, for: .navigationBar, .tabBar)
-        }
+        content.toolbarColorScheme(scheme, for: .navigationBar, .tabBar)
     }
 }

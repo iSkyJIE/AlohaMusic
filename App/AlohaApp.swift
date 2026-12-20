@@ -871,8 +871,7 @@ private struct AlohaMainNavigation: View {
         case .history: HistoryAllView(viewModel: viewModel)
         case .favorites: AlohaCollectionsRootView(viewModel: viewModel)
         case .cache:
-            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                               player: viewModel.player, viewModel: viewModel)
+            AlohaDownloadsEntryView(viewModel: viewModel)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)
@@ -933,8 +932,7 @@ private struct AlohaMainNavigation: View {
             }
         case .cache:
             tabStack(path: pathBinding(.cache)) {
-                MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                                   player: viewModel.player, viewModel: viewModel)
+                AlohaDownloadsEntryView(viewModel: viewModel)
             }
         case .recommend:
             tabStack(path: pathBinding(.recommend)) { AlohaRecommendView(viewModel: viewModel) }
@@ -1120,8 +1118,7 @@ private struct AppMorePage: View {
         case .search: AppSearchPage(viewModel: viewModel)
         case .history: HistoryAllView(viewModel: viewModel)
         case .favorites: AlohaCollectionsRootView(viewModel: viewModel)
-        case .cache: MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                                         player: viewModel.player, viewModel: viewModel)
+        case .cache: AlohaDownloadsEntryView(viewModel: viewModel)
         // Overflow sections keep their real pages (Jack
         // 2026-12-11 22:16 HST: My Playlists from More was a
         // blank page — this switch returned EmptyView for

@@ -374,23 +374,33 @@ struct CodaPlayerSkinView: View {
                 // dismisses by drag/handle only.
                 .overlay(alignment: .top) { dismissIndicator(size: geo.size) }
                 .overlay(alignment: .top) {
-                    if let toast = toasts.current {
-                        Text(toast.message)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 9)
-                            .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
-                            .frame(maxWidth: 460)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 48)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                    // Coda surfaces playback failure as a top
+                    // toast (PlayerService.swift:961,978,1035
+                    // ToastCenter.show; ToastView
+                    // MainWindow.swift:1192-1205, ToastOverlay
+                    // :1210-1228 hosted by the now-playing page
+                    // itself). Aloha's failure lives in
+                    // player.errorKey — the same copy the
+                    // standard player's status row shows
+                    // (NowPlayingView NowPlayingStatusRow) — so
+                    // it rides this same capsule, stacked under
+                    // any plugin toast (PlayerChromeTopOverlay
+                    // VStack spacing 8, IOSMainWindow.swift:
+                    // 1567-1585), and stays while the error
+                    // stands instead of auto-dismissing.
+                    VStack(spacing: 8) {
+                        if let toast = toasts.current {
+                            topCapsule(toast.message)
+                        }
+                        if let errorKey = player.errorKey {
+                            topCapsule(L.string(errorKey))
+                        }
                     }
+                    .padding(.top, 48)
+                    .allowsHitTesting(false)
                 }
-                .animation(.spring(duration: 0.35), value: toasts.current),
+                .animation(.spring(duration: 0.35), value: toasts.current)
+                .animation(.spring(duration: 0.35), value: player.errorKey),
                 showsArtwork: portraitLayout && showsArtwork,
                 autoHide: !splitLayout)
             // Coda: system zoom presentation owns pull-down
@@ -465,6 +475,23 @@ struct CodaPlayerSkinView: View {
                 }
             }
         }
+    }
+
+
+    /// Coda's ToastView capsule (MainWindow.swift:1192-1205).
+    private func topCapsule(_ message: String) -> some View {
+        Text(message)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+            .frame(maxWidth: 460)
+            .padding(.horizontal, 16)
+            .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     private var currentTrackKey: String? {
@@ -5636,7 +5663,25 @@ private struct AlohaPlaybackDeviceButton: View {
         HStack(spacing: 8) {
             Group {
                 if showsDuoGlyph {
-                    AlohaDuoGlyph()
+                    // Apple's own Duo symbol (SF Symbols,
+                    // iOS 27.2: "iphone.duo", the closed
+                    // portrait pose; open/partial/standing/
+                    // seated variants are iphone.duo.open.*,
+                    // iphone.duo.open.partial.*,
+                    // iphone.duo.standing.*, iphone.duo.seated).
+                    // The route label names the device, so the
+                    // base closed glyph matches the system
+                    // route picker's iPhone-speaker icon Jack
+                    // pointed at (2026-12-19). Older systems
+                    // have no such symbol: fall back to the
+                    // hand-drawn glyph instead of a blank.
+                    if #available(iOS 27.2, *),
+                       UIImage(systemName: "iphone.duo") != nil {
+                        Image(systemName: "iphone.duo")
+                            .font(.system(size: 19, weight: .medium))
+                    } else {
+                        AlohaDuoGlyph()
+                    }
                 } else {
                     Image(systemName: deviceSymbol ?? "iphone")
                         .font(.system(size: 19, weight: .medium))
@@ -5794,10 +5839,10 @@ private struct AlohaPlaybackDeviceButton: View {
 /// a wide folded body — much wider than SF `iphone` — with
 /// near-square left corners, larger rounded right corners, the
 /// camera dot inside the top right, and the small horizontal
-/// home line centered near the bottom. No SF Symbol name for
-/// the Duo is known, so this is not invented symbol guessing
-/// (an unknown name would render blank); sized to sit beside
-/// the 19pt SF device symbols.
+/// home line centered near the bottom. Fallback only, for
+/// systems before iOS 27.2, which have no "iphone.duo"
+/// SF Symbol (an unknown name would render blank); sized to
+/// sit beside the 19pt SF device symbols.
 private struct AlohaDuoGlyph: View {
     var body: some View {
         ZStack {
@@ -8130,7 +8175,11 @@ final class AlohaFluidNativeView: UIView {
         if surface?.frame != bounds { surface?.frame = bounds }
         CATransaction.commit()
         guard let surface, bounds.width > 0, bounds.height > 0 else { return }
-        let limit: CGFloat = ProcessInfo.processInfo.isLowPowerModeEnabled ? 640 : 960
+        // Heat (Jack 2026-12-19): the fluid background is a
+        // blurred wash — 640 on the long side is
+        // indistinguishable from 960 and renders 2.25x fewer
+        // Metal pixels at 30 fps while the player is open.
+        let limit: CGFloat = ProcessInfo.processInfo.isLowPowerModeEnabled ? 480 : 640
         let fit = min(1, limit / max(bounds.width, bounds.height))
         let size = CGSize(width: max(1, (bounds.width * fit).rounded()),
                           height: max(1, (bounds.height * fit).rounded()))

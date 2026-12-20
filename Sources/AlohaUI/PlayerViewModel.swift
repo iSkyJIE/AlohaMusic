@@ -173,6 +173,19 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The slider stop a settings tier shows as (Jack
+    /// 2026-12-19 linkage): changing 音质 moves both
+    /// 音源优选 sliders to this stop, so the two surfaces
+    /// always agree. 高 shows as 极高 and both lossless
+    /// tiers as 无损, matching `shownLevel` in the picker.
+    static func level(for quality: AudioQualityPreference) -> AlohaExpectedQualityLevel {
+        switch quality {
+        case .standard: return .standard
+        case .high: return .exhigh
+        case .losslessFirst, .losslessOnly: return .lossless
+        }
+    }
+
     /// The tier a playing stream's format actually is, for
     /// the badge under the scrubber: Hi-Res when the file
     /// itself is above CD depth/rate, else 无损 / 极高 /
@@ -479,6 +492,15 @@ public final class PlayerViewModel {
     /// master to play: the message shows in Now Playing and the
     /// audio keeps playing.
     public private(set) var videoErrorKey: String?
+    /// "No music video was found for this song." is being shown
+    /// (Jack 2026-12-19): a Play MV tap whose lookup found no
+    /// MV says so — 暂时无法完成 / 没有找到这首歌的 MV。/ 好 —
+    /// instead of failing silently. Yingxia's form is
+    /// `store.error` under the same alert (`App/RootView.swift:
+    /// 231-233`); Aloha's alert host is `MusicVideoNotFoundAlert`
+    /// at the root. The MV page has its own alert and reads
+    /// `playMusicVideo`'s Bool instead, so it never sets this.
+    public var mvNotFoundPresented = false
     /// Guards the delayed video open (Now Playing must finish
     /// closing first): a track change, a stop, or a close bumps it
     /// and the pending open is discarded.
@@ -581,6 +603,19 @@ public final class PlayerViewModel {
     /// refresh the same channel once, then switch to an
     /// untried one. Reset in `playCurrent`'s prologue.
     private var recovery = MusicRecovery()
+    /// A dead YouTube item already retried on its other
+    /// address form (HLS <-> progressive, plain mount with
+    /// no cache tee) for this load.
+    private var deadItemRetriedAlternate = false
+    /// A dead YouTube item already fell back to title
+    /// matching for this load (direct first, matching kept
+    /// as the fallback -- Jack 2026-12-20: 匹配也是没错的，
+    /// 不能去除).
+    private var deadItemTriedMatching = false
+    /// What the current mount is, for the dead-item
+    /// diagnostic line ("YouTube HLS", "YouTube progressive",
+    /// a channel upstream…).
+    private var currentMountLabel: String?
     /// Whether this track's play is already in Recently Played
     /// (1.0.104, G14): Yingxia `MusicPlaybackSession.recordedPlay`
     /// (`MusicPlaybackSession.swift:177`): recorded once, when
@@ -625,6 +660,16 @@ public final class PlayerViewModel {
     /// Spotify tracks resolved to YouTube videoIds, in memory for
     /// the session only (track id -> YouTube videoId).
     private var resolvedVideoIDs: [String: String] = [:]
+    /// Songs whose MV fell back to YouTube (Jack 2026-12-19),
+    /// resolved to the videoId that matched, in memory for the
+    /// session only ("source:track id" -> YouTube videoId).
+    /// Separate from `resolvedVideoIDs`: that one is Spotify
+    /// playback matching, this one is the MV lookup, and the
+    /// two must not serve each other's answers. The misses are
+    /// kept too, so the per-track MV lookup does not re-run a
+    /// YouTube search for a song that already had none.
+    private var resolvedMusicVideoYouTubeIDs: [String: String] = [:]
+    private var musicVideoYouTubeMisses: Set<String> = []
     /// The channel upstream that resolved the current sourced track
     /// ("vkeys · QQ"), shown as the audio source label; nil for
     /// YouTube / Spotify tracks (their label comes from
@@ -747,6 +792,7 @@ public final class PlayerViewModel {
     /// the track model stores only the cover URL, not image data.
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
     private var lastNowPlayingUpdate = Date.distantPast
+    private var lastNowPlayingLyricIndex: Int?
     private static let nowPlayingUpdateInterval: TimeInterval = 1.0
 
     init(
@@ -1168,9 +1214,22 @@ public final class PlayerViewModel {
             }
             self.wasWaitingAtEnd = waitingAtEnd
         }
-        // Keep lock screen / Control Center progress fresh,
-        // throttled to ~1 s (this observer fires every 0.5 s).
-        if Date().timeIntervalSince(self.lastNowPlayingUpdate) >= Self.nowPlayingUpdateInterval {
+        // Heat (Jack 2026-12-19): the lock screen extrapolates
+        // progress from elapsed + rate, so republishing the
+        // whole info dictionary every second (IPC to the
+        // system, background included) bought nothing. Only
+        // the lyrics-in-Now-Playing line needs the tick, and
+        // only when the line actually changes; a 30 s safety
+        // refresh re-anchors elapsed after a long stall.
+        // Pause / seek / track change still publish at once.
+        if self.settingsStore?.settings.lyricsInNowPlaying == true,
+           let lyrics = self.lyricsStore?.lyrics, lyrics.synced {
+            let index = lyrics.lineIndex(at: self.currentTime + (self.lyricsStore?.timeOffset ?? 0))
+            if index != self.lastNowPlayingLyricIndex {
+                self.lastNowPlayingLyricIndex = index
+                self.updateNowPlaying()
+            }
+        } else if Date().timeIntervalSince(self.lastNowPlayingUpdate) >= 30 {
             self.updateNowPlaying()
         }
     }
@@ -1958,10 +2017,93 @@ public final class PlayerViewModel {
     /// through, so it fails straight through `notePlayFailure`.
     /// A failed refresh advances the machine the same way
     /// (`playbackFailedAgain`, `:1400-1405`).
+    /// The real reason a mounted item died, as a literal
+    /// error line: mount kind, the item error, and the last
+    /// HTTP status AVPlayer logged (a signed video-CDN
+    /// address is IP-bound; a 403 here is that, not "这个
+    /// 渠道没有这首歌的音频" -- Jack 2026-12-20).
+    private func deadItemDiagnostic() -> String {
+        var parts = ["播放失败"]
+        if let currentMountLabel { parts.append(currentMountLabel) }
+        if let media = resolvedMedia, let diagnostic = media.diagnostic {
+            parts.append(diagnostic)
+        }
+        if let item = player.currentItem {
+            if let event = item.errorLog()?.events.last, event.errorStatusCode != 0 {
+                parts.append("HTTP \(event.errorStatusCode)")
+            }
+            if let error = item.error as NSError? {
+                parts.append("\(error.domain) \(error.code)")
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private func handleDeadItem(run: Int) async {
         guard playGeneration == run, isPlaying, let track = currentTrack else { return }
         guard let resolved = currentResolved, let failed = resolved.candidate.musicCandidate else {
-            errorKey = SourceError.noResource.localizationKey
+            // A dead YouTube item: retry once on the other
+            // address form, mounted plain -- no song-cache
+            // tee, whose HLS loopback proxy is one more thing
+            // that can kill a signed address. HLS rendition
+            // dead -> progressive file; progressive dead ->
+            // HLS master. Only then fail, with the real
+            // reason on screen.
+            if let media = resolvedMedia, !deadItemRetriedAlternate {
+                deadItemRetriedAlternate = true
+                let alternate: (url: URL, label: String)?
+                if media.audio.isHLS, let progressive = media.progressiveAudioURL {
+                    alternate = (progressive, "YouTube progressive")
+                } else if !media.audio.isHLS, let master = media.hlsMasterURL {
+                    alternate = (master, "YouTube HLS")
+                } else { alternate = nil }
+                if let alternate {
+                    log("Dead YouTube item; retrying \(alternate.label) plain")
+                    currentMountLabel = alternate.label
+                    currentPlaybackURL = alternate.url
+                    currentPlaybackHeaders = [:]
+                    let item = AVPlayerItem(url: alternate.url)
+                    observeItemStatus(item, run: run)
+                    let deferred = attachSound(
+                        to: item, track: track,
+                        duration: media.trueDurationSeconds ?? track.durationSeconds,
+                        url: alternate.url, run: run)
+                    player.replaceCurrentItem(with: item)
+                    pruneSongCacheHandles()
+                    currentTime = 0
+                    if !deferred { player.play() }
+                    armStartWatch(run: run)
+                    isPlaying = true
+                    updateNowPlaying()
+                    return
+                }
+            }
+            // Both direct address forms dead (or no alternate
+            // form): title matching is the fallback, kept --
+            // direct first does not remove matching (Jack
+            // 2026-12-20). A saved 我的歌单 YouTube track
+            // mounts unprobed here, while the same song in
+            // the plugin library goes through the resolver's
+            // probe + channel recovery, which is why only
+            // the saved list read as unplayable. Matching
+            // runs once; its mount carries a channel
+            // candidate, so a further dead item recovers
+            // through the channel machine below.
+            if resolvedMedia != nil, !deadItemTriedMatching {
+                deadItemTriedMatching = true
+                log("Dead YouTube item; matching by title as fallback")
+                do {
+                    let resolved = try await resolveSourced(track)
+                    guard playGeneration == run else { return }
+                    startResolved(resolved, track: track,
+                                  resumePosition: nil, run: run)
+                    return
+                } catch {
+                    guard playGeneration == run else { return }
+                    log("Title matching fallback failed: \(error)")
+                }
+            }
+            errorKey = deadItemDiagnostic()
             log("Play failed: dead item with no channel to recover through")
             await notePlayFailure(run: run)
             return
@@ -1971,12 +2113,12 @@ public final class PlayerViewModel {
         cancelStartWatch()
         switch recovery.next(failed: failed, untried: resolved.untried) {
         case .giveUp:
-            errorKey = "play.mediaServicesStopped"
+            errorKey = deadItemDiagnostic()
             giveUpOnCurrentTrack()
         case .refresh(let candidate), .switchTo(let candidate):
             let settings = settingsStore?.settings ?? PluginSettings()
             guard let resolver = resolver(for: settings) else {
-                errorKey = SourceError.noResource.localizationKey
+                errorKey = deadItemDiagnostic()
                 await notePlayFailure(run: run)
                 return
             }
@@ -3134,6 +3276,9 @@ public final class PlayerViewModel {
         currentResolved = nil
         currentDegraded = false
         recovery = MusicRecovery()
+        deadItemRetriedAlternate = false
+        deadItemTriedMatching = false
+        currentMountLabel = nil
         qualityTask?.cancel()
         qualityTask = nil
         // (1.0.104, G16) A fresh load holds the background grace
@@ -3267,7 +3412,7 @@ public final class PlayerViewModel {
                 log("Playing own track \(track.videoId) via \(stream.upstream ?? "own library")")
                 return
             }
-            switch track.effectiveSource {
+            switch playSource(for: track) {
             case .youtube, .spotify:
               do {
                 let videoId = try await youTubeVideoID(for: track)
@@ -3292,6 +3437,7 @@ public final class PlayerViewModel {
                 }
                 consecutiveFailures = 0
                 resolvedMedia = media
+                currentMountLabel = media.audio.isHLS ? "YouTube HLS" : "YouTube progressive"
                 resolvedChannelLabel = nil
                 currentDegraded = false
                 trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
@@ -3334,9 +3480,23 @@ public final class PlayerViewModel {
                 // has nothing.
                 guard playGeneration == run, !Task.isCancelled else { throw error }
                 log("YouTube direct failed for \(track.videoId): \(error); matching by title")
-                let resolved = try await resolveSourced(track)
-                guard playGeneration == run else { return }
-                startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
+                do {
+                    let resolved = try await resolveSourced(track)
+                    guard playGeneration == run else { return }
+                    startResolved(resolved, track: track, resumePosition: resumePosition, run: run)
+                } catch let fallbackError as SourceError {
+                    // The fallback's generic noResource masked
+                    // why direct failed (plugin missing /
+                    // bot-check / network), so the screen said
+                    // "这个渠道没有这首歌的音频" for a whole
+                    // public playlist (Jack 2026-12-20). When
+                    // matching found nothing, the direct
+                    // error is the honest one to show.
+                    if fallbackError == .noResource || fallbackError == .noChannels {
+                        throw error
+                    }
+                    throw fallbackError
+                }
               }
             case .qq, .netease, .kuwo, .migu, .ext:
                 let resolved: ResolvedSource
@@ -3389,7 +3549,16 @@ public final class PlayerViewModel {
                 await playCurrent(resumePosition: resumePosition, budgetRetriesUsed: budgetRetriesUsed + 1)
                 return
             }
-            errorKey = error.localizationKey
+            // A detail-carrying error shows its detail (HTTP
+            // status, plugin diagnostic): the generic line
+            // masked the real reason (Jack 2026-12-20).
+            switch error {
+            case .invalidResponse(let detail), .network(let detail)
+                where !detail.isEmpty:
+                errorKey = detail
+            default:
+                errorKey = error.localizationKey
+            }
             // No channels at all, and nothing was even asked: there
             // is nothing to advance to — stop at once (Yingxia
             // `MusicQueue.skipsAfterFailure`). The Channels sheet's
@@ -3400,7 +3569,18 @@ public final class PlayerViewModel {
             await notePlayFailure(run: run, stopAtOnce: stopAtOnce)
         } catch {
             guard playGeneration == run else { return }
-            errorKey = "play.error"
+            // A plugin's own error text (the YouTube direct
+            // resolve carries the per-client playability
+            // diagnostic) is shown as-is: `L.string` returns
+            // an unknown key unchanged, so the literal rides
+            // errorKey. The generic line masked why direct
+            // play failed (Jack 2026-12-20).
+            if let pluginError = error as? AlohaPluginError,
+               !pluginError.message.isEmpty {
+                errorKey = pluginError.message
+            } else {
+                errorKey = "play.error"
+            }
             log("Play failed: \(error)")
             await notePlayFailure(run: run)
         }
@@ -3430,6 +3610,7 @@ public final class PlayerViewModel {
         currentProbe = resolved.probe
         currentResolvedStream = stream
         currentResolved = resolved
+        currentMountLabel = stream.upstream ?? resolved.candidate.provider
         currentDegraded = resolved.degraded
         trustedDuration = resolved.probe?.duration ?? track.durationSeconds
         // Channel streams may need request headers (Migu's
@@ -3571,19 +3752,37 @@ public final class PlayerViewModel {
     var currentQualityFormat: MusicAudioFormat? { currentProbe?.format }
 
     /// The default audio quality (Settings › Audio Quality), for
-    /// the More menu's Default Quality picker.
+    /// the More menu's Default Quality picker. Setting it also
+    /// moves both 音源优选 sliders to the matching stop (Jack
+    /// 2026-12-19: 音质 and 音源优选 are linked — adjusting
+    /// either adjusts the other, so neither can silently
+    /// override the other any more).
     var defaultAudioQuality: AudioQualityPreference {
         get { settingsStore?.settings.audioQuality ?? .losslessFirst }
-        set { settingsStore?.settings.audioQuality = newValue }
+        set {
+            settingsStore?.settings.audioQuality = newValue
+            syncExpectedQualitySliders(
+                to: AlohaExpectedQualityLevel.level(for: newValue))
+        }
+    }
+
+    /// Write both network slider stops at once (the linkage
+    /// above): the Wi-Fi and cellular sliders always show
+    /// the same stop as each other and as 音质.
+    func syncExpectedQualitySliders(to level: AlohaExpectedQualityLevel) {
+        UserDefaults.standard.set(level.rawValue,
+                                  forKey: "settings.wifiPlaybackQuality")
+        UserDefaults.standard.set(level.rawValue,
+                                  forKey: "settings.cellularPlaybackQuality")
     }
 
     // MARK: Expected quality (Coda 音源优选 sliders)
     //
     // Persisted under Coda's own keys
     // (SettingsManager.swift:215-219): the Wi-Fi and cellular
-    // stops and the spatial-audio preference. Unset until the
-    // listener moves a slider; until then the settings tier
-    // above is what playback asks for, as before.
+    // stops and the spatial-audio preference. Linked with
+    // 音质 since Jack 2026-12-19: adjusting either surface
+    // writes both stops and the settings tier together.
 
     /// Whether the current network is metered, so the cellular
     /// slider applies (Coda `usesCellularQuality`): an
@@ -3602,16 +3801,17 @@ public final class PlayerViewModel {
         expectedQuality(metered: usesCellularQuality)
     }
 
-    /// Store a slider stop. The active network's stop also
-    /// becomes the settings tier, so every other quality
-    /// surface agrees; the caller moves the playing song.
+    /// Store a slider stop. Either slider also moves the
+    /// other slider and becomes the settings tier (Jack
+    /// 2026-12-19 linkage), so 音质 and 音源优选 always
+    /// agree whichever surface was adjusted; the caller
+    /// moves the playing song. The settings tier is written
+    /// directly, not through `defaultAudioQuality`, so a
+    /// 母带/Hi-Res stop keeps its own display instead of
+    /// collapsing to 无损.
     func setExpectedQuality(_ level: AlohaExpectedQualityLevel, metered: Bool) {
-        UserDefaults.standard.set(level.rawValue, forKey: metered
-            ? "settings.cellularPlaybackQuality"
-            : "settings.wifiPlaybackQuality")
-        if metered == usesCellularQuality {
-            defaultAudioQuality = level.audioQualityPreference
-        }
+        syncExpectedQualitySliders(to: level)
+        settingsStore?.settings.audioQuality = level.audioQualityPreference
     }
 
     /// 优先全景声 (Coda `settings.preferSpatialAudio`).
@@ -3623,10 +3823,14 @@ public final class PlayerViewModel {
         set { UserDefaults.standard.set(newValue, forKey: "settings.preferSpatialAudio") }
     }
 
-    /// What a resolve asks for: the active network's expected
-    /// stop when the listener set one, else the settings tier.
+    /// What a resolve asks for: the linked expected stop,
+    /// else the settings tier. 仅无损 has no slider stop of
+    /// its own (it shows as 无损), so it is honoured from
+    /// the settings tier directly instead of being softened
+    /// to lossless-first by the slider.
     func effectiveQualityPreference(_ settings: PluginSettings) -> MusicQualityPreference {
-        activeExpectedQuality?.preference
+        if settings.audioQuality == .losslessOnly { return .losslessOnly }
+        return activeExpectedQuality?.preference
             ?? MusicQualityPreference.from(settings.audioQuality)
     }
 
@@ -3897,9 +4101,11 @@ public final class PlayerViewModel {
 
     /// Whether the "Play MV" action applies to the current track:
     /// sourced tracks are audio-only, so their video is the
-    /// artist's music video found on YouTube ("<title> <artist>
-    /// MV", first result, HLS master). YouTube / Spotify tracks
-    /// already have their own video.
+    /// song's MV — QQ, then NetEase, then YouTube (Jack
+    /// 2026-12-19; Yingxia's finder is the QQ leg,
+    /// `MusicVideoFinder`, `Sources/TVCore/MusicVideos.swift:
+    /// 15-118`). YouTube / Spotify tracks already have their
+    /// own video.
     public var showsMVAction: Bool {
         guard let track = currentTrack else { return false }
         switch track.effectiveSource {
@@ -4387,7 +4593,7 @@ public final class PlayerViewModel {
                 self.preparedOwnStream = stream
                 return
             }
-            switch next.effectiveSource {
+            switch playSource(for: next) {
             case .youtube, .spotify:
                 guard let videoId = try? await youTubeVideoID(for: next),
                       let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
@@ -4481,7 +4687,12 @@ public final class PlayerViewModel {
     private func saveResumePoint(force: Bool) {
         guard let queue, queue.currentTrack != nil else { return }
         let position = currentTime
-        guard force || abs(position - lastSavedResumePosition) >= 5 else { return }
+        // Heat (Jack 2026-12-19): every 5 s this rewrote the
+        // whole history file and reloaded the home history,
+        // background included. Ten seconds still bounds the
+        // loss if the app is killed mid-track; pause / stop /
+        // track change save at once (force).
+        guard force || abs(position - lastSavedResumePosition) >= 10 else { return }
         lastSavedResumePosition = position
         let point = PlaybackResumePoint(
             tracks: queue.tracks,
@@ -4494,7 +4705,11 @@ public final class PlayerViewModel {
         )
         Task {
             try? await historyStore?.saveResumePoint(point)
-            onHistoryChanged?()
+            // The periodic position save must not reload the
+            // home history (heat, Jack 2026-12-19): while a
+            // track is current the continue card is not on
+            // screen. Forced saves (pause / stop) still do.
+            if force { onHistoryChanged?() }
         }
     }
 
@@ -4575,7 +4790,26 @@ public final class PlayerViewModel {
     /// match; false for YouTube tracks (no matching involved).
     var spotifyMatchUnverified = false
 
+    /// The source a tap actually plays through: an old
+    /// `.ext` YouTube track (plugin-library saves before
+    /// 2026-12-20) is a YouTube track -- direct first, title
+    /// matching only as the fallback when direct fails
+    /// (Jack 2026-12-20: 直连优先，匹配不能去除).
+    private func playSource(for track: PlaylistTrack) -> PlaylistSource {
+        if track.effectiveSource == .ext,
+           track.catalogIDs?[.ext]?.hasPrefix("youtube\u{1}") == true {
+            return .youtube
+        }
+        return track.effectiveSource
+    }
+
     private func youTubeVideoID(for track: PlaylistTrack) async throws -> String {
+        if track.effectiveSource == .ext,
+           let catalog = track.catalogIDs?[.ext],
+           catalog.hasPrefix("youtube\u{1}") {
+            spotifyMatchUnverified = false
+            return String(catalog.dropFirst("youtube\u{1}".count))
+        }
         guard track.effectiveSource == .spotify else {
             spotifyMatchUnverified = false
             return track.videoId
@@ -4870,18 +5104,137 @@ public final class PlayerViewModel {
         openVideoPlayer(with: media)
     }
 
-    /// Look up the current track's music video (1.0.114), as
-    /// Yingxia's `MusicVideoLookup` does whenever the track
-    /// changes (`App/MusicVideoViews.swift:25-40`): nil while
-    /// looking and when there is none, so the menu item appears
-    /// only once a video is found. Aloha's finder is the same
-    /// search + resolve `openMusicVideo` always did — "<title>
-    /// <artist> MV" on YouTube, then its HLS master — run
-    /// ahead of the tap instead of after it; a video whose
-    /// media will not resolve counts as not found, so the item
-    /// never promises a video that then fails to open. Run
-    /// from Now Playing's `.task(id:)`, so a track change or
-    /// the page closing cancels the lookup.
+    /// The MV's MP4 as the media the video player opens: the
+    /// direct MP4 address rides in `hlsMasterURL` — the one
+    /// playable-video-URL slot `openVideoPlayer(with:)` reads —
+    /// and AVPlayer plays the MP4 from it exactly as it plays a
+    /// YouTube HLS master. The audio side is the same file; it
+    /// is never mounted as audio (closing swaps back to the
+    /// saved audio item).
+    private func musicVideoMedia(_ video: MusicVideo, for track: PlaylistTrack) -> ResolvedMedia {
+        ResolvedMedia(audio: .progressive(video.url, itag: 0),
+                      progressiveAudioURL: nil,
+                      hlsMasterURL: video.url,
+                      trueDurationSeconds: track.durationSeconds)
+    }
+
+    /// The song's MV media, in Jack's order (2026-12-19): QQ,
+    /// then NetEase — both inside Core's `MusicVideoFinder` —
+    /// then YouTube here, because Core has no plugins. Nil
+    /// only when every leg came up empty (or YouTube has no
+    /// plugin / no match / no HLS master); only then does the
+    /// caller report "no MV". Kuwo / Migu have no anonymous
+    /// MV endpoint, so there is no leg for them.
+    private func resolvedMusicVideoMedia(for track: PlaylistTrack) async -> ResolvedMedia? {
+        if let video = await MusicVideoFinder.shared.video(for: track) {
+            return musicVideoMedia(video, for: track)
+        }
+        guard !Task.isCancelled else { return nil }
+        return await youTubeMusicVideoMedia(for: track)
+    }
+
+    /// The YouTube leg of the MV lookup (Jack 2026-12-19):
+    /// search "<title> <artist> MV" through the YouTube
+    /// plugin and open a match's playable video (HLS master
+    /// or a direct muxed file the plugin hands over in the
+    /// same slot). Candidates are tried in rank order —
+    /// verified same-recording first (the `youTubeVideoID`
+    /// matching: strip the "Artist - " title prefix, the
+    /// channel counts as the artist when it names them,
+    /// `sameRecording` decides), then titles containing the
+    /// song's name, then the rest of the search order — and
+    /// a candidate whose media has no video stream (the
+    /// plugin's direct resolve often returns only the
+    /// progressive AAC, no `hlsManifestUrl`) no longer ends
+    /// the leg: the next candidate is tried, then a second
+    /// "video:" search, which the plugin answers with
+    /// actual videos. Jack wants an MV, not silence
+    /// (2026-12-19 真机：兜底了也没 MV — the old leg picked
+    /// one candidate, required its HLS master, and cached
+    /// the miss for the session). Only a search that
+    /// answers with nothing at all is cached as a miss; a
+    /// cached videoId that stops resolving is evicted and
+    /// the search runs again.
+    private func youTubeMusicVideoMedia(for track: PlaylistTrack) async -> ResolvedMedia? {
+        guard !track.isOwn, AlohaYouTubePlugin.isAvailable else { return nil }
+        let key = "\(track.effectiveSource.rawValue):\(track.videoId)"
+        if musicVideoYouTubeMisses.contains(key) { return nil }
+        // A cached match first; if it no longer resolves to
+        // a video, forget it and search afresh below.
+        if let cached = resolvedMusicVideoYouTubeIDs[key] {
+            if let media = try? await AlohaYouTubePlugin.media(videoId: cached),
+               media.hlsMasterURL != nil {
+                return media
+            }
+            resolvedMusicVideoYouTubeIDs[key] = nil
+            guard !Task.isCancelled else { return nil }
+        }
+        let artist = MusicMatching.artistNames(track).prefix(1)
+        let queries = [
+            ([track.title] + artist + ["MV"]).joined(separator: " "),
+            "video:" + ([track.title] + artist).joined(separator: " "),
+        ]
+        var tried: Set<String> = []
+        var sawAnyCandidate = false
+        for query in queries {
+            guard let candidates = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 10),
+                  !Task.isCancelled else { continue }
+            if !candidates.isEmpty { sawAnyCandidate = true }
+            let wanted = MusicMatching.normalize(MusicMatching.baseTitle(track.title))
+            func rank(_ candidate: PlaylistTrack) -> Int {
+                var title = candidate.title
+                if let trackArtist = track.artist, !trackArtist.isEmpty,
+                   title.lowercased().hasPrefix(trackArtist.lowercased() + " - ") {
+                    title = String(title.dropFirst(trackArtist.count + 3))
+                }
+                var candidateArtist = candidate.artist
+                if let trackArtist = track.artist, !trackArtist.isEmpty,
+                   let channel = candidate.artist,
+                   MusicMatching.normalize(channel).contains(MusicMatching.normalize(trackArtist)) {
+                    candidateArtist = trackArtist
+                }
+                let cleaned = PlaylistTrack(
+                    videoId: candidate.videoId, title: title, artist: candidateArtist,
+                    durationSeconds: candidate.durationSeconds, coverURLString: nil, source: .youtube)
+                if MusicMatching.sameRecording(cleaned, track) != nil { return 0 }
+                if !wanted.isEmpty,
+                   MusicMatching.normalize(candidate.title).contains(wanted) { return 1 }
+                return 2
+            }
+            let ordered = candidates.enumerated()
+                .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+                .map(\.element)
+            for candidate in ordered.prefix(6) {
+                guard tried.insert(candidate.videoId).inserted,
+                      !Task.isCancelled else { continue }
+                guard let media = try? await AlohaYouTubePlugin.media(videoId: candidate.videoId),
+                      media.hlsMasterURL != nil else { continue }
+                if resolvedMusicVideoYouTubeIDs.count > 200 { resolvedMusicVideoYouTubeIDs.removeAll() }
+                resolvedMusicVideoYouTubeIDs[key] = candidate.videoId
+                return media
+            }
+        }
+        if !sawAnyCandidate {
+            if musicVideoYouTubeMisses.count > 200 { musicVideoYouTubeMisses.removeAll() }
+            musicVideoYouTubeMisses.insert(key)
+        }
+        return nil
+    }
+
+    /// Look up the current track's music video, as Yingxia's
+    /// `MusicVideoLookup` does whenever the track changes
+    /// (`App/MusicVideoViews.swift:25-40`): nil while looking
+    /// and when there is none, so the menu item appears only
+    /// once a video is found. The order is QQ → NetEase →
+    /// YouTube (Jack 2026-12-19; Yingxia's finder is the QQ
+    /// leg, `MusicVideoFinder`, `Sources/TVCore/MusicVideos.
+    /// swift:15-118`) — see `resolvedMusicVideoMedia`. The
+    /// YouTube leg runs only when QQ and NetEase both missed
+    /// and the plugin is there, and its answer is cached per
+    /// track, so this per-song lookup does not search YouTube
+    /// again for a song it already answered. Run from Now
+    /// Playing's `.task(id:)`, so a track change or the page
+    /// closing cancels the lookup.
     public func lookupMusicVideoForCurrentTrack() async {
         guard let track = currentTrack, showsMVAction else {
             foundMusicVideoTrackId = nil
@@ -4891,44 +5244,236 @@ public final class PlayerViewModel {
         if foundMusicVideoTrackId == track.videoId { return }
         foundMusicVideoTrackId = nil
         foundMusicVideoMedia = nil
-        let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
-        guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId,
-              !Task.isCancelled, currentTrack?.videoId == track.videoId,
-              let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
+        guard let media = await resolvedMusicVideoMedia(for: track),
               !Task.isCancelled, currentTrack?.videoId == track.videoId else { return }
         foundMusicVideoMedia = media
         foundMusicVideoTrackId = track.videoId
     }
 
-    /// Play the music video for a sourced track: the one the
-    /// lookup found, opened through the same delayed-open
-    /// path; with none found yet (a row menu starting the song
-    /// first, where no lookup has run), search YouTube for
-    /// "<title> <artist> MV" and resolve its HLS master as
-    /// before. Closing swaps back to the saved audio item.
+    /// Play the current track's music video: the one the lookup
+    /// found, opened through the same delayed-open path; with
+    /// none found yet (a row menu starting the song first, where
+    /// no lookup has run), look it up now — QQ → NetEase →
+    /// YouTube (Jack 2026-12-19). A YouTube track's MV is its
+    /// own video. No MV on any leg — or the YouTube video has
+    /// no HLS master — is said out loud (`mvNotFoundPresented`,
+    /// Jack 2026-12-19), never silently swallowed; the audio
+    /// keeps playing either way. Closing swaps back to the
+    /// saved audio item.
     public func openMusicVideo() {
-        guard let track = currentTrack, showsMVAction else { return }
+        guard let track = currentTrack else { return }
         videoErrorKey = nil
         if foundMusicVideoTrackId == track.videoId, let media = foundMusicVideoMedia {
-            mvMedia = media
-            openVideoPlayer(with: media)
+            Task { await openMusicVideoAfterLoadSettles(media, for: track) }
             return
         }
-        let query = [track.title, track.artist, "MV"].compactMap { $0 }.joined(separator: " ")
+        if track.effectiveSource == .youtube {
+            Task {
+                // The master resolves with the audio; wait for
+                // the load to settle rather than opening on
+                // nothing (`openVideoPlayer` stays silent while
+                // resolving). Settled with no master is a
+                // failure — no master is coming.
+                guard await waitForLoadToSettle(trackId: track.videoId) else {
+                    if currentTrack?.videoId == track.videoId {
+                        mvNotFoundPresented = true
+                    }
+                    return
+                }
+                if resolvedMedia?.hlsMasterURL != nil {
+                    openVideoPlayer()
+                } else {
+                    mvNotFoundPresented = true
+                }
+            }
+            return
+        }
         Task {
-            guard let videoId = try? await AlohaYouTubePlugin.searchTracks(query: query, limit: 1).first?.videoId else {
-                videoErrorKey = "nowplaying.videoUnavailable"
+            guard let media = await resolvedMusicVideoMedia(for: track) else {
+                if currentTrack?.videoId == track.videoId {
+                    mvNotFoundPresented = true
+                }
                 return
             }
-            guard let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality) else {
-                videoErrorKey = "nowplaying.videoUnavailable"
-                return
+            guard currentTrack?.videoId == track.videoId else { return }
+            await openMusicVideoAfterLoadSettles(media, for: track)
+        }
+    }
+
+    /// Play the MV of a song listed on the MV page (Yingxia
+    /// `MusicVideosView.play`, App/MusicVideoViews.swift:
+    /// 190-204): look the video up first — the row spins while
+    /// looking — and only then start the song, so a song with
+    /// no MV is reported by the page instead of starting audio
+    /// and failing silently. The lookup runs QQ → NetEase →
+    /// YouTube (Jack 2026-12-19; Yingxia's finder is the QQ
+    /// leg). A YouTube track's MV is its own video, so it
+    /// starts playing and opens once its HLS master resolves;
+    /// no master is a failure, not a silent audio start.
+    /// Returns whether a video opened.
+    public func playMusicVideo(for track: PlaylistTrack,
+                               queue tracks: [PlaylistTrack],
+                               at index: Int) async -> Bool {
+        videoErrorKey = nil
+        if track.effectiveSource == .youtube {
+            if currentTrack?.videoId != track.videoId {
+                play(playlist: SavedPlaylist(
+                    playlistId: "music-videos",
+                    title: L.string("home.library.mv"),
+                    sourceInput: "", isComplete: true,
+                    tracks: tracks, source: tracks.first?.source), at: index)
             }
+            // The master resolves with the audio; wait for
+            // the load to settle rather than opening on
+            // nothing (`openVideoPlayer` stays silent while
+            // resolving). Settled with no master fails.
+            guard await waitForLoadToSettle(trackId: track.videoId),
+                  resolvedMedia?.hlsMasterURL != nil else { return false }
+            openVideoPlayer()
+            return true
+        }
+        guard let media = await resolvedMusicVideoMedia(for: track) else { return false }
+        if currentTrack?.videoId != track.videoId {
+            play(playlist: SavedPlaylist(
+                playlistId: "music-videos",
+                title: L.string("home.library.mv"),
+                sourceInput: "", isComplete: true,
+                tracks: tracks, source: tracks.first?.source), at: index)
+        }
+        // One tap opens the video (Jack 2026-12-20): the
+        // audio load `play` just launched must settle — or be
+        // set aside — before the video opens, or its prologue
+        // clears the MV state and invalidates the pending
+        // open, and the first tap only plays the song.
+        if await waitForLoadToSettle(trackId: track.videoId) {
             foundMusicVideoMedia = media
             foundMusicVideoTrackId = track.videoId
             mvMedia = media
             openVideoPlayer(with: media)
+            return true
         }
+        // The load timed out, or the audio failed and the
+        // queue advanced: the MV tap still wins — stage the
+        // song again, set its audio load aside, and open the
+        // video directly. Closing loads the audio then.
+        play(playlist: SavedPlaylist(
+            playlistId: "music-videos",
+            title: L.string("home.library.mv"),
+            sourceInput: "", isComplete: true,
+            tracks: tracks, source: tracks.first?.source), at: index)
+        setAudioLoadAside(for: track)
+        foundMusicVideoMedia = media
+        foundMusicVideoTrackId = track.videoId
+        mvMedia = media
+        openVideoPlayer(with: media, keepAudioItem: false)
+        return true
+    }
+
+    /// Play a listed MV from the latest shelf (Yingxia
+    /// `MusicVideoShelf.play`, App/MusicVideoViews.swift:
+    /// 262-278): ask for its address first, then start it as
+    /// the current track and open the video; no address is a
+    /// failure the shelf reports, not a silent audio start.
+    public func playMusicVideo(_ listing: MusicVideoListing) async -> Bool {
+        videoErrorKey = nil
+        guard let video = await MusicVideoFinder.shared.video(vid: listing.id) else { return false }
+        let track = PlaylistTrack(
+            videoId: "mv:\(listing.id)", title: listing.title,
+            artist: listing.artist, durationSeconds: nil,
+            coverURLString: listing.artwork?.absoluteString, source: .qq)
+        play(playlist: SavedPlaylist(
+            playlistId: "music-videos", title: L.string("home.library.mv"),
+            sourceInput: "", isComplete: true, tracks: [track], source: .qq), at: 0)
+        let media = musicVideoMedia(video, for: track)
+        // Same one-tap rule as the MV page: settle or set
+        // aside the audio load `play` launched, then open.
+        if await waitForLoadToSettle(trackId: track.videoId) {
+            foundMusicVideoMedia = media
+            foundMusicVideoTrackId = track.videoId
+            mvMedia = media
+            openVideoPlayer(with: media)
+            return true
+        }
+        play(playlist: SavedPlaylist(
+            playlistId: "music-videos", title: L.string("home.library.mv"),
+            sourceInput: "", isComplete: true, tracks: [track], source: .qq), at: 0)
+        setAudioLoadAside(for: track)
+        foundMusicVideoMedia = media
+        foundMusicVideoTrackId = track.videoId
+        mvMedia = media
+        openVideoPlayer(with: media, keepAudioItem: false)
+        return true
+    }
+
+    /// Whether the audio load for `trackId` has settled:
+    /// its prologue ran (`stagedRun` consumed) and resolving
+    /// finished. A load that has not started yet still holds
+    /// `stagedRun`, and one still resolving holds
+    /// `isResolving` — neither is settled, and opening a
+    /// video over either loses to the load: the prologue
+    /// clears the MV state and bumps `videoOpenGeneration`,
+    /// and a late audio mount replaces the video item. That
+    /// is why the MV page's first tap only played the song
+    /// and the second opened the video (Jack 2026-12-20).
+    /// False on timeout or when the track is no longer
+    /// current (the queue advanced past a failed load).
+    private func waitForLoadToSettle(trackId: String,
+                                     timeout: TimeInterval = 10) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            guard currentTrack?.videoId == trackId else { return false }
+            if stagedRun == nil && !isResolving { return true }
+            if Date() >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(200))
+            if Task.isCancelled { return false }
+        }
+    }
+
+    /// Set the current track's pending audio load aside so
+    /// its MV can open now: rotate the generation the way
+    /// `stop()` does, so the load abandons at its next guard
+    /// instead of clearing the MV state or mounting audio
+    /// over the video. `stagedRun` is left in place — the
+    /// load consumes it and abandons on the generation
+    /// mismatch; clearing it here would let the load stage
+    /// itself afresh. Closing the video loads the audio.
+    private func setAudioLoadAside(for track: PlaylistTrack) {
+        playGeneration += 1
+        loadTask?.cancel()
+        loadTask = nil
+        isResolving = false
+        errorKey = nil
+        notice = nil
+        cancelStartWatch()
+        itemStatusObservation = nil
+        backgroundGrace.release()
+        resolvedMedia = nil
+        resolvedChannelLabel = nil
+        trustedDuration = track.durationSeconds
+        duration = track.durationSeconds ?? 0
+        currentTime = 0
+        Task { await lyricsStore?.load(for: track) }
+    }
+
+    /// Open `media` for the current track once its audio
+    /// load settles; a load that will not settle is set
+    /// aside and the video opens directly. A track change
+    /// while waiting abandons the open.
+    private func openMusicVideoAfterLoadSettles(_ media: ResolvedMedia,
+                                                for track: PlaylistTrack) async {
+        if await waitForLoadToSettle(trackId: track.videoId) {
+            foundMusicVideoMedia = media
+            foundMusicVideoTrackId = track.videoId
+            mvMedia = media
+            openVideoPlayer(with: media)
+            return
+        }
+        guard currentTrack?.videoId == track.videoId else { return }
+        setAudioLoadAside(for: track)
+        foundMusicVideoMedia = media
+        foundMusicVideoTrackId = track.videoId
+        mvMedia = media
+        openVideoPlayer(with: media, keepAudioItem: false)
     }
 
     /// The delayed open shared by the track's own video and by an
@@ -4936,7 +5481,8 @@ public final class PlayerViewModel {
     /// the dismissal finishes, so the presentations never overlap
     /// (Yingxia's playMusicVideo does the same 700 ms wait; 500 ms
     /// is enough for our cover animation).
-    private func openVideoPlayer(with media: ResolvedMedia) {
+    private func openVideoPlayer(with media: ResolvedMedia,
+                                 keepAudioItem: Bool = true) {
         guard let masterURL = media.hlsMasterURL else {
             videoErrorKey = "nowplaying.videoUnavailable"
             return
@@ -4950,7 +5496,15 @@ public final class PlayerViewModel {
         // sourced track has no resolvedMedia to rebuild from, so
         // the MV path depends on this; the YouTube path keeps its
         // rebuild fallback below.
-        if audioItemBeforeVideo == nil { audioItemBeforeVideo = player.currentItem }
+        if keepAudioItem {
+            if audioItemBeforeVideo == nil { audioItemBeforeVideo = player.currentItem }
+        } else {
+            // No audio item of this track's to swap back to
+            // (its load was set aside): closing loads the
+            // audio instead of swapping in the previous
+            // song's item.
+            audioItemBeforeVideo = nil
+        }
         Task {
             try? await Task.sleep(for: .milliseconds(500))
             // A track change, a stop, or a close while waiting
@@ -4979,7 +5533,7 @@ public final class PlayerViewModel {
             isPlaying = true
             videoPresented = true
             updateNowPlaying()
-            log("Video player opened for \(track.videoId) (HLS master, at \(Int(position))s)")
+            log("Video player opened for \(track.videoId) (video URL, at \(Int(position))s)")
         }
     }
 
@@ -5005,7 +5559,19 @@ public final class PlayerViewModel {
             updateNowPlaying()
             return
         }
-        guard let media = resolvedMedia, let track = currentTrack else { return }
+        guard let media = resolvedMedia, let track = currentTrack else {
+            // The MV opened with the audio load set aside, so
+            // there is no item to swap back to: load the
+            // song's audio now, resuming where the video
+            // stopped. `stagedRun` is cleared so the load
+            // stages itself afresh.
+            if mvMedia != nil, currentTrack != nil {
+                mvMedia = nil
+                stagedRun = nil
+                launchLoad(resumePosition: position > 0 ? position : nil)
+            }
+            return
+        }
         let item = songCacheItem(
             url: media.audio.url, isHLS: media.audio.isHLS,
             track: track, requestedQuality: "standard",

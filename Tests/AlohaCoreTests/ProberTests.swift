@@ -252,7 +252,8 @@ final class ProberTests: XCTestCase {
     }
 
     func testProbeStreamStatusMapping() async {
-        // (1.0.103, G2) 403/404/410 mean the resource is gone;
+        // 403/404/410 surface the real HTTP status and host as
+        // `.invalidResponse` (diagnostic, not generic noResource);
         // 429 means limited, keeping the Retry-After time.
         let url = URL(string: "https://example.com/a.mp3")!
         let stream = ResolvedSourceStream(url: url, upstream: "vkeys")
@@ -264,7 +265,7 @@ final class ProberTests: XCTestCase {
                 _ = try await MusicProber.probeStream(stream, expected: 269, session: stubSession())
                 XCTFail("HTTP \(status) must throw")
             } catch let error as SourceError {
-                XCTAssertEqual(error, .noResource, "HTTP \(status)")
+                XCTAssertEqual(error, .invalidResponse("HTTP \(status) · example.com"), "HTTP \(status)")
             } catch {
                 XCTFail("wrong error type for HTTP \(status): \(error)")
             }

@@ -39,7 +39,7 @@ final class CloudMusicSubscription: ObservableObject {
         // 单加 tvbox 地址就有内容 (Jack 2026-12-14 15:44 HST):
         // the added address alone unlocks the host Yingxia
         // catalogs. Installing the 官方源 plugin (parse only)
-        // with its account card （使用此音源， aloha-original
+        // with 使用此音源 in 推荐音源 (aloha-original
         // aggregate state) switched on unlocks them too, so
         // either entry works alone; neither = no catalog
         // content (渠道不内置、添加源才有).
@@ -141,7 +141,7 @@ final class CloudMusicSubscription: ObservableObject {
     /// (Jack 2026-12-12: 官方源也要像洛雪音源一样有移除):
     /// the added address and its cache are cleared, and
     /// the 官方源 plugin is uninstalled when present, so
-    /// the 音乐类 row, account card, channels and catalogs
+    /// the 推荐音源 channels and catalogs
     /// all go away; user data, playlists and cache stay.
     func removeOfficialSource() {
         officialSourceURL = nil

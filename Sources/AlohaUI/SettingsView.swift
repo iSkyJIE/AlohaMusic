@@ -585,6 +585,7 @@ struct SettingsView: View {
     /// stale page on re-entry. Cards push path values.
     @State private var route: SettingsRoute?
     @State private var isShowingTTMLMirrorEditor = false
+    @State private var isShowingSourcePicker = false
     @State private var isShowingLyricsServerEditor = false
 
     init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = true, navPath: Binding<NavigationPath>? = nil) {
@@ -630,6 +631,12 @@ struct SettingsView: View {
                 }
         }
         .tint(settingsStore.settings.themePalette.accent)
+        // Host settings entry / sheet root: no Aloha root
+        // above it applies the resolved scheme, so a dark
+        // Custom canvas kept black titles here too (Jack
+        // 2026-12-19). Embedded (pushed) settings already
+        // sit under the root's scheme and get no duplicate.
+        .alohaResolvedColorScheme(settingsStore: settingsStore)
         }
         #endif
     }
@@ -911,8 +918,8 @@ struct SettingsView: View {
     /// in AlohaSourcesAccountsView). 推荐音源 counts its
     /// channels (Yingxia musicSection count,
     /// SourcesLibraryView.swift:911); account cards count
-    /// once per card, aloha-channels grouped to one
-    /// (AlohaAccounts cardEntries).
+    /// once per card, the parse-only 默认音源 plugin
+    /// (aloha-channels) has no card (Jack 2026-12-19).
     private var sourcesCountText: String {
         let music = subscription.displayListing.channels.count
             + (lxSources?.sources.count ?? 0)
@@ -921,7 +928,7 @@ struct SettingsView: View {
             + (ownModel?.folders.count ?? 0)
         let sources = pluginManager.cardSources
         let grouped = sources.filter { $0.plugin.id == "aloha-channels" }.count
-        let accounts = sources.count - grouped + (grouped > 0 ? 1 : 0)
+        let accounts = sources.count - grouped
         return "\(music + accounts)"
     }
 
@@ -1138,20 +1145,36 @@ struct SettingsView: View {
     /// Jack 2026-12-14: of Yingxia's playback rows only
     /// Controls Style + Loading Animation (the group at
     /// :2870-2885, footer verbatim), then 歌词外观 / 锁屏显示
-    /// 歌词 / TTML 歌词 moved in from the lyrics page. Audio
-    /// quality / sound / auto-sync stay in music settings
-    /// (1.0.140 page); player style duplicated here too
-    /// (Jack 2026-12-18), same storage key.
+    /// 歌词 / TTML 歌词 moved in from the lyrics page.
+    /// Auto-sync stays in music settings (1.0.140 page);
+    /// player style duplicated here too (Jack
+    /// 2026-12-18), and sound likewise (Jack
+    /// 2026-12-19) — same sections, same storage keys,
+    /// both places stay in sync. 音质 itself lives only
+    /// in music settings; this card carries the 音源优选
+    /// entry instead (Jack 2026-12-19), linked with 音质.
     private var playbackPage: some View {
         Form {
             Group {
                 controlsStyleSection
+                // Jack 2026-12-19: 音质 removed from this
+                // card and replaced with the 音源优选 entry
+                // (the same page the player's quality badge
+                // opens); 音质 stays in music settings and
+                // the two are linked, so adjusting either
+                // adjusts the other. Sound duplicated from
+                // music settings like player style.
+                sourcePickerSection
+                // Jack 2026-12-19: AutoMix sits above Sound,
+                // not below player style — card order is
+                // 音源优选 -> AutoMix -> 声音 -> 播放器样式.
+                AlohaAutoMixEntrySection(settingsStore: settingsStore)
+                music140SoundSection
                 // Jack 2026-12-18: player style duplicated from
                 // music settings into the project settings
                 // General -> Playback card; same section, same
                 // storage key, both stay in sync.
                 playerStyleSection
-                AlohaAutoMixEntrySection(settingsStore: settingsStore)
                 lyricsAppearanceSection
                 lyricsInNowPlayingSection
                 ttmlSection
@@ -1237,9 +1260,73 @@ struct SettingsView: View {
     /// and resume is automatic (`MusicRecovery`); both
     /// settings default to on, so deleting the rows restores
     /// Yingxia behaviour.)
+    /// 音源优选 entry for the General -> Playback card
+    /// (Jack 2026-12-19, replacing the 音质 section
+    /// there): opens the same 音源优选 page as the
+    /// player's quality badge, as a sheet. The value
+    /// shown is the linked stop, so it agrees with 音质
+    /// in music settings.
+    private var sourcePickerSection: some View {
+        Section {
+            Button {
+                isShowingSourcePicker = true
+            } label: {
+                HStack {
+                    SettingsFormLabel(symbol: "waveform", tint: .teal,
+                                      title: L.string("coda.sourcePicker.title"))
+                    Spacer()
+                    Text(sourcePickerValue)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(sourcePickerPlayer == nil)
+            .accessibilityIdentifier("settings.sourcePicker")
+        }
+        .sheet(isPresented: $isShowingSourcePicker) {
+            if let sourcePickerPlayer {
+                AlohaSourcePickerSheet(player: sourcePickerPlayer)
+            }
+        }
+    }
+
+    private var sourcePickerPlayer: PlayerViewModel? {
+        player ?? viewModel?.player
+    }
+
+    private var sourcePickerValue: String {
+        if let level = sourcePickerPlayer?.activeExpectedQuality {
+            return level.title
+        }
+        return AlohaExpectedQualityLevel
+            .level(for: settingsStore.settings.audioQuality).title
+    }
+
     private var audioQualitySection: some View {
         Section {
-            Picker(L.string("settings.audioQuality"), selection: $settingsStore.settings.audioQuality) {
+            // Jack 2026-12-19 linkage: changing 音质 also
+            // moves both 音源优选 sliders (through the
+            // player's linked setter; written directly
+            // when no player is threaded through).
+            Picker(L.string("settings.audioQuality"), selection: Binding(
+                get: { settingsStore.settings.audioQuality },
+                set: { quality in
+                    if let sourcePickerPlayer {
+                        sourcePickerPlayer.defaultAudioQuality = quality
+                    } else {
+                        settingsStore.settings.audioQuality = quality
+                        let level = AlohaExpectedQualityLevel.level(for: quality)
+                        UserDefaults.standard.set(
+                            level.rawValue,
+                            forKey: "settings.wifiPlaybackQuality")
+                        UserDefaults.standard.set(
+                            level.rawValue,
+                            forKey: "settings.cellularPlaybackQuality")
+                    }
+                }
+            )) {
                 ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
                     Text(audioQualityLabel(quality)).tag(quality)
                 }
@@ -4746,8 +4833,9 @@ struct AlohaAppearancePage: View {
         .navigationBarTitleDisplayMode(.inline)
         // No page-level `preferredColorScheme`: Yingxia
         // applies the appearance once at the root
-        // (ColorThemes.swift:425-428), and Aloha's app root
-        // already does (AlohaApp). The duplicate on this
+        // (ColorThemes.swift:425-428), and Aloha's roots do
+        // (AlohaApp; plugin `AlohaRootView` /
+        // non-embedded `SettingsView`). The duplicate on this
         // pushed page also overrode the theme's custom
         // scheme and made the enclosing presentation
         // re-evaluate on every pick — the page visibly
@@ -5431,10 +5519,12 @@ struct AlohaSourcesAccountsView: View {
     /// 账户 count: installed platform plugin accounts
     /// (账号管理 cards, Jack 2026-12-12).
     private var accountCount: Int {
-        // One card per source, 原始 (aloha-channels) group = 1.
+        // One card per platform source; the parse-only
+        // 默认音源 plugin (aloha-channels) has no account
+        // card (Jack 2026-12-19).
         let sources = AlohaPluginManager.shared.cardSources
         let grouped = sources.filter { $0.plugin.id == "aloha-channels" }.count
-        return sources.count - grouped + (grouped > 0 ? 1 : 0)
+        return sources.count - grouped
     }
 
     var body: some View {
@@ -7106,7 +7196,7 @@ private struct AlohaClipboardSources: ViewModifier {
 /// does not have — 使用此音源 / 地址 / 更新 / 移除 for the
 /// installed 映匣 plugin or added address — after the
 /// Yingxia content, never before it. The use toggle is the
-/// account-card switch (`aloha-original` aggregate guest
+/// 使用此音源 switch (`aloha-original` aggregate guest
 /// state); removing clears only the subscription/channels
 /// (`removeOfficialSource`), user data stays.
 /// Yingxia's per-channel "Use Even If Lossy"
@@ -7125,6 +7215,8 @@ struct AlohaOfficialSourcePage: View {
     @State private var updating = false
     @State private var updateMessage: String?
     @State private var confirmingRemove = false
+    @State private var installingLXAll = false
+    @State private var lxAllMessage: String?
 
     private var languageCode: String { AppLanguage.resolvedLanguage() }
     private var channels: [CloudChannel] { subscription.displayListing.channels }
@@ -7152,7 +7244,9 @@ struct AlohaOfficialSourcePage: View {
            !declared.isEmpty {
             return declared
         }
-        return manifest?.name.localized ?? L.string("sources.official")
+        // 默认音源 whatever an older installed build still
+        // calls itself (Jack 2026-12-19 rename).
+        return L.string("sources.official")
     }
 
     /// Platforms the channels play, empty parts dropped
@@ -7312,6 +7406,33 @@ struct AlohaOfficialSourcePage: View {
                     .accessibilityIdentifier("sources.official.remove")
                 } footer: {
                     Text(L.string("sources.official.footer"))
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+            }
+
+            if let lxSources {
+                Section {
+                    Button {
+                        Task {
+                            installingLXAll = true
+                            let result = await lxSources.installAllLXSources()
+                            installingLXAll = false
+                            lxAllMessage = String(
+                                format: L.string("sources.recommended.installAllLX.result"),
+                                result.installed, result.skipped, result.failed)
+                        }
+                    } label: {
+                        SettingsActionLabel(
+                            symbol: "arrow.down.circle",
+                            tint: settingsStore.settings.themeAccent,
+                            title: L.string("sources.recommended.installAllLX"),
+                            busy: installingLXAll || lxSources.installingAll,
+                            titleColor: .primary)
+                    }
+                    .disabled(installingLXAll || lxSources.installingAll)
+                    .accessibilityIdentifier("sources.recommended.installAllLX")
+                } footer: {
+                    if let lxAllMessage { Text(lxAllMessage) }
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
             }

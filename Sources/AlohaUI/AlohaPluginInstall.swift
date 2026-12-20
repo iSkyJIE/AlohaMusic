@@ -145,23 +145,22 @@ final class AlohaPluginInstallFlow: ObservableObject {
     }
 }
 
-/// Pushed page under 插件 (detail / 插件源）, held outside
-/// the view for the same reason as `AlohaSettingsRouteStore`:
-/// valueless `NavigationLink`s are not in the navigation
-/// path, so a hierarchy rebuild on returning from the
-/// background dropped Jack from 插件源 to the settings
-/// root (2026-12-14). Coda's links carry values into its
-/// path (PluginsView.swift:147-170 in Wow-CaiCai/Coda);
-/// here the route itself survives the rebuild.
+/// Pushed page under 插件 (detail / 插件源） as a value in
+/// the stack path, Coda's way (PluginsView.swift:147-170
+/// in Wow-CaiCai/Coda; same construction as SettingsRoute,
+/// SettingsView.swift:429-443). The previous shared
+/// singleton route pushed with `navigationDestination(item:)`
+/// survived hierarchy rebuilds by re-pushing its page:
+/// in the Gnoix plugin form the host rebuilds the root
+/// view, the stale route pushed detail / 插件源 again
+/// after Back, and Jack had to return many times to get
+/// out (2026-12-20). A path value is popped by Back
+/// itself and restored by the path the stack already
+/// holds, in the plugin stack and the settings sheet
+/// alike.
 enum AlohaPluginRoute: Hashable {
     case indexes
     case detail(String)
-}
-
-@MainActor
-final class AlohaPluginRouteStore: ObservableObject {
-    static let shared = AlohaPluginRouteStore()
-    @Published var route: AlohaPluginRoute?
 }
 
 /// Settings → 来源与账号 → 插件. Aloha ships no plugin: everything
@@ -171,8 +170,6 @@ struct AlohaPluginsView: View {
     @ObservedObject private var manager = AlohaPluginManager.shared
     @StateObject private var flow = AlohaPluginInstallFlow()
     @StateObject private var fileImporter = AlohaFilePicker()
-    @ObservedObject private var routeStore = AlohaPluginRouteStore.shared
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Form {
@@ -191,9 +188,7 @@ struct AlohaPluginsView: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(manager.plugins) { plugin in
-                        Button {
-                            routeStore.route = .detail(plugin.id)
-                        } label: {
+                        NavigationLink(value: AlohaPluginRoute.detail(plugin.id)) {
                             HStack {
                                 AlohaPluginRow(plugin: plugin, settingsStore: settingsStore)
                                 Spacer()
@@ -204,6 +199,7 @@ struct AlohaPluginsView: View {
                             .contentShape(Rectangle())
                         }
                         .settingsFormRowButton()
+                        .navigationLinkIndicatorVisibility(.hidden)
                     }
                 }
 
@@ -220,9 +216,7 @@ struct AlohaPluginsView: View {
                     } label: {
                         Label(L.string("plugin.install.fromURL"), systemImage: "link.badge.plus")
                     }
-                    Button {
-                        routeStore.route = .indexes
-                    } label: {
+                    NavigationLink(value: AlohaPluginRoute.indexes) {
                         HStack {
                             Label(L.string("plugin.sources.title"), systemImage: "tray.full")
                             Spacer()
@@ -233,6 +227,7 @@ struct AlohaPluginsView: View {
                         .contentShape(Rectangle())
                     }
                     .settingsFormRowButton()
+                    .navigationLinkIndicatorVisibility(.hidden)
                     if flow.isWorking { ProgressView(L.string("plugin.reading")) }
                 }
                 .disabled(flow.isWorking)
@@ -259,9 +254,7 @@ struct AlohaPluginsView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .tint(settingsStore.settings.themeAccent)
-        .navigationDestination(item: Binding(
-            get: { routeStore.route },
-            set: { if $0 != nil || scenePhase == .active { routeStore.route = $0 } })) { route in
+        .navigationDestination(for: AlohaPluginRoute.self) { route in
             switch route {
             case .indexes:
                 AlohaPluginIndexesView(settingsStore: settingsStore, flow: flow)

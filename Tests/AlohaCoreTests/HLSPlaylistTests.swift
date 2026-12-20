@@ -127,6 +127,27 @@ final class HLSPlaylistTests: XCTestCase {
         XCTAssertTrue(localized.text.hasSuffix("\n"))
     }
 
+    func testLocalizeNamesYouTubePackedAudioSegmentsAAC() throws {
+        // YouTube HLS audio renditions (itag 233/234) serve
+        // ID3-tagged ADTS AAC behind extensionless addresses;
+        // naming the parts `.ts` makes AVPlayer parse AAC as
+        // MPEG-TS and the item dies on mount (Jack 2026-12-20).
+        let text = """
+        #EXTM3U
+        #EXT-X-VERSION:3
+        #EXT-X-TARGETDURATION:7
+        #EXTINF:6.166666,
+        https://rr1---sn.example.cdn.example/videoplayback/id/abc/itag/234/source/youtube/sq/0
+        #EXTINF:3.833333,
+        https://rr1---sn.example.cdn.example/videoplayback/id/abc/itag/233/source/youtube/sq/1
+        #EXT-X-ENDLIST
+        """
+        let localized = try HLSPlaylist.localize(text, baseURL: base)
+        XCTAssertEqual(localized.parts.map(\.name),
+                       ["parts/00000.aac", "parts/00001.aac"])
+        XCTAssertTrue(localized.parts.allSatisfy { !$0.transportStream })
+    }
+
     func testLocalizeDedupesSameKey() throws {
         let text = """
         #EXTM3U

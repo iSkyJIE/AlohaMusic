@@ -167,6 +167,7 @@ public enum MusicOwnPlayback {
     ///   not have asked.
     public static func selection(for track: PlaylistTrack, download: Bool = false) async throws -> ResolvedSourceStream? {
         if !download, let stream = try await AlohaDrivePlayback.selection(for: track) { return stream }
+        if !download, let stream = try AlohaPodcastPlayback.selection(for: track) { return stream }
         if let ref = track.catalogIDs?[.server] {
             let selection = try await MusicServerLibrary.shared.selection(for: track, ref: ref, download: download)
             let serverID = MusicServerRef.decode(ref)?.server ?? ""

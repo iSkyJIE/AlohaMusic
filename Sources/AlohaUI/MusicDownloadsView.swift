@@ -121,6 +121,391 @@ private struct StorageCard: View {
     }()
 }
 
+
+// MARK: - 沉浸已下载页 (Coda DownloadedMusicView, Jack 2026-12-19)
+//
+// Jack: 沉浸风格有下载页,点击左边的下载按钮才去已缓存的
+// 歌曲页面;音乐库的下载按钮也是。So every download entry
+// (music-library 下载 shortcut, library-group 已缓存 tile,
+// More/标签栏 cache) lands here first in 沉浸; the header's
+// left download circle pushes the existing 已缓存的歌曲 page
+// (`MusicDownloadsView`, Yingxia's page, untouched). 默认
+// style keeps going straight to `MusicDownloadsView`.
+// Page per Coda `DownloadedMusicView`
+// (Features/Pages/DownloadedMusicView.swift:5-115):
+// MusicLibraryHeader (TrackListScrollView.swift:574-610:
+// 搜索歌曲 capsule, hero = first song cover, title 已下载,
+// subtitle account nickname ?? 我的音乐 + avatar, metadata
+// "N 首歌曲", left DownloadTasksButton arrow.down.circle
+// with pending badge (:618-620, :676-714), play capsule,
+// … menu 排序方式 + 选择 (:642-659)); empty 还没有下载歌曲
+// arrow.down.circle minHeight 300 (:56-58), no-match
+// 没有匹配的歌曲/试试其他歌名、歌手或专辑 minHeight 180
+// (:59-62); rows MusicTrackPanel likedMusic, no like
+// button (:63-71); selection header 已选择 N 首/全选/
+// 移除下载 (:118-151), toolbar 选择/完成 (:92-103),
+// remove alert 移除所选的 N 首下载？/歌曲仍会保留在歌单中。
+// (:110-114). Aloha wiring: songs are the downloads store's
+// finished tracks (Coda: only explicitly retained downloads,
+// :3-4 — Aloha's store holds finished files only), play/row
+// tap plays the shown list from its files
+// (playLocalTracks), left circle pushes 已缓存页 instead of
+// Coda's download-tasks page (Jack's routing; pending count
+// still badges it), account = first signed-in platform
+// (Aloha has no single account; library header's rule).
+// Gaps: no download-tasks page (queue lives on 已缓存页),
+// no wide split sidebar header (phone hero in both widths,
+// as 最近播放沉浸), no loading/error header (store is
+// synchronous local), selection rows keep Aloha's row menu.
+
+/// Download entry routing by style (Jack 2026-12-19):
+/// 沉浸 first the Coda 已下载 page, 默认 straight to the
+/// Yingxia 已缓存的歌曲 page, unchanged.
+struct AlohaDownloadsEntryView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+
+    var body: some View {
+        if miniBarStyle == .coda {
+            AlohaDownloadedView(viewModel: viewModel)
+        } else {
+            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
+                               player: viewModel.player, viewModel: viewModel)
+        }
+    }
+}
+
+/// Coda `DownloadedMusicView` (see above).
+struct AlohaDownloadedView: View {
+    @ObservedObject var viewModel: AlohaViewModel
+    @ObservedObject private var downloadsStore: DownloadsStore
+    @ObservedObject private var manager = AlohaPluginManager.shared
+    @State private var filter = ""
+    @State private var sortOrder: AlohaCollectionSort = .addedNewestFirst
+    @State private var isSelecting = false
+    @State private var selectedIDs: Set<String> = []
+    @State private var confirmRemoval = false
+    @State private var pendingRemoval: Set<String> = []
+    @State private var showCached = false
+    @State private var preparedExport: PreparedExport?
+    @State private var showExportFailed = false
+
+    init(viewModel: AlohaViewModel) {
+        self.viewModel = viewModel
+        _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
+    }
+
+    private var player: PlayerViewModel { viewModel.player }
+    private var pendingCount: Int { player.downloadQueue?.pending.count ?? 0 }
+
+    /// First signed-in platform stands in for Coda's account
+    /// (TrackListScrollView.swift:604-606 nickname/avatar,
+    /// fallback 我的音乐).
+    private var account: AlohaScriptPlatform? {
+        manager.browsingPlatforms.first { $0.isSignedIn }
+    }
+
+    private func playlistTrack(for track: DownloadedTrack) -> PlaylistTrack {
+        PlaylistTrack(videoId: track.id, title: track.title, artist: track.artist,
+                      durationSeconds: track.duration,
+                      coverURLString: track.coverURLString,
+                      source: track.candidate?.platform.flatMap { playlistSource(for: $0) },
+                      album: track.album)
+    }
+
+    /// Sort then filter (MusicLibrarySort.tracks matching,
+    /// TrackListScrollView.swift:724-736).
+    private var displayed: [DownloadedTrack] {
+        let byID = Dictionary(downloadsStore.tracks.map { ($0.id, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        let ordered = sortOrder.sorted(downloadsStore.tracks.map { playlistTrack(for: $0) })
+            .compactMap { byID[$0.videoId] }
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return ordered }
+        return ordered.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+                || $0.artist.localizedCaseInsensitiveContains(query)
+                || ($0.album ?? "").localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private var displayedTracks: [PlaylistTrack] { displayed.map { playlistTrack(for: $0) } }
+
+    var body: some View {
+        // SongCollectionSplitPage phone form: one scroll,
+        // header above the tracks (同最近播放沉浸).
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if isSelecting {
+                    selectionHeader
+                        .padding(.bottom, 12)
+                } else {
+                    header
+                        .padding(.bottom, 12)
+                }
+                content
+            }
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: downloadsStore.tracks.first.flatMap {
+                downloadsStore.localArtworkURL(for: $0)
+                    ?? $0.coverURLString.flatMap(URL.init(string:))
+            }, enabled: true))
+        .navigationTitle(L.string("storage.downloaded"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // DownloadedMusicView.swift:92-103: 选择/完成.
+            ToolbarItem(placement: .primaryAction) {
+                Button(isSelecting ? L.string("coda.done") : L.string("picker.select")) {
+                    selectedIDs = []
+                    isSelecting.toggle()
+                }
+                .disabled(!isSelecting && displayed.isEmpty)
+                .accessibilityIdentifier("select-downloads")
+            }
+        }
+        .navigationDestination(isPresented: $showCached) {
+            MusicDownloadsView(downloadsStore: downloadsStore,
+                               player: player, viewModel: viewModel)
+        }
+        .alohaPlayerInset(player: player)
+        .alohaPhoneCoverFlow(
+            title: L.string("storage.downloaded"),
+            items: displayedTracks.enumerated().map { index, track in
+                AlohaCoverFlowItem(id: "\(index)-\(track.videoId)",
+                                   coverURL: downloadsStore.tracks
+                                       .first { $0.id == track.videoId }
+                                       .flatMap { downloadsStore.localArtworkURL(for: $0) }
+                                       ?? track.coverURLString.flatMap(URL.init(string:)),
+                                   title: track.title, subtitle: track.displayArtist ?? "")
+            },
+            isLoading: false,
+            settings: viewModel.settingsStore.settings,
+            player: player, current: .downloaded,
+            allowsEmpty: true,
+            onPlay: { player.playLocalTracks(displayedTracks, at: $0) })
+        .alert(String(format: L.string("coda.downloaded.removeConfirm"), pendingRemoval.count),
+               isPresented: $confirmRemoval) {
+            Button(L.string("coda.menu.removeDownload"), role: .destructive) { removeSelection() }
+            Button(L.string("coda.cancel"), role: .cancel) {}
+        } message: { Text(L.string("coda.downloaded.removeMessage")) }
+        .onChange(of: displayed.map(\.id)) { ids in
+            selectedIDs.formIntersection(ids)
+            if ids.isEmpty { isSelecting = false }
+        }
+        .task { downloadsStore.refresh() }
+        .sheet(item: $preparedExport) { export in
+            ShareSheet(url: export.url)
+                .onDisappear {
+                    export.cleanup()
+                    preparedExport = nil
+                }
+        }
+        .alert(L.string("download.exportFailed"), isPresented: $showExportFailed) {
+            Button(L.string("home.renameCancel"), role: .cancel) {}
+        }
+    }
+
+    private var header: some View {
+        AlohaCodaCollectionHeader(
+            artwork: AnyView(heroArtwork),
+            title: L.string("storage.downloaded"),
+            subtitle: (account?.sessionProfile?.nickname).flatMap { $0.isEmpty ? nil : $0 }
+                ?? L.string("plugin.cap.library"),
+            metadata: String(format: L.string("coda.songCount"), downloadsStore.tracks.count),
+            avatarURL: account?.sessionProfile?.avatarURL.flatMap(URL.init(string:)),
+            filter: $filter,
+            searchPlaceholderKey: "tracklist.searchSongs",
+            canPlay: !displayed.isEmpty,
+            onPlay: { player.playLocalTracks(displayedTracks, at: 0) },
+            leadingIcon: "arrow.down.circle",
+            leadingBadge: pendingCount,
+            leadingBadgeColor: viewModel.settingsStore.settings.themeAccent,
+            leadingAccessibilityLabel: L.string("downloads.title"),
+            onLeading: { showCached = true },
+            accent: .primary
+        ) {
+            AlohaCollectionSortMenu(sort: $sortOrder)
+            Button {
+                selectedIDs = []
+                isSelecting = true
+            } label: {
+                Label(L.string("picker.select"), menuIcon: "checkmark.circle")
+            }
+            .disabled(downloadsStore.tracks.isEmpty)
+            .accessibilityIdentifier("select-downloads")
+        }
+    }
+
+    /// Hero = first downloaded song's cover
+    /// (TrackListScrollView.swift:602); none yet, the grey
+    /// music-note placeholder (CachedAsyncImage default).
+    private var heroArtwork: some View {
+        Group {
+            if let first = downloadsStore.tracks.first,
+               let url = downloadsStore.localArtworkURL(for: first)
+                   ?? first.coverURLString.flatMap(URL.init(string:)) {
+                CachedCoverImage(url: url) { image in image.resizable().scaledToFill() }
+                    placeholder: { heroPlaceholder }
+            } else {
+                heroPlaceholder
+            }
+        }
+    }
+
+    private var heroPlaceholder: some View {
+        ZStack {
+            Color.secondary.opacity(0.2)
+            Image(systemName: "music.note").font(.title).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Selection header (DownloadedMusicView.swift:118-151):
+    /// 已选择 N 首 caption secondary, spacer, 全选/取消全选,
+    /// 移除下载 destructive; spacing control=12, inset 20.
+    private var selectionHeader: some View {
+        HStack(spacing: 12) {
+            Text(String(format: L.string("coda.downloaded.selected"), selectedIDs.count))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            let ids = Set(displayed.map(\.id))
+            let allSelected = !ids.isEmpty && ids.isSubset(of: selectedIDs)
+            Button(allSelected ? L.string("coda.deselectAll") : L.string("coda.selectAll")) {
+                selectedIDs = allSelected ? [] : ids
+            }
+            .accessibilityIdentifier("select-all-downloads")
+            Button(L.string("coda.menu.removeDownload"), role: .destructive) {
+                pendingRemoval = selectedIDs.intersection(ids)
+                confirmRemoval = true
+            }
+            .disabled(selectedIDs.isEmpty)
+            .accessibilityIdentifier("remove-selected-downloads")
+        }
+        .font(.body.weight(.medium))
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if downloadsStore.tracks.isEmpty {
+            // DownloadedMusicView.swift:56-58.
+            codaEmptyState(icon: "arrow.down.circle",
+                           title: L.string("coda.downloaded.empty"),
+                           subtitle: nil, minHeight: 300)
+        } else if displayed.isEmpty {
+            // DownloadedMusicView.swift:59-62.
+            codaEmptyState(icon: "magnifyingglass",
+                           title: L.string("coda.noMatchingSongs"),
+                           subtitle: L.string("coda.noMatchingSongsHint"),
+                           minHeight: 180)
+        } else {
+            ForEach(Array(displayed.enumerated()), id: \.element.id) { index, track in
+                row(track, at: index, isLast: index + 1 == displayed.count)
+                    .padding(.horizontal, 8)
+            }
+        }
+    }
+
+    /// Coda EmptyStateView (Cards.swift:195-217): icon 40
+    /// tertiary, spacing component=16/small=8, headline title,
+    /// subheadline secondary subtitle.
+    private func codaEmptyState(icon: String, title: String,
+                                subtitle: String?, minHeight: CGFloat) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: icon)
+                .font(.system(size: 40))
+                .foregroundStyle(.tertiary)
+            VStack(spacing: 8) {
+                Text(title).font(.headline)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight)
+    }
+
+    @ViewBuilder
+    private func row(_ track: DownloadedTrack, at index: Int, isLast: Bool) -> some View {
+        let playlistTrack = playlistTrack(for: track)
+        HStack(spacing: 8) {
+            if isSelecting {
+                // Selection check (MusicTrackPanel selection,
+                // DownloadedMusicView.swift:63-71).
+                Image(systemName: selectedIDs.contains(track.id)
+                      ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selectedIDs.contains(track.id)
+                                     ? viewModel.settingsStore.settings.themeAccent
+                                     : Color.secondary)
+                    .accessibilityHidden(true)
+            }
+            MusicTrackRow(track: playlistTrack, viewModel: viewModel,
+                          showsFavoriteMark: false,
+                          downloadedMark: true,
+                          localCoverURL: downloadsStore.localArtworkURL(for: track),
+                          menuContent: AnyView(MusicDownloadTrackMenu(
+                              track: playlistTrack,
+                              viewModel: viewModel,
+                              player: player,
+                              downloadsStore: downloadsStore,
+                              play: { player.playLocalTracks(displayedTracks, at: index) },
+                              remove: { removeDownload(track) },
+                              share: { share(track) }
+                          )),
+                          codaDetail: true,
+                          codaDivider: !isLast) {
+                if isSelecting {
+                    if selectedIDs.contains(track.id) {
+                        selectedIDs.remove(track.id)
+                    } else {
+                        selectedIDs.insert(track.id)
+                    }
+                } else {
+                    player.playLocalTracks(displayedTracks, at: index)
+                }
+            }
+        }
+    }
+
+    private func removeDownload(_ track: DownloadedTrack) {
+        player.downloadQueue?.remove([track.id])
+        try? downloadsStore.delete(track)
+    }
+
+    private func removeSelection() {
+        let ids = pendingRemoval
+        guard !ids.isEmpty else { return }
+        for track in downloadsStore.tracks where ids.contains(track.id) {
+            removeDownload(track)
+        }
+        selectedIDs.subtract(ids)
+        pendingRemoval = []
+        downloadsStore.refresh()
+    }
+
+    private func share(_ track: DownloadedTrack) {
+        Task {
+            do {
+                preparedExport = try downloadsStore.prepareExport(
+                    for: track, untitled: L.string("downloads.exportUntitled"))
+            } catch {
+                showExportFailed = true
+            }
+        }
+    }
+}
+
 struct MusicDownloadsView: View {
     @ObservedObject var downloadsStore: DownloadsStore
     /// The player the rows play through (local queue, theme

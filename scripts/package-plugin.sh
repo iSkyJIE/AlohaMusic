@@ -39,6 +39,9 @@ if [[ ! -d "$GNOIX_PATH/GnoixPluginKit.framework" && ! -d "$GNOIX_PATH/build/Gno
 fi
 
 VERSION="$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")"
+# Build number (Jack 2026-12-19): same rule as package-ipa.sh — CI
+# run number (Build #N) into CFBundleVersion, local default 1.
+BUILD_NUMBER="${GITHUB_RUN_NUMBER:-1}"
 BUILD_DIR="$(pwd)/build"
 PLUGIN_DIR="$BUILD_DIR/Aloha.gnoixplugin"
 
@@ -53,6 +56,7 @@ xcodebuild \
   -destination "generic/platform=iOS" \
   -derivedDataPath "$BUILD_DIR/DerivedData" \
   CODE_SIGNING_ALLOWED=NO \
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   GNOIX_PATH="$GNOIX_PATH" \
   build
 
@@ -77,6 +81,20 @@ cp manifest.json "$PLUGIN_DIR/"
 # The framework's own Info.plist is the embedded-manifest source; make sure
 # the GnoixPlugin* keys from GnoixPlugin-Info.plist are the ones shipped.
 cp GnoixPlugin-Info.plist "$PLUGIN_DIR/AlohaPlugin.framework/Info.plist"
+# The copy above is verbatim, so the $(CURRENT_PROJECT_VERSION) in
+# GnoixPlugin-Info.plist's CFBundleVersion would ship unexpanded.
+# Stamp the real build number into the shipped plist (About 构建号
+# reads CFBundleVersion from this bundle in plugin form).
+python3 -c "
+import plistlib
+path = '$PLUGIN_DIR/AlohaPlugin.framework/Info.plist'
+with open(path, 'rb') as f:
+    info = plistlib.load(f)
+info['CFBundleVersion'] = '$BUILD_NUMBER'
+with open(path, 'wb') as f:
+    plistlib.dump(info, f)
+print('stamped CFBundleVersion=$BUILD_NUMBER into plugin Info.plist')
+"
 
 # Sanity checks on the packaged plugin (fail loudly instead of shipping
 # a broken .gnoixplugin).

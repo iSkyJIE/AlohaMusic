@@ -133,9 +133,13 @@ public enum MusicProber {
             guard let http = response as? HTTPURLResponse else { return nil }
             switch http.statusCode {
             case 200, 206: break
-            case 403, 404, 410: return .noResource
             case 429: return .rateLimited(until: nil)
-            case 400...: return .noResource
+            case 400...:
+                // Real reason, not noResource: a 403 from a
+                // signed video-CDN address (IP-bound) read
+                // as "这个渠道没有这首歌的音频" for a whole
+                // public playlist (Jack 2026-12-20).
+                return .invalidResponse("HTTP \(http.statusCode) · \(url.host ?? "")")
             default: return nil
             }
             let bytes = [UInt8](data.prefix(probeBytes))
@@ -243,9 +247,10 @@ public enum MusicProber {
         }
         switch http.statusCode {
         case 200, 206: break
-        case 403, 404, 410: throw SourceError.noResource
         case 429: throw SourceError.rateLimited(until: retryAfter(http))
-        default: throw SourceError.invalidResponse("audio HTTP \(http.statusCode)")
+        default:
+            throw SourceError.invalidResponse(
+                "HTTP \(http.statusCode) · \(stream.url.host ?? "")")
         }
         // A playlist served under a signed address with no
         // `.m3u8` in it: the body is playlist text, not audio.

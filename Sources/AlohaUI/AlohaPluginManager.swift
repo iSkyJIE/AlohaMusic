@@ -204,6 +204,37 @@ final class AlohaPluginManager: ObservableObject {
     @Published private(set) var platforms: [String: AlohaScriptPlatform] = [:]
 
     private var runtimes: [String: AlohaPluginRuntime] = [:]
+    /// The LX custom-source store, linked by the module / app
+    /// model once it exists. Installing or approving the
+    /// 默认音源 plugin installs the whole LX source set into
+    /// it (Jack 2026-12-20).
+    weak var lxSources: LXSourceLibraryStore?
+
+    func linkLXSources(_ store: LXSourceLibraryStore) {
+        lxSources = store
+    }
+
+    /// A plugin that declares `lxSources` in its manifest
+    /// (the 默认音源 plugin carries the LX catalog) has
+    /// those scripts fetched into the LX custom-source
+    /// list when it is installed or approved — adding a
+    /// source later is a plugin-only update, no host
+    /// change (Jack 2026-12-20). Any plugin may declare,
+    /// but this only runs on the user's own install /
+    /// approve action, the scripts land in the visible LX
+    /// list like a manual import, and existing switches
+    /// are never touched. A plugin too old to declare
+    /// (aloha-channels before the list moved into it)
+    /// falls back to the host table.
+    private func installLXAllIfDefaultSource(_ id: String) {
+        guard let lxSources, let manifest = plugin(id)?.manifest else { return }
+        if let decls = manifest.lxSources, !decls.isEmpty {
+            let entries = decls.map { (url: $0.url, enabled: $0.enabled ?? false) }
+            Task { @MainActor in _ = await lxSources.installDeclaredLXSources(entries) }
+        } else if id == "aloha-channels" {
+            Task { @MainActor in _ = await lxSources.installAllLXSources() }
+        }
+    }
     /// Stream sources of source-only plugins, by source id.
     /// Recorded as Coda does; Aloha playback does not consume
     /// them yet (stated gap).
@@ -342,18 +373,20 @@ final class AlohaPluginManager: ObservableObject {
         }
     }
 
-    /// Sources with an account card: enabled platforms plus
-    /// source-only/foreign stream sources (原始 v2
-    /// aloha-original has no platform, playback only, but
-    /// still gets its one card — Jack 2026-12-12).
+    /// Enabled platform sources plus source-only/foreign
+    /// stream sources. Account cards are drawn from this
+    /// minus the 默认音源 plugin (aloha-channels), which is
+    /// parse-only and has no account card (Jack
+    /// 2026-12-19); it stays in this list because
+    /// `officialSourcePluginActive` gates on it.
     var cardSources: [(plugin: AlohaInstalledPlugin, source: AlohaPluginManifest.Source)] {
         plugins.flatMap { plugin in
             plugin.manifest.sources
                 .filter { state(of: $0.id) == .enabled
                     && (platforms[$0.id] != nil || foreignSourceIDs.contains($0.id)
                         // Manifest-declared source-only (the
-                        // 官方源 requires playback only): its
-                        // card and the catalog gate must not
+                        // 默认音源 requires playback only): the
+                        // catalog gate must not
                         // wait on the runtime registration
                         // callback, or a fresh sandbox install
                         // shows no source until a restart
@@ -367,18 +400,20 @@ final class AlohaPluginManager: ObservableObject {
         }
     }
 
-    /// 官方源 plugin (aloha-channels/aloha-original)
-    /// installed, enabled and card-switched on: counts as
-    /// the official source for home/search/catalog content
-    /// (Jack 2026-12-12), same as adding the source address.
+    /// 默认音源 plugin (aloha-channels/aloha-original)
+    /// installed, enabled and switched on （使用此音源 in
+    /// 推荐音源）: counts as the default source for
+    /// home/search/catalog content (Jack 2026-12-12),
+    /// same as adding the source address.
     var officialSourcePluginActive: Bool {
         cardSources.contains { $0.plugin.id == "aloha-channels" && $0.source.id == "aloha-original" }
             && AlohaAggregateMode.shared.isBrowsing("aloha-original", signedIn: false, noAuth: true)
     }
 
-    /// 官方源 plugin installed, regardless of enabled state
-    /// or account-card toggle: its 音乐类 row in 来源与账号
-    /// stays listed (Jack 2026-12-12).
+    /// 默认音源 plugin installed, regardless of enabled
+    /// state or the 使用此音源 toggle: 音乐类 推荐音源 in
+    /// 来源与账号 corresponds to its channels (Jack
+    /// 2026-12-12, 2026-12-19).
     var officialSourcePluginInstalled: Bool {
         plugins.contains { plugin in
             plugin.id == "aloha-channels"
@@ -618,6 +653,7 @@ final class AlohaPluginManager: ObservableObject {
             AlohaAggregateMode.shared.setUsingGuest(["aloha-original"], on: true)
             crashedPlugins.remove(id)
         }
+        installLXAllIfDefaultSource(id)
         save()
         restart(id)
     }
@@ -685,6 +721,7 @@ final class AlohaPluginManager: ObservableObject {
         updates[id] = nil
         save()
         if installed.isApproved, isInUse(installed) { start(id) }
+        installLXAllIfDefaultSource(id)
         return installed
     }
 

@@ -228,17 +228,46 @@ struct AlohaNowPlayingWidgetView: View {
         Group {
             switch family {
             case .systemSmall:
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top) {
-                        ArtworkView(entry: entry, cornerRadius: 10)
-                            .frame(width: 52, height: 52)
-                        Spacer()
-                        TransportButtons(entry: entry, compact: true)
+                // Text pinned to the bottom with the same spacing
+                // below it as above the cover, and the cover grown
+                // to fill everything left (Jack 2026-12-19:
+                // 文字再下移，下面间距和封面上面间距一样，
+                // 封面再大一些). The transport button keeps its
+                // size and top-trailing place.
+                GeometryReader { geo in
+                    // Bottom inset equals the cover's top inset.
+                    let inset = contentMargins.top
+                    // Title line + 2pt + artist line, subheadline.
+                    let textHeight: CGFloat = 44
+                    let gap: CGFloat = 8
+                    // Fill the height left after both insets, the
+                    // gap and the text; never crowd the 34pt
+                    // button (8pt minimum beside it).
+                    let cover = max(60, min(
+                        geo.size.height - inset * 2 - gap - textHeight,
+                        geo.size.width - contentMargins.leading
+                            - contentMargins.trailing - 34 - gap))
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .top) {
+                            ArtworkView(entry: entry, cornerRadius: 10)
+                                .frame(width: cover, height: cover)
+                            Spacer(minLength: gap)
+                            TransportButtons(entry: entry, compact: true)
+                        }
+                        Spacer(minLength: gap)
+                        // One title line (as medium/large already
+                        // are): two lines plus the larger cover
+                        // would squeeze the artist off the tile.
+                        TrackText(entry: entry, titleFont: .subheadline.weight(.semibold),
+                                  titleLineLimit: 1)
                     }
-                    TrackText(entry: entry, titleFont: .subheadline.weight(.semibold))
-                    Spacer(minLength: 0)
+                    .padding(EdgeInsets(top: inset,
+                                        leading: contentMargins.leading,
+                                        bottom: inset,
+                                        trailing: contentMargins.trailing))
+                    .frame(width: geo.size.width, height: geo.size.height,
+                           alignment: .topLeading)
                 }
-                .padding(contentMargins)
             case .systemLarge:
                 // One inset on all four sides and the same value
                 // between artwork and the bottom row (Jack
@@ -247,10 +276,28 @@ struct AlohaNowPlayingWidgetView: View {
                 // to its right on the same row (Jack 2026-12-18:
                 // 文案在左下，控制按钮在文案右侧，封面就可以大点),
                 // so the artwork takes the full inner width and
-                // all height left after that one bottom row.
+                // all height left after that one bottom row. The
+                // row is bottom-aligned and only as tall as the
+                // text actually present, so the spacing below
+                // the text equals the spacing above the cover
+                // and the cover grows down into the slack (Jack
+                // 2026-12-19: 文字下移使下面间距和上面间距一样，
+                // 封面向下大一点).
                 GeometryReader { geo in
                     let inset: CGFloat = 16
-                    let bottomHeight: CGFloat = 68
+                    // Title line, plus artist/diagnostic and
+                    // collection lines when present (2pt apart).
+                    // One expression: assignments inside if
+                    // statements are not allowed in a
+                    // ViewBuilder closure.
+                    let textHeight: CGFloat = 24
+                        + (((entry.state.artist?.isEmpty == false)
+                            || diagnosticText(entry) != nil)
+                            ? 2 + 20 : 0)
+                        + (entry.state.collection?.isEmpty == false
+                            ? 2 + 16 : 0)
+                    // Never shorter than the 44pt transport row.
+                    let bottomHeight = max(44, textHeight)
                     let artworkHeight = max(80, geo.size.height
                         - inset * 2 - bottomHeight - inset)
                     VStack(alignment: .leading, spacing: inset) {
@@ -258,7 +305,7 @@ struct AlohaNowPlayingWidgetView: View {
                             .frame(width: geo.size.width - inset * 2,
                                    height: artworkHeight)
                             .clipShape(RoundedRectangle(cornerRadius: inset, style: .continuous))
-                        HStack(alignment: .center, spacing: inset) {
+                        HStack(alignment: .bottom, spacing: inset) {
                             TrackText(entry: entry, titleFont: .title3.weight(.semibold),
                                       showsCollection: true, titleLineLimit: 1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -270,27 +317,50 @@ struct AlohaNowPlayingWidgetView: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
             default: // systemMedium
-                HStack(spacing: 14) {
-                    ArtworkView(entry: entry, cornerRadius: 12)
-                        .frame(width: 104, height: 104)
-                    VStack(alignment: .leading, spacing: 8) {
-                        // One title line here: two lines plus
-                        // artist/collection left no room for the
-                        // transport row in a medium tile.
-                        TrackText(entry: entry, showsCollection: true, titleLineLimit: 1)
-                        Spacer(minLength: 0)
-                        // Centred in the right-hand column, not
-                        // pinned to its leading edge with the rest
-                        // of the column empty (Jack 2026-12-18).
-                        HStack {
-                            Spacer()
-                            TransportButtons(entry: entry, compact: false)
-                            Spacer()
+                // Cover grown so the spacing above/below it
+                // equals the spacing on its left, which also
+                // moves the text/button column right (Jack
+                // 2026-12-19: 文字和控制按钮右移一点，封面再大点
+                // 使上下间距与左侧间距一样).
+                GeometryReader { geo in
+                    let inset = contentMargins.leading
+                    let spacing: CGFloat = 18
+                    // Fill the height left after the equal top
+                    // and bottom insets; keep at least 150pt
+                    // for the text/button column.
+                    let cover = max(116, min(
+                        geo.size.height - inset * 2,
+                        geo.size.width - inset
+                            - contentMargins.trailing - spacing - 150))
+                    HStack(spacing: spacing) {
+                        ArtworkView(entry: entry, cornerRadius: 12)
+                            .frame(width: cover, height: cover)
+                        VStack(alignment: .leading, spacing: 8) {
+                            // One title line here: two lines plus
+                            // artist/collection left no room for
+                            // the transport row in a medium tile.
+                            TrackText(entry: entry, showsCollection: true, titleLineLimit: 1)
+                            Spacer(minLength: 0)
+                            // Centred in the right-hand column,
+                            // not pinned to its leading edge
+                            // with the rest of the column empty
+                            // (Jack 2026-12-18).
+                            HStack {
+                                Spacer()
+                                TransportButtons(entry: entry, compact: false)
+                                Spacer()
+                            }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: cover,
+                               alignment: .topLeading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(EdgeInsets(top: inset,
+                                        leading: inset,
+                                        bottom: inset,
+                                        trailing: contentMargins.trailing))
+                    .frame(width: geo.size.width, height: geo.size.height,
+                           alignment: .topLeading)
                 }
-                .padding(contentMargins)
             }
         }
         .containerBackground(entry.state.canvas(scheme), for: .widget)
@@ -361,11 +431,29 @@ struct AlohaCoverWidgetView: View {
         .background {
             ZStack {
                 if let artwork = entry.artwork {
-                    Image(uiImage: artwork)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(minWidth: 0, maxWidth: .infinity,
-                               minHeight: 0, maxHeight: .infinity)
+                    // Fill the tile centred on the face focal
+                    // point the app detected when publishing
+                    // the cover, so a wide tile does not crop
+                    // the face off (Jack 2026-12-19: cover
+                    // shows the face first); no face = centred
+                    // as before. The offset is clamped so the
+                    // artwork always covers the whole tile.
+                    GeometryReader { geo in
+                        let scale = max(geo.size.width / artwork.size.width,
+                                        geo.size.height / artwork.size.height)
+                        let width = artwork.size.width * scale
+                        let height = artwork.size.height * scale
+                        let focusX = entry.state.artworkFocusX ?? 0.5
+                        let focusY = entry.state.artworkFocusY ?? 0.5
+                        Image(uiImage: artwork)
+                            .resizable()
+                            .frame(width: width, height: height)
+                            .offset(
+                                x: min(0, max(geo.size.width - width,
+                                              geo.size.width / 2 - focusX * width)),
+                                y: min(0, max(geo.size.height - height,
+                                              geo.size.height / 2 - focusY * height)))
+                    }
                 } else {
                     entry.state.panel(scheme)
                     Image(systemName: "music.note")

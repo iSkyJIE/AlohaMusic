@@ -1249,7 +1249,7 @@ private final class SongCacheHLSSession: @unchecked Sendable {
             let data = try await partData(route: route, playlistID: playlistID,
                                           index: index, part: part)
             return slice(data, rangeHeader: rangeHeader,
-                         contentType: Self.contentType(forPartName: part.name))
+                         contentType: Self.contentType(forPartName: part.name, data: data))
         } catch {
             return Response(status: 502, contentType: "text/plain", data: Data())
         }
@@ -1458,7 +1458,17 @@ private final class SongCacheHLSSession: @unchecked Sendable {
         return part.transportStream ? HLSPlaylist.transportStream(data) : data
     }
 
-    private static func contentType(forPartName name: String) -> String {
+    /// The part's type, sniffed before it is named: packed
+    /// audio (ID3-tagged or bare ADTS AAC -- YouTube's HLS
+    /// audio renditions) served as `video/mp2t` under a `.ts`
+    /// name kills the AVPlayer item on mount (Jack
+    /// 2026-12-20: saved public playlists never played,
+    /// Hawaii direct, while the origin address plays).
+    /// `HLSPlaylist.segmentExtension` now names those parts
+    /// `.aac`; the sniff also covers playlists localized
+    /// before that fix.
+    private static func contentType(forPartName name: String, data: Data) -> String {
+        if isPackedAudio(data) { return "audio/aac" }
         switch (name as NSString).pathExtension.lowercased() {
         case "ts": return "video/mp2t"
         case "m4s", "mp4", "cmfv": return "video/mp4"
@@ -1469,6 +1479,17 @@ private final class SongCacheHLSSession: @unchecked Sendable {
         case "key": return "application/octet-stream"
         default: return "application/octet-stream"
         }
+    }
+
+    /// ID3-tagged or bare ADTS AAC at the head of the part
+    /// (YouTube HLS audio segments: `ID3` tag, then ADTS
+    /// sync `0xFFF` with layer bits zero).
+    private static func isPackedAudio(_ data: Data) -> Bool {
+        let head = [UInt8](data.prefix(4))
+        if head.count >= 3, head[0] == 0x49, head[1] == 0x44, head[2] == 0x33 {
+            return true // "ID3"
+        }
+        return head.count >= 2 && head[0] == 0xFF && (head[1] & 0xF6) == 0xF0
     }
 }
 

@@ -62,6 +62,22 @@ private enum LXUpdateCheckOutcome: Sendable {
 /// update address (their script's @updateUrl, else their import
 /// origin). Sources with no update address are not counted — they
 /// cannot be updated, which is expected, not a failure.
+/// Outcome of installing the whole catalog set
+/// (pdone/lx-music-source + liuyunss/LX-source).
+struct LXAllInstallResult: Equatable, Sendable {
+    var installed: Int = 0
+    var skipped: Int = 0
+    var failed: Int = 0
+}
+
+/// One source's latency check (Coda `CustomSourceStore.Latency`,
+/// CustomSourceStore.swift:40-44); not stored.
+enum LXLatency: Equatable {
+    case measuring
+    case measured(milliseconds: Int)
+    case failed(String)
+}
+
 struct LXUpdateCheckResult: Equatable, Sendable {
     var updated: Int = 0
     var upToDate: Int = 0
@@ -90,6 +106,13 @@ final class LXSourceLibraryStore: ObservableObject {
     /// The check already running, if any: a second caller awaits
     /// the same run instead of downloading everything twice.
     private var updateCheckTask: Task<LXUpdateCheckResult, Never>?
+    private var installAllTask: Task<LXAllInstallResult, Never>?
+    @Published private(set) var installingAll = false
+    /// Last latency check per source (Coda
+    /// CustomSourceStore.swift:67-68).
+    @Published private(set) var latencies: [String: LXLatency] = [:]
+    private var latencyTasks: [String: Task<Void, Never>] = [:]
+    var isMeasuringLatency: Bool { latencies.values.contains(.measuring) }
     /// Whether the once-per-launch startup check already ran.
     private var didRunStartupUpdateCheck = false
 
@@ -311,11 +334,322 @@ final class LXSourceLibraryStore: ObservableObject {
         return try await importScript(text)
     }
 
+    // MARK: Install all (pdone/lx-music-source + liuyunss/LX-source)
+
+    /// Every bundled-catalog LX script, by raw GitHub path.
+    /// The first 18 are pdone/lx-music-source (by directory);
+    /// the last 7 are liuyunss/LX-source (root files, master):
+    /// juhe 多源聚合， fish-music, xingchen 星尘， kh K×H,
+    /// dialen, qingliang 轻量， sixyin 六音. fish-music
+    /// carries the same script name (fish_music) as pdone's
+    /// fish, so the name dedupe below skips whichever copy
+    /// comes second. Only a few start enabled (the ones
+    /// that still resolve; for liuyunss, its daily check
+    /// had juhe/dialen answering on NetEase/QQ/Kugou);
+    /// the rest install switched off so the ask chain stays
+    /// short — the listener can switch any of them on in
+    /// the LX list. HYW needs a key, so it starts off too.
+    /// Scripts are fetched at install time, never bundled.
+    static let allCatalog: [(path: String, enabledByDefault: Bool)] = [
+        ("pdone/lx-music-source/main/changqing/latest.js", true),
+        ("pdone/lx-music-source/main/doubao/latest.js", false),
+        ("pdone/lx-music-source/main/feichangdao/latest.js", false),
+        ("pdone/lx-music-source/main/fish/latest.js", true),
+        ("pdone/lx-music-source/main/flower/latest.js", false),
+        ("pdone/lx-music-source/main/grass/latest.js", false),
+        ("pdone/lx-music-source/main/helloworld/latest.js", false),
+        ("pdone/lx-music-source/main/huanyin/latest.js", false),
+        ("pdone/lx-music-source/main/huibq/latest.js", true),
+        ("pdone/lx-music-source/main/hyw/latest.js", false),
+        ("pdone/lx-music-source/main/jiexiang/latest.js", false),
+        ("pdone/lx-music-source/main/juhe/latest.js", false),
+        ("pdone/lx-music-source/main/qdy/latest.js", false),
+        ("pdone/lx-music-source/main/qingliang/latest.js", true),
+        ("pdone/lx-music-source/main/suyin/latest.js", false),
+        ("pdone/lx-music-source/main/xinghai/latest.js", true),
+        ("pdone/lx-music-source/main/xinglan/latest.js", false),
+        ("pdone/lx-music-source/main/yuningxi/latest.js", false),
+        ("liuyunss/LX-source/master/juhe.js", true),
+        ("liuyunss/LX-source/master/fish-music.js", false),
+        ("liuyunss/LX-source/master/xingchen.js", false),
+        ("liuyunss/LX-source/master/kh.js", false),
+        ("liuyunss/LX-source/master/dialen.js", true),
+        ("liuyunss/LX-source/master/qingliang.js", false),
+        ("liuyunss/LX-source/master/sixyin-v1.2.1.js", false),
+    ]
+
+    /// Install every catalog script into the LX
+    /// custom-source list, one by one. A source whose script
+    /// name (or raw origin) is already in the list is skipped,
+    /// so re-running only fills the gaps. The raw GitHub link
+    /// is tried first and kept as the update origin; when it
+    /// fails, the gh-proxy mirror is fetched instead. Newly
+    /// installed sources start enabled only where the catalog
+    /// says so; existing sources keep their switch state.
+    /// Concurrent callers share one run.
+    /// The LX catalog a plugin declared in its manifest
+    /// (`lxSources`), remembered so the manual
+    /// 「安装全部洛雪音源」 entry installs the same set
+    /// without the plugin being reinstalled. Adding a
+    /// source is then a plugin-only change: bump the
+    /// 默认音源 plugin's list and version, the host does
+    /// not change (Jack 2026-12-20).
+    private static let declaredCatalogKey = "aloha.lx.declaredCatalog"
+
+    private struct DeclaredEntry: Codable {
+        var url: String
+        var enabled: Bool
+    }
+
+    private var declaredCatalog: [DeclaredEntry] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: Self.declaredCatalogKey),
+                  let entries = try? JSONDecoder().decode([DeclaredEntry].self, from: data)
+            else { return [] }
+            return entries
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: Self.declaredCatalogKey)
+            }
+        }
+    }
+
+    /// Records a plugin's declared LX catalog and installs
+    /// it. Called when a plugin declaring `lxSources` is
+    /// installed or approved.
+    func installDeclaredLXSources(_ decls: [(url: String, enabled: Bool)]) async -> LXAllInstallResult {
+        declaredCatalog = decls.map { DeclaredEntry(url: $0.url, enabled: $0.enabled) }
+        return await installAllLXSources()
+    }
+
+    @discardableResult
+    func installAllLXSources() async -> LXAllInstallResult {
+        if let task = installAllTask { return await task.value }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return LXAllInstallResult() }
+            self.installingAll = true
+            let result = await self.runInstallAll()
+            self.installingAll = false
+            return result
+        }
+        installAllTask = task
+        let result = await task.value
+        installAllTask = nil
+        return result
+    }
+
+    private func runInstallAll() async -> LXAllInstallResult {
+        var result = LXAllInstallResult()
+        let existing = await library.loadAll()
+        sources = existing
+        var names = Set(existing.map { Self.normalizedName($0.info.name) })
+        let origins = Set(existing.compactMap(\.origin))
+        // The plugin-declared catalog wins; the host table
+        // below is only the fallback for a 默认音源 plugin
+        // too old to declare one.
+        let declared = declaredCatalog
+        let catalog: [(url: String, enabledByDefault: Bool)] = declared.isEmpty
+            ? Self.allCatalog.map { ("https://raw.githubusercontent.com/\($0.path)", $0.enabledByDefault) }
+            : declared.map { ($0.url, $0.enabled) }
+        for entry in catalog {
+            let raw = entry.url
+            if origins.contains(raw) {
+                result.skipped += 1
+                continue
+            }
+            do {
+                let text: String
+                do {
+                    text = try await downloadScript(from: raw)
+                } catch {
+                    text = try await downloadScript(
+                        from: "https://gh-proxy.org/" + raw)
+                }
+                let name = Self.normalizedName(
+                    LXSourceInfo.parseHeader(script: text).name)
+                if !name.isEmpty, names.contains(name) {
+                    result.skipped += 1
+                    continue
+                }
+                let added = try await importScript(text, origin: raw)
+                if added.enabled != entry.enabledByDefault {
+                    await setEnabled(added, enabled: entry.enabledByDefault)
+                }
+                if !name.isEmpty { names.insert(name) }
+                result.installed += 1
+            } catch {
+                result.failed += 1
+            }
+        }
+        sources = await library.loadAll()
+        return result
+    }
+
+    private static func normalizedName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    // MARK: Latency (Coda CustomSourceStore.swift:203-235,
+    // CustomAudioSource.swift:670-728)
+
+    /// Measures every enabled script. Only runs when the user
+    /// asks: each check is a real request to the script's
+    /// service (Coda CustomSourceStore.swift:207-211).
+    func measureLatencies() {
+        for source in sources where source.enabled {
+            measureLatency(source)
+        }
+    }
+
+    @discardableResult
+    func measureLatency(_ source: LXSource) -> Task<Void, Never>? {
+        if let running = latencyTasks[source.id] { return running }
+        guard source.enabled else { return nil }
+        latencies[source.id] = .measuring
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result: LXLatency
+            do {
+                result = .measured(milliseconds: try await self.measureLatency(of: source))
+            } catch is CancellationError {
+                return
+            } catch {
+                result = .failed(Self.latencyReason(error))
+            }
+            guard !Task.isCancelled else { return }
+            self.latencyTasks[source.id] = nil
+            self.latencies[source.id] = result
+        }
+        latencyTasks[source.id] = task
+        return task
+    }
+
+    /// Milliseconds from asking the script for an address to
+    /// the first audio bytes, on the first platform that
+    /// answers (Coda CustomAudioSource.swift:683-728). The
+    /// test song is Coda's: Beyond《海阔天空》, NetEase
+    /// 347230 (CustomAudioSource.swift:672-680); other
+    /// platforms find it in Aloha's catalog first, untimed,
+    /// as Coda's own song search is untimed. Platform order
+    /// follows Coda's searchable order wy/tx/kw/mg
+    /// (CustomAudioSource.swift:17; kg/qs have no Aloha
+    /// catalog). Standard tier, as Coda asks.
+    private func measureLatency(of source: LXSource) async throws -> Int {
+        let platforms: [MusicPlatform] = [.netease, .qq, .kuwo, .migu]
+            .filter { source.platforms.contains($0) }
+        guard !platforms.isEmpty else {
+            throw SourceError.invalidResponse(L.string("lx.latency.noPlatform"))
+        }
+        var firstError: Error?
+        for platform in platforms {
+            try Task.checkCancellation()
+            do {
+                guard let key = LXSourceKey.key(for: platform),
+                      let quality = LXSourceInfo.qualityFor(
+                        requested: .standard,
+                        declared: source.declaredQualities(for: key))
+                else { continue }
+                let track = try await Self.latencyTrack(platform)
+                let clock = ContinuousClock()
+                let start = clock.now
+                let address = try await runtime.musicUrl(
+                    source: source, key: key, quality: quality,
+                    musicInfo: LXMusicInfo.build(track: track, platform: platform))
+                guard let url = URL(string: address), url.host != nil else {
+                    throw SourceError.invalidResponse(L.string("lx.latency.badAddress"))
+                }
+                try await Self.probeFirstBytes(url)
+                let elapsed = (clock.now - start).components
+                return max(1, Int(elapsed.seconds * 1000
+                    + elapsed.attoseconds / 1_000_000_000_000_000))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if firstError == nil {
+                    firstError = SourceError.invalidResponse(
+                        "\(L.platformName(platform)) \(Self.latencyReason(error))")
+                }
+            }
+        }
+        throw firstError ?? SourceError.noResource
+    }
+
+    /// The test song on one platform. NetEase is Coda's known
+    /// id; the rest search Aloha's catalog for the same
+    /// recording (title + artist + near duration).
+    private static func latencyTrack(_ platform: MusicPlatform) async throws -> PlaylistTrack {
+        if platform == .netease {
+            return PlaylistTrack(
+                videoId: "347230", title: "海阔天空", artist: "Beyond",
+                durationSeconds: 326, source: .netease,
+                catalogIDs: [.netease: "347230"], album: "海阔天空")
+        }
+        let tracks = try await AlohaChannelPlugin.searchTracks(
+            platform, query: "海阔天空 Beyond", limit: 20)
+        let match = tracks.first {
+            $0.title.contains("海阔天空")
+                && ($0.artist ?? "").localizedCaseInsensitiveContains("Beyond")
+        } ?? tracks.first { $0.title.contains("海阔天空") }
+        guard let match else { throw SourceError.noResource }
+        return match
+    }
+
+    /// First audio bytes of the resolved address (Coda
+    /// `audioFile` probe, CustomAudioSource.swift:702-706):
+    /// a ranged request, retried unranged when refused; a
+    /// definite refusal or non-audio answer fails the check.
+    private static func probeFirstBytes(_ url: URL) async throws {
+        for ranged in [true, false] {
+            var request = URLRequest(url: url, timeoutInterval: 8)
+            if ranged { request.setValue("bytes=0-41", forHTTPHeaderField: "Range") }
+            request.setValue(
+                "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36",
+                forHTTPHeaderField: "User-Agent")
+            let session = URLSession(configuration: .ephemeral)
+            guard let (bytes, response) = try? await session.bytes(for: request),
+                  let http = response as? HTTPURLResponse else {
+                throw SourceError.invalidResponse(L.string("lx.latency.noData"))
+            }
+            if (200...299).contains(http.statusCode) {
+                let type = http.mimeType?.lowercased() ?? ""
+                if type == "text/html" || type == "application/json" {
+                    throw SourceError.invalidResponse(L.string("lx.latency.notAudio"))
+                }
+                for try await _ in bytes { return }
+                throw SourceError.invalidResponse(L.string("lx.latency.noData"))
+            }
+            if ranged, (400...499).contains(http.statusCode) { continue }
+            throw SourceError.invalidResponse(
+                String(format: L.string("lx.latency.http"), http.statusCode))
+        }
+    }
+
+    /// Failure text for the row. A script's own error text is
+    /// never surfaced (it may carry API addresses or keys —
+    /// JSCSourceRuntime.musicUrl), so reasons stay generic.
+    private static func latencyReason(_ error: Error) -> String {
+        if let sourceError = error as? SourceError {
+            switch sourceError {
+            case .invalidResponse(let detail): return detail
+            case .timeout: return L.string("lx.latency.timeout")
+            case .authRequired: return L.string("lx.latency.auth")
+            case .noChannels: return L.string("lx.latency.loadFailed")
+            default: return L.string("lx.latency.resolveFailed")
+            }
+        }
+        return L.string("lx.latency.resolveFailed")
+    }
+
+
     // MARK: Management
 
     func setEnabled(_ source: LXSource, enabled: Bool) async {
         sources = (try? await library.setEnabled(id: source.id, enabled: enabled)) ?? sources
         if !enabled {
+            latencyTasks[source.id]?.cancel()
+            latencyTasks[source.id] = nil
+            latencies[source.id] = nil
             await runtime.drop(sourceID: source.id)
         } else if let script = await library.scriptText(source.id) {
             _ = try? await runtime.load(source: source, script: script)
@@ -346,6 +680,9 @@ final class LXSourceLibraryStore: ObservableObject {
     }
 
     func remove(_ source: LXSource) async {
+        latencyTasks[source.id]?.cancel()
+        latencyTasks[source.id] = nil
+        latencies[source.id] = nil
         await runtime.drop(sourceID: source.id)
         sources = (try? await library.remove(id: source.id)) ?? sources
     }

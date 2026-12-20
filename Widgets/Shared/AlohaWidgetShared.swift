@@ -27,6 +27,13 @@ struct AlohaWidgetState: Codable, Equatable {
     var collection: String?
     /// Artwork file name inside the App Group container.
     var artworkFile: String?
+    /// Face focal point of the artwork, normalised 0...1 from
+    /// the top-left, detected by the app when the cover is
+    /// published (Jack 2026-12-19: 封面优先显示人脸). The
+    /// cover widget centres its crop on it; nil (no face, or a
+    /// snapshot from before this field) crops centred.
+    var artworkFocusX: Double?
+    var artworkFocusY: Double?
     var isPlaying: Bool = false
     var canPlay: Bool = false
     /// Theme colours as sRGB [r, g, b], light and dark.

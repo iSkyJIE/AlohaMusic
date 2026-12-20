@@ -262,6 +262,24 @@ struct AlohaLXSourcesPageContent: View {
                 .settingsGlassRows(store: settingsStore, glow: true)
 
                 Section {
+                    // Coda CustomSourcesSection.swift:122-129:
+                    // below the sources, above the import rows;
+                    // only while a source is enabled.
+                    if store.sources.contains(where: \.enabled) {
+                        Button { store.measureLatencies() } label: {
+                            SettingsActionLabel(
+                                symbol: "speedometer",
+                                tint: settingsStore.settings.themeAccent,
+                                title: store.isMeasuringLatency
+                                    ? L.string("lx.latency.measuring")
+                                    : L.string("lx.latency"),
+                                busy: store.isMeasuringLatency,
+                                titleColor: .primary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isMeasuringLatency)
+                        .accessibilityIdentifier("music.lx.latency")
+                    }
                     if let statusMessage, !adding {
                         Label(statusMessage,
                               systemImage: statusFailed
@@ -349,8 +367,11 @@ struct AlohaLXSourcesPageContent: View {
                             .offset(x: 4, y: 4)
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(source.info.name).font(.body.weight(.semibold))
-                            .foregroundStyle(.primary).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(source.info.name).font(.body.weight(.semibold))
+                                .foregroundStyle(.primary).lineLimit(1)
+                            latency(source)
+                        }
                         let line = AlohaLXSourcePage.byline(source)
                         if !line.isEmpty {
                             Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -364,6 +385,15 @@ struct AlohaLXSourcesPageContent: View {
                         AlohaMusicSourceTags(
                             tags: lxPlatformsInYingxiaOrder(source).map { L.platformName($0) },
                             tint: .pink)
+                        // Coda CustomSourcesSection.swift:296-303:
+                        // why the check failed, red, under the row.
+                        if case .failed(let message) = store.latencies[source.id] {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer(minLength: 4)
                 }
@@ -379,6 +409,13 @@ struct AlohaLXSourcesPageContent: View {
         .padding(.vertical, 4)
         .opacity(source.enabled ? 1 : 0.6)
         .contextMenu {
+            if source.enabled {
+                Button {
+                    store.measureLatency(source)
+                } label: {
+                    Label(L.string("lx.latency"), menuIcon: "speedometer")
+                }
+            }
             if store.sources.first?.id != source.id {
                 Button {
                     Task { await store.moveToTop(source) }
@@ -410,6 +447,40 @@ struct AlohaLXSourcesPageContent: View {
             Task { await store.moveToTop(source) }
         }
         .accessibilityIdentifier("music.lx." + source.info.name)
+    }
+
+    /// "320 ms" beside the name, colored by how long a song
+    /// would take to start (Coda
+    /// CustomSourcesSection.swift:244-273).
+    @ViewBuilder
+    private func latency(_ source: LXSource) -> some View {
+        switch store.latencies[source.id] {
+        case .measuring:
+            ProgressView()
+                .controlSize(.mini)
+                .accessibilityLabel(L.string("lx.latency.measuring"))
+        case .measured(let milliseconds):
+            Text(verbatim: "\(milliseconds) ms")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Self.latencyColor(milliseconds))
+                .fixedSize()
+                .accessibilityLabel(String(format: L.string("lx.latency.ms"), milliseconds))
+        case .failed:
+            Text(L.string("lx.latency.failed"))
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize()
+        case nil:
+            EmptyView()
+        }
+    }
+
+    static func latencyColor(_ milliseconds: Int) -> Color {
+        switch milliseconds {
+        case ..<1000: return .green
+        case ..<3000: return .orange
+        default: return .red
+        }
     }
 
     private func update(_ source: LXSource) async {
