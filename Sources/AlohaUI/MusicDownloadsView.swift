@@ -454,8 +454,6 @@ struct AlohaDownloadedView: View {
                           showsFavoriteMark: false,
                           downloadedMark: true,
                           localCoverURL: downloadsStore.localArtworkURL(for: track),
-                          codaDetail: true,
-                          codaDivider: !isLast,
                           menuContent: AnyView(MusicDownloadTrackMenu(
                               track: playlistTrack,
                               viewModel: viewModel,
@@ -464,7 +462,9 @@ struct AlohaDownloadedView: View {
                               play: { player.playLocalTracks(displayedTracks, at: index) },
                               remove: { removeDownload(track) },
                               share: { share(track) }
-                          ))) {
+                          )),
+                          codaDetail: true,
+                          codaDivider: !isLast) {
                 if isSelecting {
                     if selectedIDs.contains(track.id) {
                         selectedIDs.remove(track.id)
