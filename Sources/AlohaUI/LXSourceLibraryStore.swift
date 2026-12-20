@@ -387,6 +387,42 @@ final class LXSourceLibraryStore: ObservableObject {
     /// installed sources start enabled only where the catalog
     /// says so; existing sources keep their switch state.
     /// Concurrent callers share one run.
+    /// The LX catalog a plugin declared in its manifest
+    /// (`lxSources`), remembered so the manual
+    /// 「安装全部洛雪音源」 entry installs the same set
+    /// without the plugin being reinstalled. Adding a
+    /// source is then a plugin-only change: bump the
+    /// 默认音源 plugin's list and version, the host does
+    /// not change (Jack 2026-12-20).
+    private static let declaredCatalogKey = "aloha.lx.declaredCatalog"
+
+    private struct DeclaredEntry: Codable {
+        var url: String
+        var enabled: Bool
+    }
+
+    private var declaredCatalog: [DeclaredEntry] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: Self.declaredCatalogKey),
+                  let entries = try? JSONDecoder().decode([DeclaredEntry].self, from: data)
+            else { return [] }
+            return entries
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: Self.declaredCatalogKey)
+            }
+        }
+    }
+
+    /// Records a plugin's declared LX catalog and installs
+    /// it. Called when a plugin declaring `lxSources` is
+    /// installed or approved.
+    func installDeclaredLXSources(_ decls: [(url: String, enabled: Bool)]) async -> LXAllInstallResult {
+        declaredCatalog = decls.map { DeclaredEntry(url: $0.url, enabled: $0.enabled) }
+        return await installAllLXSources()
+    }
+
     @discardableResult
     func installAllLXSources() async -> LXAllInstallResult {
         if let task = installAllTask { return await task.value }
@@ -409,8 +445,15 @@ final class LXSourceLibraryStore: ObservableObject {
         sources = existing
         var names = Set(existing.map { Self.normalizedName($0.info.name) })
         let origins = Set(existing.compactMap(\.origin))
-        for entry in Self.allCatalog {
-            let raw = "https://raw.githubusercontent.com/\(entry.path)"
+        // The plugin-declared catalog wins; the host table
+        // below is only the fallback for a 默认音源 plugin
+        // too old to declare one.
+        let declared = declaredCatalog
+        let catalog: [(url: String, enabledByDefault: Bool)] = declared.isEmpty
+            ? Self.allCatalog.map { ("https://raw.githubusercontent.com/\($0.path)", $0.enabledByDefault) }
+            : declared.map { ($0.url, $0.enabled) }
+        for entry in catalog {
+            let raw = entry.url
             if origins.contains(raw) {
                 result.skipped += 1
                 continue
@@ -421,7 +464,7 @@ final class LXSourceLibraryStore: ObservableObject {
                     text = try await downloadScript(from: raw)
                 } catch {
                     text = try await downloadScript(
-                        from: "https://gh-proxy.org/raw.githubusercontent.com/\(entry.path)")
+                        from: "https://gh-proxy.org/" + raw)
                 }
                 let name = Self.normalizedName(
                     LXSourceInfo.parseHeader(script: text).name)

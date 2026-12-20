@@ -265,6 +265,25 @@ struct AlohaPluginManifest: Codable, Hashable, Sendable {
         var address: String?
     }
 
+    /// One LX custom source a plugin declares for the host to
+    /// install into the LX list when the plugin itself is
+    /// installed or approved (Jack 2026-12-20: adding LX
+    /// sources must not need a host update — the 默认音源
+    /// plugin carries the list, the host only fetches each
+    /// script at install time and puts it in the LX list,
+    /// exactly like a manual import; parsing stays in the
+    /// LX scripts, nothing is built into the host).
+    /// Optional and unknown to Coda, whose decoder ignores
+    /// it, so the package stays Coda-compatible.
+    struct LXSourceDecl: Codable, Hashable, Sendable {
+        /// Script address, fetched at install time and kept
+        /// as the LX source's update origin.
+        var url: String
+        /// Whether a newly installed source starts enabled;
+        /// an existing source keeps its switch either way.
+        var enabled: Bool?
+    }
+
     struct Legacy: Codable, Hashable, Sendable {
         /// The keychain items of the platform's saved session to hand over.
         var keychain: [String]?
@@ -286,6 +305,7 @@ struct AlohaPluginManifest: Codable, Hashable, Sendable {
     var secrets: [String]?
     var sources: [Source]
     var legacy: [String: Legacy]?
+    var lxSources: [LXSourceDecl]?
     var updateURL: String?
     var repository: String?
     var bugs: String?

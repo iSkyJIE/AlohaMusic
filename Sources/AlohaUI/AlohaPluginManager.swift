@@ -214,9 +214,26 @@ final class AlohaPluginManager: ObservableObject {
         lxSources = store
     }
 
+    /// A plugin that declares `lxSources` in its manifest
+    /// (the 默认音源 plugin carries the LX catalog) has
+    /// those scripts fetched into the LX custom-source
+    /// list when it is installed or approved — adding a
+    /// source later is a plugin-only update, no host
+    /// change (Jack 2026-12-20). Any plugin may declare,
+    /// but this only runs on the user's own install /
+    /// approve action, the scripts land in the visible LX
+    /// list like a manual import, and existing switches
+    /// are never touched. A plugin too old to declare
+    /// (aloha-channels before the list moved into it)
+    /// falls back to the host table.
     private func installLXAllIfDefaultSource(_ id: String) {
-        guard id == "aloha-channels", let lxSources else { return }
-        Task { @MainActor in _ = await lxSources.installAllLXSources() }
+        guard let lxSources, let manifest = plugin(id)?.manifest else { return }
+        if let decls = manifest.lxSources, !decls.isEmpty {
+            let entries = decls.map { (url: $0.url, enabled: $0.enabled ?? false) }
+            Task { @MainActor in _ = await lxSources.installDeclaredLXSources(entries) }
+        } else if id == "aloha-channels" {
+            Task { @MainActor in _ = await lxSources.installAllLXSources() }
+        }
     }
     /// Stream sources of source-only plugins, by source id.
     /// Recorded as Coda does; Aloha playback does not consume
@@ -635,8 +652,8 @@ final class AlohaPluginManager: ObservableObject {
             // still be switched off afterwards.
             AlohaAggregateMode.shared.setUsingGuest(["aloha-original"], on: true)
             crashedPlugins.remove(id)
-            installLXAllIfDefaultSource(id)
         }
+        installLXAllIfDefaultSource(id)
         save()
         restart(id)
     }
