@@ -722,7 +722,11 @@ enum AlohaYouTubePlugin {
             "playback.audio@1", "getAudioSource", AlohaPluginModels.json(song),
             .string(preferHighQuality ? "exhigh" : "standard"))
         guard let address = value["url"]?.string, let url = URL(string: address) else {
-            throw SourceError.noResource
+            // Not noResource: that line ("这个渠道没有这首歌
+            // 的音频") masked a plugin answer with no
+            // address in it (Jack 2026-12-20).
+            throw AlohaPluginError.host(
+                "no-url", "YouTube 插件未返回播放地址")
         }
         // The video slot: HLS master, or a direct muxed
         // file (video+audio) under videoUrl/muxedUrl — the

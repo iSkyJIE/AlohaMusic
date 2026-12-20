@@ -3460,7 +3460,18 @@ public final class PlayerViewModel {
             await notePlayFailure(run: run, stopAtOnce: stopAtOnce)
         } catch {
             guard playGeneration == run else { return }
-            errorKey = "play.error"
+            // A plugin's own error text (the YouTube direct
+            // resolve carries the per-client playability
+            // diagnostic) is shown as-is: `L.string` returns
+            // an unknown key unchanged, so the literal rides
+            // errorKey. The generic line masked why direct
+            // play failed (Jack 2026-12-20).
+            if let pluginError = error as? AlohaPluginError,
+               !pluginError.message.isEmpty {
+                errorKey = pluginError.message
+            } else {
+                errorKey = "play.error"
+            }
             log("Play failed: \(error)")
             await notePlayFailure(run: run)
         }
