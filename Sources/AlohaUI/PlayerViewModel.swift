@@ -607,6 +607,11 @@ public final class PlayerViewModel {
     /// address form (HLS <-> progressive, plain mount with
     /// no cache tee) for this load.
     private var deadItemRetriedAlternate = false
+    /// A dead YouTube item already fell back to title
+    /// matching for this load (direct first, matching kept
+    /// as the fallback -- Jack 2026-12-20: 匹配也是没错的，
+    /// 不能去除).
+    private var deadItemTriedMatching = false
     /// What the current mount is, for the dead-item
     /// diagnostic line ("YouTube HLS", "YouTube progressive",
     /// a channel upstream…).
@@ -2073,6 +2078,31 @@ public final class PlayerViewModel {
                     return
                 }
             }
+            // Both direct address forms dead (or no alternate
+            // form): title matching is the fallback, kept --
+            // direct first does not remove matching (Jack
+            // 2026-12-20). A saved 我的歌单 YouTube track
+            // mounts unprobed here, while the same song in
+            // the plugin library goes through the resolver's
+            // probe + channel recovery, which is why only
+            // the saved list read as unplayable. Matching
+            // runs once; its mount carries a channel
+            // candidate, so a further dead item recovers
+            // through the channel machine below.
+            if resolvedMedia != nil, !deadItemTriedMatching {
+                deadItemTriedMatching = true
+                log("Dead YouTube item; matching by title as fallback")
+                do {
+                    let resolved = try await resolveSourced(track)
+                    guard playGeneration == run else { return }
+                    startResolved(resolved, track: track,
+                                  resumePosition: nil, run: run)
+                    return
+                } catch {
+                    guard playGeneration == run else { return }
+                    log("Title matching fallback failed: \(error)")
+                }
+            }
             errorKey = deadItemDiagnostic()
             log("Play failed: dead item with no channel to recover through")
             await notePlayFailure(run: run)
@@ -3247,6 +3277,7 @@ public final class PlayerViewModel {
         currentDegraded = false
         recovery = MusicRecovery()
         deadItemRetriedAlternate = false
+        deadItemTriedMatching = false
         currentMountLabel = nil
         qualityTask?.cancel()
         qualityTask = nil
@@ -4761,9 +4792,9 @@ public final class PlayerViewModel {
 
     /// The source a tap actually plays through: an old
     /// `.ext` YouTube track (plugin-library saves before
-    /// 2026-12-20) is a YouTube track -- direct, never the
-    /// channel resolver's title matching (Jack 2026-12-20:
-    /// "根本不是直连播放，像是在匹配平台播放").
+    /// 2026-12-20) is a YouTube track -- direct first, title
+    /// matching only as the fallback when direct fails
+    /// (Jack 2026-12-20: 直连优先，匹配不能去除).
     private func playSource(for track: PlaylistTrack) -> PlaylistSource {
         if track.effectiveSource == .ext,
            track.catalogIDs?[.ext]?.hasPrefix("youtube\u{1}") == true {

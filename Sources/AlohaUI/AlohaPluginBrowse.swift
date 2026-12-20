@@ -440,7 +440,9 @@ extension AlohaPluginSong {
         // probe, companion title matching, the lot -- and
         // Jack read that as matching-platform playback, not
         // direct YouTube (2026-12-20). `.youtube` with the
-        // bare videoId takes the direct branch only.
+        // bare videoId takes the direct branch first; title
+        // matching stays as the fallback when direct fails
+        // (Jack 2026-12-20: 匹配不能去除).
         if provider == "youtube" {
             return PlaylistTrack(
                 videoId: id, title: title,
