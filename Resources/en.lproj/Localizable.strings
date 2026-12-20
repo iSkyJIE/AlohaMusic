@@ -900,6 +900,8 @@
 "sources.recommended.keyFooter" = "Stays off until a key is entered.";
 "sources.recommended.about" = "About";
 "sources.recommended.budget" = "Up to %lld requests every 5 minutes.";
+"sources.recommended.installAllLX" = "Install All LX Sources";
+"sources.recommended.installAllLX.result" = "Installed %lld, skipped %lld, failed %lld.";
 "sources.recommended.opensPage" = "Opens its page.";
 "sources.recommended.hywKey" = "HYW Key";
 "sources.add.found" = "Found %lld link(s)";

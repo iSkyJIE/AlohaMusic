@@ -900,6 +900,8 @@
 "sources.recommended.keyFooter" = "填写密钥后才会使用。";
 "sources.recommended.about" = "关于";
 "sources.recommended.budget" = "每 5 分钟最多 %lld 次请求。";
+"sources.recommended.installAllLX" = "安装全部洛雪音源";
+"sources.recommended.installAllLX.result" = "已安装 %lld 个，跳过 %lld 个，失败 %lld 个。";
 "sources.recommended.opensPage" = "打开它的页面。";
 "sources.recommended.hywKey" = "HYW 密钥";
 "sources.add.found" = "找到 %lld 个链接";

@@ -876,6 +876,8 @@
 "sources.recommended.keyFooter" = "키를 입력해야 사용됩니다.";
 "sources.recommended.about" = "정보";
 "sources.recommended.budget" = "5분마다 최대 %lld번 요청합니다.";
+"sources.recommended.installAllLX" = "모든 LX 음원 설치";
+"sources.recommended.installAllLX.result" = "%lld개 설치, %lld개 건너뜀, %lld개 실패.";
 "sources.recommended.opensPage" = "페이지를 엽니다.";
 "sources.recommended.hywKey" = "HYW 키";
 "sources.add.found" = "링크 %lld개 찾음";

@@ -204,6 +204,20 @@ final class AlohaPluginManager: ObservableObject {
     @Published private(set) var platforms: [String: AlohaScriptPlatform] = [:]
 
     private var runtimes: [String: AlohaPluginRuntime] = [:]
+    /// The LX custom-source store, linked by the module / app
+    /// model once it exists. Installing or approving the
+    /// 默认音源 plugin installs the whole LX source set into
+    /// it (Jack 2026-12-20).
+    weak var lxSources: LXSourceLibraryStore?
+
+    func linkLXSources(_ store: LXSourceLibraryStore) {
+        lxSources = store
+    }
+
+    private func installLXAllIfDefaultSource(_ id: String) {
+        guard id == "aloha-channels", let lxSources else { return }
+        Task { @MainActor in _ = await lxSources.installAllLXSources() }
+    }
     /// Stream sources of source-only plugins, by source id.
     /// Recorded as Coda does; Aloha playback does not consume
     /// them yet (stated gap).
@@ -621,6 +635,7 @@ final class AlohaPluginManager: ObservableObject {
             // still be switched off afterwards.
             AlohaAggregateMode.shared.setUsingGuest(["aloha-original"], on: true)
             crashedPlugins.remove(id)
+            installLXAllIfDefaultSource(id)
         }
         save()
         restart(id)
@@ -689,6 +704,7 @@ final class AlohaPluginManager: ObservableObject {
         updates[id] = nil
         save()
         if installed.isApproved, isInUse(installed) { start(id) }
+        installLXAllIfDefaultSource(id)
         return installed
     }
 

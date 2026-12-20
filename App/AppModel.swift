@@ -35,6 +35,7 @@ final class AppModel: ObservableObject {
         // extensions ask LX sources through the bridge (same
         // wiring as the plugin).
         lxSources.health = healthStore
+        AlohaPluginManager.shared.linkLXSources(lxSources)
         extSources.lxBridge = ExtLXBridge(lxSources: lxSources)
         let historyStore = PlaybackHistoryStore(directory: directory)
         let lyricsStore = LyricsStore(

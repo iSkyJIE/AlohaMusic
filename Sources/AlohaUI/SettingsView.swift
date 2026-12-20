@@ -7215,6 +7215,8 @@ struct AlohaOfficialSourcePage: View {
     @State private var updating = false
     @State private var updateMessage: String?
     @State private var confirmingRemove = false
+    @State private var installingLXAll = false
+    @State private var lxAllMessage: String?
 
     private var languageCode: String { AppLanguage.resolvedLanguage() }
     private var channels: [CloudChannel] { subscription.displayListing.channels }
@@ -7404,6 +7406,33 @@ struct AlohaOfficialSourcePage: View {
                     .accessibilityIdentifier("sources.official.remove")
                 } footer: {
                     Text(L.string("sources.official.footer"))
+                }
+                .settingsGlassRows(store: settingsStore, glow: true)
+            }
+
+            if let lxSources {
+                Section {
+                    Button {
+                        Task {
+                            installingLXAll = true
+                            let result = await lxSources.installAllLXSources()
+                            installingLXAll = false
+                            lxAllMessage = String(
+                                format: L.string("sources.recommended.installAllLX.result"),
+                                result.installed, result.skipped, result.failed)
+                        }
+                    } label: {
+                        SettingsActionLabel(
+                            symbol: "arrow.down.circle",
+                            tint: settingsStore.settings.themeAccent,
+                            title: L.string("sources.recommended.installAllLX"),
+                            busy: installingLXAll || lxSources.installingAll,
+                            titleColor: .primary)
+                    }
+                    .disabled(installingLXAll || lxSources.installingAll)
+                    .accessibilityIdentifier("sources.recommended.installAllLX")
+                } footer: {
+                    if let lxAllMessage { Text(lxAllMessage) }
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
             }

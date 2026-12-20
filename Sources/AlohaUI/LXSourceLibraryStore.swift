@@ -62,6 +62,13 @@ private enum LXUpdateCheckOutcome: Sendable {
 /// update address (their script's @updateUrl, else their import
 /// origin). Sources with no update address are not counted — they
 /// cannot be updated, which is expected, not a failure.
+/// Outcome of installing the whole pdone/lx-music-source set.
+struct LXAllInstallResult: Equatable, Sendable {
+    var installed: Int = 0
+    var skipped: Int = 0
+    var failed: Int = 0
+}
+
 struct LXUpdateCheckResult: Equatable, Sendable {
     var updated: Int = 0
     var upToDate: Int = 0
@@ -90,6 +97,8 @@ final class LXSourceLibraryStore: ObservableObject {
     /// The check already running, if any: a second caller awaits
     /// the same run instead of downloading everything twice.
     private var updateCheckTask: Task<LXUpdateCheckResult, Never>?
+    private var installAllTask: Task<LXAllInstallResult, Never>?
+    @Published private(set) var installingAll = false
     /// Whether the once-per-launch startup check already ran.
     private var didRunStartupUpdateCheck = false
 
@@ -309,6 +318,95 @@ final class LXSourceLibraryStore: ObservableObject {
             throw LXImportError.notText
         }
         return try await importScript(text)
+    }
+
+    // MARK: Install all (pdone/lx-music-source)
+
+    /// The 18 sources in pdone/lx-music-source, by directory.
+    /// Only a few start enabled (the ones that still resolve);
+    /// the rest install switched off so the ask chain stays
+    /// short — the listener can switch any of them on in the
+    /// LX list. HYW needs a key, so it starts off too.
+    /// Scripts are fetched at install time, never bundled.
+    static let allCatalog: [(slug: String, enabledByDefault: Bool)] = [
+        ("changqing", true), ("doubao", false),
+        ("feichangdao", false), ("fish", true),
+        ("flower", false), ("grass", false),
+        ("helloworld", false), ("huanyin", false),
+        ("huibq", true), ("hyw", false),
+        ("jiexiang", false), ("juhe", false),
+        ("qdy", false), ("qingliang", true),
+        ("suyin", false), ("xinghai", true),
+        ("xinglan", false), ("yuningxi", false),
+    ]
+
+    /// Install every pdone/lx-music-source script into the LX
+    /// custom-source list, one by one. A source whose script
+    /// name (or raw origin) is already in the list is skipped,
+    /// so re-running only fills the gaps. The raw GitHub link
+    /// is tried first and kept as the update origin; when it
+    /// fails, the gh-proxy mirror is fetched instead. Newly
+    /// installed sources start enabled only where the catalog
+    /// says so; existing sources keep their switch state.
+    /// Concurrent callers share one run.
+    @discardableResult
+    func installAllLXSources() async -> LXAllInstallResult {
+        if let task = installAllTask { return await task.value }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return LXAllInstallResult() }
+            self.installingAll = true
+            let result = await self.runInstallAll()
+            self.installingAll = false
+            return result
+        }
+        installAllTask = task
+        let result = await task.value
+        installAllTask = nil
+        return result
+    }
+
+    private func runInstallAll() async -> LXAllInstallResult {
+        var result = LXAllInstallResult()
+        let existing = await library.loadAll()
+        sources = existing
+        var names = Set(existing.map { Self.normalizedName($0.info.name) })
+        let origins = Set(existing.compactMap(\.origin))
+        for entry in Self.allCatalog {
+            let raw = "https://raw.githubusercontent.com/pdone/lx-music-source/main/\(entry.slug)/latest.js"
+            if origins.contains(raw) {
+                result.skipped += 1
+                continue
+            }
+            do {
+                let text: String
+                do {
+                    text = try await downloadScript(from: raw)
+                } catch {
+                    text = try await downloadScript(
+                        from: "https://gh-proxy.org/raw.githubusercontent.com/pdone/lx-music-source/main/\(entry.slug)/latest.js")
+                }
+                let name = Self.normalizedName(
+                    LXSourceInfo.parseHeader(script: text).name)
+                if !name.isEmpty, names.contains(name) {
+                    result.skipped += 1
+                    continue
+                }
+                let added = try await importScript(text, origin: raw)
+                if added.enabled != entry.enabledByDefault {
+                    await setEnabled(added, enabled: entry.enabledByDefault)
+                }
+                if !name.isEmpty { names.insert(name) }
+                result.installed += 1
+            } catch {
+                result.failed += 1
+            }
+        }
+        sources = await library.loadAll()
+        return result
+    }
+
+    private static func normalizedName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     // MARK: Management

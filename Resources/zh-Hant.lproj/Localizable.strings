@@ -876,6 +876,8 @@
 "sources.recommended.keyFooter" = "填寫金鑰後才會使用。";
 "sources.recommended.about" = "關於";
 "sources.recommended.budget" = "每 5 分鐘最多 %lld 次請求。";
+"sources.recommended.installAllLX" = "安裝全部洛雪音源";
+"sources.recommended.installAllLX.result" = "已安裝 %lld 個，跳過 %lld 個，失敗 %lld 個。";
 "sources.recommended.opensPage" = "打開它的頁面。";
 "sources.recommended.hywKey" = "HYW 金鑰";
 "sources.add.found" = "不為安%lld安個連結";

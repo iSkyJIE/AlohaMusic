@@ -876,6 +876,8 @@
 "sources.recommended.keyFooter" = "キーを入力するまで使われません。";
 "sources.recommended.about" = "情報";
 "sources.recommended.budget" = "5 分ごとに最大 %lld 回のリクエスト。";
+"sources.recommended.installAllLX" = "すべてのLX音源をインストール";
+"sources.recommended.installAllLX.result" = "%lld 件インストール、%lld 件スキップ、%lld 件失敗。";
 "sources.recommended.opensPage" = "ページを開きます。";
 "sources.recommended.hywKey" = "HYW キー";
 "sources.add.found" = "%lld 件のリンクが見つかりました";
