@@ -1257,8 +1257,7 @@ private struct AlohaHomeRouteDestination: View {
         case .likedArtists:
             MusicLikedArtistsView(viewModel: viewModel)
         case .cache:
-            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                               player: viewModel.player, viewModel: viewModel)
+            AlohaDownloadsEntryView(viewModel: viewModel)
         case .myPlaylists:
             MyPlaylistsView(viewModel: viewModel, path: path)
         case .podcasts:
@@ -1566,8 +1565,7 @@ private struct AlohaPluginSectionDestination: View {
         case .history: HistoryAllView(viewModel: viewModel)
         case .favorites: AlohaCollectionsRootView(viewModel: viewModel)
         case .cache:
-            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                               player: viewModel.player, viewModel: viewModel)
+            AlohaDownloadsEntryView(viewModel: viewModel)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)
         case .report: AlohaListeningReportView(viewModel: viewModel)

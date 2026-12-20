@@ -692,8 +692,7 @@ struct AlohaLibraryView: View {
             case .recents:
                 HistoryAllView(viewModel: viewModel)
             case .downloaded:
-                MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                                   player: viewModel.player, viewModel: viewModel)
+                AlohaDownloadsEntryView(viewModel: viewModel)
             case .collections:
                 collectionsPage
             }
@@ -744,8 +743,7 @@ struct AlohaLibraryView: View {
         case .recents:
             HistoryAllView(viewModel: viewModel)
         case .downloads:
-            MusicDownloadsView(downloadsStore: viewModel.downloadsStore,
-                               player: viewModel.player, viewModel: viewModel)
+            AlohaDownloadsEntryView(viewModel: viewModel)
         case .collections:
             collectionsPage
         case .ranking:

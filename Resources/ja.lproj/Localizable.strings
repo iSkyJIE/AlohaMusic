@@ -2051,3 +2051,15 @@
 "mv.emptyMessage" = "曲をお気に入りにするか再生すると、ここに表示され、MV を見られます。";
 "mv.notFound" = "この曲の MV は見つかりませんでした。";
 "mv.unableToComplete" = "操作を完了できません";
+
+"coda.downloaded.empty" = "ダウンロードした曲はまだありません";
+
+"coda.downloaded.selected" = "%d 曲選択中";
+
+"coda.downloaded.removeConfirm" = "選択した %d 曲のダウンロードを削除しますか？";
+
+"coda.downloaded.removeMessage" = "曲はプレイリストに残ります。";
+
+"coda.selectAll" = "すべて選択";
+
+"coda.deselectAll" = "選択を解除";

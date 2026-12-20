@@ -2051,3 +2051,15 @@
 "mv.emptyMessage" = "喜歡一首歌或播放一首歌後，它會出現在這裡，可以看 MV。";
 "mv.notFound" = "找不到這首歌的 MV。";
 "mv.unableToComplete" = "暫時無法完成";
+
+"coda.downloaded.empty" = "還沒有下載歌曲";
+
+"coda.downloaded.selected" = "已選擇 %d 首";
+
+"coda.downloaded.removeConfirm" = "移除所選的 %d 首下載？";
+
+"coda.downloaded.removeMessage" = "歌曲仍會保留在歌單中。";
+
+"coda.selectAll" = "全選";
+
+"coda.deselectAll" = "取消全選";

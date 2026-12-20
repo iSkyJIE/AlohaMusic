@@ -6968,6 +6968,15 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var onToggleSaved: () -> Void = {}
     var canPlay = true
     var onPlay: () -> Void = {}
+    /// Coda leadingMenu slot left of Play
+    /// (PlaylistDetailHero.swift:437-517 leadingMenu,
+    /// TrackListScrollView.swift:618-620
+    /// DownloadTasksButton): a 56 glass circle; nil hides it.
+    var leadingIcon: String? = nil
+    var leadingBadge = 0
+    var leadingBadgeColor: Color = .primary
+    var leadingAccessibilityLabel: String? = nil
+    var onLeading: () -> Void = {}
     var showsActions = true
     let accent: Color
     @ViewBuilder var more: () -> More
@@ -7123,6 +7132,35 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 .disabled(!canSave)
                 .opacity(canSave ? 1 : 0.4)
                 .accessibilityLabel(saveAccessibilityLabel ?? L.string(isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist"))
+            }
+
+            if let leadingIcon {
+                Button { onLeading() } label: {
+                    Image(systemName: leadingIcon)
+                        .font(.title2.weight(.semibold))
+                        .frame(width: 56, height: 56)
+                        .glassSurface(.regular.interactive(), in: Circle())
+                        .contentShape(Circle())
+                        .overlay(alignment: .topTrailing) {
+                            // DownloadTasksButton badge
+                            // (TrackListScrollView.swift:686-699):
+                            // caption semibold monospacedDigit
+                            // white, min 18, accent capsule,
+                            // offset (2,-2), 99+ cap.
+                            if leadingBadge > 0 {
+                                Text(leadingBadge > 99 ? "99+" : "\(leadingBadge)")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .frame(minWidth: 18, minHeight: 18)
+                                    .background(leadingBadgeColor, in: Capsule())
+                                    .offset(x: 2, y: -2)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(leadingAccessibilityLabel ?? "")
+                .accessibilityIdentifier("download-tasks")
             }
 
             Button { onPlay() } label: {

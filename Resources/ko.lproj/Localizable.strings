@@ -2051,3 +2051,15 @@
 "mv.emptyMessage" = "곡에 좋아요를 누르거나 재생하면 여기에 표시되어 MV를 볼 수 있습니다.";
 "mv.notFound" = "이 노래의 뮤직비디오를 찾지 못했습니다.";
 "mv.unableToComplete" = "완료할 수 없음";
+
+"coda.downloaded.empty" = "아직 다운로드한 노래가 없습니다";
+
+"coda.downloaded.selected" = "%d곡 선택됨";
+
+"coda.downloaded.removeConfirm" = "선택한 %d곡의 다운로드를 제거할까요?";
+
+"coda.downloaded.removeMessage" = "노래는 재생목록에 남아 있습니다.";
+
+"coda.selectAll" = "모두 선택";
+
+"coda.deselectAll" = "선택 해제";
