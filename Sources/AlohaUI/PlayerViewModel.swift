@@ -603,6 +603,14 @@ public final class PlayerViewModel {
     /// refresh the same channel once, then switch to an
     /// untried one. Reset in `playCurrent`'s prologue.
     private var recovery = MusicRecovery()
+    /// A dead YouTube item already retried on its other
+    /// address form (HLS <-> progressive, plain mount with
+    /// no cache tee) for this load.
+    private var deadItemRetriedAlternate = false
+    /// What the current mount is, for the dead-item
+    /// diagnostic line ("YouTube HLS", "YouTube progressive",
+    /// a channel upstream…).
+    private var currentMountLabel: String?
     /// Whether this track's play is already in Recently Played
     /// (1.0.104, G14): Yingxia `MusicPlaybackSession.recordedPlay`
     /// (`MusicPlaybackSession.swift:177`): recorded once, when
@@ -2004,10 +2012,68 @@ public final class PlayerViewModel {
     /// through, so it fails straight through `notePlayFailure`.
     /// A failed refresh advances the machine the same way
     /// (`playbackFailedAgain`, `:1400-1405`).
+    /// The real reason a mounted item died, as a literal
+    /// error line: mount kind, the item error, and the last
+    /// HTTP status AVPlayer logged (a signed video-CDN
+    /// address is IP-bound; a 403 here is that, not "这个
+    /// 渠道没有这首歌的音频" -- Jack 2026-12-20).
+    private func deadItemDiagnostic() -> String {
+        var parts = ["播放失败"]
+        if let currentMountLabel { parts.append(currentMountLabel) }
+        if let media = resolvedMedia, let diagnostic = media.diagnostic {
+            parts.append(diagnostic)
+        }
+        if let item = player.currentItem {
+            if let event = item.errorLog()?.events.last, event.errorStatusCode != 0 {
+                parts.append("HTTP \(event.errorStatusCode)")
+            }
+            if let error = item.error as NSError? {
+                parts.append("\(error.domain) \(error.code)")
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private func handleDeadItem(run: Int) async {
         guard playGeneration == run, isPlaying, let track = currentTrack else { return }
         guard let resolved = currentResolved, let failed = resolved.candidate.musicCandidate else {
-            errorKey = SourceError.noResource.localizationKey
+            // A dead YouTube item: retry once on the other
+            // address form, mounted plain -- no song-cache
+            // tee, whose HLS loopback proxy is one more thing
+            // that can kill a signed address. HLS rendition
+            // dead -> progressive file; progressive dead ->
+            // HLS master. Only then fail, with the real
+            // reason on screen.
+            if let media = resolvedMedia, !deadItemRetriedAlternate {
+                deadItemRetriedAlternate = true
+                let alternate: (url: URL, label: String)?
+                if media.audio.isHLS, let progressive = media.progressiveAudioURL {
+                    alternate = (progressive, "YouTube progressive")
+                } else if !media.audio.isHLS, let master = media.hlsMasterURL {
+                    alternate = (master, "YouTube HLS")
+                } else { alternate = nil }
+                if let alternate {
+                    log("Dead YouTube item; retrying \(alternate.label) plain")
+                    currentMountLabel = alternate.label
+                    currentPlaybackURL = alternate.url
+                    currentPlaybackHeaders = [:]
+                    let item = AVPlayerItem(url: alternate.url)
+                    observeItemStatus(item, run: run)
+                    let deferred = attachSound(
+                        to: item, track: track,
+                        duration: media.trueDurationSeconds ?? track.durationSeconds,
+                        url: alternate.url, run: run)
+                    player.replaceCurrentItem(with: item)
+                    pruneSongCacheHandles()
+                    currentTime = 0
+                    if !deferred { player.play() }
+                    armStartWatch(run: run)
+                    isPlaying = true
+                    updateNowPlaying()
+                    return
+                }
+            }
+            errorKey = deadItemDiagnostic()
             log("Play failed: dead item with no channel to recover through")
             await notePlayFailure(run: run)
             return
@@ -2017,12 +2083,12 @@ public final class PlayerViewModel {
         cancelStartWatch()
         switch recovery.next(failed: failed, untried: resolved.untried) {
         case .giveUp:
-            errorKey = "play.mediaServicesStopped"
+            errorKey = deadItemDiagnostic()
             giveUpOnCurrentTrack()
         case .refresh(let candidate), .switchTo(let candidate):
             let settings = settingsStore?.settings ?? PluginSettings()
             guard let resolver = resolver(for: settings) else {
-                errorKey = SourceError.noResource.localizationKey
+                errorKey = deadItemDiagnostic()
                 await notePlayFailure(run: run)
                 return
             }
@@ -3180,6 +3246,8 @@ public final class PlayerViewModel {
         currentResolved = nil
         currentDegraded = false
         recovery = MusicRecovery()
+        deadItemRetriedAlternate = false
+        currentMountLabel = nil
         qualityTask?.cancel()
         qualityTask = nil
         // (1.0.104, G16) A fresh load holds the background grace
@@ -3313,7 +3381,7 @@ public final class PlayerViewModel {
                 log("Playing own track \(track.videoId) via \(stream.upstream ?? "own library")")
                 return
             }
-            switch track.effectiveSource {
+            switch playSource(for: track) {
             case .youtube, .spotify:
               do {
                 let videoId = try await youTubeVideoID(for: track)
@@ -3338,6 +3406,7 @@ public final class PlayerViewModel {
                 }
                 consecutiveFailures = 0
                 resolvedMedia = media
+                currentMountLabel = media.audio.isHLS ? "YouTube HLS" : "YouTube progressive"
                 resolvedChannelLabel = nil
                 currentDegraded = false
                 trustedDuration = media.trueDurationSeconds ?? track.durationSeconds
@@ -3449,7 +3518,16 @@ public final class PlayerViewModel {
                 await playCurrent(resumePosition: resumePosition, budgetRetriesUsed: budgetRetriesUsed + 1)
                 return
             }
-            errorKey = error.localizationKey
+            // A detail-carrying error shows its detail (HTTP
+            // status, plugin diagnostic): the generic line
+            // masked the real reason (Jack 2026-12-20).
+            switch error {
+            case .invalidResponse(let detail), .network(let detail)
+                where !detail.isEmpty:
+                errorKey = detail
+            default:
+                errorKey = error.localizationKey
+            }
             // No channels at all, and nothing was even asked: there
             // is nothing to advance to — stop at once (Yingxia
             // `MusicQueue.skipsAfterFailure`). The Channels sheet's
@@ -3501,6 +3579,7 @@ public final class PlayerViewModel {
         currentProbe = resolved.probe
         currentResolvedStream = stream
         currentResolved = resolved
+        currentMountLabel = stream.upstream ?? resolved.candidate.provider
         currentDegraded = resolved.degraded
         trustedDuration = resolved.probe?.duration ?? track.durationSeconds
         // Channel streams may need request headers (Migu's
@@ -4483,7 +4562,7 @@ public final class PlayerViewModel {
                 self.preparedOwnStream = stream
                 return
             }
-            switch next.effectiveSource {
+            switch playSource(for: next) {
             case .youtube, .spotify:
                 guard let videoId = try? await youTubeVideoID(for: next),
                       let media = try? await AlohaYouTubePlugin.media(videoId: videoId, preferHighQuality: preferHighQuality),
@@ -4680,7 +4759,26 @@ public final class PlayerViewModel {
     /// match; false for YouTube tracks (no matching involved).
     var spotifyMatchUnverified = false
 
+    /// The source a tap actually plays through: an old
+    /// `.ext` YouTube track (plugin-library saves before
+    /// 2026-12-20) is a YouTube track -- direct, never the
+    /// channel resolver's title matching (Jack 2026-12-20:
+    /// "根本不是直连播放，像是在匹配平台播放").
+    private func playSource(for track: PlaylistTrack) -> PlaylistSource {
+        if track.effectiveSource == .ext,
+           track.catalogIDs?[.ext]?.hasPrefix("youtube\u{1}") == true {
+            return .youtube
+        }
+        return track.effectiveSource
+    }
+
     private func youTubeVideoID(for track: PlaylistTrack) async throws -> String {
+        if track.effectiveSource == .ext,
+           let catalog = track.catalogIDs?[.ext],
+           catalog.hasPrefix("youtube\u{1}") {
+            spotifyMatchUnverified = false
+            return String(catalog.dropFirst("youtube\u{1}".count))
+        }
         guard track.effectiveSource == .spotify else {
             spotifyMatchUnverified = false
             return track.videoId

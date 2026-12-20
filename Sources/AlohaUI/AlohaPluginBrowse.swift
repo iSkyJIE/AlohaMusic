@@ -435,6 +435,21 @@ extension AlohaPluginSong {
     /// plugin provider; qq/netease ids ride along so the
     /// existing channels can answer too.
     var playlistTrack: PlaylistTrack {
+        // A YouTube song is a YouTube track, full stop: as
+        // `.ext` it went through the channel resolver --
+        // probe, companion title matching, the lot -- and
+        // Jack read that as matching-platform playback, not
+        // direct YouTube (2026-12-20). `.youtube` with the
+        // bare videoId takes the direct branch only.
+        if provider == "youtube" {
+            return PlaylistTrack(
+                videoId: id, title: title,
+                artist: artists.isEmpty ? nil : artists,
+                durationSeconds: duration > 0 ? duration : nil,
+                coverURLString: coverURL?.absoluteString,
+                source: .youtube,
+                album: album.isEmpty ? nil : album)
+        }
         var catalogIDs: [MusicPlatform: String] = [.ext: provider + "\u{1}" + id]
         if provider == "qq" || provider == "aloha-qq" { catalogIDs[.qq] = id }
         if provider == "netease" || provider == "aloha-netease" { catalogIDs[.netease] = id }
@@ -578,7 +593,8 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
         let address = value["hlsAudioUrl"]?.string ?? value["url"]?.string
         guard let address,
               let url = URL(string: address) ?? AlohaPluginURL.url(address) else {
-            throw SourceError.noResource
+            throw AlohaPluginError.host(
+                "no-url", "插件未返回播放地址（\(platform.provider)）")
         }
         var headers: [String: String] = [:]
         if let raw = value["headers"]?.object {
@@ -653,7 +669,8 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
             timeout: runtime.streamTimeout(source: sourceID))
         guard let address = value["url"]?.string,
               let url = URL(string: address) ?? AlohaPluginURL.url(address) else {
-            throw SourceError.noResource
+            throw AlohaPluginError.host(
+                "no-url", "插件未返回播放地址（\(sourceID)）")
         }
         var headers: [String: String] = [:]
         if let raw = value["headers"]?.object {
@@ -753,7 +770,8 @@ enum AlohaYouTubePlugin {
                 ?? (isHLS ? .hls(url) : .progressive(url, itag: 140)),
             progressiveAudioURL: progressive,
             hlsMasterURL: hlsMaster,
-            trueDurationSeconds: value["durationMs"]?.double.map { $0 / 1000 })
+            trueDurationSeconds: value["durationMs"]?.double.map { $0 / 1000 },
+            diagnostic: value["directClient"]?.string)
     }
 
     static func fetchPlaylist(playlistId: String, sourceInput: String) async throws -> SavedPlaylist {
