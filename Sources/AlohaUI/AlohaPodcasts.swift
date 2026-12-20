@@ -3,48 +3,21 @@ import Observation
 import SwiftUI
 import UIKit
 
-// MARK: - Podcasts (Yingxia 1.8.58, PR #8107)
+// MARK: - Podcasts (映匣 1.8.58 源码对照)
 //
-// The podcast page and everything behind it, per the Yingxia
-// 1.8.58 PR #8107 description Jack named as the source:
-// - Page: my shows as a row of large rounded covers with names
-//   (refresh / unsubscribe in the menu), an up-next shelf of
-//   wide cards (one episode per show — half-heard first, then
-//   the newest — on the cover's own colour: cover, small
-//   uppercase show name, relative date, three-line title, a
-//   white play capsule with the length or what is left, a thin
-//   progress line), all-new episodes "N ›" with at most six
-//   rows, and with no shows an invitation plus five topic
-//   capsules (news, tech, business, history, comedy) that fill
-//   the search.
-// - Episode row: semibold two-line title, one secondary line
-//   (show · date · length/left), an unplayed dot, and at the
-//   right a round play mark with a progress ring / the playing
-//   waveform / a finished check; tapping the playing episode
-//   pauses it; no summary in the row.
-// - The episode-notes menu item opens a sheet with the summary
-//   minus the opening/closing most episodes share.
-// - Show page: large cover over a soft gradient of the cover's
-//   colour, title and author, a white main capsule (▶ Continue
-//   with what is left / Play Latest Episode), a ＋ Subscribe
-//   glass capsule that folds to a round glass check once
-//   subscribed (tapping it asks before unsubscribing), a ⋯
-//   glass round button, the navigation title only once the
-//   header has scrolled away, and unsubscribing keeps the
-//   episodes (and their progress).
-// - Cover colour: averaged from a 20×20 downscale in the
-//   background and cached.
-//
-// Wiring is Aloha's: search is the iTunes Search API
-// (media=podcast), a pasted RSS or Apple Podcasts link adds a
-// show, subscriptions / the episode cache / progress persist
-// in one JSON file in Application Support, and an episode
-// plays as an own track (`AlohaPodcastPlayback`) through
-// `PlayerViewModel.playLocalTracks`, so the queue, mini bar,
-// Lock Screen and player styles take it as any other track.
-// Normal text and icons stay primary/secondary; the theme
-// accent only marks selection/highlight (the unplayed dot,
-// the progress ring), as everywhere in Aloha.
+// 播客页/节目页框体大小、布局、文案、动效逐项对照映匣
+// 1.8.58 App/PodcastViews.swift 与 App/PodcastParts.swift
+// (注释中 Views/Parts + 行号)。默认风格严格按映匣;
+// 沉浸风格框体同映匣,皮肤换 Coda 元素(artwork 背景、
+// 节目页 Coda collection header、中性色,同 Aloha 既有
+// 沉浸详情页);Coda 无播客页,首页/单集行无 Coda 出处
+// 不自创版式,只换背景与中性色。
+// 功能接线是 Aloha 的:iTunes Search 搜索、粘贴 RSS /
+// Apple Podcasts 链接、订阅/单集缓存/进度存
+// Application Support 的 podcasts.json、单集作为自有
+// 曲目经 PlayerViewModel.playLocalTracks 播放。正常
+// 文字图标 primary/secondary,主题色只点缀选中/高亮
+// (未听点、进度环),沉浸时改中性 .primary。
 
 // MARK: - Models
 
@@ -213,31 +186,31 @@ final class PodcastStore {
         episode.showID + "|" + episode.id
     }
 
-    /// One episode per subscribed show for the up-next shelf:
-    /// the part-heard one first (the most recently heard when a
-    /// show has several), else the newest unplayed. A show
-    /// whose episodes are all finished contributes nothing.
-    var upNext: [(show: PodcastShow, episode: PodcastEpisode)] {
-        shows.compactMap { show in
-            let episodes = episodes(of: show)
-            let partHeard = episodes
-                .filter { progress(of: $0)?.isPartHeard(duration: $0.durationSeconds) == true }
-                .max { (progress(of: $0)?.updatedAt ?? .distantPast)
-                    < (progress(of: $1)?.updatedAt ?? .distantPast) }
-            if let partHeard { return (show, partHeard) }
-            let newest = episodes.first {
-                progress(of: $0)?.isFinished(duration: $0.durationSeconds) != true
-            }
-            return newest.map { (show, $0) }
-        }
-    }
-
-    /// Every subscribed show's episodes, newest first — the
-    /// all-new list (its count is the header's N).
-    var allNew: [(show: PodcastShow, episode: PodcastEpisode)] {
+    /// 未听完的新集,最新在前(Views:185 fresh:
+    /// recent 中 state != .played)。
+    var freshEpisodes: [(show: PodcastShow, episode: PodcastEpisode)] {
         shows.flatMap { show in episodes(of: show).map { (show, $0) } }
+            .filter {
+                progress(of: $0.episode)?
+                    .isFinished(duration: $0.episode.durationSeconds) != true
+            }
             .sorted { ($0.episode.publishedAt ?? .distantPast)
                 > ($1.episode.publishedAt ?? .distantPast) }
+    }
+
+    /// Up Next(Views:171-178):听了一半的按最近收听在前,
+    /// 其后新集,一节目一张卡,最多 cards 张(页内截取)。
+    var upNext: [(show: PodcastShow, episode: PodcastEpisode)] {
+        let fresh = freshEpisodes
+        let started = fresh.filter {
+            progress(of: $0.episode)?
+                .isPartHeard(duration: $0.episode.durationSeconds) == true
+        }.sorted {
+            (progress(of: $0.episode)?.updatedAt ?? .distantPast)
+                > (progress(of: $1.episode)?.updatedAt ?? .distantPast)
+        }
+        var seen = Set<String>()
+        return (started + fresh).filter { seen.insert($0.show.id).inserted }
     }
 
     /// The episode Continue resumes: the most recently heard
@@ -260,6 +233,19 @@ final class PodcastStore {
             progressByEpisode[key] = progress
         } else {
             progressByEpisode[key] = nil
+        }
+        persist()
+    }
+
+    /// 全部标记已听(Views:676-678 Mark All as Played)。
+    func markAllPlayed(_ episodes: [PodcastEpisode]) {
+        for episode in episodes {
+            var progress = progressByEpisode[Self.key(episode)] ?? PodcastProgress()
+            progress.finished = true
+            progress.duration = progress.duration ?? episode.durationSeconds
+            if let total = progress.duration { progress.position = total }
+            progress.updatedAt = Date()
+            progressByEpisode[Self.key(episode)] = progress
         }
         persist()
     }
@@ -742,14 +728,15 @@ private final class PodcastFeedParser: NSObject, XMLParserDelegate {
     }
 }
 
-// MARK: - Cover colour (20×20, background, cached)
+// MARK: - Cover colour (Parts:24-107 PodcastTint)
 
-/// The cover's own colour for the up-next cards and the show
-/// header gradient: the artwork downscaled to 20×20 off the
-/// main thread and averaged, cached by address (PR #8107).
+/// 封面色:20×20 降采样后取最鲜艳且占比较大的色块,
+/// 压暗到白字可读(Parts:46-107 measure/shaded);
+/// 按地址缓存,后台算。无色时 fallback(Parts:30)。
 @MainActor @Observable
 final class PodcastCoverColors {
     static let shared = PodcastCoverColors()
+    static let fallback = Color(red: 0.2, green: 0.21, blue: 0.24)
     private(set) var colors: [String: Color] = [:]
     @ObservationIgnored private var loading: Set<String> = []
 
@@ -765,7 +752,7 @@ final class PodcastCoverColors {
         else { return }
         loading.insert(urlString)
         Task.detached(priority: .utility) {
-            let rgb = await Self.averageColor(of: url)
+            let rgb = await Self.measure(of: url)
             await MainActor.run {
                 self.loading.remove(urlString)
                 if let rgb {
@@ -775,87 +762,132 @@ final class PodcastCoverColors {
         }
     }
 
-    private nonisolated static func averageColor(of url: URL) async -> (Double, Double, Double)? {
+    /// Parts:46-75:分箱加权,白字黑边不计。
+    private nonisolated static func measure(of url: URL) async -> (Double, Double, Double)? {
         guard let (data, _) = try? await URLSession.shared.data(from: url),
               let image = UIImage(data: data)?.cgImage else { return nil }
         let side = 20
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        guard let context = CGContext(
-            data: &pixels, width: side, height: side, bitsPerComponent: 8,
-            bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        context.interpolationQuality = .medium
-        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-        var red = 0.0, green = 0.0, blue = 0.0, count = 0.0
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            // Skip transparent and near-white pixels: a white
-            // margin must not wash the card out.
-            guard pixels[index + 3] > 200 else { continue }
-            let r = Double(pixels[index]), g = Double(pixels[index + 1]),
-                b = Double(pixels[index + 2])
-            if r > 245, g > 245, b > 245 { continue }
-            red += r; green += g; blue += b; count += 1
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: side, height: side,
+                bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
         }
-        guard count > 0 else { return nil }
-        // Deepen a little so white text reads on it.
-        let deepen = 0.82
-        return (red / count / 255 * deepen,
-                green / count / 255 * deepen,
-                blue / count / 255 * deepen)
+        guard drawn else { return nil }
+        struct Bin { var weight = 0.0, r = 0.0, g = 0.0, b = 0.0 }
+        var bins: [Int: Bin] = [:]
+        var all = Bin()
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Double(pixels[index]) / 255
+            let g = Double(pixels[index + 1]) / 255
+            let b = Double(pixels[index + 2]) / 255
+            all.weight += 1; all.r += r; all.g += g; all.b += b
+            let high = max(r, g, b), low = min(r, g, b)
+            guard high > 0.07, low < 0.9 else { continue }
+            let weight = 0.25 + (high - low) / high * 1.75
+            let key = Int(r * 4.99) * 25 + Int(g * 4.99) * 5 + Int(b * 4.99)
+            var bin = bins[key, default: Bin()]
+            bin.weight += weight; bin.r += r * weight
+            bin.g += g * weight; bin.b += b * weight
+            bins[key] = bin
+        }
+        let top = bins.values.max { $0.weight < $1.weight }
+        let pick = top.map { ($0.r / $0.weight, $0.g / $0.weight, $0.b / $0.weight) }
+            ?? (all.r / all.weight, all.g / all.weight, all.b / all.weight)
+        return shaded(pick)
+    }
+
+    /// Parts:78-107:饱和度封顶 0.78,明度夹 0.24-0.44。
+    private nonisolated static func shaded(
+        _ rgb: (Double, Double, Double)) -> (Double, Double, Double) {
+        let (r, g, b) = rgb
+        let high = max(r, g, b), low = min(r, g, b), delta = high - low
+        var hue = 0.0
+        if delta > 0 {
+            if high == r { hue = ((g - b) / delta).truncatingRemainder(dividingBy: 6) }
+            else if high == g { hue = (b - r) / delta + 2 }
+            else { hue = (r - g) / delta + 4 }
+            hue = (hue < 0 ? hue + 6 : hue) / 6
+        }
+        let saturation = min(high > 0 ? delta / high : 0, 0.78)
+        let value = min(max(high, 0.24), 0.44)
+        let h = hue * 6, i = Int(h) % 6, f = h - Double(Int(h))
+        let p = value * (1 - saturation)
+        let q = value * (1 - saturation * f)
+        let t = value * (1 - saturation * (1 - f))
+        switch i {
+        case 0: return (value, t, p)
+        case 1: return (q, value, p)
+        case 2: return (p, value, t)
+        case 3: return (p, q, value)
+        case 4: return (t, p, value)
+        default: return (value, p, q)
+        }
     }
 }
 
-// MARK: - Formatting
+// MARK: - Formatting(Views:48-66, Parts:113-135)
 
 enum PodcastFormat {
-    /// "1 h 5 min" / "42 min" / "3 min", in the interface language.
-    static func duration(_ seconds: Double) -> String {
-        let minutes = max(Int((seconds / 60).rounded()), 1)
-        if minutes >= 60 {
-            return String(format: L.string("podcast.hoursMinutes"),
-                          minutes / 60, minutes % 60)
-        }
-        return String(format: L.string("podcast.minutes"), minutes)
+    /// "1h 5m"(Views:54-60 PodcastText.length)。
+    static func length(_ seconds: Double) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = seconds >= 3600 ? [.hour, .minute] : [.minute]
+        formatter.unitsStyle = .abbreviated
+        formatter.calendar?.locale = Locale(identifier: AppLanguage.resolvedLanguage())
+        return formatter.string(from: max(60, seconds)) ?? ""
     }
 
-    /// What is left of a part-heard episode: "23 min left".
-    static func remaining(_ episode: PodcastEpisode,
+    /// 还剩多少 / 已听完(Parts:128-135 listening)。
+    static func listening(_ episode: PodcastEpisode,
                           progress: PodcastProgress?) -> String? {
-        guard let progress,
-              progress.isPartHeard(duration: episode.durationSeconds),
-              let total = episode.durationSeconds ?? progress.duration
-        else { return nil }
-        return String(format: L.string("podcast.remaining"),
-                      duration(max(total - progress.position, 60)))
+        if progress?.isFinished(duration: episode.durationSeconds) == true {
+            return L.string("podcast.played")
+        }
+        if let progress,
+           progress.isPartHeard(duration: episode.durationSeconds),
+           let total = episode.durationSeconds ?? progress.duration {
+            return String(format: L.string("podcast.remaining"),
+                          length(max(total - progress.position, 0)))
+        }
+        return episode.durationSeconds.map(length)
     }
 
-    /// The length or what is left, as the row/card names it.
-    static func length(_ episode: PodcastEpisode,
-                       progress: PodcastProgress?) -> String? {
-        if let remaining = remaining(episode, progress: progress) { return remaining }
-        return episode.durationSeconds.map(duration)
+    /// "Today/Yesterday/3 days ago",一周后 "Nov 9"
+    /// (Parts:115-125 when)。
+    static func when(_ date: Date) -> String {
+        let locale = Locale(identifier: AppLanguage.resolvedLanguage())
+        let calendar = Calendar.current
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: date),
+            to: calendar.startOfDay(for: Date())).day ?? 0
+        if days < 7 {
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = locale
+            formatter.dateTimeStyle = .named
+            formatter.formattingContext = .beginningOfSentence
+            return formatter.localizedString(
+                from: DateComponents(day: -max(0, days)))
+        }
+        let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
+        return sameYear
+            ? date.formatted(.dateTime.month(.abbreviated).day().locale(locale))
+            : date.formatted(.dateTime.year().month(.abbreviated).day().locale(locale))
     }
 
-    static func relativeDate(_ date: Date?) -> String? {
-        guard let date else { return nil }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: AppLanguage.resolvedLanguage())
-        formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: Date())
+    /// "1 episode / %lld episodes"(Views:771-775)。
+    static func episodes(_ count: Int) -> String {
+        count == 1 ? L.string("podcast.oneEpisode")
+            : String(format: L.string("podcast.episodesCount"), count)
     }
 
-    static func date(_ date: Date?) -> String? {
-        guard let date else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: AppLanguage.resolvedLanguage())
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter.string(from: date)
-    }
-
-    /// The episode notes minus the opening/closing paragraphs
-    /// most of the show's episodes share (PR #8107).
+    /// 单集简介去掉各集共有的开头/结尾段。
     static func notes(_ episode: PodcastEpisode,
                       among episodes: [PodcastEpisode]) -> String {
         var paragraphs = episode.summary
@@ -869,8 +901,6 @@ enum PodcastFormat {
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
         }
-        // Drop a shared head/tail paragraph while it is shared
-        // by more than half the episodes and something remains.
         while paragraphs.count > 1, let first = paragraphs.first,
               summaries.filter({ $0.first == first }).count * 2 > episodes.count {
             paragraphs.removeFirst()
@@ -884,356 +914,461 @@ enum PodcastFormat {
 }
 
 // MARK: - Podcasts page
+//
+// 框体/布局/文案/动效逐项对照映匣 1.8.58 源码
+// (App/PodcastViews.swift + App/PodcastParts.swift,下称
+// Views/Parts + 行)。默认风格 (miniBarStyle != .coda)
+// 严格按映匣;沉浸风格框体同映匣,皮肤换 Coda 元素
+// (artwork 背景 + 节目页 AlohaCodaCollectionHeader +
+// 中性色,同 Aloha 既有沉浸详情页)。Coda 无播客页,
+// 播客首页/单集行无 Coda 出处,不自创版式,只换背景
+// 与中性色(缺口,见交付报告)。
+// 映匣共享件在两文件外、数值取 Aloha 既有对照注释:
+// Layout.gutter = 16、MusicLayout.gap = 14、
+// MusicLayout.art = 48、MusicLayout.rowSpacing = 2、
+// pageContainer = padding 16 + maxWidth 1240、
+// MusicArtwork 圆角 max(4, side * 0.12)。
+// glassRowInsets / EmptyResults / PodcastDirectory.link
+// 的定义不在两文件内(缺口):行内边距按 pageContainer
+// 的 16,空状态按 Aloha 既有 EmptyResults 形态,链接
+// 判定按 Aloha 既有 resolve 能力。
+
+/// 映匣 PodcastMetrics iOS 值(Parts:15-17)。
+private enum PodcastMetrics {
+    static let tile: CGFloat = 132
+    static let rowArt: CGFloat = 52
+    static let mark: CGFloat = 34
+    static let cardHeight: CGFloat = 224
+    static let cardCover: CGFloat = 76
+    static let showCover: CGFloat = 220
+    static let button: CGFloat = 50
+    static let cardWidth: CGFloat = 400
+    static let railSpacing: CGFloat = 14
+    /// Layout.gutter(iOS)。
+    static let gutter: CGFloat = 16
+    /// MusicLayout.gap。
+    static let gap: CGFloat = 14
+    /// MusicLayout.art。
+    static let art: CGFloat = 48
+    /// MusicLayout.rowSpacing。
+    static let rowSpacing: CGFloat = 2
+}
 
 struct AlohaPodcastsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var settingsStore: PluginSettingsStore
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
 
     private let store = PodcastStore.shared
     @State private var query = ""
     @State private var results: [PodcastShow] = []
+    @State private var searched = ""
     @State private var searching = false
-    @State private var searchFailed = false
+    @State private var searchError: String?
     @State private var openedShow: PodcastShow?
     @State private var showAllNew = false
-    @State private var addingByLink = false
-    @State private var unsubscribeTarget: PodcastShow?
+    @State private var opening = false
+
+    /// Up Next 卡数,一节目一张(Views:104-107)。
+    private static let cards = 10
+    /// 卡下新集行数(Views:106-107)。
+    private static let listed = 6
 
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
         _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
     }
 
-    private var accent: Color { settingsStore.settings.themeAccent }
-    private var isPhone: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact
+    /// 默认主题色点缀;沉浸中性 .primary(同
+    /// MusicCollectionView elementAccent)。
+    private var accent: Color {
+        immersive ? .primary : settingsStore.settings.themeAccent
     }
-    private var contentInset: CGFloat { isPhone ? 20 : 24 }
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    /// 输入框里是网址:feed 或 Apple Podcasts 链接
+    /// (Views:109-111 typedLink;判定定义不在两文件内,
+    /// 按 Aloha resolve 能力:带 scheme 或无空格的域名路径)。
+    private var typedLink: URL? {
+        let value = trimmedQuery
+        guard !value.isEmpty, !value.contains(" ") else { return nil }
+        if value.contains("://") { return URL(string: value) }
+        if value.contains("."), value.contains("/") {
+            return URL(string: "https://" + value)
+        }
+        return nil
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: PodcastMetrics.rowSpacing) {
                 if trimmedQuery.isEmpty {
-                    homeSections
+                    home
                 } else {
-                    searchSection
+                    search
                 }
             }
-            .padding(.top, 8)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(PodcastMetrics.gutter)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .background {
+            if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
+        }
+        // 沉浸:Coda artwork 背景,取首个节目封面(同
+        // HistoryAllView AlohaHomeView.swift:3549-3550)。
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: store.shows.first?.artworkURLString.flatMap(URL.init(string:)),
+            enabled: immersive))
         .tint(accent)
         .navigationTitle(L.string("podcast.title"))
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $query, prompt: L.string("podcast.searchPrompt"))
         .alohaPlayerInset(player: viewModel.player)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { addingByLink = true } label: {
-                    MenuIcon.image("plus")
-                }
-                .accessibilityLabel(L.string("podcast.addByLink"))
-            }
-        }
         .refreshable { await store.refreshAll() }
         .task {
             store.attach(player: viewModel.player)
-            // First visit with subscriptions kept from before:
-            // bring the shelves up to date.
+            // Views:156-159 进页刷新订阅;映匣 refreshAll
+            // 非强制(有过期判定),Aloha store 无过期时间,
+            // 只补空的,避免每次进页全量拉 feed 发热(缺口)。
             if store.shows.contains(where: { store.episodes(of: $0).isEmpty }) {
                 await store.refreshAll()
             }
         }
-        .task(id: trimmedQuery) {
-            guard !trimmedQuery.isEmpty else {
-                results = []
-                searching = false
-                searchFailed = false
-                return
-            }
-            searching = true
-            try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled else { return }
-            do {
-                results = try await PodcastFeed.search(trimmedQuery)
-                searchFailed = false
-            } catch {
-                if !Task.isCancelled { searchFailed = true }
-            }
-            searching = false
-        }
+        .task(id: trimmedQuery) { await runSearch() }
         .navigationDestination(item: $openedShow) { show in
             PodcastShowView(show: show, viewModel: viewModel)
         }
         .navigationDestination(isPresented: $showAllNew) {
             PodcastAllNewView(viewModel: viewModel)
         }
-        .sheet(isPresented: $addingByLink) {
-            PodcastAddByLinkView(viewModel: viewModel) { show in
-                addingByLink = false
+    }
+
+    /// Views:372-396 runSearch:600ms 防抖,链接不搜。
+    private func runSearch() async {
+        let term = trimmedQuery
+        guard !term.isEmpty, typedLink == nil else {
+            results = []; searched = ""; searching = false; searchError = nil
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled else { return }
+        searching = true; searchError = nil
+        do {
+            let found = try await PodcastFeed.search(term)
+            guard !Task.isCancelled else { return }
+            results = found; searched = term
+        } catch {
+            guard !Task.isCancelled else { return }
+            results = []; searched = term
+            searchError = L.string("podcast.searchFailed")
+        }
+        searching = false
+    }
+
+    /// Views:399-413 open:链接解析成节目再打开。
+    private func openLink() {
+        guard !opening else { return }
+        opening = true; searchError = nil
+        Task {
+            defer { opening = false }
+            if let show = await store.resolve(link: trimmedQuery) {
                 openedShow = show
+            } else {
+                searchError = L.string("podcast.addFailed")
             }
-        }
-        .confirmationDialog(
-            L.string("podcast.unsubscribeConfirm"),
-            isPresented: Binding(
-                get: { unsubscribeTarget != nil },
-                set: { if !$0 { unsubscribeTarget = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button(L.string("podcast.unsubscribe"), role: .destructive) {
-                if let unsubscribeTarget { store.unsubscribe(unsubscribeTarget) }
-                unsubscribeTarget = nil
-            }
-            Button(L.string("home.renameCancel"), role: .cancel) {
-                unsubscribeTarget = nil
-            }
-        } message: {
-            Text(L.string("podcast.unsubscribeNote"))
         }
     }
 
-    // MARK: Home sections
+    // MARK: Home(Views:183-236)
 
-    @ViewBuilder private var homeSections: some View {
+    @ViewBuilder private var home: some View {
         if store.shows.isEmpty {
-            emptyState
+            invitation
         } else {
-            myShowsSection
-            if !store.upNext.isEmpty { upNextSection }
-            if !store.allNew.isEmpty { allNewSection }
-        }
-    }
-
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L.string("podcast.emptyTitle"))
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Text(L.string("podcast.emptyNote"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            let fresh = store.freshEpisodes
+            let upNext = Array(store.upNext.prefix(Self.cards))
+            let carded = Set(upNext.map { PodcastStore.key($0.episode) })
+            let rest = fresh.filter { !carded.contains(PodcastStore.key($0.episode)) }
+            HStack {
+                sectionTitle(L.string("podcast.myShows"))
+                Spacer()
+                if !store.refreshing.isEmpty { ProgressView().controlSize(.small) }
             }
-            // The five topic capsules fill the search.
-            FlowLayout(spacing: 8) {
-                ForEach(["podcast.topic.news", "podcast.topic.tech",
-                         "podcast.topic.business", "podcast.topic.history",
-                         "podcast.topic.comedy"], id: \.self) { key in
-                    Button {
-                        query = L.string(key)
-                    } label: {
-                        Text(L.string(key))
+            PodcastRail {
+                ForEach(store.shows) { show in
+                    Button { openedShow = show } label: {
+                        PodcastShowTile(
+                            show: show,
+                            failed: store.feedErrors[show.id] != nil
+                                && store.episodes(of: show).isEmpty,
+                            amber: settingsStore.settings.themeAmber)
                     }
-                    .buttonStyle(GlassChipStyle(selected: false, tint: accent))
-                }
-            }
-        }
-        .padding(.horizontal, contentInset)
-        .padding(.top, 12)
-    }
-
-    private var myShowsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(L.string("podcast.myShows"))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(store.shows) { show in
-                        Button { openedShow = show } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                PodcastCover(urlString: show.artworkURLString,
-                                             side: 104, cornerRadius: 18)
-                                Text(show.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(width: 104, alignment: .leading)
-                            }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button {
+                            Task { await store.refresh(show) }
+                        } label: {
+                            Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
                         }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                Task { await store.refresh(show) }
-                            } label: {
-                                Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
-                            }
-                            Button(role: .destructive) {
-                                unsubscribeTarget = show
-                            } label: {
-                                Label(L.string("podcast.unsubscribe"), menuIcon: "trash")
-                            }
+                        Divider()
+                        Button(role: .destructive) {
+                            store.unsubscribe(show)
+                        } label: {
+                            Label(L.string("podcast.unsubscribe"), menuIcon: "minus.circle")
                         }
                     }
                 }
-                .padding(.horizontal, contentInset)
             }
-        }
-    }
-
-    private var upNextSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(L.string("podcast.upNext"))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
-                    let entries = store.upNext
-                    ForEach(entries.indices, id: \.self) { index in
-                        PodcastUpNextCard(entry: entries[index], viewModel: viewModel)
+            .padding(.bottom, 20)
+            if !upNext.isEmpty {
+                sectionTitle(L.string("podcast.upNext"))
+                PodcastRail(spacing: 12) {
+                    ForEach(upNext.indices, id: \.self) { index in
+                        PodcastUpNextCard(entry: upNext[index], queue: upNext,
+                                          viewModel: viewModel)
+                            .containerRelativeFrame(.horizontal) { length, _ in
+                                min(length - PodcastMetrics.gutter * 2 - 28,
+                                    PodcastMetrics.cardWidth)
+                            }
                     }
                 }
-                .padding(.horizontal, contentInset)
+                .padding(.bottom, 20)
+            }
+            if !rest.isEmpty {
+                Button { showAllNew = true } label: {
+                    HStack(spacing: 8) {
+                        sectionTitle(L.string("podcast.allNew"))
+                        Text("\(fresh.count)")
+                            .font(.title3).monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                ForEach(Array(rest.prefix(Self.listed)).indices, id: \.self) { index in
+                    PodcastEpisodeRow(
+                        entry: rest[index], viewModel: viewModel,
+                        list: Array(rest.prefix(50)), showsCover: true,
+                        accent: accent, immersive: immersive)
+                }
             }
         }
     }
 
-    private var allNewSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { showAllNew = true } label: {
-                HStack(spacing: 6) {
-                    Text(L.string("podcast.allNew"))
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    Text("\(store.allNew.count)")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
+    /// Views:233-235 sectionTitle。
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text).font(.title3.weight(.bold))
+            .foregroundStyle(.primary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// 无订阅邀请(Views:239-268)。
+    private var invitation: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(accent)
+                .frame(width: 84, height: 84)
+                .glassSurface(.regular, in: Circle())
+                .padding(.bottom, 4)
+            Text(L.string("podcast.emptyTitle")).font(.title3.weight(.bold))
+            Text(L.string("podcast.emptyNote"))
+                .font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 320)
+            let topics = ["podcast.topic.news", "podcast.topic.tech",
+                          "podcast.topic.business", "podcast.topic.history",
+                          "podcast.topic.comedy"]
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { ForEach(topics, id: \.self, content: topic) }
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) { ForEach(topics.prefix(3), id: \.self, content: topic) }
+                    HStack(spacing: 8) { ForEach(topics.suffix(2), id: \.self, content: topic) }
                 }
+            }
+            .padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 56)
+    }
+
+    private func topic(_ key: String) -> some View {
+        Button { query = L.string(key) } label: {
+            Text(L.string(key))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary).lineLimit(1)
+                .padding(.horizontal, 16).frame(height: 36)
+                .glassSurface(.regular, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Search(Views:318-370)
+
+    @ViewBuilder private var search: some View {
+        if let link = typedLink {
+            Button { openLink() } label: {
+                HStack(spacing: PodcastMetrics.gap) {
+                    SectionGlyph(icon: "link", tint: .blue, size: PodcastMetrics.art)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L.string("podcast.openFeed"))
+                            .font(.headline).foregroundStyle(.primary)
+                        Text(link.host ?? link.absoluteString)
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if opening { ProgressView().controlSize(.small) }
+                }
+                .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, contentInset)
-            .padding(.bottom, 4)
-            let all = store.allNew
-            ForEach(Array(all.prefix(6)).indices, id: \.self) { index in
-                PodcastEpisodeRow(entry: all[index], viewModel: viewModel,
-                                  list: all, showsShowName: true)
-                    .padding(.horizontal, contentInset)
+            .disabled(opening)
+            if let searchError {
+                Text(searchError).font(.subheadline)
+                    .foregroundStyle(.secondary).padding(.top, 8)
+            }
+        } else {
+            if searching && results.isEmpty {
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+            } else if let searchError {
+                PodcastEmptyResults(symbol: "exclamationmark.triangle",
+                                    title: L.string("podcast.couldntSearch"),
+                                    message: searchError)
+            } else if results.isEmpty, searched == trimmedQuery, !searching {
+                PodcastEmptyResults(symbol: "magnifyingglass",
+                                    title: L.string("podcast.noResultsTitle"),
+                                    message: L.string("podcast.noResultsHint"))
+            }
+            ForEach(results) { show in
+                Button { openedShow = show } label: {
+                    PodcastShowLabel(show: show,
+                                     subscribed: store.isSubscribed(show),
+                                     accent: accent,
+                                     amber: settingsStore.settings.themeAmber)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
+}
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, contentInset)
+/// 映匣 EmptyResults 的 Aloha 形态(定义不在两文件内):
+/// 玻璃圆盘 + 标题 + 说明,同搜索页 emptyState。
+private struct PodcastEmptyResults: View {
+    let symbol: String
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 84, height: 84)
+                .glassSurface(.regular, in: Circle())
+                .padding(.bottom, 4)
+            Text(title).font(.title3.weight(.bold))
+                .multilineTextAlignment(.center)
+            Text(message).font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 320)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 56)
     }
+}
 
-    // MARK: Search
+/// 节目行:封面、名、作者(Views:407-430 PodcastShowLabel)。
+private struct PodcastShowLabel: View {
+    let show: PodcastShow
+    var subscribed = false
+    var failed = false
+    let accent: Color
+    let amber: Color
 
-    @ViewBuilder private var searchSection: some View {
-        if searching && results.isEmpty {
-            HStack(spacing: 10) {
-                ProgressView()
-                Text(L.string("podcast.searching"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, contentInset)
-            .padding(.top, 12)
-        } else if searchFailed {
-            Text(L.string("podcast.searchFailed"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, contentInset)
-                .padding(.top, 12)
-        } else if results.isEmpty {
-            Text(L.string("podcast.noResults"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, contentInset)
-                .padding(.top, 12)
-        } else {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(results) { show in
-                    Button { openedShow = show } label: {
-                        HStack(spacing: 12) {
-                            PodcastCover(urlString: show.artworkURLString,
-                                         side: 56, cornerRadius: 10)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(show.title)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                if !show.author.isEmpty {
-                                    Text(show.author)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            if store.isSubscribed(show) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(accent)
-                            }
-                        }
-                        .padding(.vertical, 8)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+    var body: some View {
+        HStack(spacing: PodcastMetrics.gap) {
+            PodcastCover(urlString: show.artworkURLString, side: PodcastMetrics.art)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(show.title).font(.headline).lineLimit(1)
+                    .foregroundStyle(.primary)
+                if failed {
+                    Text(L.string("podcast.couldntRefresh"))
+                        .font(.subheadline).foregroundStyle(amber).lineLimit(1)
+                } else if !show.author.isEmpty {
+                    Text(show.author).font(.subheadline)
+                        .foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            .padding(.horizontal, contentInset)
+            Spacer(minLength: 8)
+            if subscribed {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(accent)
+                    .accessibilityLabel(L.string("podcast.subscribed"))
+            }
+            Image(systemName: "chevron.right")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 }
 
-/// A simple wrapping row for the topic capsules.
-private struct FlowLayout: Layout {
-    var spacing: CGFloat = 8
+/// 横向 rail,贴页面边缘、吸附对齐(Parts:144-157)。
+private struct PodcastRail<Content: View>: View {
+    var spacing: CGFloat = PodcastMetrics.railSpacing
+    @ViewBuilder let content: Content
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
-                      cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 0
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: spacing) { content }
+                .padding(.vertical, 8)
+                .scrollTargetLayout()
         }
-        return CGSize(width: width, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
-                       subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
+        .scrollTargetBehavior(.viewAligned)
+        .contentMargins(.horizontal, PodcastMetrics.gutter, for: .scrollContent)
+        .padding(.horizontal, -PodcastMetrics.gutter)
     }
 }
 
-/// A show/episode cover through the shared cover cache, with a
-/// theme-panel placeholder and the podcast glyph.
+/// rail 上的节目:大封面 + 名字(Parts:160-174)。
+private struct PodcastShowTile: View {
+    let show: PodcastShow
+    var failed = false
+    let amber: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            PodcastCover(urlString: show.artworkURLString, side: PodcastMetrics.tile)
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
+            Text(show.title).font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary).lineLimit(1)
+            if failed {
+                Text(L.string("podcast.couldntRefresh"))
+                    .font(.caption).foregroundStyle(amber).lineLimit(1)
+            }
+        }
+        .frame(width: PodcastMetrics.tile, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+/// 封面:圆角 max(4, side * 0.12)(MusicArtwork 规则),
+/// 占位主题淡色 + 播客符号(Parts 各处 symbol)。
 struct PodcastCover: View {
     let urlString: String?
     var side: CGFloat
-    var cornerRadius: CGFloat
+    var cornerRadius: CGFloat? = nil
 
     var body: some View {
         CachedCoverImage(url: urlString.flatMap(URL.init(string:))) { image in
@@ -1241,27 +1376,27 @@ struct PodcastCover: View {
         } placeholder: {
             ZStack {
                 Color.secondary.opacity(0.15)
-                Image(systemName: "antenna.radiowaves.left.and.right")
+                Image(systemName: "dot.radiowaves.left.and.right")
                     .font(.system(size: side * 0.32))
                     .foregroundStyle(.secondary)
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(
+            cornerRadius: cornerRadius ?? max(4, side * 0.12),
+            style: .continuous))
     }
 }
 
-// MARK: - Up-next card
+// MARK: - Up Next 卡(Parts:180-225)与播放胶囊(Parts:229-290)
 
-/// One wide up-next card on the cover's own colour: cover,
-/// small uppercase show name, relative date, three-line
-/// title, a white play capsule with the length or what is
-/// left, and the thin progress line (PR #8107).
 private struct PodcastUpNextCard: View {
     let entry: (show: PodcastShow, episode: PodcastEpisode)
+    let queue: [(show: PodcastShow, episode: PodcastEpisode)]
     @ObservedObject var viewModel: AlohaViewModel
     private let store = PodcastStore.shared
     private let colors = PodcastCoverColors.shared
+    @State private var showingNotes = false
 
     private var show: PodcastShow { entry.show }
     private var episode: PodcastEpisode { entry.episode }
@@ -1273,101 +1408,126 @@ private struct PodcastUpNextCard: View {
     }
 
     var body: some View {
-        let coverColor = colors.color(for: episode.artworkURLString ?? show.artworkURLString)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                PodcastCover(urlString: episode.artworkURLString ?? show.artworkURLString,
-                             side: 64, cornerRadius: 12)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(show.title.uppercased())
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .lineLimit(1)
-                    if let date = PodcastFormat.relativeDate(episode.publishedAt) {
-                        Text(date)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.75))
-                            .lineLimit(1)
+        // tint 取节目封面(Views:207),无则单集封面。
+        let tint = colors.color(for: show.artworkURLString ?? episode.artworkURLString)
+        Button {
+            store.play(episode, show: show, in: queue, player: viewModel.player)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    PodcastCover(urlString: episode.artworkURLString ?? show.artworkURLString,
+                                 side: PodcastMetrics.cardCover)
+                        .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(show.title.uppercased())
+                            .font(.caption.weight(.semibold)).tracking(0.4)
+                            .lineLimit(2).opacity(0.75)
+                        if let date = episode.publishedAt {
+                            Text(PodcastFormat.when(date))
+                                .font(.caption).opacity(0.6).lineLimit(1)
+                        }
                     }
                 }
-                Spacer(minLength: 0)
+                Text(episode.title).font(.headline).lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .padding(.top, 12)
+                Spacer(minLength: 10)
+                PodcastPlayPill(episode: episode, progress: progress,
+                                current: isCurrent, player: viewModel.player,
+                                inverted: false)
             }
-            Text(episode.title)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Spacer(minLength: 0)
-            Button {
-                store.play(episode, show: show, in: store.upNext,
-                           player: viewModel.player)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: isCurrent && viewModel.player.isPlaying
-                          ? "pause.fill" : "play.fill")
-                        .font(.caption.weight(.bold))
-                    if let length = PodcastFormat.length(episode, progress: progress) {
-                        Text(length)
-                            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(height: PodcastMetrics.cardHeight)
+            .background {
+                let color = tint ?? PodcastCoverColors.fallback
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [color.blend(with: .white, by: 0.06),
+                                 color.blend(with: .black, by: 0.3)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(.white.opacity(0.08), lineWidth: 1)
                     }
-                }
-                .foregroundStyle(.black)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(.white))
             }
-            .buttonStyle(.plain)
-            if let progress, progress.fraction(duration: episode.durationSeconds) > 0 {
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.3))
-                        Capsule().fill(.white)
-                            .frame(width: geometry.size.width
-                                   * progress.fraction(duration: episode.durationSeconds))
-                    }
-                }
-                .frame(height: 3)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .animation(.easeInOut(duration: 0.35), value: tint == nil)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            PodcastEpisodeMenu(entry: entry, viewModel: viewModel) {
+                showingNotes = true
             }
         }
-        .padding(16)
-        .frame(width: 300, height: 210, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(coverColor ?? Color.secondary.opacity(0.55)))
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .sheet(isPresented: $showingNotes) { PodcastNotesView(entry: entry) }
+        .accessibilityElement(children: .combine)
     }
 }
 
-// MARK: - Episode row
+/// 播放胶囊(Parts:229-290):白底黑字(卡/深色节目页),
+/// inverted 时黑底白字(浅色节目页);带标题时时间半透明,
+/// 无标题且听了一半时显 26×4 进度小条。
+private struct PodcastPlayPill: View {
+    let episode: PodcastEpisode
+    let progress: PodcastProgress?
+    let current: Bool
+    let player: PlayerViewModel
+    var inverted: Bool
+    var title: String? = nil
+    var height: CGFloat = 34
+    var stretches = false
 
-/// The episode row (PR #8107): semibold two-line title, one
-/// secondary line (show · date · length/left), the unplayed
-/// dot, and the round play mark at the right. Tapping the row
-/// plays; tapping the playing episode pauses. The summary
-/// lives in the menu's notes sheet, never in the row.
+    var body: some View {
+        let playing = current && player.isPlaying
+        let ink: Color = inverted ? .white : .black
+        let partHeard = progress?.isPartHeard(duration: episode.durationSeconds) == true
+        HStack(spacing: 7) {
+            Group {
+                if current && player.isResolving {
+                    ProgressView().controlSize(.small).tint(ink)
+                } else {
+                    Image(systemName: playing ? "waveform" : "play.fill")
+                        .symbolEffect(.variableColor.iterative, isActive: playing)
+                }
+            }
+            .frame(width: 18)
+            if let title { Text(title) }
+            if title == nil, partHeard, let progress {
+                let fraction = progress.fraction(duration: episode.durationSeconds)
+                Capsule().fill(ink.opacity(0.18)).frame(width: 26, height: 4)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(ink).frame(width: max(4, 26 * fraction))
+                    }
+            }
+            if let time = PodcastFormat.listening(episode, progress: progress) {
+                Text(time).monospacedDigit().opacity(title == nil ? 1 : 0.6)
+            }
+        }
+        .font(height > 40 ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .foregroundStyle(ink)
+        .padding(.horizontal, height > 40 ? 20 : 14)
+        .frame(maxWidth: stretches ? .infinity : nil)
+        .frame(height: height)
+        .background(Capsule().fill(inverted ? Color.black : Color.white))
+        .contentShape(Capsule())
+    }
+}
+
+// MARK: - 单集行(Parts:296-407)
+
 struct PodcastEpisodeRow: View {
     let entry: (show: PodcastShow, episode: PodcastEpisode)
     @ObservedObject var viewModel: AlohaViewModel
-    @ObservedObject private var settingsStore: PluginSettingsStore
-    /// The list playback queues from (the show's episodes, the
-    /// up-next shelf, all-new).
     let list: [(show: PodcastShow, episode: PodcastEpisode)]
-    var showsShowName = false
+    var showsCover = false
+    let accent: Color
+    var immersive = false
 
     private let store = PodcastStore.shared
     @State private var showingNotes = false
-
-    init(entry: (show: PodcastShow, episode: PodcastEpisode),
-         viewModel: AlohaViewModel,
-         list: [(show: PodcastShow, episode: PodcastEpisode)],
-         showsShowName: Bool = false) {
-        self.entry = entry
-        self.viewModel = viewModel
-        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
-        self.list = list
-        self.showsShowName = showsShowName
-    }
 
     private var show: PodcastShow { entry.show }
     private var episode: PodcastEpisode { entry.episode }
@@ -1375,20 +1535,22 @@ struct PodcastEpisodeRow: View {
     private var finished: Bool {
         progress?.isFinished(duration: episode.durationSeconds) == true
     }
-    private var unplayed: Bool { progress == nil }
+    private var partHeard: Bool {
+        progress?.isPartHeard(duration: episode.durationSeconds) == true
+    }
+    private var unplayed: Bool { !finished && !partHeard }
     private var isCurrent: Bool {
         guard let track = viewModel.player.currentTrack,
               let ref = AlohaPodcastPlayback.ref(for: track) else { return false }
         return ref.showID == episode.showID && ref.episodeID == episode.id
     }
-    private var accent: Color { settingsStore.settings.themeAccent }
 
-    private var secondaryLine: String {
+    private var meta: String {
         var parts: [String] = []
-        if showsShowName { parts.append(show.title) }
-        if let date = PodcastFormat.date(episode.publishedAt) { parts.append(date) }
-        if let length = PodcastFormat.length(episode, progress: progress) {
-            parts.append(length)
+        if showsCover { parts.append(show.title) }
+        if let date = episode.publishedAt { parts.append(PodcastFormat.when(date)) }
+        if let listening = PodcastFormat.listening(episode, progress: progress) {
+            parts.append(listening)
         }
         return parts.joined(separator: " · ")
     }
@@ -1397,85 +1559,128 @@ struct PodcastEpisodeRow: View {
         Button {
             store.play(episode, show: show, in: list, player: viewModel.player)
         } label: {
-            HStack(alignment: .center, spacing: 10) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 8, height: 8)
-                    .opacity(unplayed ? 1 : 0)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(episode.title)
-                        .font(.body.weight(.semibold))
+            HStack(alignment: .center, spacing: PodcastMetrics.gap) {
+                if showsCover {
+                    PodcastCover(urlString: episode.artworkURLString ?? show.artworkURLString,
+                                 side: PodcastMetrics.rowArt)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(episode.title).font(.body.weight(.semibold))
+                        .lineLimit(2).multilineTextAlignment(.leading)
                         .foregroundStyle(finished ? .secondary : .primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if !secondaryLine.isEmpty {
-                        Text(secondaryLine)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    HStack(spacing: 6) {
+                        if unplayed {
+                            Circle().fill(accent).frame(width: 7, height: 7)
+                                .accessibilityLabel(L.string("podcast.unplayed"))
+                        }
+                        Text(meta).font(.subheadline).monospacedDigit()
+                            .foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 8)
-                playMark
+                PodcastPlayMark(episode: episode, progress: progress,
+                                current: isCurrent, player: viewModel.player,
+                                accent: accent)
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(immersive ? Color.primary.opacity(0.06) : Color(.separator))
+                .frame(height: 0.5)
+                .padding(.leading, showsCover
+                         ? PodcastMetrics.rowArt + PodcastMetrics.gap : 0)
+        }
         .contextMenu {
-            Button { showingNotes = true } label: {
-                Label(L.string("podcast.episodeNotes"), menuIcon: "text.quote")
-            }
-            if finished {
-                Button { store.markPlayed(episode, played: false) } label: {
-                    Label(L.string("podcast.markUnplayed"), menuIcon: "circle")
-                }
-            } else {
-                Button { store.markPlayed(episode, played: true) } label: {
-                    Label(L.string("podcast.markPlayed"), menuIcon: "checkmark.circle")
-                }
+            PodcastEpisodeMenu(entry: entry, viewModel: viewModel) {
+                showingNotes = true
             }
         }
-        .sheet(isPresented: $showingNotes) {
-            PodcastNotesView(entry: entry)
-        }
-    }
-
-    /// The round play mark: a progress ring around the play
-    /// triangle, the waveform while playing, a check when
-    /// finished.
-    private var playMark: some View {
-        ZStack {
-            Circle()
-                .stroke(Color.secondary.opacity(0.3), lineWidth: 2)
-            if let progress, !finished {
-                Circle()
-                    .trim(from: 0, to: progress.fraction(duration: episode.durationSeconds))
-                    .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            if finished {
-                Image(systemName: "checkmark")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
-            } else if isCurrent && viewModel.player.isPlaying {
-                Image(systemName: "waveform")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent)
-                    .symbolEffect(.variableColor.iterative, isActive: true)
-            } else {
-                Image(systemName: isCurrent ? "pause.fill" : "play.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .offset(x: isCurrent ? 0 : 1)
-            }
-        }
-        .frame(width: 36, height: 36)
+        .sheet(isPresented: $showingNotes) { PodcastNotesView(entry: entry) }
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// The episode-notes sheet: the summary minus the shared
-/// opening/closing (PR #8107).
+/// 行尾圆标(Parts:350-379):播放/波形/对勾 + 进度环。
+private struct PodcastPlayMark: View {
+    let episode: PodcastEpisode
+    let progress: PodcastProgress?
+    let current: Bool
+    let player: PlayerViewModel
+    let accent: Color
+
+    var body: some View {
+        let playing = current && player.isPlaying
+        let finished = progress?.isFinished(duration: episode.durationSeconds) == true
+        let partHeard = progress?.isPartHeard(duration: episode.durationSeconds) == true
+        let size = PodcastMetrics.mark
+        ZStack {
+            Circle().fill(Color.primary.opacity(0.08))
+            if partHeard, let progress {
+                Circle()
+                    .trim(from: 0, to: max(0.03, progress.fraction(duration: episode.durationSeconds)))
+                    .stroke(accent, style: StrokeStyle(lineWidth: size * 0.07, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(size * 0.035)
+            }
+            if current && player.isResolving {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: playing ? "waveform" : finished ? "checkmark" : "play.fill")
+                    .font(.system(size: size * 0.36, weight: .bold))
+                    .foregroundStyle(current ? accent : .primary)
+                    .symbolEffect(.variableColor.iterative, isActive: playing)
+                    .offset(x: !playing && !finished ? size * 0.03 : 0)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 单集菜单(Parts:382-407):播放/下一首播放/标记/简介。
+private struct PodcastEpisodeMenu: View {
+    let entry: (show: PodcastShow, episode: PodcastEpisode)
+    @ObservedObject var viewModel: AlohaViewModel
+    let showNotes: () -> Void
+    private let store = PodcastStore.shared
+
+    var body: some View {
+        let finished = store.progress(of: entry.episode)?
+            .isFinished(duration: entry.episode.durationSeconds) == true
+        Button {
+            store.play(entry.episode, show: entry.show, in: [entry],
+                       player: viewModel.player)
+        } label: {
+            Label(L.string("player.play"), menuIcon: "play.fill")
+        }
+        Button {
+            viewModel.player.playNext(track: entry.episode.track(show: entry.show))
+        } label: {
+            Label(L.string("search.playNext"),
+                  menuIcon: "text.line.first.and.arrowtriangle.forward")
+        }
+        if finished {
+            Button { store.markPlayed(entry.episode, played: false) } label: {
+                Label(L.string("podcast.markUnplayed"), menuIcon: "circle")
+            }
+        } else {
+            Button { store.markPlayed(entry.episode, played: true) } label: {
+                Label(L.string("podcast.markPlayed"), menuIcon: "checkmark.circle")
+            }
+        }
+        if !entry.episode.summary.isEmpty {
+            Divider()
+            Button { showNotes() } label: {
+                Label(L.string("podcast.episodeNotes"), menuIcon: "doc.text")
+            }
+        }
+    }
+}
+
+/// 单集简介 sheet(Parts:442-476)。
 private struct PodcastNotesView: View {
     let entry: (show: PodcastShow, episode: PodcastEpisode)
     @Environment(\.dismiss) private var dismiss
@@ -1484,17 +1689,30 @@ private struct PodcastNotesView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(entry.episode.title)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        PodcastCover(
+                            urlString: entry.episode.artworkURLString
+                                ?? entry.show.artworkURLString,
+                            side: 56)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(entry.show.title)
+                                .font(.subheadline.weight(.semibold)).lineLimit(2)
+                            Text([entry.episode.publishedAt.map(PodcastFormat.when),
+                                  entry.episode.durationSeconds.map(PodcastFormat.length)]
+                                .compactMap { $0 }.joined(separator: " · "))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    Text(entry.episode.title).font(.title3.weight(.bold))
                     let notes = PodcastFormat.notes(
                         entry.episode, among: store.episodes(of: entry.show))
-                    Text(notes.isEmpty ? L.string("podcast.noNotes") : notes)
-                        .font(.body)
-                        .foregroundStyle(notes.isEmpty ? .secondary : .primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !notes.isEmpty {
+                        Text(notes).font(.body).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             }
             .navigationTitle(L.string("podcast.episodeNotes"))
@@ -1509,12 +1727,13 @@ private struct PodcastNotesView: View {
     }
 }
 
-// MARK: - All-new page
+// MARK: - 全部新集(Views:779-805)
 
 private struct PodcastAllNewView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var settingsStore: PluginSettingsStore
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
     private let store = PodcastStore.shared
 
     init(viewModel: AlohaViewModel) {
@@ -1523,132 +1742,58 @@ private struct PodcastAllNewView: View {
     }
 
     var body: some View {
+        let fresh = store.freshEpisodes
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                let all = store.allNew
-                ForEach(all.indices, id: \.self) { index in
-                    PodcastEpisodeRow(entry: all[index], viewModel: viewModel,
-                                      list: all, showsShowName: true)
+            LazyVStack(alignment: .leading, spacing: PodcastMetrics.rowSpacing) {
+                if fresh.isEmpty {
+                    PodcastEmptyResults(symbol: "checkmark.circle",
+                                        title: L.string("podcast.allCaughtUp"),
+                                        message: L.string("podcast.allCaughtUpNote"))
+                }
+                ForEach(fresh.indices, id: \.self) { index in
+                    PodcastEpisodeRow(
+                        entry: fresh[index], viewModel: viewModel, list: fresh,
+                        showsCover: true,
+                        accent: immersive ? .primary
+                            : settingsStore.settings.themeAccent,
+                        immersive: immersive)
                 }
             }
-            .padding(.horizontal, horizontalSizeClass == .compact ? 20 : 24)
-            .padding(.bottom, 24)
+            .padding(PodcastMetrics.gutter)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
         }
-        .background { ThemeBackdrop(settings: settingsStore.settings) }
-        .tint(settingsStore.settings.themeAccent)
-        .navigationTitle(L.string("podcast.allNew"))
+        .background {
+            if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
+        }
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: fresh.first?.show.artworkURLString.flatMap(URL.init(string:)),
+            enabled: immersive))
+        .navigationTitle(L.string("podcast.newEpisodes"))
         .navigationBarTitleDisplayMode(.large)
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await store.refreshAll() }
     }
 }
 
-// MARK: - Add by link
+// MARK: - 节目页(Views:436-686;沉浸换 Coda header)
 
-private struct PodcastAddByLinkView: View {
-    @ObservedObject var viewModel: AlohaViewModel
-    @ObservedObject private var settingsStore: PluginSettingsStore
-    @Environment(\.dismiss) private var dismiss
-    /// The resolved show, handed back so the page opens it.
-    let onResolved: (PodcastShow) -> Void
-
-    private let store = PodcastStore.shared
-    @State private var link = ""
-    @State private var resolving = false
-    @State private var failed = false
-
-    init(viewModel: AlohaViewModel, onResolved: @escaping (PodcastShow) -> Void) {
-        self.viewModel = viewModel
-        _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
-        self.onResolved = onResolved
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(L.string("podcast.addByLinkNote"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                TextField(L.string("podcast.addByLinkPrompt"), text: $link)
-                    .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .submitLabel(.go)
-                    .onSubmit { resolve() }
-                if failed {
-                    Text(L.string("podcast.addFailed"))
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
-                }
-                Button { resolve() } label: {
-                    HStack(spacing: 8) {
-                        if resolving { ProgressView() }
-                        Text(L.string("podcast.add"))
-                            .font(.body.weight(.semibold))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .glassSurface(.regular.tint(settingsStore.settings.themeAccent).interactive(),
-                                  in: Capsule())
-                    .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .disabled(resolving || link.trimmingCharacters(in: .whitespaces).isEmpty)
-                Spacer()
-            }
-            .padding(20)
-            .background { ThemeBackdrop(settings: settingsStore.settings) }
-            .navigationTitle(L.string("podcast.addByLink"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L.string("home.renameCancel")) { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium])
-    }
-
-    private func resolve() {
-        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !resolving else { return }
-        resolving = true
-        failed = false
-        Task {
-            let show = await store.resolve(link: text)
-            resolving = false
-            if let show {
-                onResolved(show)
-            } else {
-                failed = true
-            }
-        }
-    }
-}
-
-// MARK: - Show page
-
-/// The show page (PR #8107): large cover over a soft gradient
-/// of the cover's colour, title and author, the white main
-/// capsule (▶ Continue with what is left / Play Latest
-/// Episode), the ＋ Subscribe glass capsule folding to a round
-/// glass check once subscribed (tapping it asks first), the ⋯
-/// glass round button, and the navigation title only once the
-/// header has scrolled away.
 struct PodcastShowView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var settingsStore: PluginSettingsStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
 
     private let store = PodcastStore.shared
     private let colors = PodcastCoverColors.shared
-    /// The show as opened (a search result or a subscription);
-    /// the store's copy wins once subscribed/refreshed.
     @State private var seed: PodcastShow
-    @State private var headerScrolledAway = false
-    @State private var confirmUnsubscribe = false
-    @State private var loaded = false
+    @State private var loading = false
+    @State private var expanded = false
+    @State private var titleInView = true
+    @State private var confirmsUnsubscribe = false
+    @State private var filter = ""
 
     init(show: PodcastShow, viewModel: AlohaViewModel) {
         _seed = State(initialValue: show)
@@ -1659,240 +1804,367 @@ struct PodcastShowView: View {
     private var show: PodcastShow { store.show(id: seed.id) ?? seed }
     private var episodes: [PodcastEpisode] { store.episodes(of: show) }
     private var subscribed: Bool { store.isSubscribed(show) }
-    private var accent: Color { settingsStore.settings.themeAccent }
-    private var inset: CGFloat { horizontalSizeClass == .compact ? 20 : 24 }
-    private var coverColor: Color? { colors.color(for: show.artworkURLString) }
+    private var accent: Color {
+        immersive ? .primary : settingsStore.settings.themeAccent
+    }
+    /// Views:457-465 wide:regular 尺寸类走横排 header。
+    private var wide: Bool { horizontalSizeClass == .regular }
     private var list: [(show: PodcastShow, episode: PodcastEpisode)] {
         episodes.map { (show, $0) }
+    }
+    /// 沉浸 header 搜索过滤(Coda displayedTracks 形态)。
+    private var displayed: [(show: PodcastShow, episode: PodcastEpisode)] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard immersive, !query.isEmpty else { return list }
+        return list.filter { $0.episode.title.localizedCaseInsensitiveContains(query) }
+    }
+    /// 胶囊播的那集:听了一半的,否则最新未听,否则最新
+    /// (Views:570-574)。
+    private var nextEpisode: PodcastEpisode? {
+        episodes.first {
+            store.progress(of: $0)?.isPartHeard(duration: $0.durationSeconds) == true
+        } ?? episodes.first {
+            store.progress(of: $0)?.isFinished(duration: $0.durationSeconds) != true
+                && store.progress(of: $0)?.isPartHeard(duration: $0.durationSeconds) != true
+        } ?? episodes.first
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                episodeList
+            LazyVStack(alignment: .leading, spacing: PodcastMetrics.rowSpacing) {
+                if immersive {
+                    immersiveHeader.padding(.bottom, 12)
+                } else {
+                    header.padding(.bottom, 24)
+                }
+                if episodes.isEmpty {
+                    if loading || store.refreshing.contains(show.id) {
+                        ProgressView().frame(maxWidth: .infinity)
+                            .padding(.vertical, 40)
+                    } else if let error = store.feedErrors[show.id] {
+                        PodcastEmptyResults(
+                            symbol: "exclamationmark.triangle",
+                            title: L.string("podcast.couldntLoad"), message: error)
+                    } else {
+                        PodcastEmptyResults(
+                            symbol: "dot.radiowaves.left.and.right",
+                            title: L.string("podcast.noEpisodes"),
+                            message: L.string("podcast.noEpisodesNote"))
+                    }
+                }
+                if !episodes.isEmpty, !immersive {
+                    // Views:524-528 单集数标题。
+                    Text(PodcastFormat.episodes(episodes.count))
+                        .font(.title3.weight(.bold)).monospacedDigit()
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if immersive, !episodes.isEmpty, displayed.isEmpty {
+                    // Coda 空过滤态(AlbumDetailView.swift:98-102,
+                    // 同 MusicCollectionView 沉浸)。
+                    VStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 40, weight: .regular))
+                            .foregroundStyle(.tertiary)
+                        Text(L.string("podcast.noMatchingEpisodes")).font(.headline)
+                        Text(L.string("podcast.noMatchingEpisodesHint"))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 180)
+                }
+                ForEach(displayed.indices, id: \.self) { index in
+                    PodcastEpisodeRow(entry: displayed[index], viewModel: viewModel,
+                                      list: displayed, accent: accent,
+                                      immersive: immersive)
+                        .padding(.horizontal, immersive ? 8 : 0)
+                }
             }
-            .padding(.bottom, 24)
+            .padding(immersive ? 0 : PodcastMetrics.gutter)
+            .frame(maxWidth: 1240)
+            .frame(maxWidth: .infinity)
+            .background(alignment: .top) {
+                if !immersive { backdrop }
+            }
         }
         .coordinateSpace(name: "podcastShow")
-        .background { ThemeBackdrop(settings: settingsStore.settings) }
+        .background {
+            if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
+        }
+        // 沉浸:Coda artwork 背景(同既有沉浸详情页)。
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: show.artworkURLString.flatMap(URL.init(string:)),
+            enabled: immersive))
         .tint(accent)
+        .navigationTitle(immersive || titleInView ? "" : show.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text(show.title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .opacity(headerScrolledAway ? 1 : 0)
-            }
-        }
         .alohaPlayerInset(player: viewModel.player)
-        .refreshable { await store.refresh(show) }
-        .task {
-            store.attach(player: viewModel.player)
-            if episodes.isEmpty || !subscribed {
-                if let fetched = await store.refresh(show) { seed = fetched }
-            }
-            loaded = true
-        }
-        .confirmationDialog(L.string("podcast.unsubscribeConfirm"),
-                            isPresented: $confirmUnsubscribe,
+        .refreshable { await load(force: true) }
+        .task { await load(force: false) }
+        // Views:537-541:标题为节目名,只有取消订阅一项。
+        .confirmationDialog(show.title, isPresented: $confirmsUnsubscribe,
                             titleVisibility: .visible) {
             Button(L.string("podcast.unsubscribe"), role: .destructive) {
-                store.unsubscribe(show)
+                unsubscribe()
             }
-            Button(L.string("home.renameCancel"), role: .cancel) {}
-        } message: {
-            Text(L.string("podcast.unsubscribeNote"))
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PodcastCover(urlString: show.artworkURLString, side: 180, cornerRadius: 20)
-                .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+    private func load(force: Bool) async {
+        store.attach(player: viewModel.player)
+        if !force, subscribed, !episodes.isEmpty { return }
+        loading = true
+        defer { loading = false }
+        if let fetched = await store.refresh(show) { seed = fetched }
+    }
+
+    /// 取消订阅保留单集与进度(Views:557-564 弹簧)。
+    private func unsubscribe() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.78)) {
+            store.unsubscribe(show)
+        }
+    }
+
+    private func playNext() {
+        guard let nextEpisode else { return }
+        store.play(nextEpisode, show: show, in: [(show, nextEpisode)],
+                   player: viewModel.player)
+    }
+
+    // MARK: 默认 header(Views:578-686)
+
+    /// 封面色从页顶渐隐(Views:580-596)。
+    private var backdrop: some View {
+        let color = colors.color(for: show.artworkURLString) ?? .clear
+        let strength = scheme == .dark ? 1.0 : 0.45
+        return LinearGradient(
+            stops: [.init(color: color.opacity(0.95 * strength), location: 0),
+                    .init(color: color.opacity(0.6 * strength), location: 0.42),
+                    .init(color: color.opacity(0), location: 1)],
+            startPoint: .top, endPoint: .bottom)
+            .frame(height: 800)
+            .offset(y: -320)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .animation(.easeInOut(duration: 0.5),
+                       value: colors.color(for: show.artworkURLString) == nil)
+    }
+
+    @ViewBuilder private var header: some View {
+        let art = PodcastCover(urlString: show.artworkURLString,
+                               side: PodcastMetrics.showCover)
+            .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
+        VStack(alignment: wide ? .leading : .center, spacing: 18) {
+            if wide {
+                HStack(alignment: .bottom, spacing: 26) {
+                    art
+                    VStack(alignment: .leading, spacing: 16) {
+                        titleBlock(alignment: .leading)
+                        actions
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else {
+                art.padding(.top, 6)
+                titleBlock(alignment: .center)
+                actions
+            }
+            summaryBlock
+        }
+        .frame(maxWidth: .infinity, alignment: wide ? .leading : .center)
+    }
+
+    private func titleBlock(alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 4) {
+            Text(show.title)
+                .font(wide ? .largeTitle.weight(.bold) : .title2.weight(.bold))
+                .multilineTextAlignment(alignment == .center ? .center : .leading)
+                .lineLimit(3)
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear.preference(
+                            key: PodcastTitleOffsetKey.self,
+                            value: geometry.frame(in: .named("podcastShow")).maxY)
+                    }
+                }
+                .onPreferenceChange(PodcastTitleOffsetKey.self) { maxY in
+                    // Views:618 onScrolledIntoView(0.01):
+                    // 大标题滚出才显导航标题。
+                    titleInView = maxY > 0
+                }
+            if !show.author.isEmpty {
+                Text(show.author)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary).lineLimit(2)
+                    .multilineTextAlignment(alignment == .center ? .center : .leading)
+            }
+        }
+    }
+
+    /// 简介 3 行 + 更多/收起(Views:613-620)。
+    @ViewBuilder private var summaryBlock: some View {
+        let summary = show.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !summary.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text(show.title)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(.primary)
-                if !show.author.isEmpty {
-                    Text(show.author)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                Text(summary).font(.subheadline).foregroundStyle(.secondary)
+                    .lineLimit(expanded ? nil : 3)
+                Button(L.string(expanded ? "podcast.showLess" : "podcast.showMore")) {
+                    withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
                 }
+                .buttonStyle(.plain)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(settingsStore.settings.themeAccent)
             }
-            HStack(spacing: 10) {
-                mainPlayButton
-                subscribeButton
-                moreButton
-                Spacer(minLength: 0)
-            }
-            if !show.summary.isEmpty {
-                Text(show.summary)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(4)
-            }
-        }
-        .padding(.horizontal, inset)
-        .padding(.top, 12)
-        .padding(.bottom, 20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            // The cover colour as a soft gradient into the page.
-            LinearGradient(
-                colors: [(coverColor ?? accent).opacity(0.45),
-                         (coverColor ?? accent).opacity(0.0)],
-                startPoint: .top, endPoint: .bottom)
-            .ignoresSafeArea(edges: .top)
-        }
-        .background {
-            GeometryReader { geometry in
-                Color.clear.preference(
-                    key: PodcastHeaderOffsetKey.self,
-                    value: geometry.frame(in: .named("podcastShow")).maxY)
-            }
-        }
-        .onPreferenceChange(PodcastHeaderOffsetKey.self) { maxY in
-            headerScrolledAway = maxY < 60
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    /// The white main capsule: Continue (with what is left)
-    /// when an episode is part-heard, else Play Latest Episode.
-    @ViewBuilder private var mainPlayButton: some View {
-        if let episode = store.continueEpisode(of: show) ?? episodes.first {
-            let continuing = store.continueEpisode(of: show) != nil
-            Button {
-                store.play(episode, show: show, in: list, player: viewModel.player)
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "play.fill")
-                        .font(.subheadline.weight(.bold))
-                    Text(continuing
-                         ? continueTitle(episode)
-                         : L.string("podcast.playLatest"))
-                        .font(.body.weight(.semibold))
-                        .lineLimit(1)
+    /// 白胶囊 + 订阅玻璃件 + ⋯(Views:641-686)。
+    @ViewBuilder private var actions: some View {
+        let size = PodcastMetrics.button
+        HStack(spacing: 10) {
+            if let nextEpisode {
+                let progress = store.progress(of: nextEpisode)
+                let resumes = progress?.isPartHeard(
+                    duration: nextEpisode.durationSeconds) == true
+                let finished = progress?.isFinished(
+                    duration: nextEpisode.durationSeconds) == true
+                Button { playNext() } label: {
+                    PodcastPlayPill(
+                        episode: nextEpisode,
+                        progress: finished ? nil : progress,
+                        current: isCurrent(nextEpisode),
+                        player: viewModel.player,
+                        inverted: scheme == .light,
+                        title: L.string(resumes ? "podcast.continuePlaying"
+                                                : "podcast.playLatest"),
+                        height: size, stretches: !wide)
                 }
-                .foregroundStyle(.black)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 11)
-                .background(Capsule().fill(.white))
-                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func continueTitle(_ episode: PodcastEpisode) -> String {
-        if let remaining = PodcastFormat.remaining(
-            episode, progress: store.progress(of: episode)) {
-            return String(format: L.string("podcast.continueRemaining"), remaining)
-        }
-        return L.string("podcast.continue")
-    }
-
-    /// ＋ Subscribe as a glass capsule; once subscribed it
-    /// folds to a round glass check, and tapping it asks
-    /// before unsubscribing.
-    @ViewBuilder private var subscribeButton: some View {
-        if subscribed {
-            Button { confirmUnsubscribe = true } label: {
-                Image(systemName: "checkmark")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
-                    .glassSurface(.regular.interactive(), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L.string("podcast.subscribed"))
-        } else {
-            Button { store.subscribe(show) } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "plus")
-                        .font(.subheadline.weight(.semibold))
-                    Text(L.string("podcast.subscribe"))
-                        .font(.body.weight(.semibold))
-                }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 16)
-                .frame(height: 44)
-                .glassSurface(.regular.interactive(), in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var moreButton: some View {
-        Menu {
-            Button {
-                Task { await store.refresh(show) }
-            } label: {
-                Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
-            }
-            Button {
-                UIPasteboard.general.string = show.feedURLString
-            } label: {
-                Label(L.string("podcast.copyFeedLink"), menuIcon: "link")
+                .buttonStyle(.plain)
             }
             if subscribed {
-                Button(role: .destructive) {
-                    confirmUnsubscribe = true
-                } label: {
-                    Label(L.string("podcast.unsubscribe"), menuIcon: "trash")
+                Button { confirmsUnsubscribe = true } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: size * 0.34, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: size, height: size)
+                        .glassSurface(.regular, in: Circle())
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                .accessibilityLabel(L.string("podcast.subscribed"))
+                .accessibilityHint(L.string("podcast.unsubscribe"))
+            } else {
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.72)) {
+                        store.subscribe(show)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: size * 0.32, weight: .bold))
+                        Text(L.string("podcast.subscribe"))
+                    }
+                    .font(.body.weight(.semibold)).foregroundStyle(.primary)
+                    .lineLimit(1).fixedSize()
+                    .padding(.horizontal, 18).frame(height: size)
+                    .glassSurface(.regular, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .glassSurface(.regular.interactive(), in: Circle())
+            Menu {
+                Button {
+                    Task { await load(force: true) }
+                } label: {
+                    Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
+                }
+                if subscribed {
+                    Button { store.markAllPlayed(episodes) } label: {
+                        Label(L.string("podcast.markAllPlayed"),
+                              menuIcon: "text.badge.checkmark")
+                    }
+                    .disabled(episodes.isEmpty)
+                    Divider()
+                    Button(role: .destructive) { unsubscribe() } label: {
+                        Label(L.string("podcast.unsubscribe"),
+                              menuIcon: "minus.circle")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: size * 0.34, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .frame(width: size, height: size)
+                    .glassSurface(.regular, in: Circle())
+                    .contentShape(Circle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.string("podcast.more"))
         }
-        .accessibilityLabel(L.string("podcast.more"))
+        .animation(.spring(response: 0.35, dampingFraction: 0.72),
+                   value: subscribed)
+        .frame(maxWidth: wide ? nil : 520)
     }
 
-    @ViewBuilder private var episodeList: some View {
-        if episodes.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                if store.refreshing.contains(show.id) || !loaded {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text(L.string("podcast.loadingEpisodes"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+    private func isCurrent(_ episode: PodcastEpisode) -> Bool {
+        guard let track = viewModel.player.currentTrack,
+              let ref = AlohaPodcastPlayback.ref(for: track) else { return false }
+        return ref.showID == episode.showID && ref.episodeID == episode.id
+    }
+
+    // MARK: 沉浸 header(Coda collection header,同既有沉浸详情页)
+
+    private var immersiveHeader: some View {
+        VStack(spacing: 0) {
+            AlohaCodaCollectionHeader(
+                coverURL: show.artworkURLString.flatMap(URL.init(string:)),
+                title: show.title,
+                subtitle: show.author.isEmpty
+                    ? L.string("podcast.title") : show.author,
+                metadata: PodcastFormat.episodes(episodes.count),
+                filter: $filter,
+                searchPlaceholderKey: "podcast.searchInShow",
+                searchDisabled: episodes.isEmpty,
+                isSaved: subscribed,
+                canSave: true,
+                onToggleSaved: {
+                    if subscribed { confirmsUnsubscribe = true }
+                    else { store.subscribe(show) }
+                },
+                canPlay: nextEpisode != nil,
+                onPlay: { playNext() },
+                accent: .primary
+            ) {
+                Button {
+                    Task { await load(force: true) }
+                } label: {
+                    Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
+                }
+                if subscribed {
+                    Button { store.markAllPlayed(episodes) } label: {
+                        Label(L.string("podcast.markAllPlayed"),
+                              menuIcon: "text.badge.checkmark")
                     }
-                } else if let error = store.feedErrors[show.id] {
-                    Text(error)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Button(L.string("podcast.retry")) {
-                        Task { await store.refresh(show) }
+                    .disabled(episodes.isEmpty)
+                    Divider()
+                    Button(role: .destructive) { unsubscribe() } label: {
+                        Label(L.string("podcast.unsubscribe"),
+                              menuIcon: "minus.circle")
                     }
-                    .buttonStyle(GlassChipStyle(selected: false, tint: accent))
-                } else {
-                    Text(L.string("podcast.noEpisodes"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, inset)
-            .padding(.top, 8)
-        } else {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(episodes) { episode in
-                    PodcastEpisodeRow(entry: (show, episode),
-                                      viewModel: viewModel, list: list)
-                }
-            }
-            .padding(.horizontal, inset)
+            // Coda 无播客简介位(缺口):简介保留映匣形态
+            // (Views:613-620),沉浸内边距同 Coda header 20。
+            summaryBlock
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
         }
     }
 }
 
-private struct PodcastHeaderOffsetKey: PreferenceKey {
+private struct PodcastTitleOffsetKey: PreferenceKey {
     static let defaultValue: CGFloat = .greatestFiniteMagnitude
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = min(value, nextValue())

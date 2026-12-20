@@ -1187,6 +1187,10 @@ enum AlohaHomeRoute: Hashable {
     case myPlaylists
     case podcasts
     case ownServers
+    /// One server's page, from its own library tile
+    /// (Yingxia 1.8.58 `MusicLibraryItem.Kind.server`,
+    /// App/MusicLibraryGroup.swift:15,55,62).
+    case ownServer(String)
     case ownLocal
     case historyAll
     case playlist(SavedPlaylist)
@@ -1253,6 +1257,8 @@ private struct AlohaHomeRouteDestination: View {
             } else {
                 AlohaOwnServersView(viewModel: viewModel)
             }
+        case .ownServer(let serverID):
+            MusicServerView(serverID: serverID, viewModel: viewModel)
         case .ownLocal:
             MusicLocalView(viewModel: viewModel)
         case .historyAll:
@@ -1646,11 +1652,22 @@ struct AlohaHomeView: View {
     /// interface, 经典 the Yingxia inline search (Jack
     /// 2026-12-17); switching style applies at once.
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
-    /// 「我的资料库」group expanded or folded to capsules
-    /// (Yingxia 1.8.58 #8106), remembered per device once
-    /// the first playlist exists; before that the group is
-    /// always expanded (see `libraryExpanded`).
+    /// 「我的资料库」group fold (Yingxia 1.8.58
+    /// `MusicLibraryGroup`, App/MusicLibraryGroup.swift:
+    /// 141-159): open until the listener has a playlist
+    /// (`startsOpen`, App/MusicView.swift:552), then their
+    /// own fold/open choice is remembered per device.
+    /// Yingxia stores a tri-state string (`unset` until
+    /// they choose, :7-10,147); Aloha's dev396 stored a
+    /// Bool under the same key, so the choice flag rides
+    /// beside it — an old stored `true` still reads as
+    /// expanded, an old `false` as not-yet-chosen.
     @AppStorage("music.library.expanded") private var libraryExpandedStored = false
+    @AppStorage("music.library.expandedChosen") private var libraryFoldChosen = false
+    /// The tap's answer at once, so the fold animates in
+    /// the tap's own transaction; the stored value
+    /// follows (MusicLibraryGroup.swift:148-149,208-212).
+    @State private var libraryOpened: Bool?
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var pathBinding: Binding<NavigationPath> {
@@ -2329,8 +2346,11 @@ struct AlohaHomeView: View {
                 sectionView(.resume)
                     .padding(.bottom, sectionBottomPadding(.resume))
             }
+            // No padding here: the group carries its own
+            // bottom spacing, as Yingxia's does
+            // (App/MusicView.swift:552 adds none;
+            // MusicLibraryGroup.swift:185).
             libraryGroup
-                .padding(.bottom, 20)
             if sections.contains(.browse) {
                 sectionView(.browse)
                     .padding(.bottom, sectionBottomPadding(.browse))
@@ -2392,252 +2412,317 @@ struct AlohaHomeView: View {
         }
     }
 
-    // MARK: 我的资料库 group (Yingxia 1.8.58 #8106)
+    // MARK: 我的资料库 group (Yingxia 1.8.58 MusicLibraryGroup.swift, Jack 2026-12-19: 框体大小按映匣源码，分默认/沉浸)
 
-    /// One entry of the 「我的资料库」group: liked songs /
-    /// liked albums & playlists / liked artists / my
-    /// playlists / podcasts / MV / cached / servers /
-    /// local music. `route` is nil only for MV (see
-    /// `libraryItems`).
+    /// One entry of the 「我的资料库」group (Yingxia
+    /// `MusicLibraryItem`, App/MusicLibraryGroup.swift:
+    /// 14-93): the page's own name on its tile, a short
+    /// name on its folded chip, a count where there is
+    /// something to count, and a second tile line only
+    /// where the count alone says too little (:68-78).
+    /// `route` is nil only for MV (see `libraryItems`).
     private struct LibraryItem: Identifiable {
         let id: String
         let title: String
         let shortTitle: String
-        let detail: String
+        var detail: String? = nil
         let count: Int?
         /// Kubai artwork, and the SF Symbol the system icon
-        /// style draws instead. #8106 adds Kubai mappings
-        /// for `square.stack.fill` and `music.mic`; Aloha's
-        /// mapping table (`KubaiSymbols`) is outside this
-        /// file's scope, so the two map here to shipped
-        /// artwork (stacked images / audio lines) and the
-        /// system style keeps the exact symbols.
+        /// style draws instead — Yingxia's per-kind symbols
+        /// (MusicLibraryGroup.swift:17-28). Aloha's Kubai
+        /// mapping table has no `square.stack.fill` /
+        /// `music.mic` artwork, so those two map here to
+        /// shipped artwork (stacked images / audio lines);
+        /// the system style keeps the exact symbols.
         let kubai: String
         let symbol: String
         /// Theme-derived, per Aloha's colour rule (normal
         /// text/icons primary/secondary, theme colour only
-        /// accents): #8106's fixed rose heart / indigo
-        /// playlist / green download become the theme
-        /// accent / cyan decor / teal decor, the same
-        /// derivation `AlohaMainTab.glyphTint` already
-        /// uses; servers/local keep `MusicOwnTint`, as
-        /// their old home rows did.
+        /// accents), where Yingxia fixes a colour per kind
+        /// (MusicLibraryGroup.swift:31-42: red heart,
+        /// orange stack, teal mic, cyan list, red podcast,
+        /// pink MV, green cache, blue server/local): the
+        /// same derivation `AlohaMainTab.glyphTint` uses;
+        /// servers/local keep `MusicOwnTint`, as their old
+        /// home rows did. 沉浸 draws the glyph untinted
+        /// (see `libraryGlyph`), so no Aloha purple shows.
         let tint: Color
         let route: AlohaHomeRoute?
-        /// Whether the folded capsule row shows this item.
-        /// Playlists and podcasts fold away until they hold
-        /// something (#8106); every other item's capsule
-        /// follows its tile.
-        let showsCapsule: Bool
+        /// Servers and the local folder exist only once
+        /// set up, so their chip always shows; every other
+        /// chip shows only once it holds something — an
+        /// empty Playlists/Podcasts chip, and MV's
+        /// count-less one, would be noise
+        /// (MusicLibraryGroup.swift:80-92).
+        var alwaysInSummary = false
+        var inSummary: Bool {
+            alwaysInSummary || (count ?? 0) > 0
+        }
     }
 
-    /// Expanded for real: before the first playlist the
-    /// group is always expanded (#8106), so the playlists
-    /// tile — the way to the first playlist — is one tap
-    /// away without unfolding; afterwards the per-device
-    /// `music.library.expanded` choice rules.
+    /// Expanded for real (MusicLibraryGroup.swift:
+    /// 152-159): the tap's answer first, then the
+    /// remembered choice, and until the listener chooses
+    /// it starts open while they have no playlist, so
+    /// the way to make the first one is not folded away
+    /// (App/MusicView.swift:552 `startsOpen: playlists
+    /// == 0`). An old dev396 stored `true` counts as a
+    /// choice already made (see the storage note above).
     private var libraryExpanded: Bool {
-        viewModel.playlists.isEmpty || libraryExpandedStored
+        if let libraryOpened { return libraryOpened }
+        if libraryFoldChosen || libraryExpandedStored {
+            return libraryExpandedStored
+        }
+        return viewModel.playlists.isEmpty
     }
 
-    /// One spring for the height, the tiles' staggered
-    /// entrance and the chevron's turn; Reduce Motion
-    /// swaps it for a plain fade (#8106).
-    private var libraryAnimation: Animation {
-        reduceMotion ? .easeInOut(duration: 0.2)
-                     : .spring(response: 0.45, dampingFraction: 0.86)
-    }
+    /// 沉浸 (Coda) or 默认 (Yingxia) for this group, the
+    /// same style switch as the rest of the page.
+    private var libraryImmersive: Bool { miniBarStyle == .coda }
 
+    /// The items, in the order the old rows had
+    /// (MusicLibraryGroup.swift:95-134 `current`):
+    /// liked songs / albums & playlists / artists only
+    /// once they hold something; playlists, podcasts
+    /// and MV always; then each server, then local.
+    /// One Aloha difference kept: the cached tile stays
+    /// even at zero — it is the only way into the
+    /// cached-songs page (1.0.83, as the old downloads
+    /// row was), where Yingxia shows it only once a
+    /// download exists (:120-124). Its chip still
+    /// follows the count rule above, so folded it hides
+    /// at zero exactly as Yingxia's does.
     private var libraryItems: [LibraryItem] {
         let settings = viewModel.settingsStore.settings
         let own = MusicOwnModel.shared
         var items: [LibraryItem] = []
         if !viewModel.favorites.tracks.isEmpty {
             items.append(LibraryItem(
-                id: "likedSongs", title: L.string("home.likedSongs"),
+                id: "music.liked", title: L.string("home.likedSongs"),
                 shortTitle: L.string("home.library.short.likedSongs"),
-                detail: String(format: L.string("home.likedSongsCount"), viewModel.favorites.tracks.count),
                 count: viewModel.favorites.tracks.count,
                 kubai: "k-heart-rose", symbol: "heart.fill",
-                tint: settings.themeAccent, route: .likedSongs, showsCapsule: true))
+                tint: settings.themeAccent, route: .likedSongs))
         }
         if !viewModel.favorites.collections.isEmpty {
             items.append(LibraryItem(
-                id: "likedCollections", title: L.string("home.likedCollections"),
+                id: "music.likedCollections", title: L.string("home.likedCollections"),
                 shortTitle: L.string("home.library.short.likedCollections"),
-                detail: String(format: L.string("home.likedCollectionsCount"), viewModel.favorites.collections.count),
                 count: viewModel.favorites.collections.count,
                 kubai: "k-images-indigo", symbol: "square.stack.fill",
-                tint: settings.themeAccent, route: .likedCollections, showsCapsule: true))
+                tint: settings.themeAccent, route: .likedCollections))
         }
         if !viewModel.favorites.artists.isEmpty {
             items.append(LibraryItem(
-                id: "likedArtists", title: L.string("home.likedArtists"),
+                id: "music.likedArtists", title: L.string("home.likedArtists"),
                 shortTitle: L.string("home.library.short.likedArtists"),
-                detail: viewModel.favorites.artists.count == 1
-                    ? L.string("home.likedArtistCountOne")
-                    : String(format: L.string("home.likedArtistsCount"), viewModel.favorites.artists.count),
                 count: viewModel.favorites.artists.count,
                 kubai: "k-audio-lines-pink", symbol: "music.mic",
-                tint: settings.themeAccent, route: .likedArtists, showsCapsule: true))
-                // (was .accessibilityIdentifier("music.likedArtists")
-                // on the old row; the tile/capsule carry
-                // "music.library.likedArtists" instead.)
+                tint: settings.themeAccent, route: .likedArtists))
         }
-        // Playlists and podcasts: the square tile is always
-        // there, even empty, so the first playlist / show
-        // is one tap away; the capsule only appears once
-        // there is something to count (#8106).
+        // Always, even with none yet: the way to make the
+        // first playlist (MusicLibraryGroup.swift:110-112).
         items.append(LibraryItem(
-            id: "myPlaylists", title: L.string("home.myPlaylists"),
+            id: "music.playlists", title: L.string("home.myPlaylists"),
             shortTitle: L.string("home.library.short.myPlaylists"),
-            detail: viewModel.playlists.isEmpty
-                ? L.string("home.library.playlistsEmpty")
-                : String(format: L.string("home.playlistsCount"), viewModel.playlists.count),
             count: viewModel.playlists.count,
             kubai: "k-playlist-indigo", symbol: "music.note.list",
-            tint: settings.themeCyan, route: .myPlaylists,
-            showsCapsule: !viewModel.playlists.isEmpty))
+            tint: settings.themeCyan, route: .myPlaylists))
+        // Always too, with its one detail line while no
+        // show is subscribed (:113-115; Aloha's string is
+        // 「订阅第一个节目」, Yingxia's "Find shows and
+        // subscribe" — same slot, Aloha wording kept).
+        let shows = PodcastStore.shared.subscribedCount
         items.append(LibraryItem(
-            id: "podcasts", title: L.string("home.library.podcasts"),
+            id: "music.podcasts", title: L.string("home.library.podcasts"),
             shortTitle: L.string("home.library.short.podcasts"),
-            detail: PodcastStore.shared.subscribedCount == 0
-                ? L.string("home.library.podcastsEmpty")
-                : String(format: L.string("home.library.podcastsCount"), PodcastStore.shared.subscribedCount),
-            count: PodcastStore.shared.subscribedCount,
-            kubai: "k-radio-tower-coral", symbol: "antenna.radiowaves.left.and.right",
-            tint: settings.themeAmber, route: .podcasts,
-            showsCapsule: PodcastStore.shared.subscribedCount > 0))
-        // MV: Aloha has no MV page or shelf — MV exists
-        // only as the current track's Play MV action
-        // (PlayerViewModel.showsMVAction) and menu items.
-        // The tile/capsule therefore open the existing
-        // search with "MV" in the field (gap: no MV
-        // library/count to show), rather than inventing a
-        // page.
+            detail: shows == 0 ? L.string("home.library.podcastsEmpty") : nil,
+            count: shows,
+            kubai: "k-radio-tower-coral", symbol: "dot.radiowaves.left.and.right",
+            tint: settings.themeAmber, route: .podcasts))
+        // Always as well: nothing to count, so a tile
+        // only, no chip (:116-117). Aloha has no MV page
+        // or shelf — MV exists only as the current
+        // track's Play MV action — so the tile opens the
+        // existing search with "MV" in the field (gap:
+        // no MV library page to open), rather than
+        // inventing a page.
         items.append(LibraryItem(
-            id: "mv", title: L.string("home.library.mv"),
+            id: "music.videos", title: L.string("home.library.mv"),
             shortTitle: L.string("home.library.short.mv"),
-            detail: L.string("home.library.mvDetail"),
             count: nil,
-            kubai: "k-play-cyan", symbol: "music.note.tv",
-            tint: settings.themeCyan, route: nil, showsCapsule: true))
-        // Cached: always shown, even at zero — the tile is
-        // the only way into the cached-songs page (1.0.83,
-        // as the old downloads row was).
+            kubai: "k-play-cyan", symbol: "play.rectangle.fill",
+            tint: settings.themeCyan, route: nil))
+        // Cached: count of finished songs, detail the
+        // running count while caching, else the total
+        // size (:120-124).
         items.append(LibraryItem(
-            id: "downloads", title: L.string("home.downloads"),
+            id: "music.cached", title: L.string("home.downloads"),
             shortTitle: L.string("home.library.short.downloads"),
-            detail: downloadsSubtitle,
+            detail: libraryCachedDetail,
             count: downloadsStore.tracks.count,
             kubai: "k-download-teal", symbol: "arrow.down.circle.fill",
-            tint: settings.themeTeal, route: .cache, showsCapsule: true))
-        // Servers / local: the old MusicOwnLinks rows,
-        // split into two items, each entering its page;
-        // nothing until set up, as before.
-        if !own.servers.isEmpty {
+            tint: settings.themeTeal, route: .cache))
+        // The listener's own servers, one tile each, and
+        // the local folder, once set up (:125-133).
+        for server in own.servers {
             items.append(LibraryItem(
-                id: "servers", title: L.string("music.platform.server"),
-                shortTitle: L.string("home.library.short.servers"),
-                detail: own.servers.count == 1
-                    ? (own.servers.first?.summary ?? "")
-                    : String(format: L.string("home.library.serversCount"), own.servers.count),
-                count: own.servers.count,
+                id: "music.server.\(server.id)", title: server.displayName,
+                shortTitle: server.displayName,
+                detail: server.summary, count: nil,
                 kubai: "k-server-teal", symbol: "server.rack",
-                tint: MusicOwnTint.server, route: .ownServers, showsCapsule: true))
+                tint: MusicOwnTint.server, route: .ownServer(server.id),
+                alwaysInSummary: true))
         }
         if own.showsLocal {
             items.append(LibraryItem(
-                id: "local", title: L.string("music.platform.local"),
+                id: "music.local", title: L.string("music.platform.local"),
                 shortTitle: L.string("home.library.short.local"),
-                detail: own.scan.map { String(format: L.string("own.indexing"), $0.found) }
-                    ?? String(format: L.string("home.tracksCount"), own.localSongs),
-                count: own.localSongs,
+                detail: own.scan.map { String(format: L.string("own.indexing"), $0.found) },
+                count: own.scan == nil ? own.localSongs : nil,
                 kubai: "k-folder-blue", symbol: "folder.fill",
-                tint: MusicOwnTint.local, route: .ownLocal, showsCapsule: true))
+                tint: MusicOwnTint.local, route: .ownLocal,
+                alwaysInSummary: true))
         }
         return items
     }
 
-    /// The 「我的资料库」group (#8106): a shelf-style title
-    /// (shelf font size, trailing chevron) that folds and
-    /// unfolds the group. Folded, one row of quiet grey
-    /// capsules (small Kubai glyph, short name, count),
-    /// each opening its page. Expanded, the capsules
-    /// crossfade into a square-tile grid (glyph, count,
-    /// name, one-line detail), tiles springing in one by
-    /// one on the same spring that animates the height
-    /// and turns the chevron; Reduce Motion is a plain
-    /// fade. The browse (Popular) shelves sit under the
-    /// group in `homeContent`.
-    private var libraryGroup: some View {
-        let items = libraryItems
-        let expanded = libraryExpanded
-        return VStack(alignment: .leading, spacing: 8) {
-            Button {
-                // Always expanded before the first playlist
-                // (#8106): the title does not fold it then,
-                // and the stored choice is left untouched
-                // for when the first playlist lands.
-                guard !viewModel.playlists.isEmpty else { return }
-                withAnimation(libraryAnimation) {
-                    libraryExpandedStored.toggle()
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(L.string("home.library.title"))
-                        .font(.title3.bold())
-                        .foregroundStyle(.primary)
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L.string("home.library.title"))
-            .accessibilityValue(L.string(expanded ? "home.library.expanded" : "home.library.collapsed"))
-            .accessibilityIdentifier("music.library.toggle")
-            if expanded {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 12)],
-                          alignment: .leading, spacing: 12) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        libraryLink(item) { libraryTile(item) }
-                            .transition(reduceMotion
-                                ? .opacity
-                                : .opacity
-                                    .combined(with: .scale(scale: 0.92, anchor: .topLeading))
-                                    .combined(with: .offset(y: 8)))
-                            .animation(reduceMotion ? libraryAnimation
-                                       : libraryAnimation.delay(Double(index) * 0.035),
-                                       value: expanded)
-                    }
-                }
-                .transition(.opacity)
-            } else {
-                ScrollStrip {
-                    HStack(spacing: 8) {
-                        ForEach(items.filter(\.showsCapsule)) { item in
-                            libraryLink(item) { libraryCapsule(item) }
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                    .padding(.vertical, 2)
-                }
-                .transition(.opacity)
-            }
+    /// The cached tile's second line
+    /// (MusicLibraryGroup.swift:122-123): "%lld caching"
+    /// while downloads run, else the total size, else
+    /// nothing. The running count reads the player's
+    /// queue — the store holds finished files only.
+    private var libraryCachedDetail: String? {
+        let running = viewModel.player.downloadQueue?.pending.filter { $0.status != .failed }.count ?? 0
+        if running > 0 {
+            return String(format: L.string("downloads.cachingCount"), running)
         }
-        .animation(libraryAnimation, value: expanded)
+        let totalSize = downloadsStore.tracks.reduce(Int64(0)) { $0 + $1.size }
+        return totalSize > 0 ? Self.sizeFormatter.string(fromByteCount: totalSize) : nil
     }
 
-    /// A tile/capsule's link: its route page, except MV,
+    /// The 「我的资料库」group (MusicLibraryGroup.swift:
+    /// 141-186): one heading; folded, one line of chips
+    /// under it; opened, the chips give way to a grid
+    /// of tiles. Chips and tiles share one spot, so
+    /// folding is a cross-fade while the height springs
+    /// between them, and the tiles come in one after
+    /// another — the grid stays in the hierarchy (empty
+    /// while folded) so each tile gets its own
+    /// insertion transition rather than the grid's.
+    /// Geometry is Yingxia's in both styles (Jack
+    /// 2026-12-19); 沉浸 swaps the visual elements for
+    /// Coda's (see header/chip/tile below) — Coda has
+    /// no foldable library group of its own, so the
+    /// structure stays Yingxia's (gap, nothing invented).
+    private var libraryGroup: some View {
+        let items = libraryItems
+        let summary = items.filter(\.inSummary)
+        let expanded = libraryExpanded
+        return VStack(alignment: .leading, spacing: 0) {
+            libraryHeader(expanded)
+            ZStack(alignment: .topLeading) {
+                if !expanded && !summary.isEmpty {
+                    ScrollStrip {
+                        HStack(spacing: 8) {
+                            ForEach(summary) { item in
+                                libraryLink(item, chip: true) { libraryChip(item) }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    // headerSpacing 8 (MusicMacBrowse.swift:75)
+                    .padding(.top, 8)
+                    .transition(libraryChipTransition)
+                }
+                // tileWidth 150 / tileSpacing 10
+                // (MusicLibraryGroup.swift:231,173-179)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)],
+                          alignment: .leading, spacing: 10) {
+                    ForEach(expanded ? Array(items.enumerated()) : [], id: \.element.id) { index, item in
+                        libraryLink(item) { libraryTile(item) }
+                            .transition(libraryTileTransition(index))
+                    }
+                }
+                .padding(.top, expanded ? 8 + 2 : 0)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // sectionSpacing 28 (MusicMacBrowse.swift:75);
+        // 沉浸 takes Coda's section rhythm 20
+        // (Theme.Spacing.section, Theme.swift:65).
+        .padding(.bottom, libraryImmersive ? 20 : 28)
+    }
+
+    /// The heading (MusicLibraryGroup.swift:188-206):
+    /// the shelves' own type, the chevron at the
+    /// trailing edge turned down since it folds rather
+    /// than opens a page. 沉浸: Coda's section title
+    /// (.title2 semibold, Theme.Typography.sectionTitle
+    /// Theme.swift:75) at the AggregateSectionHeader
+    /// height 36, chevron 13 semibold in the theme
+    /// accent where Coda puts its red (Aloha premise:
+    /// Coda's red positions take the theme colour) —
+    /// the fold direction itself has no Coda source
+    /// and stays Yingxia's chevron.down turning -180.
+    private func libraryHeader(_ expanded: Bool) -> some View {
+        Button {
+            let next = !expanded
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.2)
+                                       : .spring(response: 0.44, dampingFraction: 0.86)) {
+                libraryOpened = next
+            }
+            libraryExpandedStored = next
+            libraryFoldChosen = true
+        } label: {
+            HStack(spacing: 5) {
+                Text(L.string("home.library.title"))
+                    .font(libraryImmersive ? .title2.weight(.semibold) : .title3.weight(.bold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.down")
+                    .font(libraryImmersive ? .system(size: 13, weight: .semibold)
+                                           : .subheadline.weight(.bold))
+                    .foregroundStyle(libraryImmersive
+                                     ? viewModel.settingsStore.settings.themeAccent
+                                     : Color.secondary)
+                    .rotationEffect(.degrees(expanded ? -180 : 0))
+            }
+            .frame(minHeight: libraryImmersive ? 36 : nil)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(L.string(expanded ? "home.library.expanded" : "home.library.collapsed"))
+        .accessibilityIdentifier("music.library.toggle")
+    }
+
+    /// Chip cross-fade (MusicLibraryGroup.swift:214-217).
+    private var libraryChipTransition: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(reduceMotion ? 0 : 0.1)),
+                    removal: .opacity.animation(.easeOut(duration: 0.12)))
+    }
+
+    /// Tile entrance, one after another
+    /// (MusicLibraryGroup.swift:219-225); Reduce Motion
+    /// is a plain fade.
+    private func libraryTileTransition(_ index: Int) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .top)).combined(with: .offset(y: -10))
+                .animation(.spring(response: 0.42, dampingFraction: 0.8).delay(0.035 * Double(index))),
+            removal: .opacity.animation(.easeOut(duration: 0.14)))
+    }
+
+    /// A tile/chip's link: its route page, except MV,
     /// which fills the search field (no MV page exists).
     /// KubaiRowButtonStyle so a press plays the Kubai
-    /// artwork once, as on the old own rows.
+    /// artwork once, where Yingxia's LiftButtonStyle
+    /// (MusicLibraryGroup.swift:254,290) lifts the card
+    /// — Aloha has no Lift style; the Kubai press is
+    /// the part Jack's icon rule needs kept.
     @ViewBuilder
-    private func libraryLink<Content: View>(_ item: LibraryItem,
+    private func libraryLink<Content: View>(_ item: LibraryItem, chip: Bool = false,
                                             @ViewBuilder content: () -> Content) -> some View {
         Group {
             if let route = item.route {
@@ -2647,109 +2732,120 @@ struct AlohaHomeView: View {
             }
         }
         .buttonStyle(KubaiRowButtonStyle())
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
-        .accessibilityValue(item.detail)
-        .accessibilityIdentifier("music.library.\(item.id)")
+        .accessibilityValue(item.count.map { "\($0)" } ?? (item.detail ?? ""))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(chip ? item.id + ".chip" : item.id)
     }
 
-    /// Kubai artwork or the system symbol on its tile, per
-    /// Icon Style — the More tiles' choice, at this size.
+    /// Kubai artwork or the system symbol, per Icon
+    /// Style, at Yingxia's icon sizes (tileIcon 30 /
+    /// chipIcon 20, MusicLibraryGroup.swift:234).
+    /// 沉浸 draws it untinted — the artwork's own
+    /// colours, a monochrome system squircle — so no
+    /// Aloha purple shows on the Coda surface.
     @ViewBuilder
     private func libraryGlyph(_ item: LibraryItem, size: CGFloat) -> some View {
+        let tint = libraryImmersive ? Color.primary : item.tint
         if iconStyle == .kubai {
-            GlyphTile(symbol: item.kubai, tint: item.tint, size: size)
+            GlyphTile(symbol: item.kubai, tint: tint, size: size)
         } else {
-            SectionGlyph(icon: item.symbol, tint: item.tint, size: size * 0.9)
+            SectionGlyph(icon: item.symbol, tint: tint, size: size * 0.9)
                 .frame(width: size, height: size)
         }
     }
 
-    /// The folded form (#8106): a quiet grey capsule —
-    /// small Kubai glyph, short name, count. Text stays
-    /// primary/secondary; the glyph carries the tint.
-    private func libraryCapsule(_ item: LibraryItem) -> some View {
+    /// A folded group's chip (MusicLibraryGroup.swift:
+    /// 239-263): the place's icon, short name and count
+    /// on a quiet capsule; it opens the place. 沉浸:
+    /// Coda's unselected capsule fill (primary 0.06,
+    /// CollectionsView.swift:173) with its hairline
+    /// (primary 0.08, 0.5pt, Cards.swift:24-25), name
+    /// in primary and the count in the theme accent
+    /// where Coda puts its red.
+    private func libraryChip(_ item: LibraryItem) -> some View {
         HStack(spacing: 6) {
             libraryGlyph(item, size: 20)
             Text(item.shortTitle)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+                .foregroundStyle(libraryImmersive ? Color.primary : Color.secondary)
             if let count = item.count {
                 Text(count, format: .number)
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fontWeight(.semibold).monospacedDigit()
+                    .foregroundStyle(libraryImmersive
+                                     ? viewModel.settingsStore.settings.themeAccent
+                                     : Color.primary)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Capsule().fill(.primary.opacity(0.06)))
+        .font(.subheadline)
+        .lineLimit(1)
+        .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 6)
+        .background {
+            if libraryImmersive {
+                Capsule().fill(Color.primary.opacity(0.06))
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            } else {
+                Capsule().fill(Color(uiColor: .tertiarySystemFill)) // Yingxia .fill.tertiary (:249)
+            }
+        }
         .contentShape(Capsule())
     }
 
-    /// The expanded form (#8106): a square tile — glyph
-    /// and count on top, name and a one-line detail at
-    /// the bottom, washed in the item's theme tint the
-    /// way the More tiles are.
+    /// An opened group's tile (MusicLibraryGroup.swift:
+    /// 266-296): the icon with the count across from
+    /// it, the place's name under them, fixed height
+    /// 88 (tileHeight :231), padding 12, corner 16
+    /// (:234) on .fill.quaternary. 沉浸 keeps the box
+    /// and takes Coda's panel corner 20
+    /// (Theme.Radius.panel, Theme.swift:50), the
+    /// primary-0.06 surface (ButtonStyles.swift:286)
+    /// with the 0.08 hairline (Cards.swift:24-25), and
+    /// Coda's card title (.headline,
+    /// Theme.Typography.cardTitle, Theme.swift:77).
     private func libraryTile(_ item: LibraryItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                libraryGlyph(item, size: 42)
-                Spacer(minLength: 0)
-                if let count = item.count {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top) {
+                libraryGlyph(item, size: 30)
+                Spacer(minLength: 6)
+                if let count = item.count, count > 0 {
                     Text(count, format: .number)
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                        .monospacedDigit().lineLimit(1)
+                        .font(.title3.weight(.bold)).monospacedDigit()
                         .foregroundStyle(.primary)
-                        .contentTransition(.numericText())
+                        .lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
-            Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                Text(item.detail)
-                    .font(.subheadline)
-                    .monospacedDigit()
+            Spacer(minLength: 6)
+            Text(item.title)
+                .font(libraryImmersive ? .headline : .subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1).minimumScaleFactor(0.8)
+            if let detail = item.detail {
+                Text(detail)
+                    .font(.caption).monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .aspectRatio(1, contentMode: .fit)
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 88, maxHeight: 88, alignment: .topLeading)
         .background {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(LinearGradient(colors: [item.tint.opacity(0.24), item.tint.opacity(0.03)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            if libraryImmersive {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            } else {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(uiColor: .quaternarySystemFill)) // Yingxia .fill.quaternary (:289)
+            }
         }
-        .contentPanel(cornerRadius: 22)
-        .contentShape(.rect(cornerRadius: 22))
-    }
-
-    /// The downloads subtitle (Yingxia `MusicDownloadsLink.
-    /// details`, `App/MusicDownloadsView.swift:474-483`): "%lld
-    /// songs", plus the in-progress non-failed count ("%lld
-    /// caching") while downloads are running, plus the total
-    /// size when there is one, joined with " · ". The caching
-    /// count reads the player's queue — the store holds
-    /// finished files only, so the queue is where the songs
-    /// on their way live.
-    private var downloadsSubtitle: String {
-        var parts = [String(format: L.string("home.tracksCount"), downloadsStore.tracks.count)]
-        let running = viewModel.player.downloadQueue?.pending.filter { $0.status != .failed }.count ?? 0
-        if running > 0 { parts.append(String(format: L.string("downloads.cachingCount"), running)) }
-        let totalSize = downloadsStore.tracks.reduce(Int64(0)) { $0 + $1.size }
-        if totalSize > 0 { parts.append(Self.sizeFormatter.string(fromByteCount: totalSize)) }
-        return parts.joined(separator: " · ")
+        .contentShape(RoundedRectangle(cornerRadius: libraryImmersive ? 20 : 16, style: .continuous))
     }
 
     /// Byte count in file style (Yingxia
-    /// `DownloadFormat.size`): same formatter as the
-    /// downloads page.
+    /// `DownloadFormat.size`, MusicLibraryGroup.swift:
+    /// 123): same formatter as the downloads page, for
+    /// the cached tile's detail line.
     private static let sizeFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
