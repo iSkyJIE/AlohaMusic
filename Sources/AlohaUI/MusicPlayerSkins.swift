@@ -966,6 +966,19 @@ struct StudioSkinView: View {
     private static let designHeight: CGFloat = 812
     private static let deck: CGFloat = 296
 
+    /// Yingxia's wide two-column design (`MusicStudioNowPlaying`,
+    /// `App/MusicStudioSkin.swift:20-54`): design 1020 wide,
+    /// deck 440, right column 516, columns 64 apart, bottom
+    /// row 150, rows 18 apart, scaled to the window. Jack
+    /// 2026-12-20: landscape/wide takes this layout; portrait
+    /// keeps the phone design above unchanged.
+    private static let wideDesignWidth: CGFloat = 1020
+    private static let wideDeck: CGFloat = 440
+    private static let wideRight: CGFloat = wideDesignWidth - wideDeck - 64
+    private static let wideLower: CGFloat = 150
+    private static let wideGap: CGFloat = 18
+    private static var wideDesignHeight: CGFloat { wideDeck + wideGap + wideLower }
+
     private let ink = StudioPalette.ink
     private let studioGrey = StudioPalette.grey
     private let studioRed = StudioPalette.red
@@ -988,25 +1001,11 @@ struct StudioSkinView: View {
         // The backdrop and the hidden volume view are
         // `.background`s, as in Yingxia.
         GeometryReader { proxy in
-            let scale = min(1.15, proxy.size.width / Self.designWidth, proxy.size.height / Self.designHeight)
-            VStack(spacing: 0) {
-                header
-                StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
-                    .padding(.top, 14)
-                timeRow
-                    .padding(.top, 12)
-                StudioWaveformView(player: player)
-                    .frame(height: 178)
-                    .padding(.top, 8)
-                transport
-                    .padding(.top, 14)
-                modes
-                    .padding(.top, 14)
+            if proxy.size.width > proxy.size.height {
+                wideContent(proxy.size)
+            } else {
+                portraitContent(proxy.size)
             }
-            .padding(.horizontal, 16)
-            .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
-            .scaleEffect(scale)
-            .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .foregroundStyle(ink)
         .tint(studioRed)
@@ -1017,6 +1016,67 @@ struct StudioSkinView: View {
         // `MusicStudioSkin.swift:866-868`): Studio follows
         // the appearance, and the root no longer forces dark
         // over it (see NowPlayingView).
+    }
+
+    /// Portrait: Yingxia's phone design, unchanged.
+    private func portraitContent(_ size: CGSize) -> some View {
+        let scale = min(1.15, size.width / Self.designWidth, size.height / Self.designHeight)
+        return VStack(spacing: 0) {
+            header
+            StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
+                .padding(.top, 14)
+            timeRow()
+                .padding(.top, 12)
+            StudioWaveformView(player: player)
+                .frame(height: 178)
+                .padding(.top, 8)
+            transport
+                .padding(.top, 14)
+            modes
+                .padding(.top, 14)
+        }
+        .padding(.horizontal, 16)
+        .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
+        .scaleEffect(scale)
+        .frame(width: size.width, height: size.height)
+    }
+
+    /// Landscape/wide: Yingxia's two-column design
+    /// (`App/MusicStudioSkin.swift:28-54`) — turntable beside
+    /// header/time/waveform, transport beside Shuffle/Repeat,
+    /// laid out at 1020x608 and scaled to the window with
+    /// Yingxia's formula (no 0.6 floor: phone landscape and
+    /// split-screen heights are shorter than a Mac window, and
+    /// the design must still fit). The phone skin has no
+    /// visible volume ruler, so the bottom-left cell holds
+    /// the transport alone, centred.
+    private func wideContent(_ size: CGSize) -> some View {
+        let scale = min(1.25, (size.width - 80) / Self.wideDesignWidth,
+                        (size.height - 120) / Self.wideDesignHeight)
+        return VStack(spacing: Self.wideGap) {
+            HStack(alignment: .top, spacing: 64) {
+                StudioTurntableView(player: player, volume: volumeBinding, side: Self.wideDeck)
+                VStack(spacing: 0) {
+                    header
+                    timeRow(size: 100)
+                        .padding(.top, 12)
+                    StudioWaveformView(player: player)
+                        .frame(maxHeight: .infinity)
+                        .padding(.top, 14)
+                }
+                .frame(width: Self.wideRight, height: Self.wideDeck)
+            }
+            HStack(alignment: .top, spacing: 64) {
+                transport
+                    .frame(width: Self.wideDeck, height: Self.wideLower)
+                modes
+                    .frame(width: Self.wideRight, height: Self.wideLower)
+            }
+        }
+        .frame(width: Self.wideDesignWidth, height: Self.wideDesignHeight)
+        .scaleEffect(max(0.1, scale))
+        .frame(width: size.width, height: size.height)
+        .offset(y: 12)
     }
 
     // MARK: Header
@@ -1090,9 +1150,9 @@ struct StudioSkinView: View {
 
     /// The time large, and what comes next beside it
     /// (Yingxia's `MusicStudioPhone.time`).
-    private var timeRow: some View {
+    private func timeRow(size: CGFloat = 58) -> some View {
         HStack(alignment: .lastTextBaseline, spacing: 12) {
-            StudioTimeView(seconds: player.currentTime, size: 58)
+            StudioTimeView(seconds: player.currentTime, size: size)
             Spacer(minLength: 0)
             endsInLine
         }
