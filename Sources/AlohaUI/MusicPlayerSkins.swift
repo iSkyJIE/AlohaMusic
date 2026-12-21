@@ -2195,6 +2195,20 @@ struct TurntableSkinView: View {
             // stays clear of the status column.
             let duoPortrait = !wide && size.width > 600
             let reclaim: CGFloat = duoPortrait ? insets.trailing : 0
+            // Duo (Jack 2026-12-21): the stage ignored the
+            // safe area and overflowed this reader, so it
+            // framed the deck for a bigger viewport than
+            // the visible one — portrait slid down into
+            // the panel, landscape shrank to a corner.
+            // On Duo the stage is exactly the reader, and
+            // the sync/caption/measure all speak reader
+            // points; ordinary phones keep Yingxia's
+            // full-screen stage.
+            let duo = UIDevice.current.userInterfaceIdiom == .phone
+                && ((430...500).contains(min(size.width, size.height))
+                    && (600...730).contains(max(size.width, size.height))
+                    || min(size.width, size.height) > 520
+                    && max(size.width, size.height) > 680)
             let captionInsets = wide
                 ? EdgeInsets(top: insets.top, leading: 0, bottom: insets.bottom, trailing: 0)
                 : insets
@@ -2216,12 +2230,14 @@ struct TurntableSkinView: View {
                                        scroll: { director.scroll(by: $0) },
                                        endScroll: { director.endScroll(velocity: $0) },
                                        tap: { director.tap($0, player: player) })
-                        .ignoresSafeArea()
+                        .frame(width: duo ? size.width : nil,
+                               height: duo ? size.height : nil)
+                        .ignoresSafeArea(edges: duo ? [] : .all)
                 } else if director.failed {
                     Text(L.string("turntable.load.failed"))
                         .foregroundStyle(.secondary)
                 }
-                caption(screen: screen, insets: captionInsets, wide: wide)
+                caption(screen: duo ? size : screen, insets: duo ? EdgeInsets() : captionInsets, wide: wide)
                 if panelState == "lyrics" && !wide {
                     lyricsOverlay(top: topInset, bottom: bottomInset)
                 }
@@ -2236,16 +2252,24 @@ struct TurntableSkinView: View {
                 }
                 VStack(spacing: 0) {
                     phoneHeader(wide: wide, duoPortrait: duoPortrait, reclaim: reclaim)
-                        .measure($topInset, extra: 0, includesSafeArea: true)
+                        .measure($topInset, extra: 0, includesSafeArea: !duo)
                     Spacer(minLength: 0)
                     if wide {
                         phoneBar
-                            .frame(width: max(0, size.width - 24))
+                            // Corner padding sits inside
+                            // phoneBar, so the bar's own
+                            // width gives it back or the
+                            // left-rotated bar runs off
+                            // the right edge (Jack
+                            // 2026-12-21).
+                            .frame(width: max(0, size.width - 24
+                                              - duoCorner.bottomLeadingInset
+                                              - duoCorner.bottomTrailingInset))
                             .padding(.bottom, 6)
-                            .measure($bottomInset, extra: 6, includesSafeArea: true)
+                            .measure($bottomInset, extra: 6, includesSafeArea: !duo)
                     } else {
                         phonePanel(duoPortrait: duoPortrait)
-                            .measure($bottomInset, extra: 0, includesSafeArea: true)
+                            .measure($bottomInset, extra: 0, includesSafeArea: !duo)
                     }
                 }
                 // Explicit chrome width (Jack 2026-12-21):
@@ -2275,7 +2299,7 @@ struct TurntableSkinView: View {
             // skin draw again on every tick, its top buttons
             // and the Record Player menu with it.
             .background {
-                TurntableStageSync(player: player, director: director, size: screen,
+                TurntableStageSync(player: player, director: director, size: duo ? size : screen,
                                    top: topInset, bottom: bottomInset, panel: panelState)
             }
         }
