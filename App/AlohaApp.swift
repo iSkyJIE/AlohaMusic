@@ -451,7 +451,9 @@ private struct AlohaMainNavigation: View {
                         player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         current: landscapeShortcut,
-                        onSelect: applyCoverFlowShortcut)
+                        onSelect: applyCoverFlowShortcut,
+                        currentTab: selection,
+                        onSelectTab: applyChromeTab)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 .ignoresSafeArea()
@@ -757,6 +759,44 @@ private struct AlohaMainNavigation: View {
             // (IOSMainWindow.swift:1285,1390-1398).
             if !reduceMotion { AlohaPageSlide.push(forward: forward) }
         }
+    }
+
+    /// Leading chrome capsule (Jack 2026-12-21): the
+    /// project tab bar — first three editable tabs plus
+    /// …More. A bar tab switches exactly as a native
+    /// bar tap does (`selectionBinding`: reselect pops
+    /// to root, push by bar order); a section the
+    /// trimmed bar folds into More opens there, as a
+    /// shortcut tap does.
+    private func applyChromeTab(_ tab: MainTab) {
+        guard miniBarStyle == .coda else { return }
+        if tab == .more || barTabs.contains(tab) {
+            selectionBinding.wrappedValue = tab
+            return
+        }
+        // Folded section already showing: no-op, never
+        // a reload (same guard as the shortcut path).
+        if selection == .more, moreShortcutTarget == tab,
+           paths[.more]?.count == 1 { return }
+        let arranged = MainTab.arranged(slots: slots)
+        let order = arranged.bar + arranged.more
+        let forward = (order.firstIndex(of: tab) ?? 0)
+            >= (order.firstIndex(of: selection) ?? 0)
+        AlohaPageSlideDirection.set(forward)
+        chromeShortcut = switch tab {
+        case .recommend: .recommend
+        case .explore: .explore
+        case .library: .library
+        case .history: .recents
+        case .cache: .downloaded
+        case .favorites: .collections
+        default: nil
+        }
+        shortcutAppliedAt = Date()
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { openSection(tab) }
+        if !reduceMotion { AlohaPageSlide.push(forward: forward) }
     }
 
     private func openSection(_ tab: MainTab, libraryRoute: AlohaLibraryRoute? = nil) {

@@ -1061,6 +1061,8 @@ struct AlohaRootView: View {
                         // not only a Cover Flow row's mark.
                         current: coverFlowChrome.current ?? coverFlowCenter.top?.current,
                         onSelect: { AlohaCoverFlowChrome.shared.request($0) },
+                        currentTab: coverFlowChrome.currentTab,
+                        onSelectTab: { AlohaCoverFlowChrome.shared.requestTab($0) },
                         // Duo inner landscape: lift clear
                         // of the Gnoix host main navigation
                         // bar (Jack 2026-12-21).
@@ -1472,6 +1474,7 @@ private struct AlohaPluginNavigationPage: View {
             // IOSMainWindow.swift:1186-1191 — More has
             // none).
             AlohaCoverFlowChrome.shared.setCurrent(nil)
+            AlohaCoverFlowChrome.shared.setCurrentTab(.more)
         }
         // Section destinations register at the stack root
         // (stackContent), not here: a registration inside
@@ -1604,7 +1607,10 @@ private struct AlohaPluginSectionDestination: View {
                              set: { AlohaPluginNavPathStore.shared.path = $0 }))
         }
         }
-        .onAppear { AlohaCoverFlowChrome.shared.setCurrent(shortcut) }
+        .onAppear {
+            AlohaCoverFlowChrome.shared.setCurrent(shortcut)
+            AlohaCoverFlowChrome.shared.setCurrentTab(tab)
+        }
     }
 }
 
@@ -2085,6 +2091,58 @@ struct AlohaHomeView: View {
             // PageSlide 0.38s 0.32/0.72/0/1).
             .onAppear {
                 AlohaPluginNavPathStore.shared.applyLaunchTabIfNeeded()
+                if AlohaPluginNavPathStore.shared.path.isEmpty {
+                    AlohaCoverFlowChrome.shared.setCurrentTab(.home)
+                }
+                // Leading chrome capsule (Jack 2026-12-21):
+                // first three editable tabs + …More, in the
+                // plugin's one stack — 音乐 is the root,
+                // …More is the navigation page, a section
+                // pushes under it (the shortcut path form).
+                AlohaCoverFlowChrome.shared.registerTabHandler { tab in
+                    let chrome = AlohaCoverFlowChrome.shared
+                    let store = AlohaPluginNavPathStore.shared
+                    if tab == chrome.currentTab {
+                        // Reselect: …More pops to its list,
+                        // 音乐 pops to root, a section is a
+                        // no-op (never a reload).
+                        if tab == .more, store.path.count > 1 {
+                            var path = NavigationPath()
+                            path.append(AlohaHomeRoute.more)
+                            store.stackID += 1
+                            store.path = path
+                        } else if tab == .home, !store.path.isEmpty {
+                            store.stackID += 1
+                            store.path = NavigationPath()
+                        }
+                        return
+                    }
+                    let arranged = AlohaMainTab.arranged(slots: 7)
+                    let order = arranged.bar + arranged.more
+                    let forward = (order.firstIndex(of: tab) ?? 0)
+                        >= (chrome.currentTab.flatMap { order.firstIndex(of: $0) } ?? 0)
+                    AlohaPageSlideDirection.set(forward)
+                    chrome.setCurrentTab(tab)
+                    let mark: AlohaCoverFlowShortcut? = switch tab {
+                    case .recommend: .recommend
+                    case .explore: .explore
+                    case .library: .library
+                    case .history: .recents
+                    case .cache: .downloaded
+                    case .favorites: .collections
+                    default: nil
+                    }
+                    chrome.setCurrent(mark)
+                    var path = NavigationPath()
+                    if tab != .home {
+                        path.append(AlohaHomeRoute.more)
+                        if tab != .more { path.append(tab) }
+                    }
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    if !store.path.isEmpty { store.stackID += 1 }
+                    withTransaction(still) { store.path = path }
+                }
                 AlohaCoverFlowChrome.shared.registerHandler { shortcut in
                     let chrome = AlohaCoverFlowChrome.shared
                     if shortcut == .cloud, !AlohaCoverFlowChrome.hasCloudPlatform {
@@ -2118,6 +2176,7 @@ struct AlohaHomeView: View {
                     let forward = shortcut.orderIndex >= (chrome.current?.orderIndex ?? 0)
                     AlohaPageSlideDirection.set(forward)
                     chrome.setCurrent(shortcut)
+                    chrome.setCurrentTab(tab)
                     var path = NavigationPath()
                     path.append(AlohaHomeRoute.more)
                     path.append(tab)

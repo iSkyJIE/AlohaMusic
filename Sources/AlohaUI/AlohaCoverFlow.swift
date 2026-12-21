@@ -152,6 +152,12 @@ final class AlohaCoverFlowChrome: ObservableObject {
     /// the lens slid back to 音乐库 over the 探索 page
     /// (Jack 2026-12-14).
     @Published private(set) var current: AlohaCoverFlowShortcut?
+    /// The section now showing, for the chrome bar's
+    /// leading tab capsule (Jack 2026-12-21: left side is
+    /// the project tab bar — first three editable tabs
+    /// plus …More). Plugin side records it like
+    /// `current`; the app passes its selection directly.
+    @Published private(set) var currentTab: AlohaMainTab? = .home
     /// 云盘 with no signed-in cloud platform asks for a
     /// login and opens nothing (Coda `applyShortcut`,
     /// IOSMainWindow.swift:1299-1301; `choose` hands the
@@ -169,6 +175,7 @@ final class AlohaCoverFlowChrome: ObservableObject {
     /// synchronously; `pending` stays as the fallback
     /// for a request made before registration.
     private var handler: (@MainActor (AlohaCoverFlowShortcut) -> Void)?
+    private var tabHandler: (@MainActor (AlohaMainTab) -> Void)?
 
     func registerHandler(_ handler: (@MainActor (AlohaCoverFlowShortcut) -> Void)? = nil) {
         hasHandler = true
@@ -186,6 +193,18 @@ final class AlohaCoverFlowChrome: ObservableObject {
 
     func setCurrent(_ shortcut: AlohaCoverFlowShortcut?) {
         if current != shortcut { current = shortcut }
+    }
+
+    func setCurrentTab(_ tab: AlohaMainTab?) {
+        if currentTab != tab { currentTab = tab }
+    }
+
+    func registerTabHandler(_ handler: @escaping @MainActor (AlohaMainTab) -> Void) {
+        tabHandler = handler
+    }
+
+    func requestTab(_ tab: AlohaMainTab) {
+        tabHandler?(tab)
     }
 
     func requestLogin() { loginToken += 1 }
@@ -2119,6 +2138,12 @@ struct AlohaLandscapeChromeBar: View {
     let accent: Color
     let current: AlohaCoverFlowShortcut?
     let onSelect: (AlohaCoverFlowShortcut) -> Void
+    /// Leading capsule is the project tab bar (Jack
+    /// 2026-12-21): the first three tabs in the editable
+    /// tab order, then …More as the fourth icon. The
+    /// trailing 云盘/最近/下载/收藏 capsule is untouched.
+    var currentTab: AlohaMainTab? = nil
+    var onSelectTab: (AlohaMainTab) -> Void = { _ in }
     /// Extra lift above the bottom edge. The Gnoix
     /// plugin passes the host main navigation bar's
     /// clearance on the Duo inner landscape so this
@@ -2140,6 +2165,8 @@ struct AlohaLandscapeChromeBar: View {
 
     /// GlassTabBar.swift:461-470.
     @State private var chosen: AlohaCoverFlowShortcut?
+    @State private var chosenTab: AlohaMainTab?
+    @AppStorage("aloha.tabOrder") private var tabOrderRaw = 
     @StateObject private var leadingEngine = LiquidGlassTabBarEngine()
     @StateObject private var trailingEngine = LiquidGlassTabBarEngine()
     @State private var leadingGlassScheme: ColorScheme?
@@ -2147,7 +2174,44 @@ struct AlohaLandscapeChromeBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var orientation = AlohaLandscapeState.shared
 
-    private var shown: AlohaCoverFlowShortcut? { chosen ?? current }
+    /// Trailing mark only: 推荐/探索/音乐库 marks belonged
+    /// to the old leading capsule, now the tab capsule.
+    private var shown: AlohaCoverFlowShortcut? {
+        if let chosen { return chosen }
+        return current.flatMap {
+            AlohaCoverFlowShortcut.trailing.contains($0) ? $0 : nil
+        }
+    }
+    /// First three sections of the editable order
+    /// (arranged bar + More overflow, both storage
+    /// forms), re-read when `aloha.tabOrder` changes.
+    private var leadingTabs: [AlohaMainTab] {
+        _ = tabOrderRaw
+        let arranged = AlohaMainTab.arranged(slots: 7)
+        return Array((arranged.bar + arranged.more).prefix(3))
+    }
+    private var leadingItems: [AlohaChromeItem] {
+        (leadingTabs + [.more]).map { tab in
+            AlohaChromeItem(
+                id: tab.rawValue,
+                icon: tab == .library ? NavigationSymbol.library : tab.symbol,
+                title: tab.title)
+        }
+    }
+    private var trailingItems: [AlohaChromeItem] {
+        AlohaCoverFlowShortcut.trailing.map {
+            AlohaChromeItem(id: "\($0)", icon: $0.icon, title: $0.title)
+        }
+    }
+    /// Tab-bar overflow rule: a showing section outside
+    /// the first three marks …More.
+    private var leadingSelection: Int? {
+        guard let tab = chosenTab ?? currentTab else { return nil }
+        return leadingTabs.firstIndex(of: tab) ?? 3
+    }
+    private var trailingSelection: Int? {
+        shown.flatMap { AlohaCoverFlowShortcut.trailing.firstIndex(of: $0) }
+    }
     /// Coda wideBottomBar (MainWindow.swift:491-499):
     /// usesAdaptivePlayer, horizontalInset 20,
     /// maxWidth 1360 (GlassTabBar.swift:48). Phone
@@ -2163,11 +2227,12 @@ struct AlohaLandscapeChromeBar: View {
             ZStack {
                 // Layer 1 (:476-497).
                 HStack(spacing: 10) {
-                    AlohaChromeCapsule(items: AlohaCoverFlowShortcut.leading,
-                                       selection: shown, cellWidth: cell,
+                    AlohaChromeCapsule(items: leadingItems,
+                                       selectionIndex: leadingSelection,
+                                       cellWidth: cell,
                                        engine: leadingEngine,
                                        glassScheme: $leadingGlassScheme,
-                                       onSelect: choose)
+                                       onSelectIndex: chooseTab)
                     Group {
                         if usesAdaptivePlayer {
                             AlohaAdaptiveCapsulePlayer(player: player, viewModel: viewModel, accent: accent)
@@ -2177,20 +2242,21 @@ struct AlohaLandscapeChromeBar: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    AlohaChromeCapsule(items: AlohaCoverFlowShortcut.trailing,
-                                       selection: shown, cellWidth: cell,
+                    AlohaChromeCapsule(items: trailingItems,
+                                       selectionIndex: trailingSelection,
+                                       cellWidth: cell,
                                        engine: trailingEngine,
                                        glassScheme: $trailingGlassScheme,
-                                       onSelect: choose)
+                                       onSelectIndex: chooseTrailing)
                 }
                 // Layer 2 (:499-519).
                 HStack(spacing: 10) {
-                    AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.leading,
+                    AlohaChromeMetalOverlay(items: leadingItems,
                                             cellWidth: cell, engine: leadingEngine,
                                             glassScheme: leadingGlassScheme,
                                             accent: accent)
                     Spacer(minLength: 0)
-                    AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.trailing,
+                    AlohaChromeMetalOverlay(items: trailingItems,
                                             cellWidth: cell, engine: trailingEngine,
                                             glassScheme: trailingGlassScheme,
                                             accent: accent)
@@ -2215,6 +2281,7 @@ struct AlohaLandscapeChromeBar: View {
         .padding(.horizontal, usesAdaptivePlayer ? 20 : 16)
         .padding(.bottom, 12 + bottomClearance)
         .onChange(of: current) { _ in chosen = nil }
+        .onChange(of: currentTab) { _ in chosenTab = nil }
     }
 
     /// GlassTabBar.swift:429,435-442 verbatim, iPhone
@@ -2223,6 +2290,11 @@ struct AlohaLandscapeChromeBar: View {
     /// never enables it): share 0.58, clamp 46...68.
     /// The centre's extra room comes from the 16pt
     /// side margins above, not from these cells.
+    /// The leading capsule now holds four tab cells
+    /// (Jack 2026-12-21) against the trailing four;
+    /// the divisor stays 7 so neither capsule's cells
+    /// shrink — the centre player absorbs the extra
+    /// cell's width.
     private static func cellWidth(forBarWidth width: CGFloat,
                                   adaptivePlayer: Bool = false) -> CGFloat {
         let available = width - 10 * 2
@@ -2236,11 +2308,21 @@ struct AlohaLandscapeChromeBar: View {
     }
 
     /// GlassTabBar.swift:537-545.
-    private func choose(_ item: AlohaCoverFlowShortcut) {
+    private func chooseTrailing(_ index: Int) {
+        let item = AlohaCoverFlowShortcut.trailing[index]
         chosen = item
         DispatchQueue.main.async { onSelect(item) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             if chosen == item { chosen = nil }
+        }
+    }
+
+    private func chooseTab(_ index: Int) {
+        let tab = (leadingTabs + [.more])[index]
+        chosenTab = tab
+        DispatchQueue.main.async { onSelectTab(tab) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            if chosenTab == tab { chosenTab = nil }
         }
     }
 }
@@ -3230,23 +3312,30 @@ private enum AlohaChromeGroup {
     }
 }
 
+/// One chrome-bar capsule cell: a leading tab
+/// (AlohaMainTab) or a trailing shortcut, drawn the
+/// same either way.
+struct AlohaChromeItem: Hashable {
+    let id: String
+    let icon: String
+    let title: String
+}
+
 /// Coda `LandscapeShortcutCapsule`
 /// (GlassTabBar.swift:563-612): touch surface inside its
 /// own glass capsule; commit rule :593-600 (a plain tap
 /// always commits, a drag only onto another item).
 private struct AlohaChromeCapsule: View {
-    let items: [AlohaCoverFlowShortcut]
-    let selection: AlohaCoverFlowShortcut?
+    let items: [AlohaChromeItem]
+    let selectionIndex: Int?
     let cellWidth: CGFloat
     let engine: LiquidGlassTabBarEngine
     @Binding var glassScheme: ColorScheme?
-    let onSelect: (AlohaCoverFlowShortcut) -> Void
+    let onSelectIndex: (Int) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var selectedIndex: Int? {
-        selection.flatMap { items.firstIndex(of: $0) }
-    }
+    private var selectedIndex: Int? { selectionIndex }
 
     var body: some View {
         let barWidth = cellWidth * CGFloat(items.count)
@@ -3259,9 +3348,8 @@ private struct AlohaChromeCapsule: View {
             cellWidth: cellWidth
         ) { index, didDrag in
             guard items.indices.contains(index) else { return }
-            let item = items[index]
-            if !didDrag || item != selection {
-                onSelect(item)
+            if !didDrag || index != selectionIndex {
+                onSelectIndex(index)
             }
         }
         .frame(width: barWidth, height: 52)
@@ -3269,9 +3357,9 @@ private struct AlohaChromeCapsule: View {
         .glassSurface(.regular, in: Capsule())
         .accessibilityRepresentation {
             HStack(spacing: 0) {
-                ForEach(items, id: \.self) { item in
-                    Button(item.title) { onSelect(item) }
-                        .accessibilityAddTraits(item == selection ? .isSelected : [])
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    Button(item.title) { onSelectIndex(index) }
+                        .accessibilityAddTraits(index == selectionIndex ? .isSelected : [])
                 }
             }
         }
@@ -3282,6 +3370,11 @@ private struct AlohaChromeCapsule: View {
         }
         .onChange(of: selectedIndex) { next in
             engine.syncSelection(next)
+        }
+        .onChange(of: items) { _ in
+            engine.configure(itemCount: items.count,
+                             selectedIndex: selectedIndex,
+                             reduceMotion: reduceMotion)
         }
         .onChange(of: reduceMotion) { next in
             engine.reduceMotion = next
@@ -3309,7 +3402,7 @@ private struct AlohaGlassSchemeReader: View {
 /// and lifted lens in front of the glass, bleeding past
 /// the capsule unclipped.
 private struct AlohaChromeMetalOverlay: View {
-    let items: [AlohaCoverFlowShortcut]
+    let items: [AlohaChromeItem]
     let cellWidth: CGFloat
     let engine: LiquidGlassTabBarEngine
     let glassScheme: ColorScheme?
