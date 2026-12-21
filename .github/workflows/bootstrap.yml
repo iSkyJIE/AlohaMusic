@@ -1,0 +1,22 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    paths: [duocorner-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - run: unzip -o duocorner-bootstrap.zip
+      - run: rm duocorner-bootstrap.zip .github/workflows/bootstrap.yml
+      - run: |
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m "DuoCorner"
+          git push origin dev
