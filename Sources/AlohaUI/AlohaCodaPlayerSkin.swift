@@ -4036,15 +4036,28 @@ private struct AlohaKaraokeGlyphRenderer {
         size = style.size
         cachedBounds = .null
         tiles = []
-        let joined = words.map(\.text).joined()
         let source = AlohaTimedLyricTextBuilder.attributes(from: words)
-        let leading = joined.count - joined.drop(while: \.isWhitespace).count
-        if joined == text {
-            timing = source
-        } else if joined.trimmingCharacters(in: .whitespacesAndNewlines) == text {
-            timing = Array(source.dropFirst(leading).prefix(text.count))
+        // Word sources routinely differ from line text only by spaces or
+        // punctuation placement. Exact equality used to discard every
+        // timing, lighting whole line at once. Align non-whitespace
+        // characters sequentially; whitespace inherits neighbour timing.
+        let sourceChars = Array(words.map(\.text).joined())
+        var aligned: [AlohaLyricTimingTextAttribute?] = Array(repeating: nil, count: text.count)
+        var si = 0
+        for (ti, ch) in text.enumerated() {
+            if ch.isWhitespace { continue }
+            while si < sourceChars.count, sourceChars[si].isWhitespace { si += 1 }
+            guard si < source.count else { break }
+            aligned[ti] = source[si]; si += 1
+        }
+        if source.isEmpty {
+            timing = []
         } else {
-            timing = [] // Unmatched source must never illuminate unrelated characters.
+            var last = source.first
+            timing = aligned.map { item in
+                if let item { last = item; return item }
+                return last ?? source[0]
+            }
         }
         ranges = []
         var location = 0

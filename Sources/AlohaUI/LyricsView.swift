@@ -234,6 +234,21 @@ final class LyricsStore: ObservableObject {
             found.lyrics, for: track, excluding: [found.provider])
     }
 
+    /// Real word timings beat estimated fill: if chosen lyric is plain,
+    /// ask other providers and swap only a time-aligned real-word donor.
+    @MainActor
+    static func upgradingWordTimings(_ chosen: Lyrics, for track: PlaylistTrack) async -> Lyrics {
+        guard chosen.synced, !chosen.hasRealWordTimings, !chosen.isMirrored else { return chosen }
+        guard let found = await pluginLyrics(for: track),
+              found.lyrics.hasRealWordTimings else { return chosen }
+        let donor = found.lyrics
+        let pairs = zip(chosen.lines, donor.lines).filter { !$0.0.text.isEmpty && !$0.1.text.isEmpty }
+        guard pairs.count >= min(chosen.lines.count, donor.lines.count) / 2 else { return chosen }
+        let offsets = pairs.map { abs($0.0.time - $0.1.time) }.sorted()
+        guard let median = offsets.dropFirst(offsets.count / 2).first, median < 1.5 else { return chosen }
+        return chosen.hasTranslation ? donor.mergingTranslation(from: chosen) : donor
+    }
+
     /// `chosen` with a translation merged in from the first
     /// other plugin provider that has one, or `chosen` itself
     /// when it already has a translation or no provider does.
@@ -273,12 +288,14 @@ final class LyricsStore: ObservableObject {
     static func pluginLyrics(
         for track: PlaylistTrack
     ) async -> (lyrics: Lyrics, provider: String)? {
+        var fallback: (lyrics: Lyrics, provider: String)?
         for provider in lyricProviders(for: track) {
             if let lyrics = await pluginLyrics(provider: provider, for: track) {
-                return (lyrics, provider)
+                if lyrics.hasRealWordTimings { return (lyrics, provider) }
+                if fallback == nil { fallback = (lyrics, provider) }
             }
         }
-        return nil
+        return fallback
     }
 
     /// Lyric providers in asking order: the track's own plugin
@@ -404,6 +421,10 @@ final class LyricsStore: ObservableObject {
             } else if let ttml = loader.ttml, let online = await ttml.lyrics(for: track) {
                 lyrics = online
             }
+            if let current = lyrics {
+                let upgraded = await Self.upgradingWordTimings(current, for: track)
+                if isLoaded(track) { lyrics = upgraded }
+            }
             isLoading = false
             return
         }
@@ -415,7 +436,8 @@ final class LyricsStore: ObservableObject {
         // imported / picked / saved lyrics returned above and
         // are never enriched. A track change during the donor
         // search drops the result (`isLoaded`).
-        if let loaded = await loader.load(track: track) {
+        if let loaded0 = await loader.load(track: track) {
+            let loaded = await Self.upgradingWordTimings(loaded0, for: track)
             lyrics = loaded
             if !loaded.isMirrored {
                 let enriched = await Self.enrichingTranslation(loaded, for: track)
@@ -1038,33 +1060,21 @@ private struct LyricsSheetContent: View {
         let look = LyricsLook.shared
         let sung = look.sung(.primary)
         let dimmed = look.upcoming(.secondary.opacity(synced ? 0.6 : 1))
-        let wordLit = look.highlight ?? sung
         VStack(alignment: .leading, spacing: 4) {
-            if isCurrent, !line.words.isEmpty {
-                AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
-                    let currentWordIndex = line.words.lastIndex(where: { $0.time <= playhead })
-                    // One concatenated Text so wrapping happens
-                    // at spaces (whole English words, CJK per
-                    // character) instead of inside a compressed
-                    // per-word Text in an HStack (Jack
-                    // 2026-12-20, same fix as the panel above);
-                    // weight and colour stay per word run.
-                    line.words.enumerated().reduce(Text("")) { text, pair in
-                        let isWordCurrent = currentWordIndex == pair.offset
-                        return text + Text(store.displayText(pair.element.text))
-                            .font(look.font(size: size, weight: isWordCurrent ? .bold : .semibold))
-                            .foregroundStyle(isWordCurrent ? wordLit : dimmed)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
-                    .font(look.font(size: size, weight: isCurrent ? .bold : .semibold))
-                    .foregroundStyle(isCurrent ? sung : dimmed)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            AlohaLyricMainText(
+                text: store.displayText(line.text.isEmpty ? "♪" : line.text),
+                syllables: synced ? line.words.enumerated().map { offset, word in
+                    let end = word.endTime ?? (offset + 1 < line.words.count ? line.words[offset + 1].time : line.endTime ?? word.time)
+                    return AlohaLyricSyllable(text: store.displayText(word.text), startTime: word.time, endTime: max(end, word.time))
+                } : [],
+                isActive: isCurrent || !synced,
+                size: size, weight: isCurrent ? .bold : .semibold,
+                lit: sung, dim: dimmed,
+                lyricTime: player.currentTime + store.timeOffset,
+                playing: player.isPlaying, revision: 0)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let translation = line.translation, !translation.isEmpty {
                 Text(store.displayText(translation))
                     .font(look.font(size: translationSize, weight: .regular))

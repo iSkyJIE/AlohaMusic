@@ -78,6 +78,8 @@ public struct Lyrics: Codable, Sendable, Equatable {
     /// 0 — Yingxia `MusicLyrics.synced`): the panel shows them
     /// without a highlight or auto-scroll.
     public var synced: Bool
+    /// True when source itself carried per-word timings, before estimated fill.
+    public var hasRealWordTimings: Bool
 
     public init(lines: [LyricLine], sourceLabel: String, isMirrored: Bool = false, synced: Bool = true) {
         // Jack 2026-12-20: a lyric that is word-timed on some
@@ -88,6 +90,7 @@ public struct Lyrics: Codable, Sendable, Equatable {
         // every sung line sweeps. Yingxia itself never
         // synthesizes (`MusicLyrics.swift:11-12`, words nil for
         // line-only lyrics); this is Jack's deviation.
+        self.hasRealWordTimings = lines.contains { $0.words.count > 1 }
         self.lines = synced ? LyricParser.fillingWordTimings(lines) : lines
         self.sourceLabel = sourceLabel
         self.isMirrored = isMirrored
@@ -95,7 +98,7 @@ public struct Lyrics: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case lines, sourceLabel, isMirrored, synced
+        case lines, sourceLabel, isMirrored, synced, hasRealWordTimings
     }
 
     /// Cached lyrics (DownloadsStore) decode through here, so
@@ -107,6 +110,8 @@ public struct Lyrics: Codable, Sendable, Equatable {
         sourceLabel = try container.decode(String.self, forKey: .sourceLabel)
         isMirrored = try container.decodeIfPresent(Bool.self, forKey: .isMirrored) ?? false
         synced = try container.decodeIfPresent(Bool.self, forKey: .synced) ?? true
+        hasRealWordTimings = try container.decodeIfPresent(Bool.self, forKey: .hasRealWordTimings)
+            ?? decodedLines.contains { $0.words.count > 1 }
         lines = synced ? LyricParser.fillingWordTimings(decodedLines) : decodedLines
     }
 
@@ -318,7 +323,12 @@ public enum LyricParser {
             let wholeLineWord = line.words.count == 1
                 && line.words[0].text.count >= line.text.count - 1
                 && line.text.count > 4
-            guard line.words.isEmpty || wholeLineWord,
+            let distinctStarts = Set(line.words.map { Int(($0.time * 1000).rounded()) }).count
+            let covered = line.words.map(\.text).joined().filter { !$0.isWhitespace }.count
+            let needed = line.text.filter { !$0.isWhitespace }.count
+            let degenerate = line.words.count > 1 && needed > 4
+                && (distinctStarts < 2 || covered * 2 < needed)
+            guard line.words.isEmpty || wholeLineWord || degenerate,
                   !line.text.isEmpty else { return line }
             let characters = Double(line.text.count)
             let estimate = min(max(characters * 0.4, 1.2), 9)
@@ -373,7 +383,7 @@ public enum LyricParser {
             let span = (end - start) * weight / total
             defer { cursor += span }
             return LyricWord(time: cursor, endTime: cursor + span,
-                             text: token.trimmingCharacters(in: .whitespaces))
+                             text: token)
         }
     }
 
