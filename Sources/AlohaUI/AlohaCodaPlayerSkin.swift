@@ -269,7 +269,7 @@ struct CodaPlayerSkinView: View {
     @State private var controlsGeneration = 0
     /// Measured controls height (NowPlayingView.swift:66,
     /// :351-353); 320 until the first measurement lands.
-    @State private var controlsHeight: CGFloat = 320
+    @State private var controlsHeight: CGFloat = 210
     /// Touches inside the controls (scrubbing, volume drag,
     /// long press), counted per source so overlapping reports
     /// cannot clear each other (:68, :652-661).
@@ -1514,18 +1514,23 @@ struct CodaPlayerSkinView: View {
     // MARK: Controls
 
     private struct Metrics {
+        // Jack 2026-12-21: controls were half the screen on
+        // Duo portrait — width-filling must not scale the
+        // control stack up with it. Compact stack (~208pt
+        // at scale 1, was 280*1.15=322): tighter gaps,
+        // shorter transport, scale capped at 1.
         let scale: CGFloat
-        init(width: CGFloat) { scale = min(1.15, max(0.95, width / 356)) }
+        init(width: CGFloat) { scale = min(1, max(0.85, width / 420)) }
         init(scale: CGFloat) { self.scale = scale }
-        var progressHeight: CGFloat { 52 * scale }
-        var progressGap: CGFloat { 24 * scale }
-        var transportHeight: CGFloat { 82 * scale }
-        var transportGap: CGFloat { 36 * scale }
-        var volumeHeight: CGFloat { 32 * scale }
-        var utilityGap: CGFloat { 4 * scale }
-        var utilityHeight: CGFloat { 50 * scale }
+        var progressHeight: CGFloat { 44 * scale }
+        var progressGap: CGFloat { 10 * scale }
+        var transportHeight: CGFloat { 64 * scale }
+        var transportGap: CGFloat { 16 * scale }
+        var volumeHeight: CGFloat { 28 * scale }
+        var utilityGap: CGFloat { 2 * scale }
+        var utilityHeight: CGFloat { 44 * scale }
         var trackHeight: CGFloat { 7 * scale }
-        var totalHeight: CGFloat { 280 * scale }
+        var totalHeight: CGFloat { 208 * scale }
     }
 
     private func controls(width: CGFloat, metrics: Metrics,
@@ -1690,7 +1695,10 @@ struct CodaPlayerSkinView: View {
     /// none of; at the queue ends the actions are no-ops.
     private func transport(width: CGFloat, height: CGFloat,
                            maxGlyphScale: CGFloat = 1) -> some View {
-        let glyph = min(1.45, max(maxGlyphScale, width / 340))
+        // Jack 2026-12-21: glyphs capped near Coda size;
+        // width-filling spreads the five slots, it must
+        // not inflate the icons (was up to 1.45x).
+        let glyph = min(1.05, max(min(maxGlyphScale, 1.05), width / 460))
         return HStack(spacing: 0) {
             transportButton(icon: "shuffle", label: L.string("nowplaying.shuffle"),
                             size: 17 * glyph, width: width / 5, height: height,
