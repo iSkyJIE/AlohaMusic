@@ -1329,89 +1329,6 @@ private struct PresentationLanded: UIViewControllerRepresentable {
     }
 }
 
-// MARK: - Per-song quality menu (1.0.103)
-
-/// The song's quality in Now Playing (Yingxia `MusicQualityChoice`,
-/// `App/MusicSoundView.swift:441-464`, #4882): what plays now, read
-/// from the audio, and the quality for this song or as the default
-/// (Music Settings › Audio Quality).
-enum MusicQualityChoice: CaseIterable, Identifiable {
-    case lossless, high, standard
-    var id: Self { self }
-    var preference: MusicQualityPreference {
-        switch self {
-        case .lossless: .losslessOnly
-        case .high: .high
-        case .standard: .standard
-        }
-    }
-    var title: String {
-        switch self {
-        case .lossless: L.string("play.quality.lossless")
-        case .high: L.string("play.quality.high")
-        case .standard: L.string("play.quality.standard")
-        }
-    }
-    /// The tier a stream's format belongs to.
-    static func of(_ format: MusicAudioFormat?) -> MusicQualityChoice? {
-        guard let format, format.codec != .unknown else { return nil }
-        if format.isLossless { return .lossless }
-        guard let bitrate = format.bitrate else { return nil }
-        return bitrate >= 250 ? .high : .standard
-    }
-}
-
-/// "Audio Quality" in Now Playing's More menu (Yingxia
-/// `MusicQualityMenu`, `App/MusicSoundView.swift:469-497`): "This
-/// Song" with the three choices (a checkmark on what plays now),
-/// then the "Default Quality" picker for future songs. The label
-/// shows the format read from the audio, or "Quality to be
-/// confirmed" while it is unknown; an hourglass while a switch is
-/// in flight.
-struct MusicQualityMenu: View {
-    let player: PlayerViewModel
-
-    var body: some View {
-        let format = player.currentQualityFormat
-        let current = MusicQualityChoice.of(format)
-        Menu {
-            Section(L.string("play.quality.thisSong")) {
-                ForEach(MusicQualityChoice.allCases) { choice in
-                    Button { player.playQuality(choice.preference) } label: {
-                        if choice == current { Label(choice.title, menuIcon: "checkmark") } else { Text(choice.title) }
-                    }
-                    .disabled(player.changingQuality)
-                }
-            }
-            Picker(selection: Binding(
-                get: { player.defaultAudioQuality },
-                set: { player.defaultAudioQuality = $0 }
-            )) {
-                ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
-                    Text(defaultQualityLabel(quality)).tag(quality)
-                }
-            } label: {
-                Text(L.string("play.quality.default"))
-            }
-            .pickerStyle(.menu)
-        } label: {
-            // A label and a second line, as Skip intro / outro: a menu shows the line under the title.
-            Label(L.string("play.quality.title"), menuIcon: player.changingQuality ? "hourglass" : "waveform")
-            Text(format.map { $0.codec == .unknown ? L.string("play.quality.unconfirmed") : $0.label } ?? L.string("play.quality.unconfirmed"))
-        }
-        .accessibilityIdentifier("music.quality")
-    }
-
-    private func defaultQualityLabel(_ quality: AudioQualityPreference) -> String {
-        switch quality {
-        case .losslessFirst: return L.string("settings.audioQuality.losslessFirst")
-        case .losslessOnly: return L.string("settings.audioQuality.losslessOnly")
-        case .high: return L.string("settings.audioQuality.high")
-        case .standard: return L.string("settings.audioQuality.standard")
-        }
-    }
-}
-
 // MARK: - Status row
 
 /// Yingxia's `playbackStatus` (`MusicNowPlayingScreen.swift:360-382`):
@@ -2237,11 +2154,8 @@ struct NowPlayingMoreMenu: View, Equatable {
         var lyricsHasLines: Bool
         var showsVideo: Bool
         var isResolving: Bool
-        var offersQuality: Bool
-        var qualityFormat: MusicAudioFormat?
         var changingQuality: Bool
         var qualityLevel: AlohaExpectedQualityLevel?
-        var defaultQuality: AudioQualityPreference
         var soundSummary: String
         var downloadSaved: Bool
         var downloadPending: PendingDownload.Status?
@@ -2298,11 +2212,8 @@ struct NowPlayingMoreMenu: View, Equatable {
                 $0.effectiveSource == .youtube || $0.effectiveSource == .spotify
             } ?? false,
             isResolving: player.isResolving,
-            offersQuality: player.offersQuality,
-            qualityFormat: player.currentQualityFormat,
             changingQuality: player.changingQuality,
             qualityLevel: player.currentQualityLevel,
-            defaultQuality: player.defaultAudioQuality,
             soundSummary: MusicSoundController.shared.summary,
             downloadSaved: saved != nil,
             downloadPending: track.flatMap { player.downloadQueue?.item(id: $0.videoId)?.status },
@@ -2544,22 +2455,16 @@ struct NowPlayingMoreMenu: View, Equatable {
                 Label(L.string("nowplaying.menu.channels"), menuIcon: "antenna.radiowaves.left.and.right")
             }
         }
-        // (1.0.103) Per-song quality, after Channels/Video and
-        // before download (Yingxia
-        // `MusicNowPlayingScreen.swift:341`: `if music.offersQuality
-        // { MusicQualityMenu() }` then Sound, then download).
-        if player.offersQuality {
-            MusicQualityMenu(player: player)
-        }
         // Coda's 音源优选 (PlaybackSourcePicker.swift:12-147),
         // which only the 简约 skin could open, from its quality
         // badge (NowPlayingQualityControl.swift:69-78). Jack
         // 2026-12-17: every skin gets it here in the "…" menu
         // too (简约 keeps its badge as well), so no skin's
-        // layout changes. Shown unconditionally — the sheet
+        // layout changes. Jack 2026-12-21 removed the 音质
+        // menu that sat above it: this is the only quality
+        // item left. Shown unconditionally — the sheet
         // itself handles a missing current track — with the
-        // served tier as the second line like the quality row
-        // above.
+        // served tier as the second line.
         Button {
             menuSheet = .sourcePicker
         } label: {

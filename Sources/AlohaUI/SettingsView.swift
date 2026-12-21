@@ -952,7 +952,7 @@ struct SettingsView: View {
                 // must not duplicate it here.
                 pluginAccountSection
                 #endif
-                audioQualitySection
+                sourcePickerSection
                 music140SoundSection
                 playerStyleSection
                 colorThemeSection
@@ -1150,19 +1150,18 @@ struct SettingsView: View {
     /// player style duplicated here too (Jack
     /// 2026-12-18), and sound likewise (Jack
     /// 2026-12-19) — same sections, same storage keys,
-    /// both places stay in sync. 音质 itself lives only
-    /// in music settings; this card carries the 音源优选
-    /// entry instead (Jack 2026-12-19), linked with 音质.
+    /// both places stay in sync. The 音质 item is gone
+    /// (Jack 2026-12-21: 全用 Coda 音源优选）; this card
+    /// and music settings both carry the 音源优选 entry.
     private var playbackPage: some View {
         Form {
             Group {
                 controlsStyleSection
                 // Jack 2026-12-19: 音质 removed from this
-                // card and replaced with the 音源优选 entry
-                // (the same page the player's quality badge
-                // opens); 音质 stays in music settings and
-                // the two are linked, so adjusting either
-                // adjusts the other. Sound duplicated from
+                // card for the 音源优选 entry (the same page
+                // the player's quality badge opens); Jack
+                // 2026-12-21 removed the 音质 item from
+                // music settings too. Sound duplicated from
                 // music settings like player style.
                 sourcePickerSection
                 // Jack 2026-12-19: AutoMix sits above Sound,
@@ -1260,12 +1259,12 @@ struct SettingsView: View {
     /// and resume is automatic (`MusicRecovery`); both
     /// settings default to on, so deleting the rows restores
     /// Yingxia behaviour.)
-    /// 音源优选 entry for the General -> Playback card
-    /// (Jack 2026-12-19, replacing the 音质 section
-    /// there): opens the same 音源优选 page as the
-    /// player's quality badge, as a sheet. The value
-    /// shown is the linked stop, so it agrees with 音质
-    /// in music settings.
+    /// 音源优选 entry (Jack 2026-12-19 in the General ->
+    /// Playback card, 2026-12-21 in music settings too,
+    /// replacing the 音质 item in both): opens the same
+    /// 音源优选 page as the player's quality badge, as a
+    /// sheet. The value shown is the active network's
+    /// slider stop.
     private var sourcePickerSection: some View {
         Section {
             Button {
@@ -1302,48 +1301,6 @@ struct SettingsView: View {
         }
         return AlohaExpectedQualityLevel
             .level(for: settingsStore.settings.audioQuality).title
-    }
-
-    private var audioQualitySection: some View {
-        Section {
-            // Jack 2026-12-21 linkage: changing 音质 moves
-            // only the current network's 音源优选 slider
-            // (Wi-Fi/cellular independent; through the
-            // player's linked setter, written directly
-            // when no player is threaded through).
-            Picker(L.string("settings.audioQuality"), selection: Binding(
-                get: { settingsStore.settings.audioQuality },
-                set: { quality in
-                    if let sourcePickerPlayer {
-                        sourcePickerPlayer.defaultAudioQuality = quality
-                    } else {
-                        let metered = MusicNetworkPath.shared.expensive
-                        let otherKey = metered
-                            ? "settings.wifiPlaybackQuality"
-                            : "settings.cellularPlaybackQuality"
-                        if UserDefaults.standard.string(forKey: otherKey) == nil {
-                            UserDefaults.standard.set(
-                                AlohaExpectedQualityLevel.level(
-                                    for: settingsStore.settings.audioQuality).rawValue,
-                                forKey: otherKey)
-                        }
-                        settingsStore.settings.audioQuality = quality
-                        let level = AlohaExpectedQualityLevel.level(for: quality)
-                        UserDefaults.standard.set(
-                            level.rawValue,
-                            forKey: metered
-                                ? "settings.cellularPlaybackQuality"
-                                : "settings.wifiPlaybackQuality")
-                    }
-                }
-            )) {
-                ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
-                    Text(audioQualityLabel(quality)).tag(quality)
-                }
-            }
-        } footer: {
-            Text(L.string("settings.audioQualityNote109"))
-        }
     }
 
     /// "Sound" (1.0.106, Yingxia `MusicSettingsView` sound row,
@@ -1418,17 +1375,6 @@ struct SettingsView: View {
             Toggle(L.string("settings.lyricsInNowPlaying"), isOn: $settingsStore.settings.lyricsInNowPlaying)
                         } footer: {
             Text(L.string("settings.lyricsInNowPlayingNote"))
-        }
-    }
-
-    /// Picker labels, as literal keys so `check-project.py` can
-    /// verify every one is defined in both languages.
-    private func audioQualityLabel(_ quality: AudioQualityPreference) -> String {
-        switch quality {
-        case .losslessFirst: return L.string("settings.audioQuality.losslessFirst")
-        case .losslessOnly: return L.string("settings.audioQuality.losslessOnly")
-        case .high: return L.string("settings.audioQuality.high")
-        case .standard: return L.string("settings.audioQuality.standard")
         }
     }
 
@@ -2322,6 +2268,14 @@ struct AlohaStorageDetailView: View {
     @AppStorage("aloha.enableAudioCache") private var enableAudioCache = true
     @AppStorage("aloha.audioCacheAutomatic") private var audioCacheAutomatic = true
     @AppStorage("aloha.audioCacheSizeMB") private var audioCacheSizeMB = 500
+    @AppStorage("settings.downloadQuality") private var downloadQualityRaw =
+        AlohaDownloadQuality.followPlayback.rawValue
+
+    private var downloadQualitySelection: Binding<AlohaDownloadQuality> {
+        Binding(get: { AlohaDownloadQuality(rawValue: downloadQualityRaw)
+                        ?? .followPlayback },
+                set: { downloadQualityRaw = $0.rawValue })
+    }
     @Environment(\.scenePhase) private var scenePhase
 
     init(settingsStore: PluginSettingsStore, dataDirectory: URL?, viewModel: AlohaViewModel? = nil) {
@@ -2355,9 +2309,13 @@ struct AlohaStorageDetailView: View {
                 .buttonStyle(.plain)
                 .disabled(viewModel == nil)
                 .navigationLinkIndicatorVisibility(.hidden)
-                Picker(selection: $settingsStore.settings.audioQuality) {
-                    ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
-                        Text(audioQualityLabel(quality)).tag(quality)
+                // Coda 下载音质 (StorageSpaceView.swift:60-66,
+                // DownloadQuality SettingsManager.swift:46-75):
+                // 跟随播放音质 or a fixed tier, under Coda's
+                // settings.downloadQuality key.
+                Picker(selection: downloadQualitySelection) {
+                    ForEach(AlohaDownloadQuality.allCases) { quality in
+                        Text(quality.title).tag(quality)
                     }
                 } label: {
                     SettingsFormLabel(symbol: "waveform", tint: .pink, title: L.string("storage.downloadQuality"))
@@ -2571,15 +2529,6 @@ struct AlohaStorageDetailView: View {
                         .disabled(model.isLoading || model.clearing != nil || (bytes ?? 0) == 0)
                 }
             }
-        }
-    }
-
-    private func audioQualityLabel(_ quality: AudioQualityPreference) -> String {
-        switch quality {
-        case .losslessFirst: return L.string("settings.audioQuality.losslessFirst")
-        case .losslessOnly: return L.string("settings.audioQuality.losslessOnly")
-        case .high: return L.string("settings.audioQuality.high")
-        case .standard: return L.string("settings.audioQuality.standard")
         }
     }
 

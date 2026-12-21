@@ -12,6 +12,9 @@ import Foundation
 public struct PluginSettings: Codable, Equatable, Sendable {
     /// Audio quality (channels + YouTube HLS rendition). Default
     /// `losslessFirst`: lossless-first for channels, best HLS rendition.
+    /// The removed 音质 tier, kept only so an old save's
+    /// value can seed the 音源优选 sliders once (Jack
+    /// 2026-12-21); nothing else reads it.
     public var audioQuality: AudioQualityPreference
     /// Now Playing look. Default `standard` (the 1.0.4 look).
     public var playerStyle: PlayerStyle
@@ -195,26 +198,6 @@ public struct PluginSettings: Codable, Equatable, Sendable {
     public var autoSyncInterval: TimeInterval? {
         guard let minutes = autoSyncMinutes, minutes > 0 else { return nil }
         return TimeInterval(minutes * 60)
-    }
-
-    /// The tier channels are asked for (`losslessFirst` asks
-    /// lossless first).
-    public var qualityTier: MusicAudioQuality {
-        audioQuality.channelQuality
-    }
-
-    /// Whether a channel answer counts only when it is actually
-    /// lossless (only the `losslessOnly` tier). The resolver
-    /// enforces this; the plugin passes it through
-    /// `SourceResolver.select(requiresLossless:)`.
-    public var requiresLossless: Bool {
-        audioQuality.requiresLossless
-    }
-
-    /// Whether the YouTube HLS master should give its best (LC-AAC)
-    /// audio rendition instead of the lightest (HE-AAC) one.
-    public var preferHighQuality: Bool {
-        audioQuality.preferHighHLS
     }
 
     /// True when a background auto-sync is due (last sync older than

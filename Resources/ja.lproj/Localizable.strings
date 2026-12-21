@@ -912,6 +912,7 @@
 "storage.appUsage" = "Aloha の使用量";
 "storage.downloaded" = "ダウンロード済み";
 "storage.downloadQuality" = "ダウンロード音質";
+"storage.downloadQuality.followPlayback" = "再生音質に従う";
 "storage.calculating" = "ストレージを計算中…";
 "storage.capacityUnavailable" = "デバイス容量を読み取れません";
 "storage.capacity" = "%@ / %@ 使用中";

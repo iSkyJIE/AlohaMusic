@@ -15,11 +15,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.autoSyncInterval, 30 * 60)
         XCTAssertTrue(settings.disabledChannels.isEmpty)
         XCTAssertEqual(settings.hywKey, "")
-        // Lossless-first means the best the channels offer, and
-        // the high HLS rendition for YouTube.
-        XCTAssertEqual(settings.qualityTier, .lossless)
-        XCTAssertFalse(settings.requiresLossless)
-        XCTAssertTrue(settings.preferHighQuality)
         XCTAssertEqual(settings.glassTintLight, 1.0)
         XCTAssertEqual(settings.glassTintDark, 1.0)
         XCTAssertEqual(settings.glassTint(dark: false), 1.0)
@@ -34,26 +29,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(settings.customThemeColors.isEmpty)
         XCTAssertTrue(settings.shouldAutoSync(lastSync: Date().addingTimeInterval(-31 * 60)))
         XCTAssertFalse(settings.shouldAutoSync(lastSync: Date().addingTimeInterval(-10 * 60)))
-    }
-
-    func testQualityMapping() {
-        var settings = PluginSettings()
-        settings.audioQuality = .losslessFirst
-        XCTAssertEqual(settings.qualityTier, .lossless)
-        XCTAssertFalse(settings.requiresLossless)
-        XCTAssertTrue(settings.preferHighQuality)
-        settings.audioQuality = .losslessOnly
-        XCTAssertEqual(settings.qualityTier, .lossless)
-        XCTAssertTrue(settings.requiresLossless)
-        XCTAssertTrue(settings.preferHighQuality)
-        settings.audioQuality = .high
-        XCTAssertEqual(settings.qualityTier, .high)
-        XCTAssertFalse(settings.requiresLossless)
-        XCTAssertTrue(settings.preferHighQuality)
-        settings.audioQuality = .standard
-        XCTAssertEqual(settings.qualityTier, .standard)
-        XCTAssertFalse(settings.requiresLossless)
-        XCTAssertFalse(settings.preferHighQuality)
     }
 
     func testGlassTintClamped() {
@@ -133,7 +108,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(decoded.lyricsAPIAddress, "https://lyrics.example.com/lyrics?title={title}")
         XCTAssertTrue(decoded.onlineTTMLLyrics)
         XCTAssertEqual(decoded.ttmlMirrorURL, "https://mirror.example.com/%s?platform=%p")
-        XCTAssertTrue(decoded.requiresLossless)
         XCTAssertEqual(decoded.colorTheme, "Ocean")
         XCTAssertEqual(decoded.customThemeColors, ["highlight": "0.07 0.45 0.86", "panel": "0.9 0.9 0.95"])
     }

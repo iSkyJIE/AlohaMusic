@@ -939,6 +939,7 @@
 "storage.appUsage" = "Aloha Usage";
 "storage.downloaded" = "Downloaded";
 "storage.downloadQuality" = "Download Quality";
+"storage.downloadQuality.followPlayback" = "Follow Playback Quality";
 "storage.calculating" = "Calculating storage…";
 "storage.capacityUnavailable" = "Device capacity unavailable";
 "storage.capacity" = "%@ of %@ used";

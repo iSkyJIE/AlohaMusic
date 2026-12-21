@@ -912,6 +912,7 @@
 "storage.appUsage" = "Aloha 사용량";
 "storage.downloaded" = "다운로드됨";
 "storage.downloadQuality" = "다운로드 음질";
+"storage.downloadQuality.followPlayback" = "재생 음질 따르기";
 "storage.calculating" = "저장 공간 계산 중…";
 "storage.capacityUnavailable" = "기기 용량을 읽을 수 없습니다";
 "storage.capacity" = "%@ 사용 / 총 %@";

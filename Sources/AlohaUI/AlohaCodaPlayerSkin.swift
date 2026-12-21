@@ -1306,7 +1306,7 @@ struct CodaPlayerSkinView: View {
         let cornerInset = duoCorner.topTrailingInset
         let headerWidth = max(0, width - cornerInset
                               - (cornerInset > 0 ? 8 : 0))
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             // Slot for the shared artwork overlay (72pt header).
             portraitArtworkLink(size: artworkSize, expanded: false)
                 .frame(width: artworkSize, height: artworkSize)

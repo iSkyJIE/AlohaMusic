@@ -8648,8 +8648,10 @@ private struct AlohaPluginSongListPage: View {
             && !songs.isEmpty && !caching
         if offersQuality {
             Menu {
-                ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
-                    Button(qualityTitle(quality)) { cacheAll(quality: quality) }
+                ForEach(AlohaDownloadQuality.fixedChoices) { choice in
+                    if let level = choice.fixedLevel {
+                        Button(qualityTitle(level)) { cacheAll(quality: level) }
+                    }
                 }
             } label: {
                 Label(L.string("coda.menu.downloadAll"),
@@ -8683,21 +8685,16 @@ private struct AlohaPluginSongListPage: View {
         }
     }
 
-    /// A tier's menu title; the settings tier is marked
-    /// （默认） (TrackDownloadButton.swift:146-151). The
-    /// choice applies to this download only — see
+    /// A tier's menu title; the tier 下载音质 picks is
+    /// marked （默认） (Coda DownloadQualityMenu,
+    /// TrackDownloadButton.swift:138-157). The choice
+    /// applies to this download only — see
     /// cacheAll(quality:).
-    private func qualityTitle(_ quality: AudioQualityPreference) -> String {
-        let name: String
-        switch quality {
-        case .losslessFirst: name = L.string("settings.audioQuality.losslessFirst")
-        case .losslessOnly: name = L.string("settings.audioQuality.losslessOnly")
-        case .high: name = L.string("settings.audioQuality.high")
-        case .standard: name = L.string("settings.audioQuality.standard")
-        }
-        return quality == settingsStore.settings.audioQuality
-            ? String(format: L.string("coda.menu.qualityWithDefault"), name)
-            : name
+    private func qualityTitle(_ level: AlohaExpectedQualityLevel) -> String {
+        level == viewModel.player.downloadQualityLevel
+            ? String(format: L.string("coda.menu.qualityWithDefault"),
+                     level.rowTitle)
+            : level.rowTitle
     }
 
     /// The primary item's tap (activate,
@@ -8788,27 +8785,22 @@ private struct AlohaPluginSongListPage: View {
     /// Cache every song of the page (not just the
     /// filtered rows), skipping saved ones — the queue
     /// dedupes and retries paused/failed items. With a
-    /// chosen tier (下载全部 quality submenu) the tier
-    /// really governs these songs' resolves: Aloha's
-    /// download path takes no per-download tier
-    /// (PlayerViewModel.download queues only; the
-    /// transfer resolves later through
-    /// effectiveQualityPreference, where an expected-
-    /// quality slider stop overrides the settings tier),
-    /// so the settings tier is set to the choice and
-    /// the slider stops are lifted for exactly as long
-    /// as this page's songs are still queued or
-    /// resolving — a queued song resolves only when it
-    /// starts, so restoring at enqueue time would hand
-    /// every song past the first two the old tier. Both
-    /// are put back afterwards unless the listener
-    /// changed them meanwhile. Stated gaps: playback
-    /// and other downloads started in that window ask
-    /// for the chosen tier too, a song paused or failed
-    /// in the window resumes later at the then-current
-    /// tier, and killing the app in the window leaves
-    /// the chosen tier saved as the setting.
-    private func cacheAll(quality: AudioQualityPreference? = nil) {
+    /// chosen tier (下载全部 quality submenu, Coda
+    /// DownloadQualityMenu TrackDownloadButton.swift:
+    /// 138-157) the tier really governs these songs'
+    /// resolves through the player's download-quality
+    /// override, held for exactly as long as this page's
+    /// songs are still queued or resolving — a queued
+    /// song resolves only when it starts, so restoring
+    /// at enqueue time would hand every song past the
+    /// first two the setting's tier. The override is put
+    /// back afterwards unless it was changed meanwhile;
+    /// the 下载音质 setting itself is never touched.
+    /// Stated gaps: other downloads started in that
+    /// window ask for the chosen tier too, and a song
+    /// paused or failed in the window resumes later at
+    /// the then-current tier.
+    private func cacheAll(quality: AlohaExpectedQualityLevel? = nil) {
         guard !caching, !songs.isEmpty else { return }
         caching = true
         AlohaPluginSongRegistry.shared.remember(songs)
@@ -8825,21 +8817,14 @@ private struct AlohaPluginSongListPage: View {
     }
 
     private func downloadAll(_ tracks: [PlaylistTrack],
-                             quality: AudioQualityPreference) async {
-        let previous = settingsStore.settings.audioQuality
-        let wifiStop = UserDefaults.standard
-            .string(forKey: "settings.wifiPlaybackQuality")
-        let cellularStop = UserDefaults.standard
-            .string(forKey: "settings.cellularPlaybackQuality")
-        UserDefaults.standard.removeObject(forKey: "settings.wifiPlaybackQuality")
-        UserDefaults.standard.removeObject(forKey: "settings.cellularPlaybackQuality")
-        if previous != quality {
-            settingsStore.settings.audioQuality = quality
-        }
-        for track in tracks { await viewModel.player.download(track: track) }
+                             quality: AlohaExpectedQualityLevel) async {
+        let player = viewModel.player
+        let previous = player.downloadQualityOverride
+        player.downloadQualityOverride = quality
+        for track in tracks { await player.download(track: track) }
         caching = false
         let ids = tracks.map(\.videoId)
-        while let queue = viewModel.player.downloadQueue,
+        while let queue = player.downloadQueue,
               ids.contains(where: { id in
                   queue.item(id: id).map {
                       $0.status == .queued || $0.isActive
@@ -8847,21 +8832,8 @@ private struct AlohaPluginSongListPage: View {
               }) {
             try? await Task.sleep(for: .seconds(1))
         }
-        if previous != quality,
-           settingsStore.settings.audioQuality == quality {
-            settingsStore.settings.audioQuality = previous
-        }
-        if wifiStop != nil,
-           UserDefaults.standard.string(
-               forKey: "settings.wifiPlaybackQuality") == nil {
-            UserDefaults.standard.set(wifiStop,
-                                      forKey: "settings.wifiPlaybackQuality")
-        }
-        if cellularStop != nil,
-           UserDefaults.standard.string(
-               forKey: "settings.cellularPlaybackQuality") == nil {
-            UserDefaults.standard.set(cellularStop,
-                                      forKey: "settings.cellularPlaybackQuality")
+        if player.downloadQualityOverride == quality {
+            player.downloadQualityOverride = previous
         }
     }
 

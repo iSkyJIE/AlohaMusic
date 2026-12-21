@@ -186,22 +186,14 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The persisted settings tier this stop corresponds to,
-    /// so Settings › Audio Quality and the More menu agree
-    /// with the active network's slider.
-    var audioQualityPreference: AudioQualityPreference {
-        switch self {
-        case .standard: return .standard
-        case .higher, .exhigh: return .high
-        case .lossless, .hires, .master, .highest: return .losslessFirst
-        }
-    }
-
-    /// The slider stop a settings tier shows as: changing
-    /// 音质 moves the current network's 音源优选 slider
-    /// to this stop (Jack 2026-12-21; the other network
-    /// is independent). 高 shows as 极高 and both lossless
-    /// tiers as 无损, matching `shownLevel` in the picker.
+    /// The slider stop the removed 音质 setting migrates to,
+    /// once, when a network has no stored stop yet (Jack
+    /// 2026-12-21: 音质项去除，全用 Coda 音源优选；Coda
+    /// SettingsManager.swift:505-512 likewise seeds both
+    /// sliders from the single legacy preference). 高 shows
+    /// as 极高 and both lossless tiers as 无损；仅无损 no
+    /// longer overrides the slider, which is what kept
+    /// 母带 from ever being asked for.
     static func level(for quality: AudioQualityPreference) -> AlohaExpectedQualityLevel {
         switch quality {
         case .standard: return .standard
@@ -244,6 +236,33 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         if text.contains("higher") || text.contains("192") { return .higher }
         if text.contains("standard") || text.contains("128") { return .standard }
         return nil
+    }
+}
+
+/// 下载音质 (Coda DownloadQuality,
+/// SettingsManager.swift:46-75): 跟随播放音质 or one fixed
+/// tier, persisted under Coda's `settings.downloadQuality`.
+enum AlohaDownloadQuality: String, CaseIterable, Identifiable {
+    case followPlayback, standard, higher, exhigh, lossless, hires, master
+    var id: String { rawValue }
+    /// The fixed stop, or nil following playback (:58-68).
+    var fixedLevel: AlohaExpectedQualityLevel? {
+        switch self {
+        case .followPlayback: return nil
+        case .standard: return .standard
+        case .higher: return .higher
+        case .exhigh: return .exhigh
+        case .lossless: return .lossless
+        case .hires: return .hires
+        case .master: return .master
+        }
+    }
+    var title: String {
+        fixedLevel?.rowTitle ?? L.string("storage.downloadQuality.followPlayback")
+    }
+    /// The submenu tiers (Coda fixedChoices, :74).
+    static var fixedChoices: [AlohaDownloadQuality] {
+        allCases.filter { $0 != .followPlayback }
     }
 }
 
@@ -2748,7 +2767,8 @@ public final class PlayerViewModel {
             // extension).
             let resolved: ResolvedSource
             do {
-                resolved = try await resolveSourcedTrack(track)
+                resolved = try await resolveSourcedTrack(
+                    track, preference: downloadQualityLevel.preference)
             } catch SourceError.noChannels where resolverHasProviders {
                 throw SourceError.noSourceCouldPlay
             }
@@ -3851,22 +3871,11 @@ public final class PlayerViewModel {
     /// be confirmed".
     var currentQualityFormat: MusicAudioFormat? { currentProbe?.format }
 
-    /// The default audio quality (Settings › Audio Quality), for
-    /// the More menu's Default Quality picker. Setting it also
-    /// moves the current network's 音源优选 slider to the
-    /// matching stop (Jack 2026-12-21: 音质 links only with
-    /// the current network's slider — Wi-Fi and cellular are
-    /// independent and never move each other).
-    var defaultAudioQuality: AudioQualityPreference {
-        get { settingsStore?.settings.audioQuality ?? .losslessFirst }
-        set {
-            materializeOtherExpectedQualitySlider(
-                thanMetered: usesCellularQuality)
-            settingsStore?.settings.audioQuality = newValue
-            writeExpectedQualitySlider(
-                AlohaExpectedQualityLevel.level(for: newValue),
-                metered: usesCellularQuality)
-        }
+    /// The legacy 音质 tier's slider stop, for seeding a
+    /// network that has no stored stop yet (migration only;
+    /// nothing reads the removed setting afterwards).
+    var migratedExpectedQualityLevel: AlohaExpectedQualityLevel {
+        .level(for: settingsStore?.settings.audioQuality ?? .losslessFirst)
     }
 
     /// Write one network's slider stop only; the other
@@ -3880,13 +3889,12 @@ public final class PlayerViewModel {
 
     /// Pin the other network's slider at the stop it
     /// currently shows when it has no stored stop yet, so
-    /// changing this network (or 音质) cannot move it
-    /// through the picker's settings-tier fallback.
+    /// changing this network cannot move it through the
+    /// legacy migration fallback.
     func materializeOtherExpectedQualitySlider(thanMetered metered: Bool) {
         guard expectedQuality(metered: !metered) == nil else { return }
-        writeExpectedQualitySlider(
-            AlohaExpectedQualityLevel.level(for: defaultAudioQuality),
-            metered: !metered)
+        writeExpectedQualitySlider(migratedExpectedQualityLevel,
+                                  metered: !metered)
     }
 
     // MARK: Expected quality (Coda 音源优选 sliders)
@@ -3894,8 +3902,8 @@ public final class PlayerViewModel {
     // Persisted under Coda's own keys
     // (SettingsManager.swift:215-219): the Wi-Fi and cellular
     // stops and the spatial-audio preference. The two
-    // stops are independent (Jack 2026-12-21); only the
-    // current network's stop links with 音质.
+    // stops are independent (Jack 2026-12-21) and are the
+    // only quality setting left: the 音质 item is gone.
 
     /// Whether the current network is metered, so the cellular
     /// slider applies (Coda `usesCellularQuality`): an
@@ -3916,19 +3924,44 @@ public final class PlayerViewModel {
 
     /// Store a slider stop for that network only: the
     /// other network's slider never moves (Jack
-    /// 2026-12-21). Only the current network's slider
-    /// also becomes the settings tier 音质; adjusting
-    /// the other network leaves 音质 alone. The caller
-    /// moves the playing song. The settings tier is
-    /// written directly, not through
-    /// `defaultAudioQuality`, so a 母带/Hi-Res stop keeps
-    /// its own display instead of collapsing to 无损.
+    /// 2026-12-21). Nothing else is written — the slider
+    /// is the quality setting (Coda
+    /// PlaybackPreferenceSections.swift:140-151). The
+    /// caller moves the playing song.
     func setExpectedQuality(_ level: AlohaExpectedQualityLevel, metered: Bool) {
         materializeOtherExpectedQualitySlider(thanMetered: metered)
         writeExpectedQualitySlider(level, metered: metered)
-        if metered == usesCellularQuality {
-            settingsStore?.settings.audioQuality = level.audioQualityPreference
+    }
+
+    /// 下载音质 (Coda SettingsManager.swift:359-368):
+    /// 跟随播放音质 or a fixed tier, under Coda's key.
+    var downloadQuality: AlohaDownloadQuality {
+        get {
+            UserDefaults.standard.string(forKey: "settings.downloadQuality")
+                .flatMap(AlohaDownloadQuality.init(rawValue:)) ?? .followPlayback
         }
+        set {
+            UserDefaults.standard.set(newValue.rawValue,
+                                      forKey: "settings.downloadQuality")
+        }
+    }
+
+    /// One download-all choice's tier, while its songs are
+    /// still queued or resolving (Coda DownloadQualityMenu,
+    /// TrackDownloadButton.swift:138-157: a choice applies
+    /// to this download only and leaves the setting alone).
+    var downloadQualityOverride: AlohaExpectedQualityLevel?
+
+    /// The stop new downloads ask for: the override, else
+    /// the fixed 下载音质， else the active slider — with
+    /// 最高 capped at Hi-Res, as Coda's
+    /// preferredDownloadQuality caps always-highest
+    /// (SettingsManager.swift:364-368).
+    var downloadQualityLevel: AlohaExpectedQualityLevel {
+        if let downloadQualityOverride { return downloadQualityOverride }
+        if let fixed = downloadQuality.fixedLevel { return fixed }
+        let active = activeExpectedQuality ?? migratedExpectedQualityLevel
+        return active == .highest ? .hires : active
     }
 
     /// 优先全景声 (Coda `settings.preferSpatialAudio`):
@@ -4359,11 +4392,16 @@ public final class PlayerViewModel {
         return kbps < floor ? level : nil
     }
 
-    /// What a resolve asks for: the linked expected stop,
-    /// else the settings tier. 仅无损 has no slider stop of
-    /// its own (it shows as 无损), so it is honoured from
-    /// the settings tier directly instead of being softened
-    /// to lossless-first by the slider.
+    /// What a resolve asks for: the active network's
+    /// 音源优选 slider stop, and nothing else (Jack
+    /// 2026-12-21: 音质项去除，全用 Coda 音源优选）. A
+    /// network with no stored stop yet is seeded once
+    /// from the removed 音质 tier (Coda
+    /// SettingsManager.swift:505-512), after which the
+    /// slider alone decides — the old 仅无损 tier used to
+    /// override a 最高 slider here, so 母带 was never
+    /// asked for while Coda, same plugin and song,
+    /// played it.
     func effectiveQualityPreference(_ settings: PluginSettings) -> MusicQualityPreference {
         // 优先全景声 is a separate flag, never the expected
         // tier itself (Coda QualityRace.Goal.current,
@@ -4378,9 +4416,20 @@ public final class PlayerViewModel {
         // same plugin/song, played 母带 (Jack 2026-12-21).
         // Callers pass preferSpatialAudio to the resolver
         // beside this preference.
-        if settings.audioQuality == .losslessOnly { return .losslessOnly }
-        return activeExpectedQuality?.preference
-            ?? MusicQualityPreference.from(settings.audioQuality)
+        if let active = activeExpectedQuality { return active.preference }
+        let migrated = AlohaExpectedQualityLevel.level(for: settings.audioQuality)
+        if settingsStore != nil {
+            // Seed both networks once, as Coda's init does;
+            // a transient default settings value (no store)
+            // must not pin the sliders.
+            if expectedQuality(metered: false) == nil {
+                writeExpectedQualitySlider(migrated, metered: false)
+            }
+            if expectedQuality(metered: true) == nil {
+                writeExpectedQualitySlider(migrated, metered: true)
+            }
+        }
+        return migrated.preference
     }
 
     /// The playing stream's actual tier for the quality badge:
@@ -4495,7 +4544,10 @@ public final class PlayerViewModel {
     /// Resolve a sourced track without touching player state -
     /// prepare-next (1.0.104, G13) uses this so the next track's
     /// channel label is not shown before the track actually plays.
-    private func resolveSourcedTrack(_ track: PlaylistTrack) async throws -> ResolvedSource {
+    private func resolveSourcedTrack(
+        _ track: PlaylistTrack,
+        preference: MusicQualityPreference? = nil
+    ) async throws -> ResolvedSource {
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
         let preferred = preferredProviderForNextResolve
@@ -4504,7 +4556,7 @@ public final class PlayerViewModel {
         return try await resolver.select(
             trackIDs: track.allSongIDs,
             track: track,
-            preference: effectiveQualityPreference(settings),
+            preference: preference ?? effectiveQualityPreference(settings),
             key: settings.key(for: "hyw"),
             disabledProviders: disabled,
             preferredProvider: preferred,
@@ -4565,7 +4617,7 @@ public final class PlayerViewModel {
             settings.disabledChannels.sorted().joined(separator: ","),
             settings.lossyFirstProviders.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key",
-            settings.audioQuality.rawValue,
+            (activeExpectedQuality ?? migratedExpectedQualityLevel).rawValue,
             mode.rawValue,
             MusicPlayOrder.fingerprintComponent()
         ]
@@ -4609,9 +4661,10 @@ public final class PlayerViewModel {
     }
 
     /// Whether the HLS rendition picker prefers the high (LC-AAC)
-    /// rendition — from settings (`auto` / `high` = yes).
+    /// rendition — from the 音源优选 slider: every stop above
+    /// 标准 asks for the high rendition.
     private var preferHighQuality: Bool {
-        settingsStore?.preferHighQuality ?? true
+        (activeExpectedQuality ?? migratedExpectedQualityLevel) != .standard
     }
 
     /// The Now Playing style from settings (standard blurred-cover

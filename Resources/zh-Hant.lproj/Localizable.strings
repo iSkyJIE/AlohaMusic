@@ -912,6 +912,7 @@
 "storage.appUsage" = "Aloha 佔用";
 "storage.downloaded" = "已下載";
 "storage.downloadQuality" = "下載音質";
+"storage.downloadQuality.followPlayback" = "跟隨播放音質";
 "storage.calculating" = "正在計算儲存空間…";
 "storage.capacityUnavailable" = "暫時無法讀取裝置容量";
 "storage.capacity" = "已用 %@，共 %@";
