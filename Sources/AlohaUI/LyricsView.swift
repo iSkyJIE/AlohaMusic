@@ -647,6 +647,50 @@ final class LyricsStore: ObservableObject {
 
 // MARK: - Lyrics panel
 
+/// Word-highlight clock for the skins whose playhead ticks
+/// every 0.5 s (classic / turntable / glass / studio and the
+/// lyrics sheet): short words fell between ticks and never
+/// lit. The current word line re-renders every 0.1 s on an
+/// extrapolated playhead — anchored on each real tick,
+/// extrapolated at most one second, the same rule the 简约
+/// skin's karaoke wipe uses (`AlohaCodaPlayerSkin.swift`
+/// `currentLyricTime`). Only the current word line carries
+/// the timeline, so the cost is one small row.
+struct AlohaWordPlayhead<Content: View>: View {
+    let player: PlayerViewModel
+    let offset: Double
+    @ViewBuilder let content: (Double) -> Content
+    @State private var anchorTime: Double?
+    @State private var anchorDate = Date()
+
+    init(player: PlayerViewModel, offset: Double,
+         @ViewBuilder content: @escaping (Double) -> Content) {
+        self.player = player
+        self.offset = offset
+        self.content = content
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { context in
+            content(playhead(at: context.date))
+        }
+        .onAppear { reanchor() }
+        .onChange(of: player.currentTime) { _, _ in reanchor() }
+        .onChange(of: player.isPlaying) { _, _ in reanchor() }
+    }
+
+    private func reanchor() {
+        anchorTime = player.currentTime
+        anchorDate = Date()
+    }
+
+    private func playhead(at date: Date) -> Double {
+        let base = anchorTime ?? player.currentTime
+        guard player.isPlaying else { return base + offset }
+        return base + min(max(date.timeIntervalSince(anchorDate), 0), 1) + offset
+    }
+}
+
 /// Scrolling lyric lines for Now Playing. The current line is
 /// bright white and bold; the rest are dimmed to 0.32, all at
 /// the same size. Word-timed lines highlight the current word.
@@ -786,16 +830,27 @@ struct LyricsPanelView: View {
                     .foregroundStyle(lit ? sung : dimmed)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            } else if isCurrent {
+                // The current word is the last one whose start is
+                // at or before now - earlier words go dim again.
+                // On the 0.1 s word clock so short words light.
+                AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
+                    let currentWordIndex = line.words.lastIndex(where: { $0.time <= playhead })
+                    HStack(spacing: 0) {
+                        ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
+                            Text(store.displayText(word.text))
+                                .font(look.font(size: size, weight: .bold))
+                                .foregroundStyle(currentWordIndex == wordIndex ? wordLit : dimmed)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             } else {
-                // The current word is the last one whose start is at
-                // or before now - earlier words go dim again.
-                let currentWordIndex = line.words.lastIndex(where: { $0.time <= player.currentTime + store.timeOffset })
                 HStack(spacing: 0) {
-                    ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
-                        let isWordCurrent = isCurrent && currentWordIndex == wordIndex
+                    ForEach(Array(line.words.enumerated()), id: \.offset) { _, word in
                         Text(store.displayText(word.text))
                             .font(look.font(size: size, weight: .bold))
-                            .foregroundStyle(isWordCurrent ? wordLit : dimmed)
+                            .foregroundStyle(dimmed)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -970,17 +1025,18 @@ private struct LyricsSheetContent: View {
         let wordLit = look.highlight ?? sung
         VStack(alignment: .leading, spacing: 4) {
             if isCurrent, !line.words.isEmpty {
-                // The sung word, found once — not once per word.
-                let currentWordIndex = line.words.lastIndex(where: { $0.time <= player.currentTime + store.timeOffset })
-                HStack(spacing: 0) {
-                    ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
-                        let isWordCurrent = currentWordIndex == wordIndex
-                        Text(store.displayText(word.text))
-                            .font(look.font(size: size, weight: isWordCurrent ? .bold : .semibold))
-                            .foregroundStyle(isWordCurrent ? wordLit : dimmed)
+                AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
+                    let currentWordIndex = line.words.lastIndex(where: { $0.time <= playhead })
+                    HStack(spacing: 0) {
+                        ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
+                            let isWordCurrent = currentWordIndex == wordIndex
+                            Text(store.displayText(word.text))
+                                .font(look.font(size: size, weight: isWordCurrent ? .bold : .semibold))
+                                .foregroundStyle(isWordCurrent ? wordLit : dimmed)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
                     .font(look.font(size: size, weight: isCurrent ? .bold : .semibold))

@@ -239,13 +239,14 @@ struct MusicSkinLyrics: View {
             // lines still wrap inside the panel.
             if now, synced, !line.words.isEmpty {
                 let sung = look.highlight ?? look.sung(lit)
-                let playhead = player.currentTime + store.timeOffset
-                line.words.reduce(Text("")) { text, word in
-                    text + Text(store.displayText(word.text))
-                        .foregroundStyle(word.time <= playhead ? sung : dim)
+                AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
+                    line.words.reduce(Text("")) { text, word in
+                        text + Text(store.displayText(word.text))
+                            .foregroundStyle(word.time <= playhead ? sung : dim)
+                    }
+                    .font(look.font(size: currentSize * look.scale, weight: .semibold))
+                    .lineLimit(2)
                 }
-                .font(look.font(size: currentSize * look.scale, weight: .semibold))
-                .lineLimit(2)
             } else {
                 Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
                     .font(look.font(size: (now ? currentSize : size) * look.scale, weight: now ? .semibold : .regular))
