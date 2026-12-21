@@ -1720,9 +1720,11 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
 @available(iOS 26.1, *)
 private struct AlohaClassicAccessoryContent: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     let player: PlayerViewModel
     var body: some View {
-        PlayerBar(player: player, inline: placement == .inline, inAccessory: true)
+        PlayerBar(player: player, inline: placement == .inline, inAccessory: true,
+                  showsInlineTransport: orientation.isWidePortrait)
             .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
     }
 }
@@ -1735,10 +1737,12 @@ private struct AlohaMiniAccessoryContent: View {
     /// placement nil counts as inline
     /// (NowPlayingPresentation.swift:45-51).
     @ObservedObject private var ink = AlohaTabBarInk.shared
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     let player: PlayerViewModel
     var body: some View {
         AlohaCoverFlowMiniPlayer(player: player,
             presentation: (placement.map { $0 == .inline } ?? true) ? .inlineAccessory : .bottomAccessory,
-            ink: ink.color)
+            ink: ink.color,
+            showsInlineTransport: orientation.isWidePortrait)
     }
 }

@@ -6060,6 +6060,11 @@ struct PlayerBar: View {
     /// App/MusicPlayerViews.swift:27-29 vs
     /// App/MusicMiniPlayer.swift:173-182).
     var inAccessory = false
+    /// Jack 2026-12-21: Duo inner portrait inline
+    /// accessory shows prev/next too (inline metrics
+    /// kept, no Stop); phone inline stays play-only
+    /// (Yingxia App/MusicMiniPlayer.swift:79-83).
+    var showsInlineTransport = false
     private var floating: Bool { !inline && !inAccessory }
     private var coverSize: CGFloat { inline ? 28 : 34 }
     /// Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:33):
@@ -6150,6 +6155,17 @@ struct PlayerBar: View {
             .animation(.easeInOut(duration: 0.35), value: player.currentCoverURL)
 
             Group {
+                if inline, showsInlineTransport {
+                    Button {
+                        player.previousTrack()
+                    } label: {
+                        Image(systemName: "backward.fill")
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.string("player.previous"))
+                }
                 // Yingxia `MusicMiniPlayer` (`App/MusicMiniPlayer.swift:76-81`): failure
                 // first (retry), then resolving-and-not-playing (spinner), then play/pause.
                 if player.errorKey != nil {
@@ -6180,7 +6196,7 @@ struct PlayerBar: View {
                 // Next and Stop exist only in the floating
                 // form (App/MusicMiniPlayer.swift:79-83);
                 // inline keeps play/pause (or retry/spinner).
-                if !inline {
+                if !inline || showsInlineTransport {
                     Button {
                         player.nextTrack()
                     } label: {
@@ -6190,6 +6206,7 @@ struct PlayerBar: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canAdvance)
+                    if !inline {
                     // Closes the strip without opening Now Playing
                     // first; playback stops (the resume point stays).
                     Button {
@@ -6202,6 +6219,7 @@ struct PlayerBar: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    }
                 }
             }
             .font(.title3)

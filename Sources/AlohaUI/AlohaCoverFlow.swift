@@ -293,6 +293,11 @@ final class AlohaLandscapeState: ObservableObject {
     /// inner display is isWideScreen, so inner and
     /// ordinary phones never narrow.
     @Published private(set) var isDuoOuterLandscape = false
+    /// Duo inner display in portrait (Jack 2026-12-21):
+    /// regular/regular at inner width (>=600pt), not
+    /// landscape. The minimized tab bar's inline accessory
+    /// has room for prev/next there, unlike a phone.
+    @Published private(set) var isWidePortrait = false
     private var observers: [NSObjectProtocol] = []
     private var refreshToken = 0
 
@@ -341,6 +346,13 @@ final class AlohaLandscapeState: ObservableObject {
             && (430...500).contains(bounds.height)
         if duoOuter != isDuoOuterLandscape {
             isDuoOuterLandscape = duoOuter
+        }
+        let widePortrait = !landscape
+            && traits.horizontalSizeClass == .regular
+            && traits.verticalSizeClass == .regular
+            && bounds.width >= 600
+        if widePortrait != isWidePortrait {
+            isWidePortrait = widePortrait
         }
         #endif
     }
@@ -3645,6 +3657,15 @@ struct AlohaCoverFlowMiniPlayer: View {
     /// bar titles' colour (`AlohaTabBarInk`); nil follows
     /// the scheme, as the drawn-glass forms do.
     var ink: Color? = nil
+    /// Jack 2026-12-21: Duo inner portrait, tab bar
+    /// minimized — the inline accessory is wide enough
+    /// for prev/next, so they stay (inline metrics kept;
+    /// Coda GlassTabBar.swift:274,285 hides them inline
+    /// on a phone, where there is no room).
+    var showsInlineTransport = false
+    private var showsTransport: Bool {
+        !presentation.isInline || showsInlineTransport
+    }
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     /// Duo outer landscape only (Jack 2026-12-21):
     /// the three transport buttons' spacing tightens
@@ -3668,7 +3689,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                     "\($0.title)，\($0.displayArtist ?? "")"
                 } ?? L.string("coda.notPlaying"))
                 .accessibilityHint(L.string("coda.openNowPlayingHint"))
-            if !presentation.isInline {
+            if showsTransport {
                 // Coda disables prev/next only in FM mode
                 // (GlassTabBar.swift:276,287), which Aloha
                 // has no form of; at a queue end they stay
@@ -3694,7 +3715,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                     }
                 }
             }
-            if !presentation.isInline {
+            if showsTransport {
                 transport("forward.fill", label: L.string("player.next")) {
                     player.nextTrack()
                 }
