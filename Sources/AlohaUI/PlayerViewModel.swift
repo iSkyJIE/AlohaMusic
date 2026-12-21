@@ -216,7 +216,7 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
     static func claimed(_ claim: String?) -> AlohaExpectedQualityLevel? {
         guard let claim else { return nil }
         let text = claim.lowercased()
-        if text.contains("master") || text.contains("母带") { return .master }
+        if text.contains("master") || text.contains("母带") { return .master } // jymaster too
         if text.contains("hires") || text.contains("hi-res") || text.contains("24bit") { return .hires }
         if text.contains("lossless") || text.contains("flac") || text.contains("alac")
             || text.contains("wav") || text == "999" { return .lossless }
@@ -4091,21 +4091,92 @@ public final class PlayerViewModel {
         // route — grey line only when truly no match.
         let knownExt = Set(groups.filter { $0.platform == .ext }
             .flatMap(\.providers))
-        for platform in AlohaPluginManager.shared.browsingPlatforms
-        where !knownExt.contains("plugin:\(platform.provider)")
-            && platform.provider != "youtube" {
-            guard platformTierTrackID == track.videoId else { return }
-            let keyword = [track.title, track.artist ?? ""]
-                .filter { !$0.isEmpty }.joined(separator: " ")
-            guard let songs = try? await AlohaPluginManager.shared
-                    .searchSongs(provider: platform.provider,
-                                 keyword: keyword, limit: 10),
-                  let match = AlohaPluginStreamProvider.bestMatch(songs, track: track)
-            else { continue }
+        // Match browsing platforms in parallel (Coda
+        // loadPlatforms task group, PlaybackSourcePicker
+        // .swift:368-390): serial searches made the
+        // sheet crawl before any tier showed.
+        let toMatch = AlohaPluginManager.shared.browsingPlatforms.filter {
+            !knownExt.contains("plugin:\($0.provider)") && $0.provider != "youtube"
+        }
+        let keyword = [track.title, track.artist ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        let matched = await withTaskGroup(
+            of: (String, AlohaPluginSong?).self
+        ) { group in
+            for platform in toMatch {
+                group.addTask {
+                    let songs = try? await AlohaPluginManager.shared
+                        .searchSongs(provider: platform.provider,
+                                     keyword: keyword, limit: 10)
+                    return (platform.provider,
+                            songs.flatMap { AlohaPluginStreamProvider.bestMatch($0, track: track) })
+                }
+            }
+            var out: [(String, AlohaPluginSong?)] = []
+            for await pair in group { out.append(pair) }
+            return out
+        }
+        guard platformTierTrackID == track.videoId else { return }
+        for (provider, match) in matched {
+            guard let match else { continue }
             AlohaPluginSongRegistry.shared.remember([match])
             addGroup(platform: .ext,
-                     songID: platform.provider + "\u{1}" + match.id,
-                     providers: ["plugin:\(platform.provider)"])
+                     songID: provider + "\u{1}" + match.id,
+                     providers: ["plugin:\(provider)"])
+        }
+        // Fast path (Coda qualityOptions, Jack
+        // 2026-12-21): one plugin call returns the
+        // whole tier table, master included, for every
+        // platform in parallel — instant rows and best
+        // picks the highest （母带）. Groups answered
+        // this way skip tier-by-tier probing entirely;
+        // only groups with no plugin table probe below.
+        var tableDone: Set<String> = []
+        let tableGroups = groups
+        let tables = await withTaskGroup(
+            of: (Int, String, [AlohaExpectedQualityLevel]).self
+        ) { group in
+            for (index, entry) in tableGroups.enumerated() {
+                for provider in entry.providers where provider.hasPrefix("plugin:") {
+                    let sourceID = String(provider.dropFirst("plugin:".count))
+                    group.addTask { @MainActor in
+                        guard let platform = AlohaPluginManager.shared
+                                .platform(forSource: sourceID) else {
+                            return (index, provider, [])
+                        }
+                        let bareID = entry.platform == .ext
+                            ? String(entry.songID.split(separator: "\u{1}", maxSplits: 1).last ?? "")
+                            : entry.songID
+                        let song = AlohaPluginSongRegistry.shared
+                            .song(provider: sourceID, id: bareID)
+                            ?? AlohaPluginSong(
+                                id: bareID, title: track.title,
+                                artists: track.artist ?? "",
+                                album: track.album ?? "", coverURL: nil,
+                                duration: track.durationSeconds ?? 0,
+                                fee: 0, data: [:], provider: sourceID)
+                        let levels = await platform.qualityOptionLevels(song: song)
+                            .compactMap { AlohaExpectedQualityLevel.claimed($0) }
+                        return (index, provider, levels)
+                    }
+                }
+            }
+            var out: [(Int, String, [AlohaExpectedQualityLevel])] = []
+            for await triple in group { out.append(triple) }
+            return out
+        }
+        guard platformTierTrackID == track.videoId else { return }
+        for (index, provider, levels) in tables where !levels.isEmpty {
+            let entry = groups[index]
+            tableDone.insert("\(entry.platform.rawValue)|\(entry.songID)")
+            for level in levels {
+                let answer = PlatformTierAnswer(
+                    provider: provider, platform: entry.platform,
+                    songID: entry.songID, level: level)
+                if !platformTierAnswers.contains(where: { $0.id == answer.id }) {
+                    platformTierAnswers.append(answer)
+                }
+            }
         }
         // The playing channel first in its group, so the
         // playing tier is confirmed before the rest.
@@ -4123,7 +4194,7 @@ public final class PlayerViewModel {
             (.standard, .standard), (.higher, .higher),
             (.exhigh, .high), (.lossless, .losslessPreferred),
         ]
-        for group in groups {
+        for group in groups where !tableDone.contains("\(group.platform.rawValue)|\(group.songID)") {
             let providers = group.providers.sorted {
                 ($0 == playingProvider ? 0 : 1) < ($1 == playingProvider ? 0 : 1)
             }

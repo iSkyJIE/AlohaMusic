@@ -145,6 +145,30 @@ final class AlohaScriptPlatform: ObservableObject {
 
     static func mapped(_ error: AlohaPluginError) -> Error { error }
 
+    /// One call, whole tier table (Coda
+    /// ScriptPlatform+Capabilities.swift:438-445
+    /// `qualityOptions`): the plugin lists every tier
+    /// this song has, master included, instead of the
+    /// host probing tier by tier. No member: the
+    /// registration's declared `qualities`. Restricted
+    /// tiers are dropped so best never picks a locked
+    /// row. Raw Coda quality strings out.
+    func qualityOptionLevels(song: AlohaPluginSong) async -> [String] {
+        func levels(_ items: [AlohaJSONValue]) -> [String] {
+            items.compactMap { item in
+                if item["restriction"]?.string != nil { return nil }
+                return item["actual"]?.string ?? item["quality"]?.string ?? item.string
+            }
+        }
+        guard has("playback.audio@1", "qualityOptions") else {
+            return levels(registration.value("playback.audio@1", "qualities")?.array ?? [])
+        }
+        guard let value = try? await call(
+            "playback.audio@1", "qualityOptions", AlohaPluginModels.json(song))
+        else { return [] }
+        return levels(value.array ?? value["items"]?.array ?? value["options"]?.array ?? [])
+    }
+
     // MARK: - Descriptor (ScriptPlatform.swift:121-233, Aloha-shaped)
 
     private static let features: [(capability: String, member: String, features: [String])] = [
