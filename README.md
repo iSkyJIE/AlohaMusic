@@ -5,7 +5,7 @@
 <h1 align="center">Aloha</h1>
 
 <p align="center">
-  一款 iOS 音乐播放器：映匣的音乐目录 + Coda 的沉浸界面。<br>
+  一款 iOS 音乐播放器：映匣的音乐目录 + Coda 的沉浸界面，两种风格一套应用。<br>
   <a href="README.en.md">English</a> · <a href="docs/ABOUT.md">About</a> · <a href="https://github.com/iSkyJIE/AlohaMusic/releases">下载</a>
 </p>
 
@@ -22,51 +22,126 @@
 </p>
 <p align="center"><sub>应用内可选的 9 套图标</sub></p>
 
+## 界面
+
+<p align="center">
+  <img src="docs/images/screenshots/music.jpg" width="260" alt="音乐">
+  <img src="docs/images/screenshots/recommend.jpg" width="260" alt="推荐">
+  <img src="docs/images/screenshots/explore.jpg" width="260" alt="探索">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/playlist.jpg" width="260" alt="歌单详情">
+  <img src="docs/images/screenshots/album.jpg" width="260" alt="专辑详情">
+  <img src="docs/images/screenshots/daily.jpg" width="260" alt="每日推荐">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/sources.jpg" width="260" alt="来源与账号">
+  <img src="docs/images/screenshots/settings.jpg" width="260" alt="设置">
+  <img src="docs/images/screenshots/report.jpg" width="260" alt="听歌报告">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/appearance.jpg" width="260" alt="外观与标签栏">
+  <img src="docs/images/screenshots/themes.jpg" width="260" alt="配色主题">
+  <img src="docs/images/screenshots/tabbar.jpg" width="260" alt="编辑标签栏">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/player-minimal.jpg" width="260" alt="简约播放器">
+  <img src="docs/images/screenshots/player-vinyl.jpg" width="260" alt="唱机播放器">
+  <img src="docs/images/screenshots/player-white.jpg" width="260" alt="白色唱机播放器">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/player-card.jpg" width="260" alt="卡片播放器">
+  <img src="docs/images/screenshots/player-classic.jpg" width="260" alt="经典播放器">
+  <img src="docs/images/screenshots/more.jpg" width="260" alt="更多">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/playback.jpg" width="260" alt="播放设置">
+  <img src="docs/images/screenshots/loading.jpg" width="260" alt="加载动画">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/coverflow.jpg" width="820" alt="Cover Flow 横屏宽屏">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/coverflow-library.jpg" width="820" alt="音乐库 Cover Flow 横屏宽屏">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/wide-recommend.jpg" width="820" alt="推荐横屏宽屏">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/wide-music.jpg" width="820" alt="音乐横屏宽屏">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/wide-queue.jpg" width="820" alt="播放队列横屏宽屏">
+</p>
+
 ## Aloha 是什么
 
-Aloha 是一款为 iPhone（含 iPhone Duo 折叠屏的内屏 / 外屏、分屏多任务）打造的音乐播放器。它把两套开源项目的长处合在一起：
+Aloha 是一款为 iPhone 打造的音乐播放器，含 iPhone Duo 折叠屏的内屏 / 外屏与分屏多任务。它把两套开源项目的长处合在一起，逐项对照源码移植，不自创界面：
 
-- **音乐本身按映匣**：搜索、排行榜、推荐歌单、新碟上架、歌词与歌单导入，目录在应用内，后续更新跟随映匣源码同步。
-- **沉浸界面按 Coda**：推荐 / 探索、Cover Flow、听歌报告、音乐库、简约播放器、沉浸迷你条与宽屏底栏，逐项对照 Coda 源码移植。
+- **音乐本身按映匣**：搜索、排行榜、推荐歌单、新碟上架、歌手与专辑页、歌词与歌单导入，目录在应用内，后续更新跟随映匣源码同步。这套界面叫「默认」风格。
+- **沉浸界面按 Coda**：推荐 / 探索、Cover Flow、听歌报告、音乐库、简约播放器、沉浸迷你条与宽屏底栏。这套界面叫「沉浸」风格。
 
-在线内容需要先在「来源与账号」里添加来源并登录，才能搜索和播放。
+两种风格在设置里一键切换，迷你条、全局搜索、专辑与歌单详情随风格走；配色主题、图标、播放器在两种风格下都生效。在线内容需要先在「来源与账号」里添加来源并登录，才能搜索和播放；本地文件、服务器与网盘里的音乐不受影响。
 
 ## 功能
 
 ### 音乐与搜索
 
-- 搜索、排行榜、推荐歌单、新碟上架、歌手与专辑页
-- 全局搜索分风格：沉浸用探索搜索独立页，经典用映匣全局搜索
-- 粘贴任意公开播放列表链接直接播；公开歌单可收藏
-- 歌单导入、我的歌单、我喜欢的歌曲、专辑和歌单收藏、已缓存
-- 歌词（逐字 / 翻译 / 罗马音视来源而定）、评论、听歌报告、音乐库
+- 搜索、排行榜、推荐歌单、新碟上架、歌手与专辑页，货架横向滚动
+- 全局搜索分风格：沉浸用探索搜索独立页（综合全量，点推荐词直接搜索），默认用映匣全局搜索；全局 / 探索 / 音乐页三处搜索状态互不干扰
+- 「我的资料库」分组：喜欢、专辑和歌单、艺人、我的歌单、播客、MV、已缓存、服务器、本地音乐收进一组，可折叠
+- 播客整页：搜索、订阅、续播、待播清单与节目页
+- MV 页与最新 MV 货架：点一首歌直接打开它的 MV，多路查找，连不上才弹窗说明
+- 粘贴任意公开播放列表链接即可收藏与播放，YouTube 公开列表直连即点即播，连不通才按歌名匹配音源兜底
+- 歌单导入、我的歌单、我喜欢的歌曲、专辑和歌单收藏、已缓存；沉浸风格有已下载页，左下下载按钮进入已缓存的歌曲页面
+- 歌词逐字高亮、翻译与罗马音（视来源而定）、锁屏歌词、TTML 在线歌词；评论；听歌报告（周 / 月 / 年 / 全部，趋势图与分享卡片）；音乐库按最近排列
 
 ### 来源与账号
 
-- 自定义音源：导入多少用多少，接自动更新；推荐音源渠道可开关、填密钥
-- 播放顺序可拖拽排序，每个源可单独标记「有损优先」；全应用共用同一套音源解析
-- 歌曲缓存边播边写，HLS 分片缓存；下载、音质选择、音源优选
-- 网盘：扫码 / 网页 / 短信登录，浏览与播放；隐藏未登录的网盘，文件可置顶 / 收藏
+- 自定义音源导入多少用多少，接自动更新；推荐音源渠道可开关、填密钥，每个源可单独标记「有损优先」
+- 洛雪音源联动：安装默认音源时，收录的洛雪音源自动装进洛雪自定义源列表（默认启用一部分，其余手动开启）；洛雪页有「检测延迟」按钮，标题后显示延迟毫秒或检测失败
+- 播放顺序可拖拽排序；全应用共用同一套音源解析，搜索、播放、下载、预载都走同一条链
+- 音质与音源优选联动：调音质同步 Wi-Fi / 蜂窝两条滑杆，调任一滑杆同步另一条与全局音质；播放器音质徽章直达音源优选页
+- 歌曲缓存边播边写，HLS 分片缓存；下载与已缓存管理
+- 网盘：扫码 / 网页 / 短信登录，浏览与播放，隐藏未登录的网盘，文件可置顶 / 收藏
 - 服务器与本地文件：添加服务器浏览播放；本机文件、导入文件夹、从照片选视频播音频
+- iCloud 同步、备份与恢复、存储空间明细
 
 ### 界面与播放器
 
-- 两种风格：沉浸（Coda 元素）/ 经典（映匣元素），迷你条、全局搜索、专辑歌单详情随风格切换
-- 五套播放器皮肤，含 Coda 简约播放器（横屏左封面控制器、右歌词，背景随旋律缓缓流动）
-- 20 套配色主题全应用统一，主题色只点缀选中 / 高亮；加载动画（圆点 / 经典）跟随设置并染主题色
-- 两套图标：Kubai 动图图标（点按动一次）与系统图标，全应用生效
-- iPhone Duo 适配：内屏展开横屏用宽屏底栏（自适应胶囊播放器、歌词 / 队列面板、AirPlay），分屏按窗口宽高切换底栏
-- 桌面小组件两种（映匣形 + 封面沉浸形），小 / 中 / 大都有控制器
-- AutoMix 智能混音（BeatNet 节拍分析 + EQ 低频交换，iOS 18+）
-- 五种界面语言：English / 简体中文 / 繁體中文 / 日本語 / 한국어，来源内容文字跟随界面语言
+- 两种风格：沉浸（Coda 元素）/ 默认（映匣元素）；20 套配色主题全应用统一，正常文字与图标走主 / 次色，主题色只点缀选中与高亮，点选即时生效
+- 五套播放器皮肤：简约（横屏左封面控制器、右歌词，背景随旋律缓缓流动，失败时顶部显示真实原因）、唱机、白色唱机、卡片、经典；播放器样式在项目设置与音乐设置两处同步
+- AutoMix 智能混音：BeatNet 节拍分析 + EQ 低频交换接下一首（iOS 18+，低版本走 onset 兜底）
+- 两套图标：Kubai 动图图标（平时静止，点按动一次）与系统图标，全应用生效
+- 编辑标签栏（显示哪些标签及顺序）、启动页面、标签栏标签与滚动收起
+- 加载动画走设置：圆点（多种图案与参数可调）/ 经典，染配色主题色；骨架占位同为主题淡色
+- 五种界面语言：English / 简体中文 / 繁體中文 / 日本語 / 한국어，来源内容文字跟随界面语言，简繁可自动转换
 
-## 安装
+### 桌面小组件与 Duo
 
-到 [Releases](https://github.com/iSkyJIE/AlohaMusic/releases) 下载最新正式版。未签名包，用 LiveContainer、TrollStore（巨魔）或 AltStore / SideStore 等侧载工具安装。已装 TrollStore 时应用内更新可自动安装。
+- 桌面小组件两种：映匣形 + 封面沉浸形，小 / 中 / 大都有播放控制器；封面形优先显示人脸，冷启动与退后台都会发布正在播放
+- iPhone Duo 适配：内屏展开横屏用 Coda 宽屏底栏——自适应胶囊播放器、歌词 / 播放队列面板原地切换、队列拖拽排序与删除、AirPlay 设备钮；Cover Flow 宽屏翻页
+- 分屏多任务按窗口宽高切换底栏形态，不看设备方向；外屏与窄窗保持手机形态
+- 简约播放器左下设备图标按系统实际输出路由显示（扬声器 / 耳机 / AirPlay 等），点按打开系统路由选择
 
-系统要求：iOS 17 或更高。桌面小组件需要直接安装（LiveContainer 里的客体应用不会出现小组件），且签名须给扩展授予 App Group。
+## 下载安装
 
-## 借鉴与使用的源码
+到 [Releases](https://github.com/iSkyJIE/AlohaMusic/releases) 下载最新正式版的 IPA。包未签名，用 LiveContainer、TrollStore（巨魔）或 AltStore / SideStore 等侧载工具安装；已装 TrollStore 时应用内更新可自动安装。
+
+系统要求：iOS 17 或更高。桌面小组件需要直接安装 IPA（LiveContainer 里的客体应用不会出现小组件），且签名须给扩展授予 App Group。构建需要 Xcode 27 / SDK 27.2+（iPhone Duo 适配），开发走 `dev` 分支，真机验收后才合并 `main` 发正式版。
+
+## 借鉴与致谢
 
 Aloha 站在开源项目的肩膀上。逐项列清用了什么、什么许可证、链接在哪；应用内「设置 → 关于 → 开源许可」是同一份清单。
 
@@ -74,8 +149,8 @@ Aloha 站在开源项目的肩膀上。逐项列清用了什么、什么许可�
 
 | 项目 | 用了什么 | 许可证 |
 | --- | --- | --- |
-| [jo32/tvbox-silicon](https://github.com/jo32/tvbox-silicon)（映匣） | Aloha 本身的音乐：内容目录（搜索、货架、歌词、导入）、经典风格界面与迷你条、来源与账号页、Kubai 图标素材与动图 strip、网盘登录与浏览 | GPL-3.0 |
-| [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) | 沉浸风格全套：推荐 / 探索、Cover Flow、听歌报告、音乐库、简约播放器、沉浸迷你条与宽屏底栏、AutoMix、关于 / 更新 / 存储页 | AGPL-3.0-or-later |
+| [jo32/tvbox-silicon](https://github.com/jo32/tvbox-silicon)（映匣） | Aloha 本身的音乐：内容目录（搜索、货架、歌词、导入）、默认风格界面与迷你条、我的资料库分组与播客、来源与账号页、Kubai 图标素材与动图 strip、网盘登录与浏览 | GPL-3.0 |
+| [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) | 沉浸风格全套：推荐 / 探索、Cover Flow、听歌报告、音乐库、已下载页、简约播放器、沉浸迷你条与宽屏底栏、AutoMix、关于 / 更新 / 存储页 | AGPL-3.0-or-later |
 | [kubai087/kubai-icons](https://github.com/kubai087/kubai-icons) | Kubai 图标的图层定义与 hover 动效：映匣未带 strip 的 40 个图标按映匣的方法从上游捕获动图 strip | MIT |
 | [mjhydri/BeatNet](https://github.com/mjhydri/BeatNet) | AutoMix 的节拍 / 小节分析模型 `BeatNetBDA.mlmodelc`（经 MeloX 转 Core ML、随 Coda 引入，权重未改；说明见 `Resources/BeatNet/BeatNet.md`） | CC BY 4.0 |
 | [youshen2/MeloX](https://github.com/youshen2/MeloX) | BeatNet 的 Core ML 转换与 AutoMix 分析器适配（经 Coda 引入） | GPL-3.0-only |
@@ -92,12 +167,6 @@ Aloha 站在开源项目的肩膀上。逐项列清用了什么、什么许可�
 
 内容权利归各自权利人。Aloha 与上述项目作者无隶属关系。
 
-## 构建
-
-- Xcode 27 / SDK 27.2+（iPhone Duo 适配需要），部署目标 iOS 17
-- 正式版在 Releases 发布
-- 开发走 `dev` 分支，真机验收后才合并 `main` 发正式版
-
-## 许可证
+## 许可
 
 Aloha 以 [GNU AGPL v3.0](LICENSE) 发布。映匣部分遵循 GPL-3.0，Coda 部分遵循 AGPL-3.0-or-later，BeatNet 模型遵循 CC BY 4.0，其余项目见上表各自许可证。
