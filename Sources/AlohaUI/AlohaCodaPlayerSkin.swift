@@ -711,10 +711,12 @@ struct CodaPlayerSkinView: View {
 
     private func portrait(size: CGSize) -> some View {
         let isNarrow = size.width < 600
-        let inset: CGFloat = isNarrow ? 24 : min(72, size.width * 0.06)
+        let inset: CGFloat = isNarrow ? 24 : min(32, size.width * 0.04)
         let width = max(0, min(size.width - inset * 2, 960))
-        let controlsWidth = UIDevice.current.userInterfaceIdiom == .pad
-            ? width : max(0, min(width - 16, 420))
+        // Jack 2026-12-21: portrait fills the width — header,
+        // lyrics and controls share one width, no 420 cap
+        // leaving the right side empty on Duo inner portrait.
+        let controlsWidth = width
         let metrics = Metrics(width: controlsWidth)
         let lyricsVisible = !showsArtwork && lyricsEntrancePresented
         // The page behind the artwork stays mounted during the
@@ -1108,7 +1110,7 @@ struct CodaPlayerSkinView: View {
         let controlsWidth = plan.controlsWidth
         let trackHeight = 7 * min(1.1, plan.scale)
         let metadataScale = max(plan.scale, 0.85) * metadataHeight / 56
-        return VStack(spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: plan.topPadding)
             landscapeArtwork(size: plan.coverSize)
                 .accessibilityIdentifier("splitPlayerArtwork")
@@ -1156,7 +1158,8 @@ struct CodaPlayerSkinView: View {
                 .accessibilityIdentifier("splitPlayerLeftFooter")
             }
         }
-        .frame(width: columnWidth)
+        .padding(.leading, 16)
+        .frame(width: columnWidth, alignment: .leading)
     }
 
     /// Lyrics annotation buttons (:1023-1063): translation
@@ -1644,7 +1647,7 @@ struct CodaPlayerSkinView: View {
     /// none of; at the queue ends the actions are no-ops.
     private func transport(width: CGFloat, height: CGFloat,
                            maxGlyphScale: CGFloat = 1) -> some View {
-        let glyph = min(maxGlyphScale, width / 280)
+        let glyph = min(1.45, max(maxGlyphScale, width / 340))
         return HStack(spacing: 0) {
             transportButton(icon: "shuffle", label: L.string("nowplaying.shuffle"),
                             size: 17 * glyph, width: width / 5, height: height,
@@ -4741,7 +4744,7 @@ private struct AlohaSplitColumnPlan: Equatable {
 
         self.geometry = AlohaSplitGeometry(
             size: size, reservedLeftHeight: 0, handleToContentSpacing: 16,
-            fixedHorizontalInset: max(minimumInset, (half - coverSize) * 0.5))
+            fixedHorizontalInset: 24)
         self.coverSize = coverSize
         self.scale = s
         self.metadataHeight = metadataHeight * s
@@ -4758,9 +4761,12 @@ private struct AlohaSplitColumnPlan: Equatable {
         self.showsLeftFooter = true
         // Compact controls span the left column, wider than
         // the height-limited cover; otherwise they match it.
-        self.controlsWidthValue = compact
-            ? max(0, half - 32)
-            : coverSize
+        // Jack 2026-12-21: controls span the left column
+        // (16pt each side) in every landscape, aligned with
+        // the cover's leading edge; progress, transport and
+        // footer share this width instead of the narrower
+        // height-limited cover width.
+        self.controlsWidthValue = max(0, half - 32)
     }
 }
 
