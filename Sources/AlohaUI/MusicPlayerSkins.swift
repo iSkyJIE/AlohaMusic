@@ -380,10 +380,17 @@ struct GlassSkinView: View {
                         VStack(spacing: 0) {
                             // Jack 2026-12-20: control panel and
                             // lyrics up a little — song pane
-                            // 0.38 → 0.36 of the card.
-                            songPane(roomy: card.height > 560)
-                                .frame(height: card.height * 0.36)
-                            controlPane
+                            // 0.38 → 0.36 of the card. Landscape
+                            // (wide, short card): the stacked
+                            // panes left the lyrics box no height
+                            // at all, so no lyric line showed;
+                            // compact landscape compresses both
+                            // panes (song 0.33, tighter control
+                            // spacing) and shows current + next.
+                            let compact = canvas.width > canvas.height && card.height < 560
+                            songPane(roomy: card.height > 560, compact: compact)
+                                .frame(height: card.height * (compact ? 0.33 : 0.36))
+                            controlPane(compact: compact)
                         }
                         .frame(width: card.width, height: card.height)
                         .glassSurface(lensTint, in: RoundedRectangle(cornerRadius: 34, style: .circular))
@@ -540,7 +547,7 @@ struct GlassSkinView: View {
 
     /// The song pane (Yingxia `MusicGlassPhone.songPane`): the
     /// clear glass over the scene.
-    private func songPane(roomy: Bool) -> some View {
+    private func songPane(roomy: Bool, compact: Bool = false) -> some View {
         let ink = glassLook.tokens.ink
         let next = player.upNextTracks.first
         return VStack(alignment: .leading, spacing: 0) {
@@ -565,16 +572,16 @@ struct GlassSkinView: View {
                     .offset(x: 5, y: -8)
             }
             Text(player.currentTrack?.title ?? "")
-                .font(.system(size: 26, weight: .bold))
+                .font(.system(size: compact ? 22 : 26, weight: .bold))
                 .lineLimit(roomy ? 2 : 1)
                 .minimumScaleFactor(0.7)
                 .glassInk(ink)
             Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
-                .font(.system(size: 16))
+                .font(.system(size: compact ? 14 : 16))
                 .glassInk(ink, secondary: true)
                 .lineLimit(1)
-                .padding(.top, 4)
-            VStack(alignment: .leading, spacing: 7) {
+                .padding(.top, compact ? 2 : 4)
+            VStack(alignment: .leading, spacing: compact ? 4 : 7) {
                 if let errorKey = player.errorKey {
                     infoRow("exclamationmark.triangle", L.string(errorKey), ink: ink)
                 } else if player.isResolving {
@@ -589,8 +596,8 @@ struct GlassSkinView: View {
                     infoRow("info.circle", credit, ink: ink)
                 }
             }
-            .padding(.top, 12)
-            Spacer(minLength: 8)
+            .padding(.top, compact ? 4 : 12)
+            Spacer(minLength: compact ? 2 : 8)
             Button { showsQueue = true } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "list.bullet")
@@ -609,14 +616,14 @@ struct GlassSkinView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .glassInk(ink, secondary: true)
                 }
-                .frame(height: 30)
+                .frame(height: compact ? 26 : 30)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 24)
-        .padding(.top, 22)
-        .padding(.bottom, 12)
+        .padding(.top, compact ? 10 : 22)
+        .padding(.bottom, compact ? 4 : 12)
     }
 
     private func infoRow(_ symbol: String, _ text: String, ink: LiquidGlassInk) -> some View {
@@ -633,7 +640,7 @@ struct GlassSkinView: View {
     }
 
     /// The dark panel (Yingxia `MusicGlassPhone.controlPane`).
-    private var controlPane: some View {
+    private func controlPane(compact: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
                 // Jack 2026-12-20: the big red time becomes
@@ -641,7 +648,7 @@ struct GlassSkinView: View {
                 // (`StudioTimeView`; this skin forces dark, so
                 // the palette resolves white/grey). No theme
                 // colour here, as Studio's clock has none.
-                StudioTimeView(seconds: player.currentTime, size: 40)
+                StudioTimeView(seconds: player.currentTime, size: compact ? 32 : 40)
                 Spacer(minLength: 12)
                 LikeCurrentButton(player: player, size: 17, frame: 38,
                                   on: player.themeAccent, off: .white.opacity(0.8)) {
@@ -649,9 +656,9 @@ struct GlassSkinView: View {
                 }
             }
             SeekBar(player: player)
-                .padding(.top, 4)
+                .padding(.top, compact ? 2 : 4)
             transport
-                .padding(.top, 8)
+                .padding(.top, compact ? 4 : 8)
             // The system volume, as the side buttons set it
             // (Yingxia `MusicGlassPhone.volume`,
             // `App/MusicPlayerSkins.swift:1215-1222` at 903fe33).
@@ -670,7 +677,7 @@ struct GlassSkinView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.6))
             }
-            .padding(.top, 10)
+            .padding(.top, compact ? 6 : 10)
             // The rest of the panel: the lyrics, fading out at
             // the foot rather than cut (Yingxia
             // `App/MusicPlayerSkins.swift:1130-1140`).
@@ -681,18 +688,22 @@ struct GlassSkinView: View {
             // showed. Dim is deeper (0.68 → 0.45) so sung
             // words read against unsung, and the foot fade
             // starts later (0.7 → 0.85).
-            MusicSkinLyrics(player: player, lines: 4, before: 1, size: 15, currentSize: 18,
+            // Compact landscape: current + next only
+            // (lines 2, before 0), no foot fade, so both
+            // lines sit fully inside the short card.
+            MusicSkinLyrics(player: player, lines: compact ? 2 : 4, before: compact ? 0 : 1,
+                            size: compact ? 14 : 15, currentSize: compact ? 17 : 18,
                             lit: .white, dim: .white.opacity(0.45), empty: L.string("lyrics.none"))
                 .shadow(color: .black.opacity(0.7), radius: 4)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).minY } action: { lyricsTop = $0 }
-                .padding(.top, 10)
+                .padding(.top, compact ? 6 : 10)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
                 .clipped()
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                .mask(LinearGradient(stops: [.init(color: .black, location: compact ? 1 : 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         }
         .padding(.horizontal, 24)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+        .padding(.top, compact ? 8 : 14)
+        .padding(.bottom, compact ? 8 : 10)
         .foregroundStyle(.white)
         .tint(.white)
         .environment(\.colorScheme, .dark)
