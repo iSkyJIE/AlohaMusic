@@ -101,9 +101,10 @@ final class LyricsParsingTests: XCTestCase {
     }
 
     func testFillingWordTimings() {
-        // A word-timed lyric: plain lines get synthesized words
-        // spread to the next line; credits stay plain; a wholly
-        // plain lyric is untouched.
+        // Synced lines always get synthesized words spread to
+        // the next line (Jack 2026-12-21: no whole-line
+        // fallback), even a wholly plain lyric or a line that
+        // reads like a credit.
         let lyrics = Lyrics(lines: [
             LyricLine(time: 10, text: "故事", words: [LyricWord(time: 10, text: "故")]),
             LyricLine(time: 14, text: "小黄花"),
@@ -112,9 +113,9 @@ final class LyricsParsingTests: XCTestCase {
         XCTAssertEqual(lyrics.lines[1].words.map(\.text), ["小", "黄", "花"])
         XCTAssertEqual(lyrics.lines[1].words.first?.time ?? -1, 14, accuracy: 0.01)
         XCTAssertLessThanOrEqual(lyrics.lines[1].words.last?.endTime ?? 99, 18)
-        XCTAssertTrue(lyrics.lines[2].words.isEmpty)
+        XCTAssertFalse(lyrics.lines[2].words.isEmpty)
         let plain = Lyrics(lines: [LyricLine(time: 10, text: "小黄花")], sourceLabel: "test")
-        XCTAssertTrue(plain.lines[0].words.isEmpty)
+        XCTAssertEqual(plain.lines[0].words.map(\.text), ["小", "黄", "花"])
     }
 
     func testTTMLPartlyUntimedKeepsWords() {

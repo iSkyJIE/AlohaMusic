@@ -307,10 +307,19 @@ public enum LyricParser {
     /// returned untouched — synthesis never invents a
     /// word-timed lyric out of LRC.
     public static func fillingWordTimings(_ lines: [LyricLine]) -> [LyricLine] {
-        guard lines.contains(where: { !$0.words.isEmpty }) else { return lines }
+        // Jack 2026-12-21: 逐字又回退整句。Two fallbacks caused
+        // it: a wholly plain synced lyric (mirror/cache race)
+        // got no synthesis at all, and any sung line containing
+        // " - " or an early colon read as a credit and stayed
+        // plain. Synced lines now always carry word timings;
+        // credits are already stripped at parse time. A single
+        // whole-line "word" is re-split too.
         return lines.enumerated().map { index, line in
-            guard line.words.isEmpty, !line.text.isEmpty,
-                  !isCredit(line.text) else { return line }
+            let wholeLineWord = line.words.count == 1
+                && line.words[0].text.count >= line.text.count - 1
+                && line.text.count > 4
+            guard line.words.isEmpty || wholeLineWord,
+                  !line.text.isEmpty else { return line }
             let characters = Double(line.text.count)
             let estimate = min(max(characters * 0.4, 1.2), 9)
             var end = line.time + estimate
