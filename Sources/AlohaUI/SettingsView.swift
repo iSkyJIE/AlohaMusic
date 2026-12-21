@@ -4851,7 +4851,7 @@ struct AlohaAppearancePage: View {
 /// primary, restored at Jack's request).
 enum AlohaAppIcon {
     static let choices: [(name: String?, art: String, titleKey: String)] = [
-        (nil, "IconArt-B", "settings.appearance.iconB"),
+        (nil, "AlohaIconArt-B", "settings.appearance.iconB") // Slim: same art as Kubai catalog AlohaIconArt-B; App catalog copy removed,
         ("AppIcon-A", "IconArt-A", "settings.appearance.iconA"),
         ("AppIcon-B", "IconArt-I", "settings.appearance.iconI"),
         ("AppIcon-C", "IconArt-C", "settings.appearance.iconC"),

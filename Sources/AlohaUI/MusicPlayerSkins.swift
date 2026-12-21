@@ -1632,17 +1632,26 @@ private struct StudioTurntableView: View {
         }
     }
 
-    /// A Figma layer PNG from this framework's bundle (the PNGs
-    /// are loose Resources in `AlohaPlugin.framework`,
-    /// added in 1.0.27). A missing asset falls back to the plain
-    /// `Image(name)` (main bundle), which draws nothing instead
-    /// of crashing.
+    /// A Figma layer picture from this framework's bundle (the
+    /// layers are loose Resources in `AlohaPlugin.framework`,
+    /// added in 1.0.27). Slim: VinylBase/VinylArm ship as HEIC
+    /// (q95, ~360 KB smaller); VinylNoise stays PNG (noise HEIC
+    /// was 5x larger). `UIImage(named:)` does not find loose
+    /// HEIC files, so load by path, HEIC first. A missing asset
+    /// falls back to the plain `Image(name)` (main bundle),
+    /// which draws nothing instead of crashing.
     private func vinylImage(_ name: String) -> Image {
         #if ALOHA_APP
         let bundle = Bundle.main
         #else
         let bundle = Bundle(for: AlohaPluginEntry.self)
         #endif
+        for ext in ["heic", "png"] {
+            if let path = bundle.path(forResource: name, ofType: ext),
+               let uiImage = UIImage(contentsOfFile: path) {
+                return Image(uiImage: uiImage)
+            }
+        }
         if let uiImage = UIImage(named: name, in: bundle, compatibleWith: nil) {
             return Image(uiImage: uiImage)
         }
