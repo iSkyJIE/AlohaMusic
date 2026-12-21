@@ -1066,7 +1066,9 @@ struct AlohaRootView: View {
                         // Duo inner landscape: lift clear
                         // of the Gnoix host main navigation
                         // bar (Jack 2026-12-21).
-                        bottomClearance: orientation.isWideScreen ? 64 : 0)
+                        bottomClearance: 64,
+                        trailingClearance: 88,
+                        solidBacking: true)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                     }
                     .ignoresSafeArea()
@@ -1240,6 +1242,22 @@ private struct AlohaHomeRouteDestination: View {
 
     @ViewBuilder
     var body: some View {
+        #if ALOHA_APP
+        destination
+        #else
+        destination.modifier(AlohaPluginGearModifier(shows: !isSettingsRoute))
+        #endif
+    }
+
+    private var isSettingsRoute: Bool {
+        switch route {
+        case .musicSettings, .settings: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private var destination: some View {
         switch route {
         case .more:
             #if ALOHA_APP
@@ -1607,6 +1625,7 @@ private struct AlohaPluginSectionDestination: View {
                              set: { AlohaPluginNavPathStore.shared.path = $0 }))
         }
         }
+        .modifier(AlohaPluginGearModifier(shows: tab != .settings))
         .onAppear {
             AlohaCoverFlowChrome.shared.setCurrent(shortcut)
             AlohaCoverFlowChrome.shared.setCurrentTab(tab)

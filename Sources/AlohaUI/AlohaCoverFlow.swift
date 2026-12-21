@@ -2170,6 +2170,13 @@ struct AlohaLandscapeChromeBar: View {
     /// clearance on the Duo inner landscape so this
     /// bar never overlaps it (Jack 2026-12-21).
     var bottomClearance: CGFloat = 0
+    /// Gnoix plugin only: keep clear of the host's
+    /// trailing navigation rail and paint a solid
+    /// backing so page content never shows through
+    /// the glass (Jack 2026-12-21 screenshot).
+    var trailingClearance: CGFloat = 0
+    var solidBacking = false
+    @Environment(\.colorScheme) private var barScheme
 
     /// `LandscapeChromeBar.sideInset`
     /// (GlassTabBar.swift:416-426): 52 with a home
@@ -2251,6 +2258,10 @@ struct AlohaLandscapeChromeBar: View {
             // narrower cells; inner/ordinary keep 10.
             let gap: CGFloat = (orientation.isDuoOuterLandscape || (usesAdaptivePlayer && effectiveWidth < 1100)) ? 6 : 10
             ZStack {
+                if solidBacking {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(barScheme == .dark ? Color.black.opacity(0.92) : Color.white.opacity(0.94))
+                }
                 // Layer 1 (:476-497).
                 HStack(spacing: gap) {
                     AlohaChromeCapsule(items: leadingItems,
@@ -2305,6 +2316,7 @@ struct AlohaLandscapeChromeBar: View {
         // 2026-12-15). sideInset itself stays for the
         // Cover Flow title/back button (:416-426).
         .padding(.horizontal, usesAdaptivePlayer ? 20 : 16)
+        .padding(.trailing, trailingClearance)
         .padding(.bottom, 12 + bottomClearance)
         .onChange(of: current) { _ in chosen = nil }
         .onChange(of: currentTab) { _ in chosenTab = nil }
@@ -2404,6 +2416,29 @@ struct AlohaSettingsGearToolbarModifier: ViewModifier {
         }
     }
 }
+
+#if !ALOHA_APP
+/// Plugin pushed pages get the same iOS auxiliary-bar
+/// gear (Jack 2026-12-21 未做全做）: applied at the
+/// three destination registrations (home routes,
+/// section pages, browse routes) so detail pages carry
+/// it too, not only roots. Settings pages pass
+/// shows: false. Nested value destinations inside a
+/// page still register their own toolbar — those keep
+/// whatever the page itself sets.
+struct AlohaPluginGearModifier: ViewModifier {
+    var shows = true
+    @ObservedObject private var store = AlohaPluginNavPathStore.shared
+    func body(content: Content) -> some View {
+        content.alohaSettingsGearToolbar(
+            shows: shows && !store.showSettings) {
+            store.settingsRoute = nil
+            store.settingsStartsAtMusic = false
+            store.showSettings = true
+        }
+    }
+}
+#endif
 
 extension View {
     func alohaSettingsGearToolbar(shows: Bool = true,

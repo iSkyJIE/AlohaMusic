@@ -3758,7 +3758,7 @@ public final class PlayerViewModel {
     /// (YouTube / own / local, or a resolver built without a
     /// prober) keeps the old behaviour: the next resolution asks
     /// that provider first and the track restarts.
-    public func chooseChannel(provider: String,
+    func chooseChannel(provider: String,
                               level: AlohaExpectedQualityLevel? = nil,
                               platform: MusicPlatform? = nil,
                               songID: String? = nil) {
@@ -4031,7 +4031,8 @@ public final class PlayerViewModel {
     /// land. Cached per track so reopening the sheet
     /// does not burn channel budgets again.
     func loadPlatformCatalogue() async {
-        guard let track = currentTrack else { return }
+        guard let current = currentTrack else { return }
+        var track = current
         if platformTierTrackID == track.videoId, platformTierLoadDone { return }
         if platformTierTrackID != track.videoId {
             platformTierTrackID = track.videoId
@@ -4047,6 +4048,15 @@ public final class PlayerViewModel {
             if platformTierTrackID == track.videoId { platformTierLoadDone = true }
         }
         let attemptsSnapshot = channelAttempts
+        // No-ID platforms: companion-match the song into
+        // the catalogs it lacks an ID for first, so those
+        // sections ask tiers too instead of grey-lining.
+        if [MusicPlatform.qq, .netease, .kuwo, .migu]
+            .contains(where: { track.allSongIDs[$0] == nil }),
+           let wider = await resolver.widenedTrack(track),
+           platformTierTrackID == track.videoId {
+            track = wider
+        }
         // Groups to ask: each catalog platform the song
         // has an ID for (its channels), plus each
         // extension platform serving the song (its own
@@ -4074,14 +4084,44 @@ public final class PlayerViewModel {
         for attempt in channelAttempts where attempt.platform == .ext {
             addGroup(platform: .ext, songID: attempt.songID, providers: [attempt.provider])
         }
+        // Browsing platforms the song is not from: match
+        // it there by title/artist (same pick playback's
+        // cross-platform fallback uses), remember the
+        // matched song, and ask its tiers on the .ext
+        // route — grey line only when truly no match.
+        let knownExt = Set(groups.filter { $0.platform == .ext }
+            .flatMap(\.providers))
+        for platform in AlohaPluginManager.shared.browsingPlatforms
+        where !knownExt.contains("plugin:\(platform.provider)")
+            && platform.provider != "youtube" {
+            guard platformTierTrackID == track.videoId else { return }
+            let keyword = [track.title, track.artist ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: " ")
+            guard let songs = try? await AlohaPluginManager.shared
+                    .searchSongs(provider: platform.provider,
+                                 keyword: keyword, limit: 10),
+                  let match = AlohaPluginStreamProvider.bestMatch(songs, track: track)
+            else { continue }
+            AlohaPluginSongRegistry.shared.remember([match])
+            addGroup(platform: .ext,
+                     songID: platform.provider + "\u{1}" + match.id,
+                     providers: ["plugin:\(platform.provider)"])
+        }
         // The playing channel first in its group, so the
         // playing tier is confirmed before the rest.
         let playingProvider = channelAttempts.first {
             if case .succeeded = $0.outcome { return true }
             return false
         }?.provider
+        // 较高 asked too (Jack 2026-12-21): the higher
+        // preference ranks nearest 192k
+        // (SourceResolver.swift:1081), so a real 192k
+        // answer lists as its own row; a 320k answer to
+        // the higher ask records at 极高 and the hunt
+        // continues, never relabelled.
         let tiers: [(AlohaExpectedQualityLevel, MusicQualityPreference)] = [
-            (.standard, .standard), (.exhigh, .high), (.lossless, .losslessPreferred),
+            (.standard, .standard), (.higher, .higher),
+            (.exhigh, .high), (.lossless, .losslessPreferred),
         ]
         for group in groups {
             let providers = group.providers.sorted {

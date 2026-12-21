@@ -523,6 +523,17 @@ public actor SourceResolver {
         self.timeout = selectionTimeout
     }
 
+    /// Companion lookup for 音源优选's tier table: a
+    /// platform the song has no ID for is searched by
+    /// title + first artist and joined only on a
+    /// same-recording match, so its section can ask
+    /// tiers instead of showing the grey line (Jack
+    /// 2026-12-21 未做全做）. Nil when nothing wider.
+    public func widenedTrack(_ track: PlaylistTrack) async -> PlaylistTrack? {
+        guard let companions else { return nil }
+        return await companions.find(track)
+    }
+
     /// A song that channels turned down only because their
     /// request budgets ran out plays once the budgets free up, a
     /// few seconds to a few minutes later. Skipping it, as before,

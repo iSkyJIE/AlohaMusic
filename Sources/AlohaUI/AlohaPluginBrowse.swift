@@ -2471,6 +2471,15 @@ private struct AlohaBrowseDestination: View {
 
     @ViewBuilder
     var body: some View {
+        #if ALOHA_APP
+        destination
+        #else
+        destination.modifier(AlohaPluginGearModifier())
+        #endif
+    }
+
+    @ViewBuilder
+    private var destination: some View {
         switch route {
         case .playlist(let playlist, let provider, let current):
             if let platform = platform(provider) {

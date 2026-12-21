@@ -8487,6 +8487,10 @@ struct AlohaSourcePickerSheet: View {
                 }
             }
             .task {
+                // Membership badge data: ask every signed-in
+                // platform for its profile on open (Coda
+                // loads membership with the page).
+                Task { await accounts.refreshProfiles() }
                 await player.refreshLocalCopies()
                 await player.loadOfficialChannels()
                 await player.loadPlatformCatalogue()
@@ -9084,8 +9088,11 @@ struct AlohaSourcePickerSheet: View {
                 .clipShape(Circle())
                 .accessibilityHidden(true)
                 Text(nickname).lineLimit(1).truncationMode(.tail)
-                if let profile {
-                    membershipBadge(isMember: profile.vipType > 0)
+                // Badge only on reported membership: live
+                // profile first, else the persisted record.
+                if let vip = profile?.vipKnown == true
+                        ? profile?.vipType : record?.vipType {
+                    membershipBadge(isMember: vip > 0)
                 }
             } else {
                 Text(L.string("accounts.notLoggedIn")).foregroundStyle(.tertiary)

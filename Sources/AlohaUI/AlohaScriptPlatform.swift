@@ -65,6 +65,10 @@ struct AlohaPlatformProfile: Equatable, Sendable {
     var nickname: String
     var avatarURL: String?
     var vipType = 0
+    /// Whether the plugin actually reported membership:
+    /// vipType absent is unknown, not 非会员 (Jack
+    /// 2026-12-21 未做全做）.
+    var vipKnown = false
 }
 
 /// Whether a saved login still works on its platform.
@@ -253,9 +257,11 @@ final class AlohaScriptPlatform: ObservableObject {
         }
     }
 
-    func restoreSession(credentials: [String: String], userID: String, nickname: String, avatarURL: String?) {
+    func restoreSession(credentials: [String: String], userID: String, nickname: String, avatarURL: String?,
+                        vipType: Int? = nil) {
         self.credentials = Self.credentials(credentials, userID: userID)
-        profile = AlohaPlatformProfile(userID: userID, nickname: nickname, avatarURL: avatarURL)
+        profile = AlohaPlatformProfile(userID: userID, nickname: nickname, avatarURL: avatarURL,
+                                       vipType: vipType ?? 0, vipKnown: vipType != nil)
         pushSession("restoreSession", .from(self.credentials))
     }
 
@@ -339,7 +345,8 @@ final class AlohaScriptPlatform: ObservableObject {
             let value = try await call("auth@1", "getProfile", .from(credentials))
             if let profile = Self.profile(value) {
                 return AlohaPlatformProfile(userID: profile.userID, nickname: profile.nickname.isEmpty ? nickname : profile.nickname,
-                                            avatarURL: profile.avatarURL, vipType: profile.vipType)
+                                            avatarURL: profile.avatarURL, vipType: profile.vipType,
+                                            vipKnown: profile.vipKnown)
             }
         }
         let id = credentials.platformUserID
@@ -358,9 +365,27 @@ final class AlohaScriptPlatform: ObservableObject {
     }
 
     nonisolated static func profile(_ value: AlohaJSONValue) -> AlohaPlatformProfile? {
-        guard let id = value["userId"]?.string, !id.isEmpty else { return nil }
-        return AlohaPlatformProfile(userID: id, nickname: value["nickname"]?.string ?? "", avatarURL: value["avatarUrl"]?.string,
-                                    vipType: value["vipType"]?.int ?? 0)
+        guard let id = value["userId"]?.string ?? value["userID"]?.string
+                ?? value["id"]?.string, !id.isEmpty else { return nil }
+        // Membership spellings plugins actually return:
+        // Coda vipType (Models.swift:12-25), plus boolean
+        // isVip/vip and a membership label. Absent stays
+        // unknown — never invent 非会员.
+        var vipType = value["vipType"]?.int
+        if vipType == nil, let flag = value["isVip"]?.bool ?? value["vip"]?.bool {
+            vipType = flag ? 1 : 0
+        }
+        if vipType == nil, let label = value["membership"]?.string?.lowercased() {
+            if label.contains("vip") || label.contains("member")
+                || label.contains("会员") { vipType = 1 }
+            else if label.contains("free") || label.contains("非") { vipType = 0 }
+        }
+        return AlohaPlatformProfile(
+            userID: id,
+            nickname: value["nickname"]?.string ?? value["name"]?.string ?? "",
+            avatarURL: value["avatarUrl"]?.string ?? value["avatarURL"]?.string
+                ?? value["avatar"]?.string,
+            vipType: vipType ?? 0, vipKnown: vipType != nil)
     }
 
     nonisolated static func credentials(_ value: AlohaJSONValue?) -> [String: String] {
