@@ -1083,7 +1083,7 @@ struct CodaPlayerSkinView: View {
                     Spacer(minLength: 0)
                     annotationButtons(vertical: false)
                 }
-                .frame(height: plan.footerHeight, alignment: .bottom)
+                .frame(height: hasLyricsTranslation ? plan.footerHeight : 0, alignment: .bottom)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("splitPlayerRightFooter")
             }
@@ -4683,7 +4683,8 @@ private struct AlohaSplitColumnPlan: Equatable {
     var controlsWidth: CGFloat { controlsWidthValue }
 
     init(size: CGSize, metadataHeight: CGFloat = Self.baseMetadataHeight) {
-        let base = AlohaSplitGeometry(size: size, reservedLeftHeight: 0)
+        let base = AlohaSplitGeometry(size: size, reservedLeftHeight: 0,
+                                     handleToContentSpacing: 16)
         let content = base.contentHeight
         let half = base.halfWidth
         let preferredInset = min(72, max(24, size.width * 0.05))
@@ -4702,7 +4703,7 @@ private struct AlohaSplitColumnPlan: Equatable {
                 + (compact ? 0 : Self.baseTransportGap)
             let gapScale = compact ? s * 0.45 : s
             return rows * s + gaps * gapScale
-                + (compact ? 0 : Self.minimumFooterGap + Self.footerHeight)
+                + (compact ? 8 : Self.minimumFooterGap) + Self.footerHeight
         }
         func clampScale(_ cover: CGFloat) -> CGFloat {
             if compact {
@@ -4739,7 +4740,7 @@ private struct AlohaSplitColumnPlan: Equatable {
         let remaining = surplus - baseGaps * gapGrowth
 
         self.geometry = AlohaSplitGeometry(
-            size: size, reservedLeftHeight: 0,
+            size: size, reservedLeftHeight: 0, handleToContentSpacing: 16,
             fixedHorizontalInset: max(minimumInset, (half - coverSize) * 0.5))
         self.coverSize = coverSize
         self.scale = s
@@ -4752,13 +4753,13 @@ private struct AlohaSplitColumnPlan: Equatable {
         self.progressGap = Self.baseProgressGap * gapScale
         self.transportGap = compact ? 0 : Self.baseTransportGap * gapScale
         self.topPadding = remaining * 0.5
-        self.footerGap = (compact ? 0 : Self.minimumFooterGap) + remaining * 0.5
+        self.footerGap = (compact ? 8 : Self.minimumFooterGap) + remaining * 0.5
         self.showsVolume = !compact
-        self.showsLeftFooter = !compact
+        self.showsLeftFooter = true
         // Compact controls span the left column, wider than
         // the height-limited cover; otherwise they match it.
         self.controlsWidthValue = compact
-            ? max(0, min(half - 40, 300))
+            ? max(0, half - 32)
             : coverSize
     }
 }
