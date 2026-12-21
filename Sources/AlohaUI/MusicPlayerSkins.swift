@@ -1150,7 +1150,16 @@ struct StudioSkinView: View {
                         .frame(maxHeight: .infinity)
                         .padding(.top, compact ? 8 : 14)
                 }
-                .frame(width: rightWidth, height: upper)
+                // Right-rotated Duo: the top-left corner
+                // inset below is added on top of this row,
+                // so the right column gives it back —
+                // otherwise the row is wider than the
+                // window and its right edge (header knobs,
+                // waveform card) runs off screen (Jack
+                // 2026-12-21). The lower row keeps the
+                // full right width and fills.
+                .frame(width: rightWidth - duoCorner.topLeadingInset,
+                       height: upper)
             }
             // Duo top-left corner: the deck row starts
             // clear of the camera; the lower row fills.
