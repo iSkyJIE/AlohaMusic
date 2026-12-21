@@ -154,8 +154,10 @@ final class AlohaCoverFlowChrome: ObservableObject {
     @Published private(set) var current: AlohaCoverFlowShortcut?
     /// The section now showing, for the chrome bar's
     /// leading tab capsule (Jack 2026-12-21: left side is
-    /// the project tab bar — first three editable tabs
-    /// plus …More). Plugin side records it like
+    /// the project tab bar — first four editable tabs
+    /// plus …More (Jack 2026-12-21: 音乐库 sits fourth
+    /// in his portrait order and must stay visible
+    /// in landscape, not fold into More)). Plugin side records it like
     /// `current`; the app passes its selection directly.
     @Published private(set) var currentTab: AlohaMainTab? = .home
     /// 云盘 with no signed-in cloud platform asks for a
@@ -2156,8 +2158,10 @@ struct AlohaLandscapeChromeBar: View {
     let current: AlohaCoverFlowShortcut?
     let onSelect: (AlohaCoverFlowShortcut) -> Void
     /// Leading capsule is the project tab bar (Jack
-    /// 2026-12-21): the first three tabs in the editable
-    /// tab order, then …More as the fourth icon. The
+    /// 2026-12-21): the first four tabs in the editable
+    /// tab order, then …More as the fifth icon
+    /// (Jack 2026-12-21: his 音乐库 is fourth in
+    /// portrait and vanished when only three showed). The
     /// trailing 云盘/最近/下载/收藏 capsule is untouched.
     var currentTab: AlohaMainTab? = nil
     var onSelectTab: (AlohaMainTab) -> Void = { _ in }
@@ -2199,13 +2203,13 @@ struct AlohaLandscapeChromeBar: View {
             AlohaCoverFlowShortcut.trailing.contains($0) ? $0 : nil
         }
     }
-    /// First three sections of the editable order
+    /// First four sections of the editable order
     /// (arranged bar + More overflow, both storage
     /// forms), re-read when `aloha.tabOrder` changes.
     private var leadingTabs: [AlohaMainTab] {
         _ = tabOrderRaw
         let arranged = AlohaMainTab.arranged(slots: 7)
-        return Array((arranged.bar + arranged.more).prefix(3))
+        return Array((arranged.bar + arranged.more).prefix(4))
     }
     private var leadingItems: [AlohaChromeItem] {
         (leadingTabs + [.more]).map { tab in
@@ -2221,10 +2225,10 @@ struct AlohaLandscapeChromeBar: View {
         }
     }
     /// Tab-bar overflow rule: a showing section outside
-    /// the first three marks …More.
+    /// the first four marks …More.
     private var leadingSelection: Int? {
         guard let tab = chosenTab ?? currentTab else { return nil }
-        return leadingTabs.firstIndex(of: tab) ?? 3
+        return leadingTabs.firstIndex(of: tab) ?? leadingTabs.count
     }
     private var trailingSelection: Int? {
         shown.flatMap { AlohaCoverFlowShortcut.trailing.firstIndex(of: $0) }
@@ -2312,11 +2316,11 @@ struct AlohaLandscapeChromeBar: View {
     /// never enables it): share 0.58, clamp 46...68.
     /// The centre's extra room comes from the 16pt
     /// side margins above, not from these cells.
-    /// The leading capsule now holds four tab cells
+    /// The leading capsule now holds five tab cells
     /// (Jack 2026-12-21) against the trailing four;
     /// the divisor stays 7 so neither capsule's cells
     /// shrink — the centre player absorbs the extra
-    /// cell's width.
+    /// cells' width (title truncates on Duo outer).
     private static func cellWidth(forBarWidth width: CGFloat,
                                   adaptivePlayer: Bool = false,
                                   duoOuter: Bool = false) -> CGFloat {
@@ -2325,7 +2329,7 @@ struct AlohaLandscapeChromeBar: View {
         // GlassTabBar.swift:435-442 verbatim: adaptive
         // wide share 0.46 / maxCell 56, phone 0.58 / 68.
         // Duo outer landscape (Jack 2026-12-21): the
-        // eight tab/trailing icons tighten — cell cap
+        // nine tab/trailing icons tighten — cell cap
         // 44 instead of the formula's ~50 at 678pt, so
         // both capsules give ~48pt back to the centre
         // mini player. Icon size follows cellWidth
