@@ -2537,7 +2537,12 @@ struct TurntableSkinView: View {
     /// Title column 150, transport 17/44, scrubber, shuffle,
     /// repeat, route picker.
     private var phoneBar: some View {
-        HStack(spacing: 16) {
+        // Jack 2026-12-21: 横屏控制栏被挤 — the bar took its
+        // ideal width, the scrubber collapsed to a stub and its
+        // times wrapped vertically. The bar now fills the
+        // width, the title column yields first (90–150), and
+        // the scrubber keeps a 160pt floor.
+        HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.currentTrack?.title ?? "")
                     .font(.system(size: 15, weight: .semibold))
@@ -2547,10 +2552,13 @@ struct TurntableSkinView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .frame(width: 150, alignment: .leading)
+            .frame(minWidth: 90, maxWidth: 150, alignment: .leading)
+            .layoutPriority(-1)
             transport(size: 17, play: 44)
+                .fixedSize()
             SeekBar(player: player)
-                .frame(maxWidth: .infinity)
+                .frame(minWidth: 160, maxWidth: .infinity)
+                .layoutPriority(1)
                 .padding(.top, 14)
             LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55))
             shuffleButton
@@ -2560,6 +2568,7 @@ struct TurntableSkinView: View {
                 .accessibilityLabel(L.string("nowplaying.airPlay"))
         }
         .padding(.horizontal, 18)
+        .frame(maxWidth: .infinity)
         .frame(height: 68)
         .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
