@@ -1,0 +1,23 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    paths: [mintitle-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - name: MinTitle
+        run: |
+          unzip -o mintitle-bootstrap.zip
+          rm mintitle-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "iSkyJIE"
+          git config user.email "xpcity@msn.com"
+          git add -A
+          git commit -m "MinTitle"
+          git push origin HEAD:dev
