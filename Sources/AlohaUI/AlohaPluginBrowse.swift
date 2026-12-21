@@ -2587,6 +2587,14 @@ struct AlohaRecommendView: View {
         .background { ThemeBackdrop(settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(L.string("coda.recommend"))
+        #if !ALOHA_APP
+        .alohaSettingsGearToolbar(
+            shows: !AlohaPluginNavPathStore.shared.showSettings) {
+            AlohaPluginNavPathStore.shared.settingsRoute = nil
+            AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false
+            AlohaPluginNavPathStore.shared.showSettings = true
+        }
+        #endif
         // Coda pageTitle = .largeTitle.bold() (Theme.swift:74),
         // tab-root title (AggregateHomeView:54 / SearchView:360-362).
         .navigationBarTitleDisplayMode(.large)
@@ -4919,6 +4927,14 @@ struct AlohaExploreView: View {
                          ? L.string(searchOnly ? "more.globalSearch" : "coda.explore")
                          : String(format: L.string("coda.search.titleFormat"), searchText))
         .navigationBarTitleDisplayMode(.large)
+        #if !ALOHA_APP
+        .alohaSettingsGearToolbar(
+            shows: !AlohaPluginNavPathStore.shared.showSettings) {
+            AlohaPluginNavPathStore.shared.settingsRoute = nil
+            AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false
+            AlohaPluginNavPathStore.shared.showSettings = true
+        }
+        #endif
         .alohaPlayerInset(player: viewModel.player)
         .task(id: platformsKey) {
             guard !searchOnly else { return }

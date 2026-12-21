@@ -451,13 +451,7 @@ private struct AlohaMainNavigation: View {
                         player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         current: landscapeShortcut,
-                        onSelect: applyCoverFlowShortcut,
-                        showsSettingsButton: selection != .settings
-                            && !showGearSettings
-                            && !(selection == .more
-                                 && moreShortcutTarget == .settings
-                                 && (paths[.more]?.count ?? 0) > 0),
-                        onOpenSettings: { showGearSettings = true })
+                        onSelect: applyCoverFlowShortcut)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 .ignoresSafeArea()
@@ -942,7 +936,7 @@ private struct AlohaMainNavigation: View {
         case .library:
             tabStack(path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
         case .settings:
-            tabStack(path: pathBinding(.settings)) { settingsPage(path: pathBinding(.settings)) }
+            tabStack(path: pathBinding(.settings), showsGear: false) { settingsPage(path: pathBinding(.settings)) }
         case .more:
             // `moreStackID` rebuilds this stack when a
             // stale folded top must not resurface
@@ -983,9 +977,21 @@ private struct AlohaMainNavigation: View {
     /// the add-to-playlist sheet and playlist prompts ride on
     /// every tab, as they do on the home root, so a menu action
     /// on any tab lands on that tab.
-    private func tabStack<Content: View>(path: Binding<NavigationPath>, @ViewBuilder content: () -> Content) -> some View {
+    private func tabStack<Content: View>(path: Binding<NavigationPath>, showsGear: Bool = true, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack(path: path) {
             content()
+                // Settings gear in the iOS auxiliary
+                // navigation bar (Jack 2026-12-21):
+                // system secondary action slot on each
+                // tab root, hidden on the settings tab
+                // and while the gear sheet shows.
+                .alohaSettingsGearToolbar(
+                    shows: showsGear && !showGearSettings
+                        && !(selection == .more
+                             && moreShortcutTarget == .settings
+                             && (paths[.more]?.count ?? 0) > 0)) {
+                    showGearSettings = true
+                }
                 // Any section can be moved into More, so any
                 // can be pushed there (Yingxia RootView.swift:
                 // 444-447) — the launch page folded into More

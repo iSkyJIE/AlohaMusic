@@ -1061,8 +1061,6 @@ struct AlohaRootView: View {
                         // not only a Cover Flow row's mark.
                         current: coverFlowChrome.current ?? coverFlowCenter.top?.current,
                         onSelect: { AlohaCoverFlowChrome.shared.request($0) },
-                        showsSettingsButton: !navPathStore.showSettings,
-                        onOpenSettings: { AlohaPluginNavPathStore.shared.settingsRoute = nil; AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false; AlohaPluginNavPathStore.shared.showSettings = true },
                         // Duo inner landscape: lift clear
                         // of the Gnoix host main navigation
                         // bar (Jack 2026-12-21).
@@ -1714,6 +1712,7 @@ struct AlohaHomeView: View {
     /// interface, 经典 the Yingxia inline search (Jack
     /// 2026-12-17); switching style applies at once.
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     /// 「我的资料库」group fold (Yingxia 1.8.58
     /// `MusicLibraryGroup`, App/MusicLibraryGroup.swift:
     /// 141-159): open until the listener has a playlist
@@ -2178,6 +2177,38 @@ struct AlohaHomeView: View {
                 searchSubmitToken += 1
             }
             .toolbar {
+                // Settings gear in the iOS auxiliary
+                // navigation bar (Jack 2026-12-21): system
+                // secondary action slot, immersive wide
+                // landscape only — not the bottom chrome.
+                if miniBarStyle == .coda, orientation.isLandscape,
+                   orientation.isWideScreen {
+                    ToolbarItem(placement: .secondaryAction) {
+                        #if ALOHA_APP
+                        NavigationLink(value: AlohaHomeRoute.musicSettings) {
+                            Label(L.string("settings.title"),
+                                  systemImage: "gearshape")
+                                .labelStyle(.iconOnly)
+                                .glassCircleButton()
+                        }
+                        .accessibilityLabel(L.string("settings.title"))
+                        #else
+                        if !showSettings {
+                            Button {
+                                settingsRoute = nil
+                                AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false
+                                showSettings = true
+                            } label: {
+                                Label(L.string("settings.title"),
+                                      systemImage: "gearshape")
+                                    .labelStyle(.iconOnly)
+                                    .glassCircleButton()
+                            }
+                            .accessibilityLabel(L.string("settings.title"))
+                        }
+                        #endif
+                    }
+                }
                 #if !ALOHA_APP
                 // 辅导航栏导航 (Jack 2026-12-14): the plugin
                 // cannot show a main navigation bar inside

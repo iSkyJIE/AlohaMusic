@@ -2119,11 +2119,6 @@ struct AlohaLandscapeChromeBar: View {
     let accent: Color
     let current: AlohaCoverFlowShortcut?
     let onSelect: (AlohaCoverFlowShortcut) -> Void
-    /// Gear in the auxiliary (trailing) navigation bar
-    /// (Jack 2026-12-21): settings lives beside the
-    /// trailing capsule, not floating top-trailing.
-    var showsSettingsButton = true
-    var onOpenSettings: (() -> Void)? = nil
     /// Extra lift above the bottom edge. The Gnoix
     /// plugin passes the host main navigation bar's
     /// clearance on the Duo inner landscape so this
@@ -2182,25 +2177,11 @@ struct AlohaLandscapeChromeBar: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    HStack(spacing: 10) {
-                        AlohaChromeCapsule(items: AlohaCoverFlowShortcut.trailing,
-                                           selection: shown, cellWidth: cell,
-                                           engine: trailingEngine,
-                                           glassScheme: $trailingGlassScheme,
-                                           onSelect: choose)
-                        if showsSettingsButton, let onOpenSettings {
-                            Button(action: onOpenSettings) {
-                                Image(systemName: "gearshape")
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                                    .frame(width: 52, height: 52)
-                                    .glassSurface(.regular.interactive(), in: Circle())
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(L.string("settings.title"))
-                        }
-                    }
+                    AlohaChromeCapsule(items: AlohaCoverFlowShortcut.trailing,
+                                       selection: shown, cellWidth: cell,
+                                       engine: trailingEngine,
+                                       glassScheme: $trailingGlassScheme,
+                                       onSelect: choose)
                 }
                 // Layer 2 (:499-519).
                 HStack(spacing: 10) {
@@ -2209,15 +2190,10 @@ struct AlohaLandscapeChromeBar: View {
                                             glassScheme: leadingGlassScheme,
                                             accent: accent)
                     Spacer(minLength: 0)
-                    HStack(spacing: 10) {
-                        AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.trailing,
-                                                cellWidth: cell, engine: trailingEngine,
-                                                glassScheme: trailingGlassScheme,
-                                                accent: accent)
-                        if showsSettingsButton, onOpenSettings != nil {
-                            Color.clear.frame(width: 52, height: 52)
-                        }
-                    }
+                    AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.trailing,
+                                            cellWidth: cell, engine: trailingEngine,
+                                            glassScheme: trailingGlassScheme,
+                                            accent: accent)
                 }
                 .allowsHitTesting(false)
                 .zIndex(1)
@@ -2269,6 +2245,46 @@ struct AlohaLandscapeChromeBar: View {
     }
 }
 
+
+/// Settings gear in the iOS auxiliary navigation bar
+/// (Jack 2026-12-21 correction): the system toolbar's
+/// secondary action slot, not the immersive bottom
+/// chrome bar and not a floating overlay. Same Coda
+/// conditions as the old wide top chrome gear
+/// (GlassTabBar.swift:715-761): immersive style, wide
+/// landscape only; callers pass `shows: false` on the
+/// settings page itself.
+struct AlohaSettingsGearToolbarModifier: ViewModifier {
+    var shows = true
+    let action: () -> Void
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if shows, miniBarStyle == .coda,
+               orientation.isLandscape, orientation.isWideScreen {
+                ToolbarItem(placement: .secondaryAction) {
+                    Button(action: action) {
+                        Label(L.string("settings.title"),
+                              systemImage: "gearshape")
+                            .labelStyle(.iconOnly)
+                            .glassCircleButton()
+                    }
+                    .accessibilityLabel(L.string("settings.title"))
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func alohaSettingsGearToolbar(shows: Bool = true,
+                                  action: @escaping () -> Void) -> some View {
+        modifier(AlohaSettingsGearToolbarModifier(shows: shows,
+                                                  action: action))
+    }
+}
 
 /// Coda `WideTopChromeTrailing` (GlassTabBar.swift:
 /// 715-761), mounted by wideFloatingOverlays
