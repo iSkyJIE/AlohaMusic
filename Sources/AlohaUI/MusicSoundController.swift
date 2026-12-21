@@ -71,13 +71,21 @@ import Observation
     /// needs none; HLS simply never feeds it.
     @ObservationIgnored private var fluidSpectrumWanted = false
     @ObservationIgnored private weak var fluidSpectrumItem: AVPlayerItem?
+    /// Screen off / app backgrounded while the minimal skin is
+    /// up (heat, Jack 2026-12-20): nobody can see the backdrop,
+    /// so its listener comes off — and a tap that exists only
+    /// for the spectrum comes off the item entirely, instead
+    /// of the audio thread feeding it all night. The next
+    /// song starting in the background gets no spectrum tap
+    /// either; foregrounding re-attaches to whatever plays.
+    @ObservationIgnored private var fluidSpectrumSuspended = false
 
     func setFluidSpectrumWanted(_ wanted: Bool) {
         guard wanted != fluidSpectrumWanted else { return }
         fluidSpectrumWanted = wanted
         AlohaFluidSpectrum.shared.setWanted(wanted)
         if wanted {
-            if let current, let item = current.item {
+            if !fluidSpectrumSuspended, let current, let item = current.item {
                 attachFluidSpectrum(to: item, track: current.track,
                                     duration: current.duration, url: current.url,
                                     soundNeedsTap: settings.processes
@@ -87,6 +95,38 @@ import Observation
             tap(for: item)?.setListener(nil)
             fluidSpectrumItem = nil
         }
+    }
+
+    /// The app went to the background with the fluid skin up:
+    /// detach the spectrum listener, and when Sound/AutoMix
+    /// do not need the tap themselves, remove the fluid-only
+    /// tap from the item (its neutral bypass passes samples
+    /// untouched and undelayed, so taking it off is seamless).
+    /// A tap Sound needs stays; only the listener comes off.
+    func suspendFluidSpectrum() {
+        fluidSpectrumSuspended = true
+        AlohaFluidSpectrum.shared.setSampling(false)
+        guard let item = fluidSpectrumItem, let tap = tap(for: item),
+              tap.listener === AlohaFluidSpectrum.shared else { return }
+        tap.setListener(nil)
+        fluidSpectrumItem = nil
+        if !settings.processes, !AlohaAutoMixPreferences.shared.enabled {
+            item.audioMix = nil
+            entries.removeValue(forKey: ObjectIdentifier(item))
+        }
+    }
+
+    /// Foreground again: the spectrum goes back on the song
+    /// playing now (re-making a fluid-only tap beside
+    /// playback, as `attachFluidSpectrum` already does).
+    func resumeFluidSpectrum() {
+        fluidSpectrumSuspended = false
+        AlohaFluidSpectrum.shared.setSampling(true)
+        guard fluidSpectrumWanted, let current, let item = current.item else { return }
+        attachFluidSpectrum(to: item, track: current.track,
+                            duration: current.duration, url: current.url,
+                            soundNeedsTap: settings.processes
+                                || AlohaAutoMixPreferences.shared.enabled)
     }
 
     private func attachFluidSpectrum(to item: AVPlayerItem, track: PlaylistTrack?,
@@ -113,7 +153,7 @@ import Observation
         current = Current(item: item, track: track, duration: duration, url: url)
         unreachable = false
         let soundNeedsTap = settings.processes || AlohaAutoMixPreferences.shared.enabled
-        if fluidSpectrumWanted {
+        if fluidSpectrumWanted, !fluidSpectrumSuspended {
             attachFluidSpectrum(to: item, track: track, duration: duration,
                                 url: url, soundNeedsTap: soundNeedsTap)
         }

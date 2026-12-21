@@ -560,6 +560,13 @@ public final class PlayerViewModel {
     /// `@MainActor` class's own properties — the holder's own
     /// `deinit` does the cleanup when the view model releases it.
     private let observationTokens = PlayerObservationTokens()
+    /// Heat (Jack 2026-12-20): screen-off playback needs no
+    /// half-second tick — nothing is on screen, and the lock
+    /// screen extrapolates. Background ticks every 2 s (end
+    /// detection, next-song preparation and crossfade checks
+    /// all tolerate it; they are armed seconds ahead), back
+    /// to 0.5 s in the foreground for the seek bar and lyrics.
+    @ObservationIgnored private var tickInBackground = false
     private var consecutiveFailures = 0
     private static let maxConsecutiveFailures = 3
     /// Position of the last saved resume point (Yingxia
@@ -945,7 +952,10 @@ public final class PlayerViewModel {
             object: nil, queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            Task { @MainActor in self.beginDownloadBackgroundTask() }
+            Task { @MainActor in
+                self.setTickInBackground(true)
+                self.beginDownloadBackgroundTask()
+            }
         }
         observationTokens.foregroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification,
@@ -953,6 +963,7 @@ public final class PlayerViewModel {
         ) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
+                self.setTickInBackground(false)
                 self.downloadQueue?.wake()
                 self.endDownloadBackgroundTask()
             }
@@ -1073,13 +1084,29 @@ public final class PlayerViewModel {
     private func configurePlayer() {
         player.allowsExternalPlayback = false
         observationTokens.player = player
+        installTimeObserver()
+    }
+
+    /// (Re)installs the periodic tick at the foreground /
+    /// background interval (see `tickInBackground`).
+    private func installTimeObserver() {
+        if let old = observationTokens.timeObserver {
+            player.removeTimeObserver(old)
+        }
         observationTokens.timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            forInterval: CMTime(seconds: tickInBackground ? 2 : 0.5,
+                                preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
             guard let self else { return }
             Task { @MainActor in await self.tick(time) }
         }
+    }
+
+    private func setTickInBackground(_ background: Bool) {
+        guard background != tickInBackground else { return }
+        tickInBackground = background
+        installTimeObserver()
     }
 
     /// The 0.5 s tick: position / duration display, history on
@@ -4705,8 +4732,11 @@ public final class PlayerViewModel {
         // whole history file and reloaded the home history,
         // background included. Ten seconds still bounds the
         // loss if the app is killed mid-track; pause / stop /
-        // track change save at once (force).
-        guard force || abs(position - lastSavedResumePosition) >= 10 else { return }
+        // track change save at once (force). Screen-off
+        // (2026-12-20) stretches it to 30 s: the forced saves
+        // still cover every real stop.
+        let interval = tickInBackground ? 30.0 : 10.0
+        guard force || abs(position - lastSavedResumePosition) >= interval else { return }
         lastSavedResumePosition = position
         let point = PlaybackResumePoint(
             tracks: queue.tracks,

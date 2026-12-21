@@ -317,9 +317,22 @@ final class PodcastStore {
                 // nothing to sample — check rarely; while an
                 // episode plays, 2 s in front and 5 s behind
                 // (the position is kept every 15 s below).
+                // Screen-off with no episode (2026-12-20):
+                // stop polling altogether until the app
+                // foregrounds — an episode starting from the
+                // queue in the background is picked up then,
+                // and the resume point covers its position
+                // meanwhile.
                 let active = self?.watchedKey != nil
                     || self?.player?.currentTrack.flatMap { AlohaPodcastPlayback.ref(for: $0) } != nil
                 let background = UIApplication.shared.applicationState == .background
+                if background, !active {
+                    for await _ in NotificationCenter.default.notifications(
+                        named: UIApplication.willEnterForegroundNotification) {
+                        break
+                    }
+                    continue
+                }
                 try? await Task.sleep(for: .seconds(active ? (background ? 5 : 2) : 10))
                 self?.samplePlayer()
             }

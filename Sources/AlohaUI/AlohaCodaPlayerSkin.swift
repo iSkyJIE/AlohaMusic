@@ -8158,10 +8158,13 @@ final class AlohaFluidNativeView: UIView {
 
     @objc private func suspendRendering() {
         link?.invalidate(); link = nil; lastTime = nil
-        AlohaFluidSpectrum.shared.setSampling(false)
+        // Heat (Jack 2026-12-20): screen off, the spectrum
+        // listener — and a fluid-only tap — come off entirely
+        // rather than sampling behind a gate all night.
+        Task { @MainActor in MusicSoundController.shared.suspendFluidSpectrum() }
     }
     @objc private func resumeRendering() {
-        AlohaFluidSpectrum.shared.setSampling(true)
+        Task { @MainActor in MusicSoundController.shared.resumeFluidSpectrum() }
         lastTime = nil; updateLink(); drawFrame()
     }
 
