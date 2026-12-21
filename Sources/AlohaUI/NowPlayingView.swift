@@ -146,13 +146,13 @@ extension EnvironmentValues {
 }
 
 private struct DuoCameraFill<Content: View>: View {
-    @ViewBuilder var content: Content
+    @ViewBuilder var content: (DuoCornerAvoidance) -> Content
 
     var body: some View {
         GeometryReader { proxy in
-            content
-                .environment(\.duoCorner,
-                             cornerAvoidance(size: proxy.size, proxy: proxy))
+            let corner = cornerAvoidance(size: proxy.size, proxy: proxy)
+            content(corner)
+                .environment(\.duoCorner, corner)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea(.container,
@@ -282,7 +282,9 @@ struct NowPlayingView: View {
     /// still failed on device in every morphology. 1.0.26
     /// copies Yingxia: the environment class, nothing else.
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.duoCorner) private var duoCorner
+    // No @Environment(\.duoCorner) here: this view sits outside
+    // DuoCameraFill, so that read was always the default; the
+    // corner is threaded into content(corner:) instead.
 
     private var sideways: Bool { verticalSizeClass == .compact }
 
@@ -315,7 +317,7 @@ struct NowPlayingView: View {
         // The four sheets the "..." menu opens (song info,
         // lyrics editor, lyrics timing, channels) live on
         // this view as `menuSheet`, as on Yingxia's screen.
-        DuoCameraFill { content() }
+        DuoCameraFill { corner in content(corner: corner) }
         .sheet(item: $menuSheet) { sheet in
             switch sheet {
             case .songInfo:
@@ -393,7 +395,7 @@ struct NowPlayingView: View {
     // MARK: - Skin dispatch
 
     @ViewBuilder
-    private func content() -> some View {
+    private func content(corner: DuoCornerAvoidance) -> some View {
         // 1.0.26: no forcing, no pinning. Yingxia forces the
         // standard layout sideways except turntable
         // (MusicNowPlayingScreen `shown`), but Jack wants the
@@ -407,7 +409,7 @@ struct NowPlayingView: View {
         // from Yingxia and did not control the layout.
         switch player.presentedStyle {
         case .standard:
-            standardPage
+            standardPage(corner: corner)
         case .glass:
             // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 34pt).
             GlassSkinView(player: player, menu: moreMenu(labelStyle: .glass))
@@ -437,12 +439,12 @@ struct NowPlayingView: View {
     /// Yingxia's `.presentationBackground` is sheet-only and
     /// dead in our fullScreenCover; the same gradient is
     /// already the page background (see `standardBackground`).
-    private var standardPage: some View {
+    private func standardPage(corner: DuoCornerAvoidance) -> some View {
         Group {
             if sideways {
-                landscapeContent
+                landscapeContent(corner: corner)
             } else {
-                portraitContent
+                portraitContent(corner: corner)
             }
         }
         .overlay { artworkOverlay }
@@ -499,18 +501,18 @@ struct NowPlayingView: View {
     /// placeholder between two spacers, then the full header,
     /// then the controls. Panel open — the compact header
     /// first, then the panel in the cover's place.
-    private var portraitContent: some View {
+    private func portraitContent(corner: DuoCornerAvoidance) -> some View {
         VStack(spacing: 0) {
             if panel != .none {
-                header(compact: true)
+                header(compact: true, corner: corner)
                 panelView
             } else {
                 Spacer(minLength: 12)
                 coverPlaceholder
                 Spacer(minLength: 12)
-                header(compact: false)
+                header(compact: false, corner: corner)
             }
-            controls
+            controls(corner: corner)
         }
     }
 
@@ -520,13 +522,13 @@ struct NowPlayingView: View {
     /// the EMPTY square cover placeholder on the left, title
     /// + controls on the right. Panel open — compact header +
     /// controls on the left, the panel on the right.
-    private var landscapeContent: some View {
+    private func landscapeContent(corner: DuoCornerAvoidance) -> some View {
         HStack(spacing: 28) {
             if panel != .none {
                 VStack(spacing: 0) {
-                    header(compact: true)
+                    header(compact: true, corner: corner)
                     Spacer(minLength: 0)
-                    controls
+                    controls(corner: corner)
                 }
                 .frame(maxWidth: .infinity)
                 panelView
@@ -534,8 +536,8 @@ struct NowPlayingView: View {
                 coverPlaceholder
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    header(compact: false)
-                    controls
+                    header(compact: false, corner: corner)
+                    controls(corner: corner)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -554,13 +556,13 @@ struct NowPlayingView: View {
     /// white — 0.78 at rest, 1 while dragging (Yingxia
     /// `MusicScrubber`, `MusicPlayerViews.swift:877`; the 1.0.35
     /// theme-accent fill was wrong).
-    private var controls: some View {
+    private func controls(corner: DuoCornerAvoidance) -> some View {
         Group {
             SeekBar(player: player)
                 .padding(.top, 16)
             statusRow
             transportRow
-            bottomBar.padding(.top, 18)
+            bottomBar(corner: corner).padding(.top, 18)
         }
     }
 
@@ -594,6 +596,7 @@ struct NowPlayingView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: .horizontal)
         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
     }
 
@@ -764,7 +767,7 @@ struct NowPlayingView: View {
     /// 1.0.26: the small slot is an EMPTY 64x64 clear frame
     /// holding the matched-geometry source (Yingxia verbatim)
     /// — the artwork overlay lands here while a panel is open.
-    private func header(compact: Bool) -> some View {
+    private func header(compact: Bool, corner: DuoCornerAvoidance) -> some View {
         // Spacing 12 (was 14): the menu label is a 44pt hit
         // frame now (Jack 2026-12-20), circle still 40pt.
         HStack(spacing: 12) {
@@ -827,8 +830,16 @@ struct NowPlayingView: View {
         // right, landscape panel top-left); the full header
         // is below the cover / in the right column and
         // fills. Everything else on the page fills too.
-        .padding(.leading, compact && sideways ? duoCorner.topLeadingInset : 0)
-        .padding(.trailing, compact && !sideways ? duoCorner.topTrailingInset : 0)
+        // The corner is threaded in: this view sits outside
+        // DuoCameraFill's environment, so reading duoCorner
+        // here always gave no avoidance and the portrait
+        // heart/... stayed under the camera/status column.
+        // +8 past the inset, as the minimal skin's header,
+        // so the two icons clear the column, not just touch it.
+        .padding(.leading, compact && sideways && corner.topLeadingInset > 0
+                 ? corner.topLeadingInset + 8 : 0)
+        .padding(.trailing, compact && !sideways && corner.topTrailingInset > 0
+                 ? corner.topTrailingInset + 8 : 0)
         .padding(.bottom, compact ? 14 : 0)
     }
 
@@ -951,7 +962,7 @@ struct NowPlayingView: View {
     /// it is open they step aside, keeping their places.
     /// Yingxia hides both for an audiobook (`offersRepeat`);
     /// Aloha has no audiobook, so the row always has them.
-    private var bottomBar: some View {
+    private func bottomBar(corner: DuoCornerAvoidance) -> some View {
         HStack {
             Spacer()
             shuffleButton.modifier(MusicBarStepAside(hidden: panel == .upNext))
@@ -970,8 +981,8 @@ struct NowPlayingView: View {
         .frame(height: 50)
         // Duo bottom corner: keep the row's end buttons
         // clear of the camera; the rest fills.
-        .padding(.leading, duoCorner.bottomLeadingInset)
-        .padding(.trailing, duoCorner.bottomTrailingInset)
+        .padding(.leading, corner.bottomLeadingInset)
+        .padding(.trailing, corner.bottomTrailingInset)
     }
 
     private func bottomBarToggle(_ target: Panel, symbol: String, label: String) -> some View {
