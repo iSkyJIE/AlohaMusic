@@ -506,7 +506,7 @@ struct GlassSkinView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(L.string("player.close"))
             Spacer()
-            GlassRoutePicker()
+            GlassRoutePicker(accent: player.themeAccent)
                 .frame(width: 44, height: 44)
                 .background { Color.clear.frame(width: 40, height: 40).glassSurface(.regular, in: Circle()) }
                 .accessibilityLabel(L.string("nowplaying.airPlay"))
@@ -636,11 +636,11 @@ struct GlassSkinView: View {
                 Text(formatTime(player.currentTime))
                     .font(.system(size: 40, weight: .bold))
                     .monospacedDigit()
-                    .foregroundStyle(Color(red: 0.96, green: 0.26, blue: 0.19))
+                    .foregroundStyle(player.themeAccent) // Jack 2026-12-20: fixed red follows the colour theme
                     .contentTransition(.numericText())
                 Spacer(minLength: 12)
                 LikeCurrentButton(player: player, size: 17, frame: 38,
-                                  on: Color(red: 0.96, green: 0.26, blue: 0.19), off: .white.opacity(0.8)) {
+                                  on: player.themeAccent, off: .white.opacity(0.8)) {
                     Circle().fill(.white.opacity(0.1))
                 }
             }
@@ -851,17 +851,22 @@ extension LikeCurrentButton where Plate == EmptyView {
 
 /// The system's AirPlay button, white over the cover
 /// (Yingxia's `GlassRoutePicker`, `MusicPlayerSkins.swift:1262-1272`:
-/// white tint, red active).
+/// white tint, theme-accent active).
 private struct GlassRoutePicker: UIViewRepresentable {
+    /// The colour theme's accent (Jack 2026-12-20: Yingxia's
+    /// fixed red active tint follows the theme).
+    let accent: Color
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.tintColor = .white
-        view.activeTintColor = UIColor(red: 0.96, green: 0.26, blue: 0.19, alpha: 1)
+        view.activeTintColor = UIColor(accent)
         view.prioritizesVideoDevices = false
         return view
     }
 
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.activeTintColor = UIColor(accent)
+    }
 }
 
 /// The system's AirPlay button, white (Yingxia's
@@ -908,7 +913,10 @@ private struct TurntableRoutePicker: UIViewRepresentable {
 /// UIColors, so every surface below follows the scheme
 /// without a forced `.light`.
 enum StudioPalette {
-    static var red: Color { Color(red: 0.93, green: 0.2, blue: 0.2) }
+    // No fixed red (Jack 2026-12-20): Yingxia's Studio red
+    // accent follows the colour theme (`player.themeAccent`)
+    // at every use below — tint/menu icons, like, error,
+    // switches, queue, route picker.
     static let ink: Color = adaptive(light: 0.07, dark: 0.93)
     static let grey: Color = adaptive(light: 0.55, dark: 0.62)
     static let ground: Color = adaptive(light: (0.925, 0.925, 0.94), dark: (0.09, 0.09, 0.10))
@@ -981,7 +989,8 @@ struct StudioSkinView: View {
 
     private let ink = StudioPalette.ink
     private let studioGrey = StudioPalette.grey
-    private let studioRed = StudioPalette.red
+    /// The theme accent in Yingxia's red slot (Jack 2026-12-20).
+    private var studioAccent: Color { player.themeAccent }
 
     /// The system volume, through the hidden MPVolumeView
     /// (Yingxia's `MusicStudioPhone.volume`).
@@ -1008,7 +1017,7 @@ struct StudioSkinView: View {
             }
         }
         .foregroundStyle(ink)
-        .tint(studioRed)
+        .tint(studioAccent)
         .background { StudioBackdropView() }
         .background { MusicVolumeSlider.HiddenVolumeView(system: system).frame(width: 1, height: 1).opacity(0.01) }
         .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { level = Double($0) }
@@ -1102,10 +1111,10 @@ struct StudioSkinView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            LikeCurrentButton(player: player, size: 14, frame: 36, hitFrame: 44, on: studioRed, off: ink) {
+            LikeCurrentButton(player: player, size: 14, frame: 36, hitFrame: 44, on: studioAccent, off: ink) {
                 StudioKnobView(diameter: 36)
             }
-            StudioRoutePickerView()
+            StudioRoutePickerView(accent: studioAccent)
                 .frame(width: 44, height: 44)
                 .background { StudioKnobView(diameter: 36) }
             knobButton(systemName: "list.bullet") {
@@ -1161,7 +1170,7 @@ struct StudioSkinView: View {
     private var endsInLine: some View {
         Group {
             if let errorKey = player.errorKey {
-                Text(L.string(errorKey)).foregroundStyle(studioRed)
+                Text(L.string(errorKey)).foregroundStyle(studioAccent)
             } else if player.isResolving {
                 Text(L.string("nowplaying.resolving"))
             } else if player.duration > 0 {
@@ -1234,7 +1243,7 @@ struct StudioSkinView: View {
     // MARK: Mode cards
 
     /// Shuffle, with the next song, and Repeat, as two small
-    /// cards with red switches (Yingxia's
+    /// cards with theme-accent switches (Yingxia's
     /// `MusicStudioPhone.modes`).
     private var modes: some View {
         HStack(spacing: 10) {
@@ -1259,7 +1268,7 @@ struct StudioSkinView: View {
         }
     }
 
-    /// A small card: a pill naming the mode and its red
+    /// A small card: a pill naming the mode and its theme-accent
     /// switch, then what it means now (Yingxia's
     /// `MusicStudioPhone.mode`).
     private func modeCard(symbol: String, title: String, on: Bool, detail: String, enabled: Bool, toggle: @escaping () -> Void) -> some View {
@@ -1276,7 +1285,7 @@ struct StudioSkinView: View {
                             .overlay { Capsule().strokeBorder(StudioPalette.pillStroke, lineWidth: 0.5) }
                     }
                 Spacer(minLength: 0)
-                StudioSwitchView(on: on, action: toggle)
+                StudioSwitchView(on: on, accent: studioAccent, action: toggle)
                     .disabled(!enabled)
                     .accessibilityLabel(title)
             }
@@ -1293,15 +1302,19 @@ struct StudioSkinView: View {
 /// The system's AirPlay button, in Studio's greys
 /// (Yingxia's `StudioRoutePicker`).
 private struct StudioRoutePickerView: UIViewRepresentable {
+    /// The colour theme's accent (Jack 2026-12-20).
+    let accent: Color
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.tintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.8, alpha: 1) : UIColor(white: 0.3, alpha: 1) }
-        view.activeTintColor = UIColor(red: 0.93, green: 0.2, blue: 0.2, alpha: 1)
+        view.activeTintColor = UIColor(accent)
         view.prioritizesVideoDevices = false
         return view
     }
 
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.activeTintColor = UIColor(accent)
+    }
 }
 
 /// The light ground, lit from the top left (Yingxia's
@@ -1387,16 +1400,18 @@ private struct StudioRoundButtonView: View {
     }
 }
 
-/// A red switch, as on an alarm (Yingxia's `StudioSwitch`).
+/// A theme-accent switch, as on an alarm (Yingxia's
+/// `StudioSwitch`, red slot themed Jack 2026-12-20).
 private struct StudioSwitchView: View {
     let on: Bool
+    let accent: Color
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
             Capsule()
-                .fill(on ? StudioPalette.red : StudioPalette.track)
+                .fill(on ? accent : StudioPalette.track)
                 .frame(width: 44, height: 26)
                 .overlay(alignment: on ? .trailing : .leading) {
                     Circle().fill(.white).padding(3).shadow(color: .black.opacity(0.18), radius: 2, y: 1)
@@ -1553,7 +1568,7 @@ private extension View {
 }
 
 /// Up Next in the Studio player's light look: the whole
-/// queue, the song playing in red and the ones played
+/// queue, the song playing in the theme accent and the ones played
 /// greyed, scrolled to the song playing. Tap a song to play
 /// it (Yingxia's `StudioQueue`, 360x460).
 private struct StudioQueueView: View {
@@ -1601,7 +1616,7 @@ private struct StudioQueueView: View {
                 Group {
                     if now {
                         Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "speaker.fill")
-                            .foregroundStyle(StudioPalette.red)
+                            .foregroundStyle(player.themeAccent)
                     } else {
                         Text("\(index + 1)").monospacedDigit().foregroundStyle(StudioPalette.grey)
                     }
@@ -1611,7 +1626,7 @@ private struct StudioQueueView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title)
                         .font(.system(size: 14, weight: now ? .semibold : .regular))
-                        .foregroundStyle(now ? StudioPalette.red : StudioPalette.ink)
+                        .foregroundStyle(now ? player.themeAccent : StudioPalette.ink)
                         .lineLimit(1)
                     Text(track.displayArtist ?? L.string("player.unknownArtist"))
                         .font(.system(size: 12))
