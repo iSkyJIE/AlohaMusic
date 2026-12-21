@@ -2153,8 +2153,27 @@ struct TurntableSkinView: View {
             // notch and the home bar: the stage, its caption and the room the controls
             // leave are all worked out on that whole screen, not the safe area.
             let insets = proxy.safeAreaInsets
-            let screen = CGSize(width: size.width + insets.leading + insets.trailing,
+            // Jack 2026-12-21: landscape ran off the right
+            // edge — DuoCameraFill already gives this skin
+            // the full width, so adding the horizontal
+            // insets again overestimated the screen and
+            // framed the deck (and caption) for a wider
+            // screen than is visible. Wide: the visible
+            // width IS the screen width.
+            let screen = CGSize(width: wide ? size.width : size.width + insets.leading + insets.trailing,
                                 height: size.height + insets.top + insets.bottom)
+            // Duo inner portrait: the trailing safe area is
+            // the side status column, leaving the header and
+            // controls stranded left with a wide empty band
+            // on the right (Jack 2026-12-21). Reclaim it for
+            // the chrome: controls eat to the right edge,
+            // the header moves right only part-way so it
+            // stays clear of the status column.
+            let duoPortrait = !wide && size.width > 600
+            let reclaim: CGFloat = duoPortrait ? insets.trailing : 0
+            let captionInsets = wide
+                ? EdgeInsets(top: insets.top, leading: 0, bottom: insets.bottom, trailing: 0)
+                : insets
             ZStack {
                 backdrop
                 // Yingxia's 3D stage, full-screen under the
@@ -2178,7 +2197,7 @@ struct TurntableSkinView: View {
                     Text(L.string("turntable.load.failed"))
                         .foregroundStyle(.secondary)
                 }
-                caption(screen: screen, insets: insets, wide: wide)
+                caption(screen: screen, insets: captionInsets, wide: wide)
                 if panelState == "lyrics" && !wide {
                     lyricsOverlay(top: topInset, bottom: bottomInset)
                 }
@@ -2192,19 +2211,27 @@ struct TurntableSkinView: View {
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 VStack(spacing: 0) {
-                    phoneHeader(wide: wide)
+                    phoneHeader(wide: wide, duoPortrait: duoPortrait, reclaim: reclaim)
                         .measure($topInset, extra: 0, includesSafeArea: true)
                     Spacer(minLength: 0)
                     if wide {
                         phoneBar
-                            .padding(.horizontal, 12)
+                            .frame(width: max(0, size.width - 24))
                             .padding(.bottom, 6)
                             .measure($bottomInset, extra: 6, includesSafeArea: true)
                     } else {
-                        phonePanel
+                        phonePanel(duoPortrait: duoPortrait)
                             .measure($bottomInset, extra: 0, includesSafeArea: true)
                     }
                 }
+                // Explicit chrome width (Jack 2026-12-21):
+                // landscape never wider than the visible
+                // width, so header/bar cannot run off the
+                // right; Duo portrait extends by the
+                // reclaimed side column, offset so the left
+                // edge stays put and only the right eats in.
+                .frame(width: size.width + reclaim, height: size.height)
+                .offset(x: reclaim / 2)
             }
             // Yingxia's `TurntableSync`: the stage hears only
             // when what it follows changes — never from the
@@ -2378,7 +2405,7 @@ struct TurntableSkinView: View {
     /// lyrics + records toggles, the deck menu, menu — 40pt glass circles
     /// (the toggle glyphs sit in 32pt frames). Padding horizontal
     /// wide ? 12 : 18, top wide ? 4 : 8.
-    private func phoneHeader(wide: Bool) -> some View {
+    private func phoneHeader(wide: Bool, duoPortrait: Bool = false, reclaim: CGFloat = 0) -> some View {
         // Spacing 0 (was 12): every header button now sits in a
         // 44pt hit frame (Jack 2026-12-20), circles unchanged,
         // pitch kept.
@@ -2408,8 +2435,16 @@ struct TurntableSkinView: View {
             menu.equatable()
                 .background { Color.clear.frame(width: 40, height: 40).glassSurface(.regular, in: Circle()) }
         }
-        .padding(.horizontal, wide ? 10 : 16)
-        .padding(.top, wide ? 2 : 6)
+        // Duo portrait (Jack 2026-12-21): the whole top
+        // row sits too far left and the close button
+        // lands on the sleeve stack — shift the row
+        // right and down a little, and let the right
+        // group move right part-way into the reclaimed
+        // column (trailing padding keeps it clear of
+        // the status column itself).
+        .padding(.leading, wide ? 10 : (duoPortrait ? 48 : 16))
+        .padding(.trailing, wide ? 10 : (duoPortrait ? 28 + reclaim * 0.45 : 16))
+        .padding(.top, wide ? 2 : (duoPortrait ? 18 : 6))
     }
 
     /// Yingxia's shared small header button: the glyph at
@@ -2496,7 +2531,7 @@ struct TurntableSkinView: View {
     /// Yingxia's `phonePanel`: upright, NO glass — a gradient
     /// only. Title 21 bold / byline 15, scrubber, transport
     /// 26/72, route picker + shuffle + repeat.
-    private var phonePanel: some View {
+    private func phonePanel(duoPortrait: Bool = false) -> some View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -2524,7 +2559,11 @@ struct TurntableSkinView: View {
                 repeatButton
             }
         }
-        .padding(.horizontal, 24)
+        // Duo portrait: controls eat to the right edge
+        // of the reclaimed width (Jack 2026-12-21);
+        // ordinary portrait keeps Yingxia's 24.
+        .padding(.leading, duoPortrait ? 32 : 24)
+        .padding(.trailing, duoPortrait ? 28 : 24)
         .padding(.top, 18)
         .padding(.bottom, 12)
         .background {
