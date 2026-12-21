@@ -378,8 +378,11 @@ struct GlassSkinView: View {
                     TimelineView(.animation(paused: ripples.isEmpty)) { timeline in
                         let waves = liveRipples(at: timeline.date)
                         VStack(spacing: 0) {
+                            // Jack 2026-12-20: control panel and
+                            // lyrics up a little — song pane
+                            // 0.38 → 0.36 of the card.
                             songPane(roomy: card.height > 560)
-                                .frame(height: card.height * 0.38)
+                                .frame(height: card.height * 0.36)
                             controlPane
                         }
                         .frame(width: card.width, height: card.height)
@@ -633,11 +636,12 @@ struct GlassSkinView: View {
     private var controlPane: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
-                Text(formatTime(player.currentTime))
-                    .font(.system(size: 40, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(player.themeAccent) // Jack 2026-12-20: fixed red follows the colour theme
-                    .contentTransition(.numericText())
+                // Jack 2026-12-20: the big red time becomes
+                // Studio's time — white minutes, grey seconds
+                // (`StudioTimeView`; this skin forces dark, so
+                // the palette resolves white/grey). No theme
+                // colour here, as Studio's clock has none.
+                StudioTimeView(seconds: player.currentTime, size: 40)
                 Spacer(minLength: 12)
                 LikeCurrentButton(player: player, size: 17, frame: 38,
                                   on: player.themeAccent, off: .white.opacity(0.8)) {
@@ -666,21 +670,28 @@ struct GlassSkinView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.6))
             }
-            .padding(.top, 14)
+            .padding(.top, 10)
             // The rest of the panel: the lyrics, fading out at
             // the foot rather than cut (Yingxia
             // `App/MusicPlayerSkins.swift:1130-1140`).
+            // Jack 2026-12-20: lyrics up a little and fully
+            // visible — the current line sat at the card's
+            // foot with its lower half cut, so its word sweep
+            // (already wired in `MusicSkinLyrics`) never
+            // showed. Dim is deeper (0.68 → 0.45) so sung
+            // words read against unsung, and the foot fade
+            // starts later (0.7 → 0.85).
             MusicSkinLyrics(player: player, lines: 4, before: 1, size: 15, currentSize: 18,
-                            lit: .white, dim: .white.opacity(0.68), empty: L.string("lyrics.none"))
+                            lit: .white, dim: .white.opacity(0.45), empty: L.string("lyrics.none"))
                 .shadow(color: .black.opacity(0.7), radius: 4)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).minY } action: { lyricsTop = $0 }
-                .padding(.top, 16)
+                .padding(.top, 10)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
                 .clipped()
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         }
         .padding(.horizontal, 24)
-        .padding(.top, 22)
+        .padding(.top, 14)
         .padding(.bottom, 10)
         .foregroundStyle(.white)
         .tint(.white)
