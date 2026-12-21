@@ -281,6 +281,16 @@ final class AlohaLandscapeState: ObservableObject {
     /// Read off the live scene traits, never SwiftUI
     /// @Environment (stale across a fold).
     @Published private(set) var isWideScreen = false
+    /// iPhone Duo OUTER display in landscape (Jack
+    /// 2026-12-21): only there the chrome bar narrows
+    /// its icon spacing. Signature is the outer
+    /// panel's own geometry — 678x466 landscape, phone
+    /// idiom, not the wide inner form. No slab iPhone
+    /// landscape window is this short-and-tall (slabs
+    /// are >=736 wide, <=430 tall; SE 667x375), and the
+    /// inner display is isWideScreen, so inner and
+    /// ordinary phones never narrow.
+    @Published private(set) var isDuoOuterLandscape = false
     private var observers: [NSObjectProtocol] = []
     private var refreshToken = 0
 
@@ -323,6 +333,13 @@ final class AlohaLandscapeState: ObservableObject {
             && traits.verticalSizeClass == .regular
             && bounds.width >= 700
         if wide != isWideScreen { isWideScreen = wide }
+        let duoOuter = landscape && !wide
+            && UIDevice.current.userInterfaceIdiom == .phone
+            && (640...710).contains(bounds.width)
+            && (430...500).contains(bounds.height)
+        if duoOuter != isDuoOuterLandscape {
+            isDuoOuterLandscape = duoOuter
+        }
         #endif
     }
 
@@ -2166,7 +2183,7 @@ struct AlohaLandscapeChromeBar: View {
     /// GlassTabBar.swift:461-470.
     @State private var chosen: AlohaCoverFlowShortcut?
     @State private var chosenTab: AlohaMainTab?
-    @AppStorage("aloha.tabOrder") private var tabOrderRaw = 
+    @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
     @StateObject private var leadingEngine = LiquidGlassTabBarEngine()
     @StateObject private var trailingEngine = LiquidGlassTabBarEngine()
     @State private var leadingGlassScheme: ColorScheme?
@@ -2223,10 +2240,15 @@ struct AlohaLandscapeChromeBar: View {
             let effectiveWidth = usesAdaptivePlayer
                 ? min(proxy.size.width, 1360) : proxy.size.width
             let cell = Self.cellWidth(forBarWidth: effectiveWidth,
-                                      adaptivePlayer: usesAdaptivePlayer)
+                                      adaptivePlayer: usesAdaptivePlayer,
+                                      duoOuter: orientation.isDuoOuterLandscape)
+            // Duo outer landscape only (Jack 2026-12-21):
+            // capsule gaps tighten 10 -> 6 with the
+            // narrower cells; inner/ordinary keep 10.
+            let gap: CGFloat = orientation.isDuoOuterLandscape ? 6 : 10
             ZStack {
                 // Layer 1 (:476-497).
-                HStack(spacing: 10) {
+                HStack(spacing: gap) {
                     AlohaChromeCapsule(items: leadingItems,
                                        selectionIndex: leadingSelection,
                                        cellWidth: cell,
@@ -2250,7 +2272,7 @@ struct AlohaLandscapeChromeBar: View {
                                        onSelectIndex: chooseTrailing)
                 }
                 // Layer 2 (:499-519).
-                HStack(spacing: 10) {
+                HStack(spacing: gap) {
                     AlohaChromeMetalOverlay(items: leadingItems,
                                             cellWidth: cell, engine: leadingEngine,
                                             glassScheme: leadingGlassScheme,
@@ -2296,15 +2318,25 @@ struct AlohaLandscapeChromeBar: View {
     /// shrink — the centre player absorbs the extra
     /// cell's width.
     private static func cellWidth(forBarWidth width: CGFloat,
-                                  adaptivePlayer: Bool = false) -> CGFloat {
+                                  adaptivePlayer: Bool = false,
+                                  duoOuter: Bool = false) -> CGFloat {
         let available = width - 10 * 2
         let insets: CGFloat = 4 * 4
         // GlassTabBar.swift:435-442 verbatim: adaptive
         // wide share 0.46 / maxCell 56, phone 0.58 / 68.
+        // Duo outer landscape (Jack 2026-12-21): the
+        // eight tab/trailing icons tighten — cell cap
+        // 44 instead of the formula's ~50 at 678pt, so
+        // both capsules give ~48pt back to the centre
+        // mini player. Icon size follows cellWidth
+        // (AlohaChromeGroup.iconSize), targets stay
+        // the full cell. Inner/ordinary unchanged.
         let share: CGFloat = adaptivePlayer ? 0.46 : 0.58
-        let maxCell: CGFloat = adaptivePlayer ? 56 : 68
+        let maxCell: CGFloat = duoOuter ? 44
+            : (adaptivePlayer ? 56 : 68)
+        let minCell: CGFloat = duoOuter ? 40 : 46
         let cell = (available * share - insets) / 7
-        return min(max(cell.rounded(), 46), maxCell)
+        return min(max(cell.rounded(), minCell), maxCell)
     }
 
     /// GlassTabBar.swift:537-545.
@@ -3534,9 +3566,17 @@ struct AlohaCoverFlowMiniPlayer: View {
     /// bar titles' colour (`AlohaTabBarInk`); nil follows
     /// the scheme, as the drawn-glass forms do.
     var ink: Color? = nil
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    /// Duo outer landscape only (Jack 2026-12-21):
+    /// the three transport buttons' spacing tightens
+    /// 10 -> 4 and the title truncates; button targets
+    /// keep 36pt. Inner/ordinary phones keep Coda's 10.
+    private var narrow: Bool {
+        orientation.isDuoOuterLandscape && !presentation.isInline
+    }
 
     var body: some View {
-        HStack(spacing: presentation.isInline ? 8 : 10) {
+        HStack(spacing: presentation.isInline ? 8 : (narrow ? 4 : 10)) {
             // Coda `showNowPlaying` (GlassTabBar.swift:
             // 358-374): the button is never disabled; idle
             // it simply opens nothing.
@@ -3622,6 +3662,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(ink ?? .primary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 if !presentation.isInline {
                     // Coda's fallback artist is its own name
                     // (GlassTabBar.swift:319); Aloha's is
@@ -3630,9 +3671,11 @@ struct AlohaCoverFlowMiniPlayer: View {
                         .font(.caption)
                         .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(-1)
         }
         .contentShape(Rectangle())
         .frame(maxWidth: .infinity, alignment: .leading)
