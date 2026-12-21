@@ -96,6 +96,98 @@ enum StudioAppearance {
     }
 }
 
+/// Duo landscape: fill the full width, avoid only the
+/// camera (Jack 2026-12-21: outer camera position clear,
+/// everything else fills; some empty space is fine, the
+/// old full strip was too much). Apple HIG "Designing
+/// for iPhone Duo": the outer front camera sits in the
+/// corner, vertically aligned with the side controls,
+/// always visible, and expands into the Dynamic Island;
+/// the inner camera hides behind the display until
+/// active. The wide side safe-area strip is the vertical
+/// bar (status/toolbar/tab), which this full-screen
+/// player does not draw, so honouring it left a tall
+/// empty band beside every skin. Instead ignore the
+/// horizontal safe area in Duo landscape (inner wide and
+/// outer 678x466 alike) and pad back only the camera's
+/// occlusion extent from ReservedRegion (iOS 27.1+,
+/// frame already includes its margins), less the 20pt
+/// minimum padding every skin already carries, so total
+/// clearance reaches the occlusion edge and no further.
+/// Inner landscape with the camera inactive reports no
+/// occlusion and fills edge to edge. Pre-27.1 fallback:
+/// the window's larger horizontal safe-area inset,
+/// capped at the 84pt side column.
+private struct DuoCameraFill<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        GeometryReader { proxy in
+            let insets = cameraInsets(size: proxy.size, proxy: proxy)
+            content
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        // Only Duo landscape fills; portrait keeps the
+        // side safe area (the vertical bar is real UI
+        // there), as do ordinary phones.
+        .ignoresSafeArea(.container, edges: fillsWidth ? .horizontal : [])
+    }
+
+    private var fillsWidth: Bool {
+        let size = UIApplication.shared.appWindowScene?
+            .keyWindow?.bounds.size ?? .zero
+        guard size.width > size.height else { return false }
+        if size.height > 520 && size.width > 700 { return true }
+        return UIDevice.current.userInterfaceIdiom == .phone
+            && (640...710).contains(size.width)
+            && (430...500).contains(size.height)
+    }
+
+    private func cameraInsets(size: CGSize, proxy: GeometryProxy) -> (leading: CGFloat, trailing: CGFloat) {
+        let landscape = size.width > size.height
+        let innerWide = landscape && size.height > 520 && size.width > 700
+        let outer = landscape
+            && UIDevice.current.userInterfaceIdiom == .phone
+            && (640...710).contains(size.width)
+            && (430...500).contains(size.height)
+        guard innerWide || outer else { return (0, 0) }
+        // Skins already pad at least 20pt (studio) to
+        // 40pt (minimal); only top up to the occlusion.
+        let skinPadding: CGFloat = 20
+        if let frames = occlusionFrames(proxy: proxy) {
+            var leading: CGFloat = 0
+            var trailing: CGFloat = 0
+            for frame in frames where frame.intersects(CGRect(origin: .zero, size: size)) {
+                if frame.minX <= 1 {
+                    leading = max(leading, frame.maxX)
+                }
+                if frame.maxX >= size.width - 1 {
+                    trailing = max(trailing, size.width - frame.minX)
+                }
+            }
+            return (max(0, min(leading, 84) - skinPadding),
+                    max(0, min(trailing, 84) - skinPadding))
+        }
+        let window = UIApplication.shared.appWindowScene?.keyWindow
+        let left = window?.safeAreaInsets.left ?? 0
+        let right = window?.safeAreaInsets.right ?? 0
+        return (max(0, min(left, 84) - skinPadding),
+                max(0, min(right, 84) - skinPadding))
+    }
+
+    /// nil before iOS 27.1 (no ReservedRegion); an empty
+    /// array means no active occlusion (inner camera
+    /// hidden), which fills fully.
+    private func occlusionFrames(proxy: GeometryProxy) -> [CGRect]? {
+        if #available(iOS 27.1, *) {
+            return proxy.reservedRegions(kind: .occlusion).map(\.frame)
+        }
+        return nil
+    }
+}
+
 struct NowPlayingView: View {
     let player: PlayerViewModel
     /// The home view model (1.0.114), for the menu's Add to
@@ -142,16 +234,9 @@ struct NowPlayingView: View {
 
     private var sideways: Bool { verticalSizeClass == .compact }
 
-    /// Inner-screen landscape (tall enough that no sidebar
-    /// strip is drawn): the player fills the full width
-    /// instead of honouring the empty leading safe area.
-    private var fillsLandscapeWidth: Bool {
-        let size = UIApplication.shared.appWindowScene?
-            .keyWindow?.bounds.size ?? .zero
-        let width = max(size.width, size.height)
-        let height = min(size.width, size.height)
-        return size.width > size.height && height > 520 && width > 700
-    }
+    // Duo landscape fill lives in DuoCameraFill below:
+    // the full width is used and only the camera's
+    // occlusion region is kept clear (Jack 2026-12-21).
 
     /// The page is always presented full-screen here, so
     /// Yingxia's `coversScreen` is true.
@@ -178,15 +263,7 @@ struct NowPlayingView: View {
         // The four sheets the "..." menu opens (song info,
         // lyrics editor, lyrics timing, channels) live on
         // this view as `menuSheet`, as on Yingxia's screen.
-        content()
-        // Duo inner landscape: the system reserves a wide
-        // leading safe-area strip with nothing drawn in it,
-        // pushing every skin right and leaving the left
-        // empty (Jack 2026-12-21, all players). Fill the
-        // width there; each skin keeps its own padding.
-        // Outer landscape (short height) keeps the safe
-        // area: its sidebar strip is real UI.
-        .ignoresSafeArea(.container, edges: fillsLandscapeWidth ? .horizontal : [])
+        DuoCameraFill { content() }
         .sheet(item: $menuSheet) { sheet in
             switch sheet {
             case .songInfo:
