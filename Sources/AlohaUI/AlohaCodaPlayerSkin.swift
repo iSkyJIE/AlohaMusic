@@ -8379,6 +8379,9 @@ private struct AlohaQualityWaveMark: Shape {
 /// (vipType). 扩展 channels group per platform
 /// (Jack 2026-12-21), failed platforms show one
 /// grey line, never stacked red channel errors.
+/// Platform sections show answered tier rows only
+/// (Jack 2026-12-21, Coda screenshot): untried parse
+/// channels never stack into the song's section.
 struct AlohaSourcePickerSheet: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
@@ -8834,9 +8837,15 @@ struct AlohaSourcePickerSheet: View {
                            platform: attempt.platform, attempt: attempt))
         }
         let own = ownSectionKey
-        let tried = Set(player.channelAttempts.map(\.provider))
-        for id in player.officialChannelIDs where !tried.contains(id) {
-            add(own, ChannelRow(provider: id, platform: ownPlatform, attempt: nil))
+        // Coda platformIDs (:298-305): every enabled
+        // browsing platform gets a section, even before
+        // it answers; an empty one shows the grey
+        // no-quality line. Parse channels （咪咕/念心/
+        // VKeys/GD音乐台/星海/HYW) are not platforms and
+        // never appear as rows (Jack 2026-12-21).
+        for platform in AlohaPluginManager.shared.browsingPlatforms {
+            let key = sectionKey(provider: platform.provider, platform: .ext)
+            if grouped[key] == nil { order.append(key); grouped[key] = [] }
         }
         // Every catalog platform the song has an ID for
         // gets a section (loadPlatforms :322-360), even
@@ -8846,15 +8855,45 @@ struct AlohaSourcePickerSheet: View {
             && !order.contains(platform.rawValue) {
             order.append(platform.rawValue)
         }
-        if order.isEmpty { order = [own] }
+        if !order.contains(own) { order.insert(own, at: 0) }
         order.sort { $0 == own && $1 != own }
         return order.map {
             PlatformSection(key: $0, title: sectionTitle(key: $0),
-                            rows: grouped[$0] ?? [])
+                            rows: tierRows(grouped[$0] ?? []))
         }
     }
 
     private var allRows: [ChannelRow] { platformSections.flatMap(\.rows) }
+
+    /// Coda platform rows are tiers only (:322-360):
+    /// one row per answered tier, ascending （标准/
+    /// 极高/无损/母带）, best badge + check on the
+    /// playing/best tier. Untried and failed channels
+    /// never show as rows; a platform with no answered
+    /// tier shows one grey line instead.
+    private func tierRows(_ rows: [ChannelRow]) -> [ChannelRow] {
+        var byLevel: [AlohaExpectedQualityLevel: ChannelRow] = [:]
+        for row in rows {
+            guard let level = row.level else { continue }
+            if let kept = byLevel[level] {
+                // The playing channel keeps its tier row.
+                if kept.id != currentRowIDAll, row.id == currentRowIDAll {
+                    byLevel[level] = row
+                }
+            } else {
+                byLevel[level] = row
+            }
+        }
+        return byLevel.values.sorted { rank($0.level!) < rank($1.level!) }
+    }
+
+    /// The playing attempt before tier dedupe.
+    private var currentRowIDAll: String? {
+        player.channelAttempts.first {
+            if case .succeeded = $0.outcome { return true }
+            return false
+        }.map { "\($0.platform.rawValue)|\($0.provider)" }
+    }
 
     private var ownPlatform: MusicPlatform {
         if let raw = player.currentTrack?.effectiveSource.rawValue,
@@ -8894,10 +8933,7 @@ struct AlohaSourcePickerSheet: View {
         // Failed channels are not stacked as red rows
         // (Coda :307): a platform with no playable tier
         // shows one grey line in its section.
-        let shown = section.rows.filter { row in
-            if case .failed = row.attempt?.outcome { return false }
-            return true
-        }
+        let shown = section.rows
         return Section {
             if shown.isEmpty {
                 if isComparing {
@@ -8938,8 +8974,7 @@ struct AlohaSourcePickerSheet: View {
             player.chooseChannel(provider: row.provider)
         } label: {
             AlohaSourceOptionLabel(
-                title: row.level.map { "\($0.title) · \($0.detail)" }
-                    ?? player.channelDisplayName(for: row.provider),
+                title: row.level.map { "\($0.title) · \($0.detail)" } ?? "",
                 detail: rowDetail(row, isCurrent: isCurrent),
                 isAvailable: row.isPlayable || isCurrent,
                 isBest: isBest, isCurrent: isCurrent,
@@ -8956,12 +8991,6 @@ struct AlohaSourcePickerSheet: View {
         } else if let level = row.level,
                   level == player.activeExpectedQuality {
             parts.append(L.string("coda.sourcePicker.expectedTier"))
-        }
-        switch row.attempt?.outcome {
-        case .notTried, nil:
-            parts.append(L.string("nowplaying.channels.notTried"))
-        case .succeeded, .failed:
-            break
         }
         return parts.joined(separator: " · ")
     }
@@ -8983,8 +9012,14 @@ struct AlohaSourcePickerSheet: View {
     }
 
     private func accountHeader(section: PlatformSection) -> some View {
-        let keys = [section.key, "aloha-\(section.key)"]
+        let keys = [section.key, "aloha-\(section.key)",
+                    "plugin:\(section.key)", "plugin:aloha-\(section.key)"]
             + section.rows.map(\.provider)
+            + section.rows.map {
+                $0.provider.hasPrefix("plugin:")
+                    ? String($0.provider.dropFirst("plugin:".count))
+                    : $0.provider
+            }
         let record = keys.lazy.compactMap { accounts.accounts[$0] }.first
         let profile = AlohaPluginManager.shared.browsingPlatforms
             .first { keys.contains($0.provider) }?.signedInProfile
