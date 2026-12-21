@@ -389,12 +389,13 @@ struct CodaPlayerSkinView: View {
                     // VStack spacing 8, IOSMainWindow.swift:
                     // 1567-1585), and stays while the error
                     // stands instead of auto-dismissing.
+                    // Playback error no longer rides the top
+                    // capsule: Jack 2026-12-20 placed it on
+                    // the line under the 音源优选 badge
+                    // (errorLine below). Plugin toasts stay.
                     VStack(spacing: 8) {
                         if let toast = toasts.current {
                             topCapsule(toast.message)
-                        }
-                        if let errorKey = player.errorKey {
-                            topCapsule(L.string(errorKey))
                         }
                     }
                     .padding(.top, 48)
@@ -493,6 +494,30 @@ struct CodaPlayerSkinView: View {
             .frame(maxWidth: 460)
             .padding(.horizontal, 16)
             .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    /// Playback error on the line under the 音源优选 badge
+    /// (Jack 2026-12-20), centred in the existing gap below
+    /// the scrubber so appearing/clearing never shifts the
+    /// controls. Same copy as the standard player's status
+    /// row; stays while the error stands.
+    @ViewBuilder
+    private var errorLine: some View {
+        if let errorKey = player.errorKey {
+            Text(L.string(errorKey))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                .padding(.horizontal, 16)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
     }
 
     private var currentTrackKey: String? {
@@ -1106,6 +1131,9 @@ struct CodaPlayerSkinView: View {
                     qualityBadge
                 }
                 .padding(.bottom, plan.progressGap)
+                .overlay(alignment: .bottom) {
+                    errorLine.offset(y: -plan.progressGap / 2)
+                }
                 transport(width: controlsWidth, height: plan.transportHeight,
                           maxGlyphScale: plan.scale)
                 if plan.showsVolume {
@@ -1470,6 +1498,9 @@ struct CodaPlayerSkinView: View {
                     }
                 }
                 Color.clear.frame(height: metrics.progressGap)
+                    .overlay {
+                        errorLine.opacity(controlsCollapsed ? 0 : 1)
+                    }
                 layer(offset: 165, showDelay: 0.05, hideDelay: 0.05) {
                     transport(width: width, height: metrics.transportHeight)
                 }
