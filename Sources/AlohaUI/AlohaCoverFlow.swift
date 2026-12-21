@@ -2210,12 +2210,14 @@ struct AlohaLandscapeChromeBar: View {
             AlohaCoverFlowShortcut.trailing.contains($0) ? $0 : nil
         }
     }
-    /// First four sections of the editable order
-    /// (arranged bar + More overflow, both storage
-    /// forms), re-read when `aloha.tabOrder` changes.
+    /// The sections the user put in the tab bar, up to
+    /// four, in the editable order (Jack 2026-12-21:
+    /// set two, show two + …More — a trimmed bar keeps
+    /// its count, `arranged` places rule), re-read
+    /// when `aloha.tabOrder` changes.
     private var leadingTabs: [AlohaMainTab] {
         _ = tabOrderRaw
-        return Array(AlohaMainTab.storedOrder.prefix(4))
+        return AlohaMainTab.arranged(slots: 4).bar
     }
     private var leadingItems: [AlohaChromeItem] {
         (leadingTabs + [.more]).map { tab in
@@ -2231,7 +2233,7 @@ struct AlohaLandscapeChromeBar: View {
         }
     }
     /// Tab-bar overflow rule: a showing section outside
-    /// the first four marks …More.
+    /// the bar sections marks …More.
     private var leadingSelection: Int? {
         guard let tab = chosenTab ?? currentTab else { return nil }
         return leadingTabs.firstIndex(of: tab) ?? leadingTabs.count
