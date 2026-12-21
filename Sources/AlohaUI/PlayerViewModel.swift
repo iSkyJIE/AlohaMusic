@@ -2220,7 +2220,8 @@ public final class PlayerViewModel {
                 var chosen = try await resolver.refresh(
                     candidate: candidate, track: track, preference: preference,
                     key: settings.key(for: "hyw"),
-                    requireCompleteLossless: preference == .losslessOnly)
+                    requireCompleteLossless: preference == .losslessOnly,
+                    preferSpatial: preferSpatialAudio)
                 guard playGeneration == run else { return }
                 // The tried candidate leaves the untried list, as
                 // Yingxia's `chosen.untried = alternatives.filter
@@ -3803,7 +3804,10 @@ public final class PlayerViewModel {
             do {
                 var chosen = try await resolver.refresh(
                     candidate: candidate, track: track, preference: preference,
-                    key: settings.key(for: "hyw"))
+                    key: settings.key(for: "hyw"),
+                    // An explicit tier row （母带/最佳） is asked
+                    // exactly; spatial only rides the slider.
+                    preferSpatial: level == nil && preferSpatialAudio)
                 guard self.playGeneration == run else { return }
                 chosen = ResolvedSource(
                     stream: chosen.stream, candidate: chosen.candidate, probe: chosen.probe,
@@ -4361,9 +4365,19 @@ public final class PlayerViewModel {
     /// the settings tier directly instead of being softened
     /// to lossless-first by the slider.
     func effectiveQualityPreference(_ settings: PluginSettings) -> MusicQualityPreference {
-        // 优先全景声 (Coda PlaybackSourceResolver.swift
-        // :126-133): spatial mix first from the next song.
-        if preferSpatialAudio { return .spatial }
+        // 优先全景声 is a separate flag, never the expected
+        // tier itself (Coda QualityRace.Goal.current,
+        // AudioSourceResolver.swift:370-380: wanted is the
+        // slider tier, spatial rides beside it; official()
+        // PlaybackSourceResolver.swift:126-133 asks sky alone
+        // first and only a true sky answer wins, else the
+        // slider's own request decides). Returning .spatial
+        // here asked every channel for "sky" instead of
+        // "jymaster" under 最高， so a plugin holding 母带
+        // answered Hi-Res and 母带 never played while Coda,
+        // same plugin/song, played 母带 (Jack 2026-12-21).
+        // Callers pass preferSpatialAudio to the resolver
+        // beside this preference.
         if settings.audioQuality == .losslessOnly { return .losslessOnly }
         return activeExpectedQuality?.preference
             ?? MusicQualityPreference.from(settings.audioQuality)
@@ -4407,7 +4421,8 @@ public final class PlayerViewModel {
                 preference: preference,
                 key: settings.key(for: "hyw"),
                 disabledProviders: settings.disabledChannels,
-                hedgeSlowLX: preference == .losslessOnly)
+                hedgeSlowLX: preference == .losslessOnly,
+                preferSpatial: self.preferSpatialAudio)
             // A cancelled switch never touches the flag: the newer
             // switch owns it now (Yingxia's guard order).
             guard !Task.isCancelled, self.currentTrack?.videoId == trackID, self.playGeneration == run else { return }
@@ -4492,7 +4507,8 @@ public final class PlayerViewModel {
             preference: effectiveQualityPreference(settings),
             key: settings.key(for: "hyw"),
             disabledProviders: disabled,
-            preferredProvider: preferred
+            preferredProvider: preferred,
+            preferSpatial: preferSpatialAudio
         )
     }
 
