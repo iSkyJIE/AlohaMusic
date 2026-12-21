@@ -2604,7 +2604,11 @@ private final class AlohaLyricBlurGate: ObservableObject {
 /// wipe. Lines without word timings stay a plain `Text`, white
 /// when active. No furigana: Aloha lines carry none, so the
 /// segment is always the plain text (LyricText.swift:26-38 gap).
-private struct AlohaLyricMainText: View {
+// Internal, not private: the standard / turntable panel
+// (`LyricsPanelView`) reuses this exact wipe (Jack
+// 2026-12-21: 标准+黑胶逐字歌词要简约那种连续扫过,
+// not the old single-word jump).
+struct AlohaLyricMainText: View {
     let text: String
     let syllables: [AlohaLyricSyllable]
     let isActive: Bool
@@ -3293,7 +3297,7 @@ private enum AlohaLyricsLongSyllableDetectionMode { case word, character }
 
 /// LyricSyllable (Core/Player/Lyrics/LyricModels.swift:8-16):
 /// one Aloha word with its resolved end (see `syllables(for:)`).
-private struct AlohaLyricSyllable: Identifiable, Hashable, Sendable {
+struct AlohaLyricSyllable: Identifiable, Hashable, Sendable {
     let text: String
     let startTime: TimeInterval
     let endTime: TimeInterval

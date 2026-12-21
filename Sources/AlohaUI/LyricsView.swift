@@ -692,8 +692,9 @@ struct AlohaWordPlayhead<Content: View>: View {
 }
 
 /// Scrolling lyric lines for Now Playing. The current line is
-/// bright white and bold; the rest are dimmed to 0.32, all at
-/// the same size. Word-timed lines highlight the current word.
+/// bright white and bold; the rest are dimmed, all at
+/// the same size. Word-timed lines sweep like the 简约 skin:
+/// sung words stay lit, the current word wipes across.
 /// Tapping a line seeks there. Auto-scrolls so the current line
 /// sits at 30% of the panel height. Footer: "歌词来自 %@".
 struct LyricsPanelView: View {
@@ -742,7 +743,9 @@ struct LyricsPanelView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 24 * look.lineSpacing) {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                                lyricLine(line, index: index, currentIndex: current)
+                                lyricLine(line, index: index, currentIndex: current,
+                                          nextLineTime: index + 1 < lyrics.lines.count
+                                              ? lyrics.lines[index + 1].time : nil)
                                     .id(index)
                                     .onTapGesture {
                                         // Unsynced lines have no
@@ -798,14 +801,14 @@ struct LyricsPanelView: View {
         }
     }
 
-    /// One line: plain text, or word-by-word when the lyric
-    /// carries word timings (the current word is bright, the
-    /// rest dimmed). A translation line, when the catalog
+    /// One line: plain text, or the 简约 karaoke wipe when the
+    /// lyric carries word timings. A translation line, when the catalog
     /// supplied one, sits under the line in smaller semibold
     /// text (Yingxia `MusicLyricRow` / `MusicLyricText`,
     /// `MusicWordLyrics.swift:45-78,119-167`).
     @ViewBuilder
-    private func lyricLine(_ line: LyricLine, index: Int, currentIndex: Int?) -> some View {
+    private func lyricLine(_ line: LyricLine, index: Int, currentIndex: Int?,
+                           nextLineTime: Double?) -> some View {
         // Yingxia `MusicLyricText` (`MusicWordLyrics.swift:162-165`): a line is lit when it is the
         // current one OR the lyric is unsynced (`active || !synced`) — unsynced lyrics show every
         // line at full opacity, none dimmed. Only synced, non-current lines fade to 0.32.
@@ -822,7 +825,6 @@ struct LyricsPanelView: View {
         let size = scaledFontSize
         let sung = look.sung(.white)
         let dimmed = look.upcoming(.white.opacity(0.32))
-        let wordLit = look.highlight ?? sung
         VStack(alignment: .leading, spacing: 4) {
             if line.words.isEmpty {
                 Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
@@ -830,40 +832,42 @@ struct LyricsPanelView: View {
                     .foregroundStyle(lit ? sung : dimmed)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            } else if isCurrent {
-                // The current word is the last one whose start is
-                // at or before now - earlier words go dim again.
-                // On the 0.1 s word clock so short words light.
-                AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
-                    let currentWordIndex = line.words.lastIndex(where: { $0.time <= playhead })
-                    // One concatenated Text, not an HStack of
-                    // per-word Texts (Jack 2026-12-20): the stack
-                    // compressed each word's Text until it wrapped
-                    // inside the word ("don'wan / t", "witho /
-                    // ut"). As a single text the system breaker
-                    // wraps at spaces, so an English word moves
-                    // whole to the next row and never splits,
-                    // while CJK characters still break anywhere;
-                    // the per-word colour runs keep the highlight
-                    // on the word being sung.
-                    line.words.enumerated().reduce(Text("")) { text, pair in
-                        text + Text(store.displayText(pair.element.text))
-                            .foregroundStyle(currentWordIndex == pair.offset ? wordLit : dimmed)
-                    }
-                    .font(look.font(size: size, weight: .bold))
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
             } else {
-                // Same single-text wrapping as the current line
-                // above: whole English words wrap, CJK breaks
-                // per character.
-                line.words.reduce(Text("")) { text, word in
-                    text + Text(store.displayText(word.text))
-                }
-                .font(look.font(size: size, weight: .bold))
-                .foregroundStyle(dimmed)
+                // Jack 2026-12-21: 标准+黑胶逐字歌词不是简约
+                // 那种 — the panel lit only the single current
+                // word and earlier words went dim again (跳字).
+                // Word-timed lines now render through the 简约
+                // skin's own karaoke wipe (`AlohaLyricMainText`,
+                // AlohaCodaPlayerSkin.swift): sung words stay
+                // lit as one run and the current word sweeps
+                // progressively inside its glyphs at display
+                // cadence. Every word-timed line uses it, not
+                // just the current one, so a line becoming
+                // current does not swap typesetting or height;
+                // resting lines sit at the wipe's own dim ink.
+                // Syllable ends resolve exactly as the 简约
+                // column's `syllables(for:nextLineTime:)`.
+                // Unsynced lyrics pass no syllables and read
+                // fully lit, as before.
+                AlohaLyricMainText(
+                    text: store.displayText(line.text.isEmpty ? "♪" : line.text),
+                    syllables: synced ? line.words.enumerated().map { offset, word in
+                        let end = word.endTime
+                            ?? (offset + 1 < line.words.count
+                                ? line.words[offset + 1].time
+                                : line.endTime ?? nextLineTime ?? word.time)
+                        return AlohaLyricSyllable(
+                            text: store.displayText(word.text),
+                            startTime: word.time,
+                            endTime: max(end, word.time))
+                    } : [],
+                    isActive: lit,
+                    size: size, weight: .bold,
+                    lyricTime: player.currentTime + store.timeOffset,
+                    playing: player.isPlaying,
+                    revision: 0)
                 .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if showsTranslation, let translation = line.translation, !translation.isEmpty {
