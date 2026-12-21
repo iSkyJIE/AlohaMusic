@@ -1082,8 +1082,17 @@ struct StudioSkinView: View {
     /// visible volume ruler, so the bottom-left cell holds
     /// the transport alone, centred.
     private func wideContent(_ size: CGSize) -> some View {
-        let scale = min(1.25, (size.width - 80) / Self.wideDesignWidth,
-                        (size.height - 120) / Self.wideDesignHeight)
+        // Fill the screen (Jack 2026-12-21: too much empty
+        // space): no 1.25 cap, slim margins, and whichever
+        // axis has slack goes into the layout — extra height
+        // stretches the right column's waveform and drops
+        // the lower row to the bottom; extra width widens
+        // the right column.
+        let scale = max(0.1, min((size.width - 48) / Self.wideDesignWidth,
+                                 (size.height - 48) / Self.wideDesignHeight))
+        let extraH = max(0, (size.height - 48) / scale - Self.wideDesignHeight)
+        let extraW = max(0, (size.width - 48) / scale - Self.wideDesignWidth)
+        let rightWidth = Self.wideRight + extraW
         return VStack(spacing: Self.wideGap) {
             HStack(alignment: .top, spacing: 64) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: Self.wideDeck)
@@ -1095,19 +1104,18 @@ struct StudioSkinView: View {
                         .frame(maxHeight: .infinity)
                         .padding(.top, 14)
                 }
-                .frame(width: Self.wideRight, height: Self.wideDeck)
+                .frame(width: rightWidth, height: Self.wideDeck + extraH)
             }
             HStack(alignment: .top, spacing: 64) {
                 transport
                     .frame(width: Self.wideDeck, height: Self.wideLower)
                 modes
-                    .frame(width: Self.wideRight, height: Self.wideLower)
+                    .frame(width: rightWidth, height: Self.wideLower)
             }
         }
-        .frame(width: Self.wideDesignWidth, height: Self.wideDesignHeight)
-        .scaleEffect(max(0.1, scale))
+        .frame(width: Self.wideDesignWidth + extraW, height: Self.wideDesignHeight + extraH)
+        .scaleEffect(scale)
         .frame(width: size.width, height: size.height)
-        .offset(y: 12)
     }
 
     // MARK: Header
@@ -1538,11 +1546,11 @@ private struct StudioWaveformView: View {
     /// taper, a travelling ripple and a slow drift (Yingxia's
     /// `wave`, without HeroNoise).
     private func waveCanvas(size: CGSize, progress: CGFloat) -> some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !player.isPlaying)) { context in
+        TimelineView(.animation(minimumInterval: 1 / 15, paused: !player.isPlaying)) { context in
             let time = Float(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600))
             let loud: Float = player.isPlaying ? 0.55 : 0
             Canvas { ctx, canvasSize in
-                let pitch: CGFloat = 7
+                let pitch: CGFloat = 8
                 let cols = max(1, Int(canvasSize.width / pitch))
                 let rows = max(1, Int(canvasSize.height / pitch))
                 let middle = Float(rows - 1) / 2
@@ -1753,7 +1761,14 @@ private struct StudioTurntableView: View {
     /// HEIC files, so load by path, HEIC first. A missing asset
     /// falls back to the plain `Image(name)` (main bundle),
     /// which draws nothing instead of crashing.
-    private func vinylImage(_ name: String) -> Image {
+    /// Decoded layer pictures, cached: the turntable body
+    /// re-runs on every 0.5 s tick (arm angle), and decoding
+    /// the 1060px HEIC/PNG layers from disk each time was
+    /// the studio skin's heat/lag (Jack 2026-12-21).
+    @MainActor private static var vinylCache: [String: UIImage] = [:]
+
+    @MainActor private func vinylImage(_ name: String) -> Image {
+        if let cached = Self.vinylCache[name] { return Image(uiImage: cached) }
         #if ALOHA_APP
         let bundle = Bundle.main
         #else
@@ -1762,10 +1777,12 @@ private struct StudioTurntableView: View {
         for ext in ["heic", "png"] {
             if let path = bundle.path(forResource: name, ofType: ext),
                let uiImage = UIImage(contentsOfFile: path) {
+                Self.vinylCache[name] = uiImage
                 return Image(uiImage: uiImage)
             }
         }
         if let uiImage = UIImage(named: name, in: bundle, compatibleWith: nil) {
+            Self.vinylCache[name] = uiImage
             return Image(uiImage: uiImage)
         }
         return Image(name)
@@ -1806,7 +1823,7 @@ private struct StudioTurntableView: View {
         ZStack(alignment: .topLeading) {
             layer("VinylBase")
             // Every clock in the player stops once it closes, or the closing slide never finishes (see MusicGlassNowPlaying).
-            TimelineView(.animation(minimumInterval: 1 / 60, paused: !player.isPlaying)) { _ in
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: !player.isPlaying)) { _ in
                 let seconds = player.player.currentTime().seconds
                 recordArtwork(diameter: diameter)
                     .rotationEffect(.degrees((seconds.isFinite ? seconds : 0) * Self.spin))
