@@ -1727,6 +1727,15 @@ struct AlohaHomeView: View {
     /// the tap's own transaction; the stored value
     /// follows (MusicLibraryGroup.swift:148-149,208-212).
     @State private var libraryOpened: Bool?
+    /// True only while a fold/unfold animation runs.
+    /// Tile/chip insertion transitions are gated on
+    /// it: LazyVGrid recycles cells, so an always-on
+    /// insertion transition replayed its staggered
+    /// spring every time the tiles scrolled back
+    /// into view — the 一卡一卡 Jack reported passing
+    /// this section (2026-12-20). Scroll
+    /// materialization now inserts with no transition.
+    @State private var libraryFoldAnimating = false
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var pathBinding: Binding<NavigationPath> {
@@ -2735,6 +2744,11 @@ struct AlohaHomeView: View {
             }
             libraryExpandedStored = next
             libraryFoldChosen = true
+            libraryFoldAnimating = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(900))
+                libraryFoldAnimating = false
+            }
         } label: {
             HStack(spacing: 5) {
                 Text(L.string("home.library.title"))
@@ -2760,7 +2774,8 @@ struct AlohaHomeView: View {
 
     /// Chip cross-fade (MusicLibraryGroup.swift:214-217).
     private var libraryChipTransition: AnyTransition {
-        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(reduceMotion ? 0 : 0.1)),
+        guard libraryFoldAnimating else { return .identity }
+        return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(reduceMotion ? 0 : 0.1)),
                     removal: .opacity.animation(.easeOut(duration: 0.12)))
     }
 
@@ -2768,6 +2783,7 @@ struct AlohaHomeView: View {
     /// (MusicLibraryGroup.swift:219-225); Reduce Motion
     /// is a plain fade.
     private func libraryTileTransition(_ index: Int) -> AnyTransition {
+        guard libraryFoldAnimating else { return .identity }
         guard !reduceMotion else { return .opacity }
         return .asymmetric(
             insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .top)).combined(with: .offset(y: -10))
@@ -2809,9 +2825,11 @@ struct AlohaHomeView: View {
     private func libraryGlyph(_ item: LibraryItem, size: CGFloat) -> some View {
         if iconStyle == .kubai {
             // GlyphTile bold is the 1.12 artwork overflow.
+            // The tile/chip button style publishes the
+            // press; no per-glyph window observer here.
             GlyphTile(symbol: item.kubai,
                       tint: libraryImmersive ? Color.primary : item.tint,
-                      size: size, bold: true)
+                      size: size, bold: true, observesPress: false)
         } else {
             Image(systemName: item.symbol)
                 .font(.system(size: 14 * size / 30, weight: .semibold))

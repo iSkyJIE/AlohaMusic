@@ -324,13 +324,21 @@ struct GlyphTile: View {
     var tint: Color = .secondary
     var size: CGFloat
     var bold = false
+    /// False where the enclosing button style already
+    /// publishes `iconActive` (KubaiRowButtonStyle):
+    /// the per-glyph window press observer is then
+    /// redundant, and a grid of tiles each installing
+    /// one made scrolling past them hitch (Jack
+    /// 2026-12-20, 我的资料库 tiles).
+    var observesPress = true
     var body: some View {
         if style == .system, let plain = IconStyle.symbol(for: symbol) {
             symbolImage(plain, tint: tint == .primary ? IconStyle.color(of: symbol) ?? tint : tint)
         } else if symbol.hasPrefix("k-") {
             KubaiGlyph(name: symbol, side: size * (bold ? 1.12 : 1),
                        active: active && tint != .secondary,
-                       enabled: tint != .secondary)
+                       enabled: tint != .secondary,
+                       observesPress: observesPress)
                 .grayscale(tint == .secondary ? 1 : 0).opacity(tint == .secondary ? 0.6 : 1)
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
@@ -365,6 +373,7 @@ struct KubaiGlyph: View {
     let side: CGFloat
     let active: Bool
     var enabled = true
+    var observesPress = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var frame: Int?
     @State private var holding = false
@@ -398,7 +407,11 @@ struct KubaiGlyph: View {
             holding = on
             if on { play() }
         }
-        .background { KubaiPressObserver(pressing: $pressing) }
+        .background {
+            if observesPress {
+                KubaiPressObserver(pressing: $pressing)
+            }
+        }
         .onAppear {
             if active { holding = true; play() }
         }
