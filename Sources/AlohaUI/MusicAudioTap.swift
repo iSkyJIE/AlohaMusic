@@ -332,7 +332,7 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
 
     func reset() {
         published.withLock { $0 = Published() }
-        stateLock.withLock { resetState() }
+        stateLock.withLock { _ in resetState() }
     }
 
     private static func uptime() -> Double {
@@ -480,8 +480,10 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
             imagp.withUnsafeMutableBufferPointer { imagBuffer in
                 var split = DSPSplitComplex(realp: realBuffer.baseAddress!,
                                             imagp: imagBuffer.baseAddress!)
-                mono.withMemoryRebound(to: DSPComplex.self, capacity: n / 2) { ptr in
-                    vDSP_ctoz(ptr, 2, &split, 1, vDSP_Length(n / 2))
+                mono.withUnsafeBufferPointer { monoBuffer in
+                    monoBuffer.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: n / 2) { ptr in
+                        vDSP_ctoz(ptr, 2, &split, 1, vDSP_Length(n / 2))
+                    }
                 }
                 vDSP_fft_zrip(fftSetup, &split, 1, vDSP_Length(10), FFTDirection(FFT_FORWARD))
                 magnitudes.withUnsafeMutableBufferPointer { magBuffer in
