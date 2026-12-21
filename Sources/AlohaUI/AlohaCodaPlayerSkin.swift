@@ -351,7 +351,16 @@ struct CodaPlayerSkinView: View {
                     // ignoresSafeArea (NowPlayingView.swift:89,921)
                     // but our container clip below cropped it.
                     if portraitLayout {
-                        portrait(size: geo.size)
+                        // Jack 2026-12-21: portrait expands
+                        // right into the Duo side safe-area
+                        // strip (keeps 16pt clear of the
+                        // status column); left edge stays.
+                        let reclaim = geo.size.width >= 600
+                            ? max(0, geo.safeAreaInsets.trailing - 16) : 0
+                        portrait(size: CGSize(
+                            width: geo.size.width + reclaim,
+                            height: geo.size.height))
+                            .offset(x: reclaim / 2)
                     } else {
                         iPadRegularLayout(size: geo.size)
                     }
@@ -1163,7 +1172,7 @@ struct CodaPlayerSkinView: View {
                 .accessibilityIdentifier("splitPlayerLeftFooter")
             }
         }
-        .padding(.leading, 16)
+        .padding(.leading, 8)
         .frame(width: columnWidth, alignment: .leading)
     }
 
@@ -4767,11 +4776,12 @@ private struct AlohaSplitColumnPlan: Equatable {
         // Compact controls span the left column, wider than
         // the height-limited cover; otherwise they match it.
         // Jack 2026-12-21: controls span the left column
-        // (16pt each side) in every landscape; progress,
+        // (8pt each side, Jack 2026-12-21 left expand)
+        // in every landscape; progress,
         // transport and footer share this width instead of
         // the narrower height-limited cover width, and the
         // cover centres within it.
-        self.controlsWidthValue = max(0, half - 32)
+        self.controlsWidthValue = max(0, half - 16)
     }
 }
 
