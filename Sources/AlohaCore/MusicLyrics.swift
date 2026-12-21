@@ -403,8 +403,13 @@ public enum LyricParser {
             let range = NSRange(location: header.range.length, length: ns.length - header.range.length)
             let matches = wordPattern.matches(in: row, range: range)
             func salvagedLine() -> LyricLine? {
+                // Strip word tags from the body only: replacing
+                // in the whole row would keep the `[start,dur]`
+                // header in the salvaged text.
+                let body = ns.substring(from: range.location)
                 let plain = wordPattern.stringByReplacingMatches(
-                    in: row, range: range, withTemplate: "")
+                    in: body, range: NSRange(location: 0, length: (body as NSString).length),
+                    withTemplate: "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !plain.isEmpty else { return nil }
                 return LyricLine(time: start / 1000, text: plain,
