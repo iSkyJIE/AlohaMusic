@@ -289,6 +289,7 @@ struct CodaPlayerSkinView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.duoCorner) private var duoCorner
 
     private var accent: Color { player.themeAccent }
     private var showsArtwork: Bool { !showsLyrics && panel == .lyrics }
@@ -1095,6 +1096,8 @@ struct CodaPlayerSkinView: View {
                     annotationButtons(vertical: false)
                 }
                 .frame(height: hasLyricsTranslation ? plan.footerHeight : 0, alignment: .bottom)
+                // Duo bottom corner: footer buttons clear it.
+                .padding(.trailing, duoCorner.bottomTrailingInset)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("splitPlayerRightFooter")
             }
@@ -1128,6 +1131,10 @@ struct CodaPlayerSkinView: View {
             landscapeArtwork(size: plan.coverSize)
                 .accessibilityIdentifier("splitPlayerArtwork")
                 .frame(width: controlsWidth, alignment: .center)
+                // Duo landscape top-left corner: nudge the
+                // cover clear of the camera; controls below
+                // keep the full column width.
+                .offset(x: duoCorner.topLeadingInset / 2)
                 .padding(.bottom, plan.artworkGap)
             VStack(spacing: 0) {
                 trackInfoRow(width: controlsWidth,
@@ -1168,6 +1175,7 @@ struct CodaPlayerSkinView: View {
                     panelButtons(allowsArtwork: false, split: true)
                 }
                 .frame(width: controlsWidth, height: 44)
+                .padding(.leading, duoCorner.bottomLeadingInset)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("splitPlayerLeftFooter")
             }
@@ -1286,7 +1294,11 @@ struct CodaPlayerSkinView: View {
             trackInfoRow(width: max(0, width - artworkSize - 12))
                 .frame(maxWidth: .infinity)
         }
-        .frame(width: width)
+        // Duo portrait top-right corner: the header row
+        // ends clear of the status column; lyrics and
+        // controls below fill the full width.
+        .frame(width: max(0, width - duoCorner.topTrailingInset))
+        .frame(width: width, alignment: .leading)
         .frame(minHeight: max(72, metadataHeight))
         .fixedSize(horizontal: false, vertical: true)
     }

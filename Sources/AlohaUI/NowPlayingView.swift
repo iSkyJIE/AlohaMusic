@@ -96,90 +96,141 @@ enum StudioAppearance {
     }
 }
 
-/// Duo landscape: fill the full width, avoid only the
-/// camera (Jack 2026-12-21: outer camera position clear,
-/// everything else fills; some empty space is fine, the
-/// old full strip was too much). Apple HIG "Designing
-/// for iPhone Duo": the outer front camera sits in the
-/// corner, vertically aligned with the side controls,
-/// always visible, and expands into the Dynamic Island;
-/// the inner camera hides behind the display until
-/// active. The wide side safe-area strip is the vertical
-/// bar (status/toolbar/tab), which this full-screen
-/// player does not draw, so honouring it left a tall
-/// empty band beside every skin. Instead ignore the
-/// horizontal safe area in Duo landscape (inner wide and
-/// outer 678x466 alike) and pad back only the camera's
-/// occlusion extent from ReservedRegion (iOS 27.1+,
-/// frame already includes its margins), less the 20pt
-/// minimum padding every skin already carries, so total
-/// clearance reaches the occlusion edge and no further.
-/// Inner landscape with the camera inactive reports no
-/// occlusion and fills edge to edge. Pre-27.1 fallback:
-/// the window's larger horizontal safe-area inset,
-/// capped at the 84pt side column.
+/// Duo corner avoidance (Jack 2026-12-21): the only
+/// place that must stay clear is the camera corner —
+/// portrait top-right, landscape rotated one way
+/// top-left, rotated the other way bottom-right.
+/// Everything else fills. The old landscape-only fill
+/// padded the whole camera-side column full height and
+/// portrait honoured the side safe area, so every skin
+/// left a tall empty band. Now the player root ignores
+/// the horizontal safe area in every Duo morphology
+/// (outer 466x678 either way round, inner wide/tall)
+/// and hands the corner down through the environment;
+/// each skin pads only its top row (top corners) or
+/// bottom row (bottom corner) on the camera side.
+/// Backgrounds and artwork fill under the corner;
+/// buttons and text rows stay clear of it. The corner
+/// comes from ReservedRegion occlusion (iOS 27.1+,
+/// frame includes its margins) when the system reports
+/// one; portrait is always top-right (the status column
+/// sits there whether or not the camera reports), and
+/// pre-27.1 landscape falls back to device orientation
+/// (landscapeLeft puts the portrait top-right camera at
+/// the top-left, landscapeRight at the bottom-right).
+/// Inner landscape with the camera hidden reports no
+/// occlusion and fills edge to edge with no padding.
+struct DuoCornerAvoidance: Equatable {
+    enum Corner: Equatable {
+        case none, topLeading, topTrailing, bottomLeading, bottomTrailing
+    }
+    var corner: Corner = .none
+    /// Extra padding for the corner row, beyond the
+    /// ~16pt every skin already carries.
+    var inset: CGFloat = 0
+    var topLeadingInset: CGFloat { corner == .topLeading ? inset : 0 }
+    var topTrailingInset: CGFloat { corner == .topTrailing ? inset : 0 }
+    var bottomLeadingInset: CGFloat { corner == .bottomLeading ? inset : 0 }
+    var bottomTrailingInset: CGFloat { corner == .bottomTrailing ? inset : 0 }
+}
+
+private struct DuoCornerKey: EnvironmentKey {
+    static let defaultValue = DuoCornerAvoidance()
+}
+
+extension EnvironmentValues {
+    var duoCorner: DuoCornerAvoidance {
+        get { self[DuoCornerKey.self] }
+        set { self[DuoCornerKey.self] = newValue }
+    }
+}
+
 private struct DuoCameraFill<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
         GeometryReader { proxy in
-            let insets = cameraInsets(size: proxy.size, proxy: proxy)
             content
-                .padding(.leading, insets.leading)
-                .padding(.trailing, insets.trailing)
+                .environment(\.duoCorner,
+                             cornerAvoidance(size: proxy.size, proxy: proxy))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // Only Duo landscape fills; portrait keeps the
-        // side safe area (the vertical bar is real UI
-        // there), as do ordinary phones.
-        .ignoresSafeArea(.container, edges: fillsWidth ? .horizontal : [])
+        .ignoresSafeArea(.container,
+                         edges: isDuo(windowSize) ? .horizontal : [])
     }
 
-    private var fillsWidth: Bool {
-        let size = UIApplication.shared.appWindowScene?
-            .keyWindow?.bounds.size ?? .zero
-        guard size.width > size.height else { return false }
-        if size.height > 520 && size.width > 700 { return true }
-        return UIDevice.current.userInterfaceIdiom == .phone
-            && (640...710).contains(size.width)
-            && (430...500).contains(size.height)
+    private var windowSize: CGSize {
+        UIApplication.shared.appWindowScene?.keyWindow?.bounds.size ?? .zero
     }
 
-    private func cameraInsets(size: CGSize, proxy: GeometryProxy) -> (leading: CGFloat, trailing: CGFloat) {
-        let landscape = size.width > size.height
-        let innerWide = landscape && size.height > 520 && size.width > 700
-        let outer = landscape
-            && UIDevice.current.userInterfaceIdiom == .phone
-            && (640...710).contains(size.width)
-            && (430...500).contains(size.height)
-        guard innerWide || outer else { return (0, 0) }
-        // Skins already pad at least 20pt (studio) to
-        // 40pt (minimal); only top up to the occlusion.
-        let skinPadding: CGFloat = 20
-        if let frames = occlusionFrames(proxy: proxy) {
-            var leading: CGFloat = 0
-            var trailing: CGFloat = 0
-            for frame in frames where frame.intersects(CGRect(origin: .zero, size: size)) {
-                if frame.minX <= 1 {
-                    leading = max(leading, frame.maxX)
-                }
-                if frame.maxX >= size.width - 1 {
-                    trailing = max(trailing, size.width - frame.minX)
-                }
-            }
-            return (max(0, min(leading, 84) - skinPadding),
-                    max(0, min(trailing, 84) - skinPadding))
-        }
+    /// Outer (466x678 either orientation) or inner
+    /// (short side over 520, long side over 680), phone
+    /// idiom only — ordinary phones and iPads keep their
+    /// safe area untouched.
+    private func isDuo(_ size: CGSize) -> Bool {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
+        let short = min(size.width, size.height)
+        let long = max(size.width, size.height)
+        let outer = (430...500).contains(short) && (600...730).contains(long)
+        let inner = short > 520 && long > 680
+        return outer || inner
+    }
+
+    private func cornerAvoidance(size: CGSize,
+                                 proxy: GeometryProxy) -> DuoCornerAvoidance {
+        guard isDuo(size) else { return DuoCornerAvoidance() }
         let window = UIApplication.shared.appWindowScene?.keyWindow
-        let left = window?.safeAreaInsets.left ?? 0
-        let right = window?.safeAreaInsets.right ?? 0
-        return (max(0, min(left, 84) - skinPadding),
-                max(0, min(right, 84) - skinPadding))
+        let leftInset = window?.safeAreaInsets.left ?? 0
+        let rightInset = window?.safeAreaInsets.right ?? 0
+        let frames = occlusionFrames(proxy: proxy)
+        func avoidance(_ corner: DuoCornerAvoidance.Corner,
+                       extent: CGFloat) -> DuoCornerAvoidance {
+            let extent = extent > 0 ? extent : 84
+            return DuoCornerAvoidance(
+                corner: corner,
+                inset: max(0, min(extent, 84) - 16))
+        }
+        if size.height >= size.width {
+            // Portrait: camera/status column top-right.
+            var extent = rightInset
+            for frame in frames ?? []
+            where frame.intersects(CGRect(origin: .zero, size: size)) {
+                extent = max(extent, size.width - frame.minX)
+            }
+            return avoidance(.topTrailing, extent: extent)
+        }
+        if let frames {
+            // No occlusion reported: inner camera hidden,
+            // fill everything.
+            guard let frame = frames
+                .filter({ $0.intersects(CGRect(origin: .zero, size: size)) })
+                .max(by: { $0.width * $0.height < $1.width * $1.height })
+            else { return DuoCornerAvoidance() }
+            let leading = frame.midX < size.width / 2
+            let top = frame.midY < size.height / 2
+            let corner: DuoCornerAvoidance.Corner =
+                top ? (leading ? .topLeading : .topTrailing)
+                    : (leading ? .bottomLeading : .bottomTrailing)
+            return avoidance(corner,
+                             extent: leading ? frame.maxX
+                                             : size.width - frame.minX)
+        }
+        // Pre-27.1: orientation names the corner.
+        switch UIDevice.current.orientation {
+        case .landscapeLeft:
+            return avoidance(.topLeading, extent: leftInset)
+        case .landscapeRight:
+            return avoidance(.bottomTrailing, extent: rightInset)
+        default:
+            return leftInset >= rightInset
+                ? avoidance(.topLeading, extent: leftInset)
+                : avoidance(.bottomTrailing, extent: rightInset)
+        }
     }
 
     /// nil before iOS 27.1 (no ReservedRegion); an empty
     /// array means no active occlusion (inner camera
-    /// hidden), which fills fully.
+    /// hidden), which fills fully in landscape.
     private func occlusionFrames(proxy: GeometryProxy) -> [CGRect]? {
         if #available(iOS 27.1, *) {
             return proxy.reservedRegions(kind: .occlusion).map(\.frame)
@@ -231,6 +282,7 @@ struct NowPlayingView: View {
     /// still failed on device in every morphology. 1.0.26
     /// copies Yingxia: the environment class, nothing else.
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.duoCorner) private var duoCorner
 
     private var sideways: Bool { verticalSizeClass == .compact }
 
@@ -770,6 +822,13 @@ struct NowPlayingView: View {
             // frame below sizes the menu in this header.
             moreMenu(labelStyle: .standard(compact: compact)).equatable()
         }
+        // Duo corner (Jack 2026-12-21): only the compact
+        // header sits in a top corner (portrait panel top-
+        // right, landscape panel top-left); the full header
+        // is below the cover / in the right column and
+        // fills. Everything else on the page fills too.
+        .padding(.leading, compact && sideways ? duoCorner.topLeadingInset : 0)
+        .padding(.trailing, compact && !sideways ? duoCorner.topTrailingInset : 0)
         .padding(.bottom, compact ? 14 : 0)
     }
 
@@ -909,6 +968,10 @@ struct NowPlayingView: View {
         }
         .animation(.smooth, value: panel)
         .frame(height: 50)
+        // Duo bottom corner: keep the row's end buttons
+        // clear of the camera; the rest fills.
+        .padding(.leading, duoCorner.bottomLeadingInset)
+        .padding(.trailing, duoCorner.bottomTrailingInset)
     }
 
     private func bottomBarToggle(_ target: Panel, symbol: String, label: String) -> some View {

@@ -301,6 +301,7 @@ struct GlassSkinView: View {
     @State private var sceneCover: CGImage?
     @State private var drawnScene: CGImage?
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.duoCorner) private var duoCorner
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The ink for the clear glass, read from the scene under the slab (Yingxia `LiquidGlassLook`); the last ink
     /// opened in, so the next song starts in it rather than flipping once the scene is read.
@@ -540,6 +541,10 @@ struct GlassSkinView: View {
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        // Duo top corner: close / AirPlay stay clear of
+        // the camera; the card below fills.
+        .padding(.leading, duoCorner.topLeadingInset)
+        .padding(.trailing, duoCorner.topTrailingInset)
     }
 
     /// The lens tint from settings, as a faint wash on the glass
@@ -719,6 +724,10 @@ struct GlassSkinView: View {
                 .mask(LinearGradient(stops: [.init(color: .black, location: compact ? 1 : 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         }
         .padding(.horizontal, 24)
+        // Duo bottom corner: pane contents clear the
+        // camera corner; the card itself fills.
+        .padding(.leading, duoCorner.bottomLeadingInset)
+        .padding(.trailing, duoCorner.bottomTrailingInset)
         .padding(.top, compact ? 8 : 14)
         .padding(.bottom, compact ? 8 : 10)
         .foregroundStyle(.white)
@@ -996,6 +1005,7 @@ struct StudioSkinView: View {
     /// `NowPlayingMoreMenu` for the mechanism).
     let menu: NowPlayingMoreMenu
     @State private var showingQueue = false
+    @Environment(\.duoCorner) private var duoCorner
     /// The system volume, after Yingxia's `MusicStudioPhone`
     /// verbatim: a `@State` level plus the shared hidden
     /// volume view's `SystemSlider` (1.0.27; the old
@@ -1128,7 +1138,8 @@ struct StudioSkinView: View {
                     .frame(width: deck, height: upper, alignment: .top)
                 VStack(spacing: 0) {
                     header(hit: size.width < 760 ? 44 : 52,
-                           spacing: size.width < 760 ? 4 : 8)
+                           spacing: size.width < 760 ? 4 : 8,
+                           cornerPad: false)
                     timeRow(size: timeSize)
                         .padding(.top, compact ? 4 : 12)
                     StudioWaveformView(player: player,
@@ -1141,6 +1152,9 @@ struct StudioSkinView: View {
                 }
                 .frame(width: rightWidth, height: upper)
             }
+            // Duo top-left corner: the deck row starts
+            // clear of the camera; the lower row fills.
+            .padding(.leading, duoCorner.topLeadingInset)
             HStack(alignment: .center, spacing: 28) {
                 transport
                     .frame(width: deck, height: lower)
@@ -1157,7 +1171,7 @@ struct StudioSkinView: View {
 
     /// Close, the song, AirPlay, Up Next and the song's menu
     /// (Yingxia's `MusicStudioPhone.header`).
-    private func header(hit: CGFloat, spacing: CGFloat) -> some View {
+    private func header(hit: CGFloat, spacing: CGFloat, cornerPad: Bool = true) -> some View {
         // Portrait: 44pt hit frames, spacing 2, so the title
         // keeps its width. Wide/landscape (Jack 2026-12-21:
         // the top-right row was still hard to tap): the right
@@ -1200,6 +1214,11 @@ struct StudioSkinView: View {
                 .background { StudioKnobView(diameter: 36) }
         }
         .frame(height: max(hit, 52))
+        // Duo top corner (portrait header is the top row;
+        // the wide header sits in the right column and
+        // passes cornerPad: false).
+        .padding(.leading, cornerPad ? duoCorner.topLeadingInset : 0)
+        .padding(.trailing, cornerPad ? duoCorner.topTrailingInset : 0)
     }
 
     private var studioSubtitle: String {
@@ -1321,6 +1340,9 @@ struct StudioSkinView: View {
                      detail: repeatModeText,
                      enabled: true) { player.cycleRepeatMode() }
         }
+        // Duo bottom corner: mode cards clear the camera.
+        .padding(.leading, duoCorner.bottomLeadingInset)
+        .padding(.trailing, duoCorner.bottomTrailingInset)
     }
 
     private var repeatSymbol: String {
@@ -2129,6 +2151,7 @@ struct TurntableSkinView: View {
     /// itself (Yingxia's `measure`): the lyrics panel's
     /// top/bottom padding.
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.duoCorner) private var duoCorner
     @State private var topInset: CGFloat = 0
     @State private var bottomInset: CGFloat = 0
 
@@ -2462,8 +2485,11 @@ struct TurntableSkinView: View {
         // group move right part-way into the reclaimed
         // column (trailing padding keeps it clear of
         // the status column itself).
-        .padding(.leading, wide ? 10 : (duoPortrait ? 48 : 16))
-        .padding(.trailing, wide ? 10 : (duoPortrait ? 16 + reclaim * 0.2 : 16))
+        // Duo top corner on top of the row's own padding:
+        // portrait top-right, landscape top-left; only
+        // this row avoids, the stage/panel fill.
+        .padding(.leading, (wide ? 10 : (duoPortrait ? 48 : 16)) + duoCorner.topLeadingInset)
+        .padding(.trailing, (wide ? 10 : (duoPortrait ? 16 + reclaim * 0.2 : 16)) + duoCorner.topTrailingInset)
         .padding(.top, wide ? 2 : (duoPortrait ? 18 : 6))
     }
 
@@ -2630,6 +2656,10 @@ struct TurntableSkinView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 68)
         .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        // Duo bottom corner: the bar ends clear of the
+        // camera; everything above fills.
+        .padding(.leading, duoCorner.bottomLeadingInset)
+        .padding(.trailing, duoCorner.bottomTrailingInset)
     }
 
     /// Yingxia's `MusicSkinParts.byline`: "Artist — Album".
