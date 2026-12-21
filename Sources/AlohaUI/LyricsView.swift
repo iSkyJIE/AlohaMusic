@@ -811,7 +811,8 @@ struct LyricsPanelView: View {
                            nextLineTime: Double?) -> some View {
         // Yingxia `MusicLyricText` (`MusicWordLyrics.swift:162-165`): a line is lit when it is the
         // current one OR the lyric is unsynced (`active || !synced`) — unsynced lyrics show every
-        // line at full opacity, none dimmed. Only synced, non-current lines fade to 0.32.
+        // line at full opacity, none dimmed. Only synced, non-current lines fade — to the 简约
+        // column's resting white 0.25 (Jack 2026-12-21: 4套歌词都改成简约那种; was Yingxia 0.32).
         let synced = store.lyrics?.synced ?? true
         let isCurrent = synced && currentIndex == index
         let lit = isCurrent || !synced
@@ -824,7 +825,7 @@ struct LyricsPanelView: View {
         let look = LyricsLook.shared
         let size = scaledFontSize
         let sung = look.sung(.white)
-        let dimmed = look.upcoming(.white.opacity(0.32))
+        let dimmed = look.upcoming(.white.opacity(0.25))
         VStack(alignment: .leading, spacing: 4) {
             if line.words.isEmpty {
                 Text(store.displayText(line.text.isEmpty ? "♪" : line.text))

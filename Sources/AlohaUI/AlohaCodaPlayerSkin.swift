@@ -2607,13 +2607,20 @@ private final class AlohaLyricBlurGate: ObservableObject {
 // Internal, not private: the standard / turntable panel
 // (`LyricsPanelView`) reuses this exact wipe (Jack
 // 2026-12-21: 标准+黑胶逐字歌词要简约那种连续扫过,
-// not the old single-word jump).
+// not the old single-word jump), and so do the glass /
+// studio skins (`MusicSkinLyrics`, Jack 2026-12-21:
+// 4套播放器的歌词和逐字歌词都修改成简约播放器那种).
+// `lit` / `dim` are the skin's own inks (studio light mode
+// reads dark on pale); the defaults are the 简约 column's
+// white / white 0.25, so existing callers are unchanged.
 struct AlohaLyricMainText: View {
     let text: String
     let syllables: [AlohaLyricSyllable]
     let isActive: Bool
     let size: CGFloat
     let weight: Font.Weight
+    var lit: Color = .white
+    var dim: Color = .white.opacity(0.25)
     /// Playback position in lyric time (playhead + timing
     /// offset), sampled when this view last updated; the karaoke
     /// host extrapolates from it between Aloha's 0.5s ticks.
@@ -2629,16 +2636,16 @@ struct AlohaLyricMainText: View {
                 AlohaRubyText(
                     segments: [AlohaRubySegment(text)],
                     size: size, weight: weight,
-                    color: LyricsLook.shared.upcoming(.white.opacity(0.25)),
-                    rubyColor: LyricsLook.shared.upcoming(.white.opacity(0.25 * 0.72)),
+                    color: LyricsLook.shared.upcoming(dim),
+                    rubyColor: LyricsLook.shared.upcoming(dim.opacity(0.72)),
                     rounded: LyricsLook.shared.face == .rounded
                 )
             } else {
                 Text(text)
                     .font(LyricsLook.shared.font(size: size, weight: weight))
                     .foregroundStyle(isActive
-                        ? LyricsLook.shared.sung(.white)
-                        : LyricsLook.shared.upcoming(.white.opacity(0.25)))
+                        ? LyricsLook.shared.sung(lit)
+                        : LyricsLook.shared.upcoming(dim))
             }
         }
         .opacity(karaoke ? 0 : 1)
@@ -2650,7 +2657,7 @@ struct AlohaLyricMainText: View {
                 AlohaKaraokeLyricLine(
                     text: text, syllables: syllables, size: size,
                     weight: weight,
-                    color: LyricsLook.shared.highlight ?? LyricsLook.shared.sung(.white),
+                    color: LyricsLook.shared.highlight ?? LyricsLook.shared.sung(lit),
                     rounded: LyricsLook.shared.face == .rounded,
                     revision: revision,
                     playing: playing, lyricTime: lyricTime)
