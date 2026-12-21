@@ -42,14 +42,36 @@ public enum MusicPlatform: String, Sendable, CaseIterable, Hashable {
     }
 }
 
-/// What a channel is asked for: its lossless audio, or lossy audio at
-/// 320 or 128 kbps. The raw values are the quality names the channel
-/// endpoints themselves use (the public resolver contract), so they
-/// must stay exactly these strings.
+/// What a channel is asked for. The raw values are Coda's
+/// `AudioQuality` names (SettingsManager.swift:4-13), passed
+/// verbatim to a plugin's `playback.audio@1.getAudioSource`
+/// (ScriptAudioSource.swift:41-42 `quality.rawValue`): asking
+/// only "lossless" for a 母带 pick is why the tier table could
+/// list 母带 while playback stayed 无损 (Jack 2026-12-21).
+/// `high` keeps its old channel-contract spelling; plugin
+/// calls map it to Coda's "exhigh".
 public enum MusicAudioQuality: String, Codable, Sendable, Equatable {
-    case lossless
-    case high
     case standard
+    case higher
+    case high
+    case lossless
+    case hires
+    case jyeffect
+    case sky
+    case jymaster
+
+    /// The coarse tier a channel that only knows
+    /// standard/high/lossless is asked for, so an old
+    /// endpoint never receives a name it cannot read —
+    /// and never gets credited with serving it.
+    public var legacyTier: MusicAudioQuality {
+        switch self {
+        case .standard: return .standard
+        case .higher, .high: return .high
+        case .lossless, .hires, .jyeffect, .sky, .jymaster:
+            return .lossless
+        }
+    }
 }
 
 /// The audio-quality setting in the settings page (Yingxia
@@ -139,15 +161,23 @@ public enum MusicQualityPreference: String, Codable, Sendable, CaseIterable {
     /// `MusicQualityPreference.requested`).
     public var requested: MusicAudioQuality {
         switch self {
-        case .losslessPreferred, .losslessOnly, .hires, .master, .highest, .spatial: return .lossless
-        case .high, .higher: return .high
+        case .losslessPreferred, .losslessOnly: return .lossless
+        case .hires: return .hires
+        // 母带 asks "jymaster" and 最高 asks it too (Coda
+        // PlaybackQualityLevel.master.quality,
+        // SettingsManager.swift:187; alwaysHighest maps to
+        // .jymaster, :355); 优先全景声 asks "sky".
+        case .master, .highest: return .jymaster
+        case .spatial: return .sky
+        case .high: return .high
+        case .higher: return .higher
         case .standard: return .standard
         }
     }
 
     /// Whether the preference wants lossless audio (Yingxia
     /// `MusicQualityPreference.wantsLossless`).
-    public var wantsLossless: Bool { requested == .lossless }
+    public var wantsLossless: Bool { requested.legacyTier == .lossless }
 
     /// From the persisted settings preference: `losslessFirst`
     /// asks lossless first (`losslessPreferred`), `losslessOnly`

@@ -176,8 +176,8 @@ extension LXSourceInfo {
     ) -> LXQuality? {
         if declared.isEmpty {
             switch requested {
-            case .lossless, .high: return .q320k
             case .standard: return .q128k
+            default: return .q320k
             }
         }
         // Yingxia falls back to "320k" when a source declares none
@@ -186,12 +186,18 @@ extension LXSourceInfo {
         // skipped outright.
         let order: [LXQuality]
         switch requested {
+        // Hi-Res/母带/全景声 ask an LX source for its
+        // 24-bit tier first (Coda tokens for .jymaster,
+        // CustomAudioSource.swift:460); plain 无损 keeps
+        // flac first so it does not silently upgrade.
+        case .hires, .jyeffect, .sky, .jymaster:
+            order = [.flac24bit, .flac, .q320k, .q128k]
         case .lossless: order = [.flac, .flac24bit, .q320k, .q128k]
-        case .high: order = [.q320k, .q128k]
+        case .higher, .high: order = [.q320k, .q128k]
         case .standard: order = [.q128k]
         }
         if let found = order.first(where: { declared.contains($0) }) { return found }
-        return requested == .lossless ? .q320k : nil
+        return requested.legacyTier == .lossless ? .q320k : nil
     }
 }
 

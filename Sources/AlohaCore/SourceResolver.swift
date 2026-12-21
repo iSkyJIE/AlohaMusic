@@ -858,7 +858,7 @@ public actor SourceResolver {
                 for await event in group {
                     if case .ready(let pick, let alternateTrack) = event, !Task.isCancelled {
                         startedAlternate = true
-                        group.addTask { await self.parallelAttempt((candidate: pick, track: alternateTrack), alongside: first, deadline: deadline, cache: cache, key: key) }
+                        group.addTask { await self.parallelAttempt((candidate: pick, track: alternateTrack), alongside: first, quality: quality, deadline: deadline, cache: cache, key: key) }
                     }
                     guard case .reply(let (candidate, result, _), let alternateTrack) = event else { continue }
                     switch result {
@@ -876,9 +876,34 @@ public actor SourceResolver {
                         // Only still takes only lossless.
                         let marked = lossyFirstProviders.contains(candidate.provider)
                             || stream.lossyFirstAccepted
+                        // A tier pick （母带/Hi-Res/最高/全景声）
+                        // is only "wanted" when the answer
+                        // really is that tier: any complete
+                        // lossless stream winning at once is
+                        // how a 母带 ask played 无损 while
+                        // another channel held 母带 (Jack
+                        // 2026-12-21). Below-tier answers stay
+                        // in `found` as the fallback best.
+                        let claim = (stream.claimedQuality ?? "").lowercased()
+                        let tierMet: Bool
+                        switch preference {
+                        case .master, .highest:
+                            tierMet = claim.contains("master") || claim.contains("母带")
+                        case .hires:
+                            tierMet = claim.contains("master") || claim.contains("母带")
+                                || claim.contains("hires") || claim.contains("hi-res")
+                                || (probe.format.bitDepth ?? 16) > 16
+                                || (probe.format.sampleRate ?? 44_100) > 48_000
+                        case .spatial:
+                            tierMet = claim.contains("sky") || claim.contains("spatial")
+                                || claim.contains("atmos") || claim.contains("dolby")
+                                || claim.contains("全景")
+                        default:
+                            tierMet = true
+                        }
                         let wanted = preference.wantsLossless
-                            ? probe.format.isLossless
-                                || (preference == .losslessPreferred && marked)
+                            ? tierMet && (probe.format.isLossless
+                                || (preference == .losslessPreferred && marked))
                             : !probe.format.isLossless
                         if wanted && probe.completeness == .complete { group.cancelAll(); return (item, alternateTrack) }
                     case .failure(let error):
@@ -958,6 +983,10 @@ public actor SourceResolver {
         else {
             switch quality {
             case .lossless: preference = .losslessPreferred
+            case .hires, .jyeffect: preference = .hires
+            case .jymaster: preference = .master
+            case .sky: preference = .spatial
+            case .higher: preference = .higher
             case .high: preference = .high
             case .standard: preference = .standard
             }
@@ -1363,13 +1392,14 @@ public actor SourceResolver {
     /// the generic `attempt` branch.)
     private func parallelAttempt(
         _ pick: (candidate: MusicCandidate, track: PlaylistTrack?),
-        alongside first: MusicCandidate, deadline: Date, cache: MusicStreamCache, key: String
+        alongside first: MusicCandidate, quality: MusicAudioQuality,
+        deadline: Date, cache: MusicStreamCache, key: String
     ) async -> WaveEvent {
         let start = Date(), candidate = pick.candidate
         guard deadline.timeIntervalSince(start) > 0.5,
               budgetRemaining(Self.budgetService(for: candidate.provider)) != 0,
               !Task.isCancelled else { return .unavailable }
-        let result = await attempt(candidate, track: pick.track, quality: .lossless, timeout: deadline.timeIntervalSince(start), cache: cache, key: key)
+        let result = await attempt(candidate, track: pick.track, quality: quality, timeout: deadline.timeIntervalSince(start), cache: cache, key: key)
         guard case .success(let (_, probe)) = result.1, probe.format.isLossless, probe.completeness == .complete,
               Date() < deadline else { return .unavailable }
         return .reply(result, alternateTrack: pick.track)

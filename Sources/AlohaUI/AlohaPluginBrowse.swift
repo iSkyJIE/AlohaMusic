@@ -572,11 +572,12 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
     private func stream(_ song: AlohaPluginSong,
                         quality: MusicAudioQuality) async throws -> ResolvedSourceStream {
         // Coda AudioQuality raw values (SettingsManager.swift:4-9).
-        let level = switch quality {
-        case .lossless: "lossless"
-        case .high: "exhigh"
-        case .standard: "standard"
-        }
+        // Coda AudioQuality raw values verbatim
+        // (SettingsManager.swift:4-13): 母带 asks
+        // "jymaster", Hi-Res "hires", 全景声 "sky" —
+        // collapsing them to "lossless" played 无损
+        // under a 母带 badge (Jack 2026-12-21).
+        let level = quality == .high ? "exhigh" : quality.rawValue
         let value = try await platform.call(
             "playback.audio@1", "getAudioSource", AlohaPluginModels.json(song), .string(level))
         // HLS rendition extra first, same order as the saved
@@ -604,7 +605,7 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
         }
         return ResolvedSourceStream(
             url: url, headers: headers,
-            claimedQuality: value["quality"]?.string,
+            claimedQuality: value["quality"]?.string ?? level,
             upstream: await platform.descriptor.name)
     }
 }
@@ -655,11 +656,12 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
             withJSONObject: lossyFirstChannels.sorted()))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         try? runtime.storage.set("lossyFirst", .string(lossyJSON))
-        let level = switch quality {
-        case .lossless: "lossless"
-        case .high: "exhigh"
-        case .standard: "standard"
-        }
+        // Coda AudioQuality raw values verbatim
+        // (SettingsManager.swift:4-13): 母带 asks
+        // "jymaster", Hi-Res "hires", 全景声 "sky" —
+        // collapsing them to "lossless" played 无损
+        // under a 母带 badge (Jack 2026-12-21).
+        let level = quality == .high ? "exhigh" : quality.rawValue
         let item = AlohaJSONValue.object([
             "id": .string(songID),
             "data": .object(["platform": .string(platform.rawValue),
@@ -680,7 +682,7 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
         }
         return ResolvedSourceStream(
             url: url, headers: headers,
-            claimedQuality: value["quality"]?.string,
+            claimedQuality: value["quality"]?.string ?? level,
             upstream: value["upstream"]?.string,
             lossyFirstAccepted: value["lossyFirst"]?.bool ?? false)
     }

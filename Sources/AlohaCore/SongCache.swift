@@ -125,11 +125,9 @@ public enum SongCacheQuality {
     /// is 极高 (Coda's names for the same bitrates), lossless is
     /// 无损. This is what `requestedQuality` stores.
     public static func tier(forRequested quality: MusicAudioQuality) -> String {
-        switch quality {
-        case .standard: return "standard"
-        case .high: return "exhigh"
-        case .lossless: return "lossless"
-        }
+        // A 母带 ask records "jymaster", so a cached 无损
+        // copy does not serve it (`serves` ranks it below).
+        quality == .high ? "exhigh" : quality.rawValue
     }
 
     /// The tier a provider's claim names
