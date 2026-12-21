@@ -1046,8 +1046,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tSTRIP_SWIFT_SYMBOLS = YES;
 \t\t\t\tSUPPORTS_MACCATALYST = NO;
 \t\t\t\tSWIFT_COMPILATION_MODE = wholemodule;
-\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";\n\t\t\t\t// Slim: no Mirror/reflection use in the codebase;\n\t\t\t\t// dropping reflection metadata saves ~0.8-1 MB.\n\t\t\t\tSWIFT_REFLECTION_METADATA_LEVEL = none;
-\t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";\n\t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
 \t\t\t};
 \t\t\tname = Release;
 \t\t};
@@ -1128,8 +1127,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tSTRIP_STYLE = all;
 \t\t\t\tSTRIP_SWIFT_SYMBOLS = YES;
 \t\t\t\tSWIFT_COMPILATION_MODE = wholemodule;
-\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";\n\t\t\t\t// Slim: no Mirror/reflection use in the codebase;\n\t\t\t\t// dropping reflection metadata saves ~0.8-1 MB.\n\t\t\t\tSWIFT_REFLECTION_METADATA_LEVEL = none;
-\t\t\t\tSWIFT_VERSION = 5.0;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";\n\t\t\t\tSWIFT_VERSION = 5.0;
 \t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
 \t\t\t};
 \t\t\tname = Release;
@@ -1190,8 +1188,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tSTRIP_STYLE = all;
 \t\t\t\tSTRIP_SWIFT_SYMBOLS = YES;
 \t\t\t\tSWIFT_COMPILATION_MODE = wholemodule;
-\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";\n\t\t\t\t// Slim: no Mirror/reflection use in the codebase;\n\t\t\t\t// dropping reflection metadata saves ~0.8-1 MB.\n\t\t\t\tSWIFT_REFLECTION_METADATA_LEVEL = none;
-\t\t\t\tSWIFT_VERSION = 5.0;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";\n\t\t\t\tSWIFT_VERSION = 5.0;
 \t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
 \t\t\t};
 \t\t\tname = Release;
