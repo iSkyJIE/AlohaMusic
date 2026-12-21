@@ -836,23 +836,34 @@ struct LyricsPanelView: View {
                 // On the 0.1 s word clock so short words light.
                 AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
                     let currentWordIndex = line.words.lastIndex(where: { $0.time <= playhead })
-                    HStack(spacing: 0) {
-                        ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
-                            Text(store.displayText(word.text))
-                                .font(look.font(size: size, weight: .bold))
-                                .foregroundStyle(currentWordIndex == wordIndex ? wordLit : dimmed)
-                        }
+                    // One concatenated Text, not an HStack of
+                    // per-word Texts (Jack 2026-12-20): the stack
+                    // compressed each word's Text until it wrapped
+                    // inside the word ("don'wan / t", "witho /
+                    // ut"). As a single text the system breaker
+                    // wraps at spaces, so an English word moves
+                    // whole to the next row and never splits,
+                    // while CJK characters still break anywhere;
+                    // the per-word colour runs keep the highlight
+                    // on the word being sung.
+                    line.words.enumerated().reduce(Text("")) { text, pair in
+                        text + Text(store.displayText(pair.element.text))
+                            .foregroundStyle(currentWordIndex == pair.offset ? wordLit : dimmed)
                     }
+                    .font(look.font(size: size, weight: .bold))
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                HStack(spacing: 0) {
-                    ForEach(Array(line.words.enumerated()), id: \.offset) { _, word in
-                        Text(store.displayText(word.text))
-                            .font(look.font(size: size, weight: .bold))
-                            .foregroundStyle(dimmed)
-                    }
+                // Same single-text wrapping as the current line
+                // above: whole English words wrap, CJK breaks
+                // per character.
+                line.words.reduce(Text("")) { text, word in
+                    text + Text(store.displayText(word.text))
                 }
+                .font(look.font(size: size, weight: .bold))
+                .foregroundStyle(dimmed)
+                .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if showsTranslation, let translation = line.translation, !translation.isEmpty {
@@ -1027,14 +1038,19 @@ private struct LyricsSheetContent: View {
             if isCurrent, !line.words.isEmpty {
                 AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
                     let currentWordIndex = line.words.lastIndex(where: { $0.time <= playhead })
-                    HStack(spacing: 0) {
-                        ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
-                            let isWordCurrent = currentWordIndex == wordIndex
-                            Text(store.displayText(word.text))
-                                .font(look.font(size: size, weight: isWordCurrent ? .bold : .semibold))
-                                .foregroundStyle(isWordCurrent ? wordLit : dimmed)
-                        }
+                    // One concatenated Text so wrapping happens
+                    // at spaces (whole English words, CJK per
+                    // character) instead of inside a compressed
+                    // per-word Text in an HStack (Jack
+                    // 2026-12-20, same fix as the panel above);
+                    // weight and colour stay per word run.
+                    line.words.enumerated().reduce(Text("")) { text, pair in
+                        let isWordCurrent = currentWordIndex == pair.offset
+                        return text + Text(store.displayText(pair.element.text))
+                            .font(look.font(size: size, weight: isWordCurrent ? .bold : .semibold))
+                            .foregroundStyle(isWordCurrent ? wordLit : dimmed)
                     }
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
