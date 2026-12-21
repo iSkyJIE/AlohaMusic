@@ -109,8 +109,17 @@ private extension AlohaWidgetState {
 private struct ArtworkView: View {
     var entry: AlohaWidgetEntry
     var cornerRadius: CGFloat
+    var width: CGFloat
+    var height: CGFloat
 
     var body: some View {
+        // The box size is applied here, before clipping: a
+        // scaledToFill image reports a size that overflows the
+        // proposed box on its long axis (a 16:9 YouTube cover
+        // in the square medium box), and a clipShape applied
+        // to that overflowed size clips nothing, so the cover
+        // spilled over the title and transport buttons (Jack
+        // 2026-12-20). Frame first, then clip to the frame.
         Group {
             if let artwork = entry.artwork {
                 Image(uiImage: artwork).resizable().scaledToFill()
@@ -123,6 +132,7 @@ private struct ArtworkView: View {
                 }
             }
         }
+        .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
@@ -249,8 +259,8 @@ struct AlohaNowPlayingWidgetView: View {
                             - contentMargins.trailing - 34 - gap))
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(alignment: .top) {
-                            ArtworkView(entry: entry, cornerRadius: 10)
-                                .frame(width: cover, height: cover)
+                            ArtworkView(entry: entry, cornerRadius: 10,
+                                        width: cover, height: cover)
                             Spacer(minLength: gap)
                             TransportButtons(entry: entry, compact: true)
                         }
@@ -301,10 +311,9 @@ struct AlohaNowPlayingWidgetView: View {
                     let artworkHeight = max(80, geo.size.height
                         - inset * 2 - bottomHeight - inset)
                     VStack(alignment: .leading, spacing: inset) {
-                        ArtworkView(entry: entry, cornerRadius: inset)
-                            .frame(width: geo.size.width - inset * 2,
-                                   height: artworkHeight)
-                            .clipShape(RoundedRectangle(cornerRadius: inset, style: .continuous))
+                        ArtworkView(entry: entry, cornerRadius: inset,
+                                    width: geo.size.width - inset * 2,
+                                    height: artworkHeight)
                         HStack(alignment: .bottom, spacing: inset) {
                             TrackText(entry: entry, titleFont: .title3.weight(.semibold),
                                       showsCollection: true, titleLineLimit: 1)
@@ -333,8 +342,8 @@ struct AlohaNowPlayingWidgetView: View {
                         geo.size.width - inset
                             - contentMargins.trailing - spacing - 150))
                     HStack(spacing: spacing) {
-                        ArtworkView(entry: entry, cornerRadius: 12)
-                            .frame(width: cover, height: cover)
+                        ArtworkView(entry: entry, cornerRadius: 12,
+                                    width: cover, height: cover)
                         VStack(alignment: .leading, spacing: 8) {
                             // One title line here: two lines plus
                             // artist/collection left no room for
