@@ -138,7 +138,8 @@ private struct StorageCard: View {
 // subtitle account nickname ?? 我的音乐 + avatar, metadata
 // "N 首歌曲", left DownloadTasksButton arrow.down.circle
 // with pending badge (:618-620, :676-714), play capsule,
-// … menu 排序方式 + 选择 (:642-659)); empty 还没有下载歌曲
+// … menu 排序方式 + 选择 (:642-659), Jack 2026-12-20
+// adds 随机播放 first); empty 还没有下载歌曲
 // arrow.down.circle minHeight 300 (:56-58), no-match
 // 没有匹配的歌曲/试试其他歌名、歌手或专辑 minHeight 180
 // (:59-62); rows MusicTrackPanel likedMusic, no like
@@ -340,6 +341,16 @@ struct AlohaDownloadedView: View {
             onLeading: { showCached = true },
             accent: .primary
         ) {
+            // Jack 2026-12-20: 随机播放 first in the … menu
+            // (Coda's menu is 排序方式 + 选择 only,
+            // TrackListScrollView.swift:642-659); shuffles the
+            // shown list through the local queue, whole list
+            // shuffled, first track random too
+            // (`playLocalTracksShuffled`, Yingxia header shape).
+            Button { player.playLocalTracksShuffled(displayedTracks) } label: {
+                Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+            }
+            .disabled(displayed.isEmpty)
             AlohaCollectionSortMenu(sort: $sortOrder)
             Button {
                 selectedIDs = []
