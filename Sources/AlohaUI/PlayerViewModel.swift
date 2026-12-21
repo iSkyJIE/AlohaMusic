@@ -732,7 +732,7 @@ public final class PlayerViewModel {
         case "bodian": return L.string("coda.channel.bodian")
         case "qishui": return L.string("coda.channel.qishui")
         case "apple", "aloha-apple": return "Apple Music"
-        case "aloha-original", "aloha-channels": return L.string("sources.official")
+        case "aloha-original", "aloha-channels": return AlohaPluginManager.shared.officialSourceDisplayName
         default: return nil
         }
     }

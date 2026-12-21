@@ -421,6 +421,19 @@ final class AlohaPluginManager: ObservableObject {
         }
     }
 
+    /// Display name for the parse-only source plugin
+    /// (aloha-channels), read from the installed plugin's
+    /// own manifest `name` in the interface language —
+    /// like every Coda plugin, renaming the plugin renames
+    /// it here with no host update (Jack 2026-12-20).
+    /// Not installed (or an empty manifest name): the
+    /// bundled fallback name, five languages.
+    var officialSourceDisplayName: String {
+        let name = plugin("aloha-channels")?.manifest.name.localized
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? L.string("sources.official") : name
+    }
+
     /// Enabled foreign/source-only stream sources with their
     /// runtime, for the playback chain (Coda ScriptAudioSource
     /// foreign mode). Aggregate card toggle gates use.

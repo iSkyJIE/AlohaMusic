@@ -5521,7 +5521,7 @@ struct AlohaSourcesAccountsView: View {
     /// type-checker timeout candidate (Build #313).
     private var recommendedRowMatches: Bool {
         if matches(L.string("sources.recommended.title")) { return true }
-        if matches(L.string("sources.official")) { return true }
+        if matches(AlohaPluginManager.shared.officialSourceDisplayName) { return true }
         return subscription.displayListing.channels.contains {
             matches($0.displayName(languageCode: languageCode))
         }
@@ -6807,7 +6807,8 @@ struct AlohaAddSourceSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     pasteBox
                     if links.isEmpty {
-                        Text(L.string("sources.add.hint"))
+                        Text(String(format: L.string("sources.add.hint"),
+                                AlohaPluginManager.shared.officialSourceDisplayName))
                             .font(.footnote).foregroundStyle(.secondary)
                     } else {
                         VStack(alignment: .leading, spacing: 10) {
@@ -7267,9 +7268,9 @@ struct AlohaOfficialSourcePage: View {
            !declared.isEmpty {
             return declared
         }
-        // 默认音源 whatever an older installed build still
-        // calls itself (Jack 2026-12-19 rename).
-        return L.string("sources.official")
+        // Whatever the installed plugin calls itself
+        // (manifest name), else the bundled fallback.
+        return pluginManager.officialSourceDisplayName
     }
 
     /// Platforms the channels play, empty parts dropped
@@ -7314,7 +7315,8 @@ struct AlohaOfficialSourcePage: View {
                         AlohaMusicSourceEmptyState(
                             artwork: "k-radio-tower-coral", tint: .orange,
                             title: L.string("sources.recommended.empty"),
-                            message: L.string("sources.recommended.empty.note"))
+                            message: String(format: L.string("sources.recommended.empty.note"),
+                                                pluginManager.officialSourceDisplayName))
                     }
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
@@ -7428,7 +7430,8 @@ struct AlohaOfficialSourcePage: View {
                     }
                     .accessibilityIdentifier("sources.official.remove")
                 } footer: {
-                    Text(L.string("sources.official.footer"))
+                    Text(String(format: L.string("sources.official.footer"),
+                                    pluginManager.officialSourceDisplayName))
                 }
                 .settingsGlassRows(store: settingsStore, glow: true)
             }
@@ -7466,7 +7469,7 @@ struct AlohaOfficialSourcePage: View {
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
             String(format: L.string("lx.removeConfirm"),
-                   L.string("sources.official")),
+                   pluginManager.officialSourceDisplayName),
             isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button(L.string("lx.delete"), role: .destructive) {
                 subscription.removeOfficialSource()
@@ -7563,7 +7566,7 @@ struct AlohaOfficialSourcePage: View {
         }
         let changed = channels != before
         updateMessage = String(format: L.string(changed ? "lx.update.done" : "lx.update.unchanged"),
-                               L.string("sources.official"))
+                               pluginManager.officialSourceDisplayName)
     }
 }
 
