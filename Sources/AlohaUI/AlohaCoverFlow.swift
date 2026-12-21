@@ -2249,7 +2249,7 @@ struct AlohaLandscapeChromeBar: View {
             // Duo outer landscape only (Jack 2026-12-21):
             // capsule gaps tighten 10 -> 6 with the
             // narrower cells; inner/ordinary keep 10.
-            let gap: CGFloat = orientation.isDuoOuterLandscape ? 6 : 10
+            let gap: CGFloat = (orientation.isDuoOuterLandscape || (usesAdaptivePlayer && effectiveWidth < 1100)) ? 6 : 10
             ZStack {
                 // Layer 1 (:476-497).
                 HStack(spacing: gap) {
@@ -2336,9 +2336,18 @@ struct AlohaLandscapeChromeBar: View {
         // (AlohaChromeGroup.iconSize), targets stay
         // the full cell. Inner/ordinary unchanged.
         let share: CGFloat = adaptivePlayer ? 0.46 : 0.58
-        let maxCell: CGFloat = duoOuter ? 44
-            : (adaptivePlayer ? 56 : 68)
-        let minCell: CGFloat = duoOuter ? 40 : 46
+        // Wide inner (Jack 2026-12-21): five leading
+        // tab cells ate the centre below the iPad
+        // player's panel/full thresholds, losing
+        // lyrics/queue/shuffle/repeat. Narrow side
+        // cells only as far as needed to give the
+        // centre 540pt (all iPad functions); wider
+        // screens keep Coda's 56 cap.
+        let wideCap: CGFloat = adaptivePlayer
+            ? min(56, max(40, ((width - 540 - 16 - 12) / 9).rounded(.down)))
+            : 68
+        let maxCell: CGFloat = duoOuter ? 44 : wideCap
+        let minCell: CGFloat = (duoOuter || adaptivePlayer) ? 40 : 46
         let cell = (available * share - insets) / 7
         return min(max(cell.rounded(), minCell), maxCell)
     }
@@ -2625,8 +2634,9 @@ private struct AlohaWideChromeSwipeObserver: UIViewRepresentable {
 
 /// Coda `AdaptiveCapsulePlayerBar` (PlayerBar.swift:
 /// 23-95): wide centre player — Apple Music split at
-/// centre width >= 420, full transport (shuffle/
-/// repeat) >= 520, panel buttons >= 480, slim
+/// centre width >= 380, full transport (shuffle/
+/// repeat) >= 460, panel buttons >= 440 (lowered
+/// 2026-12-21 so Duo inner keeps every iPad function), slim
 /// progress scrubber along the capsule bottom
 /// (:143-214). Panel buttons toggle the right-side
 /// lyrics/queue panel in place (PlayerBar.swift:
@@ -2657,15 +2667,15 @@ private struct AlohaAdaptiveCapsulePlayer: View {
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let split = width >= 420
+            let split = width >= 380
             HStack(spacing: split ? 4 : 8) {
                 if split {
-                    leftTransport(full: width >= 520)
+                    leftTransport(full: width >= 460)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.trailing, 8)
                     centerDisplay(more: true)
                         .frame(maxWidth: .infinity)
-                    rightUtility(panels: width >= 480)
+                    rightUtility(panels: width >= 440)
                         .fixedSize(horizontal: true, vertical: false)
                 } else {
                     centerDisplay(more: width >= 310)
