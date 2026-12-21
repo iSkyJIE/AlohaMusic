@@ -99,9 +99,11 @@
 //
 // - Fluid Metal backdrop: NowPlayingFluidBackground.swift
 //   (motion model, shader, preparation, texture cache, frame
-//   producer, native view) ported below; bands rest at zero
-//   (Aloha has no spectrum tap on this path), which the shader
-//   defines as the original artwork flow.
+//   producer, native view) ported below; bands/onsets fed
+//   from the song's audio tap (AlohaFluidSpectrum in
+//   MusicAudioTap.swift, Coda AudioSpectrum.swift), resting
+//   at zero on untappable HLS, which the shader defines as
+//   the original artwork flow.
 // - Comments panel: SongCommentsColumn.swift + store/model
 //   (SongCommentsStore.swift, SongComment.swift,
 //   SongCommentSources.swift) over the plugin
@@ -183,14 +185,13 @@
 // the "…" menu's tint / dark scheme / immersiveMoreMenu id
 // (NowPlayingView.swift:1633-1643) live in
 // NowPlayingMoreMenu (NowPlayingView.swift, Aloha tree),
-// outside this file. No audio-reactive spectrum
-// bands/onsets in the fluid backdrop (flow + cover crossfade
-// only); LyricsRomaji / LyricsTiming* assets are not in
+// outside this file. LyricsRomaji / LyricsTiming* assets are not in
 // Aloha (SF glyphs at the same sizes; romaji button
 // omitted with its data); no
 // handoff / FM / AutoMix (Aloha has no
 // beat-matched hand-over or transition status; its crossfade
-// is the sound setting); lyrics use
+// is the sound setting); fluid bands rest on HLS (AVPlayer
+// runs no tap there, Coda's deck always has PCM); lyrics use
 // Coda's column (AppleMusicLyricsColumn.swift, audited
 // against Wow-CaiCai/Coda 0.1.7) with its MeloX cascade,
 // scroll tracking and karaoke glyph renderer over Aloha's
@@ -388,12 +389,13 @@ struct CodaPlayerSkinView: View {
                     // VStack spacing 8, IOSMainWindow.swift:
                     // 1567-1585), and stays while the error
                     // stands instead of auto-dismissing.
+                    // Playback error no longer rides the top
+                    // capsule: Jack 2026-12-20 placed it on
+                    // the line under the 音源优选 badge
+                    // (errorLine below). Plugin toasts stay.
                     VStack(spacing: 8) {
                         if let toast = toasts.current {
                             topCapsule(toast.message)
-                        }
-                        if let errorKey = player.errorKey {
-                            topCapsule(L.string(errorKey))
                         }
                     }
                     .padding(.top, 48)
@@ -492,6 +494,30 @@ struct CodaPlayerSkinView: View {
             .frame(maxWidth: 460)
             .padding(.horizontal, 16)
             .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    /// Playback error on the line under the 音源优选 badge
+    /// (Jack 2026-12-20), centred in the existing gap below
+    /// the scrubber so appearing/clearing never shifts the
+    /// controls. Same copy as the standard player's status
+    /// row; stays while the error stands.
+    @ViewBuilder
+    private var errorLine: some View {
+        if let errorKey = player.errorKey {
+            Text(L.string(errorKey))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                .padding(.horizontal, 16)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
     }
 
     private var currentTrackKey: String? {
@@ -648,6 +674,18 @@ struct CodaPlayerSkinView: View {
                              colors: colors, playing: player.isPlaying)
             .ignoresSafeArea()
             .task(id: player.currentCoverURL) { await loadArtwork() }
+            // Music-reactive bands only while this skin is on
+            // screen (Coda sampling gate, PlayerService.swift:
+            // 1223-1225); Reduce Motion keeps the tap off.
+            .onAppear {
+                MusicSoundController.shared.setFluidSpectrumWanted(!reduceMotion)
+            }
+            .onDisappear {
+                MusicSoundController.shared.setFluidSpectrumWanted(false)
+            }
+            .onChange(of: reduceMotion) { _, reduced in
+                MusicSoundController.shared.setFluidSpectrumWanted(!reduced)
+            }
     }
 
     private func loadArtwork() async {
@@ -1093,6 +1131,9 @@ struct CodaPlayerSkinView: View {
                     qualityBadge
                 }
                 .padding(.bottom, plan.progressGap)
+                .overlay(alignment: .bottom) {
+                    errorLine.offset(y: -plan.progressGap / 2)
+                }
                 transport(width: controlsWidth, height: plan.transportHeight,
                           maxGlyphScale: plan.scale)
                 if plan.showsVolume {
@@ -1457,6 +1498,9 @@ struct CodaPlayerSkinView: View {
                     }
                 }
                 Color.clear.frame(height: metrics.progressGap)
+                    .overlay {
+                        errorLine.opacity(controlsCollapsed ? 0 : 1)
+                    }
                 layer(offset: 165, showDelay: 0.05, hideDelay: 0.05) {
                     transport(width: width, height: metrics.transportHeight)
                 }
@@ -7527,7 +7571,8 @@ private struct AlohaCodaQueueItem: Identifiable {
 }
 
 // MARK: - Fluid background (NowPlayingFluidBackground.swift, iOS only;
-// spectrum bands rest at zero — no tap on Aloha's playback path)
+// spectrum bands/onsets from AlohaFluidSpectrum over the
+// song's audio tap; zero on untappable HLS)
 
 struct AlohaFluidBackground: View {
     let artwork: UIImage?
@@ -8113,8 +8158,13 @@ final class AlohaFluidNativeView: UIView {
 
     @objc private func suspendRendering() {
         link?.invalidate(); link = nil; lastTime = nil
+        // Heat (Jack 2026-12-20): screen off, the spectrum
+        // listener — and a fluid-only tap — come off entirely
+        // rather than sampling behind a gate all night.
+        Task { @MainActor in MusicSoundController.shared.suspendFluidSpectrum() }
     }
     @objc private func resumeRendering() {
+        Task { @MainActor in MusicSoundController.shared.resumeFluidSpectrum() }
         lastTime = nil; updateLink(); drawFrame()
     }
 
@@ -8213,8 +8263,18 @@ final class AlohaFluidNativeView: UIView {
         let delta = min(now - lastTime, 0.1)
         self.lastTime = now
         dark += (targetDark - dark) * Float(1 - exp(-delta / 0.25))
-        // No spectrum tap: bands/onsets rest at zero, flow runs.
-        motion.advance(delta: delta, levels: [], flowing: running)
+        // Coda step (NowPlayingFluidBackground.swift:773-782):
+        // live tap levels/onsets drive energy/pulse/spot
+        // levels; paused or untappable (HLS) rests at zero
+        // and the flow holds / time-flows as before.
+        let spectrum = AlohaFluidSpectrum.shared.snapshot()
+        let live = running && spectrum.live
+        motion.advance(delta: delta,
+                       levels: live ? spectrum.levels
+                                    : [Double](repeating: 0, count: FluidBackgroundMotion.bandCount),
+                       bassOnset: live ? spectrum.bassOnset : 0,
+                       melodyOnset: live ? spectrum.melodyOnset : 0,
+                       flowing: running)
         drawFrame()
         updateLink()
     }

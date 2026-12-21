@@ -84,11 +84,49 @@ final class LyricsParsingTests: XCTestCase {
         XCTAssertEqual(lines?[1].text, "从出生那年就飘着")
     }
 
-    func testParseYRCRejectsMalformed() {
-        // A malformed word timeline fails the whole parse (nil),
-        // so it never surfaces as plain text full of tokens.
-        XCTAssertNil(LyricParser.parseYRC("[12000,3000]no word tags here"))
-        XCTAssertNil(LyricParser.parseYRC("[12000,3000](12000,500,0)ok\n[bad line"))
+    func testParseYRCSalvagesMalformedLines() {
+        // Jack 2026-12-20: one bad line must not lose the whole
+        // song's word timings. It is salvaged as a plain timed
+        // line; good lines keep their words.
+        let plain = LyricParser.parseYRC("[12000,3000]no word tags here")
+        XCTAssertEqual(plain?.count, 1)
+        XCTAssertEqual(plain?[0].text, "no word tags here")
+        XCTAssertEqual(plain?[0].words.count, 0)
+        let mixed = LyricParser.parseYRC(
+            "[12000,3000](12000,500,0)ok\n[bad line\n[16000,2000](16000,1000,0)好")
+        XCTAssertEqual(mixed?.count, 2)
+        XCTAssertEqual(mixed?[0].words.count, 1)
+        XCTAssertEqual(mixed?[1].words.count, 1)
+        XCTAssertNil(LyricParser.parseYRC("[bad line"))
+    }
+
+    func testFillingWordTimings() {
+        // A word-timed lyric: plain lines get synthesized words
+        // spread to the next line; credits stay plain; a wholly
+        // plain lyric is untouched.
+        let lyrics = Lyrics(lines: [
+            LyricLine(time: 10, text: "故事", words: [LyricWord(time: 10, text: "故")]),
+            LyricLine(time: 14, text: "小黄花"),
+            LyricLine(time: 18, text: "词：周杰伦"),
+        ], sourceLabel: "test")
+        XCTAssertEqual(lyrics.lines[1].words.map(\.text), ["小", "黄", "花"])
+        XCTAssertEqual(lyrics.lines[1].words.first?.time ?? -1, 14, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(lyrics.lines[1].words.last?.endTime ?? 99, 18)
+        XCTAssertTrue(lyrics.lines[2].words.isEmpty)
+        let plain = Lyrics(lines: [LyricLine(time: 10, text: "小黄花")], sourceLabel: "test")
+        XCTAssertTrue(plain.lines[0].words.isEmpty)
+    }
+
+    func testTTMLPartlyUntimedKeepsWords() {
+        let lines = LyricParser.parseTTML("""
+        <tt><body><div>
+        <p begin="10s" end="14s"><span begin="10s" end="11s">故</span>事的<span begin="13s" end="14s">花</span></p>
+        </div></body></tt>
+        """)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].words.map(\.text), ["故", "事", "的", "花"])
+        XCTAssertEqual(lines[0].words[1].time, 11, accuracy: 0.01)
+        XCTAssertEqual(lines[0].words[3].time, 13, accuracy: 0.01)
     }
 
     func testAddingTranslation() {

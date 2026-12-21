@@ -317,9 +317,22 @@ final class PodcastStore {
                 // nothing to sample — check rarely; while an
                 // episode plays, 2 s in front and 5 s behind
                 // (the position is kept every 15 s below).
+                // Screen-off with no episode (2026-12-20):
+                // stop polling altogether until the app
+                // foregrounds — an episode starting from the
+                // queue in the background is picked up then,
+                // and the resume point covers its position
+                // meanwhile.
                 let active = self?.watchedKey != nil
                     || self?.player?.currentTrack.flatMap { AlohaPodcastPlayback.ref(for: $0) } != nil
                 let background = UIApplication.shared.applicationState == .background
+                if background, !active {
+                    for await _ in NotificationCenter.default.notifications(
+                        named: UIApplication.willEnterForegroundNotification) {
+                        break
+                    }
+                    continue
+                }
                 try? await Task.sleep(for: .seconds(active ? (background ? 5 : 2) : 10))
                 self?.samplePlayer()
             }
@@ -2129,6 +2142,13 @@ struct PodcastShowView: View {
         return ref.showID == episode.showID && ref.episodeID == episode.id
     }
 
+    /// Pause detection: an episode of this show is current.
+    private var isThisShowCurrent: Bool {
+        guard let track = viewModel.player.currentTrack,
+              let ref = AlohaPodcastPlayback.ref(for: track) else { return false }
+        return ref.showID == show.id
+    }
+
     // MARK: 沉浸 header(Coda collection header,同既有沉浸详情页)
 
     private var immersiveHeader: some View {
@@ -2149,7 +2169,14 @@ struct PodcastShowView: View {
                     else { store.subscribe(show) }
                 },
                 canPlay: nextEpisode != nil,
-                onPlay: { playNext() },
+                showsPause: isThisShowCurrent && viewModel.player.isPlaying,
+                onPlay: {
+                    if isThisShowCurrent {
+                        viewModel.player.togglePlayPause()
+                    } else {
+                        playNext()
+                    }
+                },
                 accent: .primary
             ) {
                 Button {

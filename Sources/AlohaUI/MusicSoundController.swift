@@ -64,12 +64,100 @@ import Observation
     }
     @ObservationIgnored private var current: Current?
 
+    /// The fluid backdrop wants band levels (minimal skin
+    /// visible): the current song's tap carries the spectrum
+    /// listener, and each next song gets one too. The tap is
+    /// installed without deferring play when Sound itself
+    /// needs none; HLS simply never feeds it.
+    @ObservationIgnored private var fluidSpectrumWanted = false
+    @ObservationIgnored private weak var fluidSpectrumItem: AVPlayerItem?
+    /// Screen off / app backgrounded while the minimal skin is
+    /// up (heat, Jack 2026-12-20): nobody can see the backdrop,
+    /// so its listener comes off — and a tap that exists only
+    /// for the spectrum comes off the item entirely, instead
+    /// of the audio thread feeding it all night. The next
+    /// song starting in the background gets no spectrum tap
+    /// either; foregrounding re-attaches to whatever plays.
+    @ObservationIgnored private var fluidSpectrumSuspended = false
+
+    func setFluidSpectrumWanted(_ wanted: Bool) {
+        guard wanted != fluidSpectrumWanted else { return }
+        fluidSpectrumWanted = wanted
+        AlohaFluidSpectrum.shared.setWanted(wanted)
+        if wanted {
+            if !fluidSpectrumSuspended, let current, let item = current.item {
+                attachFluidSpectrum(to: item, track: current.track,
+                                    duration: current.duration, url: current.url,
+                                    soundNeedsTap: settings.processes
+                                        || AlohaAutoMixPreferences.shared.enabled)
+            }
+        } else if let item = fluidSpectrumItem {
+            tap(for: item)?.setListener(nil)
+            fluidSpectrumItem = nil
+        }
+    }
+
+    /// The app went to the background with the fluid skin up:
+    /// detach the spectrum listener, and when Sound/AutoMix
+    /// do not need the tap themselves, remove the fluid-only
+    /// tap from the item (its neutral bypass passes samples
+    /// untouched and undelayed, so taking it off is seamless).
+    /// A tap Sound needs stays; only the listener comes off.
+    func suspendFluidSpectrum() {
+        fluidSpectrumSuspended = true
+        AlohaFluidSpectrum.shared.setSampling(false)
+        guard let item = fluidSpectrumItem, let tap = tap(for: item),
+              tap.listener === AlohaFluidSpectrum.shared else { return }
+        tap.setListener(nil)
+        fluidSpectrumItem = nil
+        if !settings.processes, !AlohaAutoMixPreferences.shared.enabled {
+            item.audioMix = nil
+            entries.removeValue(forKey: ObjectIdentifier(item))
+        }
+    }
+
+    /// Foreground again: the spectrum goes back on the song
+    /// playing now (re-making a fluid-only tap beside
+    /// playback, as `attachFluidSpectrum` already does).
+    func resumeFluidSpectrum() {
+        fluidSpectrumSuspended = false
+        AlohaFluidSpectrum.shared.setSampling(true)
+        guard fluidSpectrumWanted, let current, let item = current.item else { return }
+        attachFluidSpectrum(to: item, track: current.track,
+                            duration: current.duration, url: current.url,
+                            soundNeedsTap: settings.processes
+                                || AlohaAutoMixPreferences.shared.enabled)
+    }
+
+    private func attachFluidSpectrum(to item: AVPlayerItem, track: PlaylistTrack?,
+                                     duration: Double?, url: URL, soundNeedsTap: Bool) {
+        if let old = fluidSpectrumItem, old !== item {
+            tap(for: old)?.setListener(nil)
+        }
+        fluidSpectrumItem = item
+        let existing = tap(for: item)
+        guard let tap = existing ?? makeTap(for: item, track: track, duration: duration,
+                                            startsNeutral: !soundNeedsTap) else { return }
+        tap.setListener(AlohaFluidSpectrum.shared)
+        // Sound's own path installs before play (attachSound);
+        // a spectrum-only tap goes on beside playback so the
+        // song still starts at once.
+        if existing == nil && !soundNeedsTap {
+            Task { await self.install(tap, on: item, url: url) }
+        }
+    }
+
     /// The player was given `item` (MusicPlaybackSession.setItem): the tap to put on it before it plays, when Sound
     /// changes anything. Nil otherwise: the song then plays untouched, with no tap at all.
     func playing(_ item: AVPlayerItem, track: PlaylistTrack, duration: Double?, url: URL) -> MusicAudioTap? {
         current = Current(item: item, track: track, duration: duration, url: url)
         unreachable = false
-        guard settings.processes || AlohaAutoMixPreferences.shared.enabled else { return nil }
+        let soundNeedsTap = settings.processes || AlohaAutoMixPreferences.shared.enabled
+        if fluidSpectrumWanted, !fluidSpectrumSuspended {
+            attachFluidSpectrum(to: item, track: track, duration: duration,
+                                url: url, soundNeedsTap: soundNeedsTap)
+        }
+        guard soundNeedsTap else { return nil }
         return makeTap(for: item, track: track, duration: duration)
     }
 

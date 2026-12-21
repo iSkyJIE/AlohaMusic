@@ -96,7 +96,7 @@
 "settings.noteGD" = "GD Studio channel: personal non-commercial use, at most 50 requests per 5 minutes; it rate-limits beyond that.";
 "settings.noteXinghai" = "Xinghai channel: only used when every other channel fails (fallback channel).";
 "settings.subscription" = "Subscription";
-"settings.subscriptionNote" = "The channel list comes from the Default Source's public subscription; offline it uses the last cached copy, or the bundled snapshot when there is no cache.";
+"settings.subscriptionNote" = "The channel list comes from %@'s public subscription; offline it uses the last cached copy, or the bundled snapshot when there is no cache.";
 
 "search.placeholder" = "Search title, artist or album";
 "search.searching" = "Searching…";
@@ -886,13 +886,13 @@
 "sources.turnOn" = "Turn On";
 "sources.turnOff" = "Turn Off";
 "sources.add" = "Add a Source";
-"sources.add.hint" = "Paste a Default Source, LX Music, or extension link; Aloha works out what it is.";
-"sources.official" = "Default Source";
-"sources.official.remove" = "Remove Default Source";
-"sources.official.footer" = "All channels of the Default Source, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. Aloha includes no sources: add only sources you trust.";
+"sources.add.hint" = "Paste a %@, LX Music, or extension link; Aloha works out what it is.";
+"sources.official" = "Aloha Source";
+"sources.official.remove" = "Remove %@";
+"sources.official.footer" = "All channels of the %@, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. Aloha includes no sources: add only sources you trust.";
 "sources.recommended.title" = "Recommended Channels";
 "sources.recommended.empty" = "No Recommended Channels Yet";
-"sources.recommended.empty.note" = "Install the Default Source plugin and its playback channels will appear here.";
+"sources.recommended.empty.note" = "Install the %@ plugin and its playback channels will appear here.";
 "sources.recommended.changeOrder" = "Change the Order of All Sources";
 "sources.recommended.catalogs" = "Catalogs";
 "sources.recommended.useChannel" = "Use This Channel";

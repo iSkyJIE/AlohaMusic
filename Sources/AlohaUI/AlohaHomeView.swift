@@ -1354,8 +1354,10 @@ private struct AlohaPluginNavigationPage: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var downloadsStore: DownloadsStore
     @AppStorage("aloha.moreLayout") private var layout = "tiles"
+    @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
     @State private var historyCount: Int?
+    @State private var showsTabBarEditor = false
 
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
@@ -1437,12 +1439,28 @@ private struct AlohaPluginNavigationPage: View {
                         Text(L.string("more.layout.list")).tag("list")
                     }
                     .pickerStyle(.inline)
+                    // Yingxia More menu (Jack 2026-12-20
+                    // screenshot): divider, then Edit Tab
+                    // Bar; plugin opens the plain reorder
+                    // form of the same editor.
+                    Divider()
+                    Button { showsTabBarEditor = true } label: {
+                        Label {
+                            Text(L.string("settings.appearance.editTabBar"))
+                        } icon: {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                        }
+                    }
                 } label: {
                     Label(L.string("more.layout"),
                           systemImage: layout == "tiles" ? "list.bullet" : "square.grid.2x2")
                 }
                 .accessibilityIdentifier("more.layout")
             }
+        }
+        .navigationDestination(isPresented: $showsTabBarEditor) {
+            AlohaTabBarEditorPage(settingsStore: viewModel.settingsStore)
         }
         .task { historyCount = await viewModel.loadAllHistory().count }
         .onAppear {
@@ -1632,6 +1650,31 @@ final class AlohaPluginNavPathStore: ObservableObject {
     /// 2026-12-16 cross-page). A fresh stack identity
     /// carrying the target path has no stale top.
     @Published var stackID = 0
+    /// Launch page applied once per session (Jack
+    /// 2026-12-20): the host rebuilds the plugin root on
+    /// rotation/background return, and re-applying would
+    /// push the launch section over wherever the listener
+    /// already is — the plugin-page back-many-times
+    /// disease. Session-scoped, never persisted.
+    private var didApplyLaunchTab = false
+
+    /// Plugin first appearance: push the 启动页面 section
+    /// onto the music root (音乐 itself is the root, no
+    /// push). Value push in the shared path, no route
+    /// store, no animation — it is where the plugin
+    /// opens, not a navigation the listener made.
+    func applyLaunchTabIfNeeded() {
+        guard !didApplyLaunchTab else { return }
+        didApplyLaunchTab = true
+        guard path.isEmpty,
+              let tab = AlohaMainTab(rawValue:
+                  UserDefaults.standard.string(forKey: "aloha.launchTab") ?? ""),
+              tab != .home,
+              AlohaMainTab.launchChoices.contains(tab) else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { path.append(tab) }
+    }
 }
 
 struct AlohaHomeView: View {
@@ -1684,6 +1727,15 @@ struct AlohaHomeView: View {
     /// the tap's own transaction; the stored value
     /// follows (MusicLibraryGroup.swift:148-149,208-212).
     @State private var libraryOpened: Bool?
+    /// True only while a fold/unfold animation runs.
+    /// Tile/chip insertion transitions are gated on
+    /// it: LazyVGrid recycles cells, so an always-on
+    /// insertion transition replayed its staggered
+    /// spring every time the tiles scrolled back
+    /// into view — the 一卡一卡 Jack reported passing
+    /// this section (2026-12-20). Scroll
+    /// materialization now inserts with no transition.
+    @State private var libraryFoldAnimating = false
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var pathBinding: Binding<NavigationPath> {
@@ -2030,6 +2082,7 @@ struct AlohaHomeView: View {
             // capsule order (`slide`, :1252-1291;
             // PageSlide 0.38s 0.32/0.72/0/1).
             .onAppear {
+                AlohaPluginNavPathStore.shared.applyLaunchTabIfNeeded()
                 AlohaCoverFlowChrome.shared.registerHandler { shortcut in
                     let chrome = AlohaCoverFlowChrome.shared
                     if shortcut == .cloud, !AlohaCoverFlowChrome.hasCloudPlatform {
@@ -2691,6 +2744,11 @@ struct AlohaHomeView: View {
             }
             libraryExpandedStored = next
             libraryFoldChosen = true
+            libraryFoldAnimating = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(900))
+                libraryFoldAnimating = false
+            }
         } label: {
             HStack(spacing: 5) {
                 Text(L.string("home.library.title"))
@@ -2716,7 +2774,8 @@ struct AlohaHomeView: View {
 
     /// Chip cross-fade (MusicLibraryGroup.swift:214-217).
     private var libraryChipTransition: AnyTransition {
-        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(reduceMotion ? 0 : 0.1)),
+        guard libraryFoldAnimating else { return .identity }
+        return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(reduceMotion ? 0 : 0.1)),
                     removal: .opacity.animation(.easeOut(duration: 0.12)))
     }
 
@@ -2724,6 +2783,7 @@ struct AlohaHomeView: View {
     /// (MusicLibraryGroup.swift:219-225); Reduce Motion
     /// is a plain fade.
     private func libraryTileTransition(_ index: Int) -> AnyTransition {
+        guard libraryFoldAnimating else { return .identity }
         guard !reduceMotion else { return .opacity }
         return .asymmetric(
             insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .top)).combined(with: .offset(y: -10))
@@ -2765,9 +2825,11 @@ struct AlohaHomeView: View {
     private func libraryGlyph(_ item: LibraryItem, size: CGFloat) -> some View {
         if iconStyle == .kubai {
             // GlyphTile bold is the 1.12 artwork overflow.
+            // The tile/chip button style publishes the
+            // press; no per-glyph window observer here.
             GlyphTile(symbol: item.kubai,
                       tint: libraryImmersive ? Color.primary : item.tint,
-                      size: size, bold: true)
+                      size: size, bold: true, observesPress: false)
         } else {
             Image(systemName: item.symbol)
                 .font(.system(size: 14 * size / 30, weight: .semibold))
@@ -3924,10 +3986,9 @@ struct HistoryAllView: View {
     /// Coda header play / row tap queues the displayed list
     /// (LibraryPages.swift:74-76, MusicTrackPanel context
     /// .recents :98-104); classic keeps one-track play.
-    private func playDisplayed(from index: Int) {
+    private var displayedPlaylist: SavedPlaylist {
         let tracks = displayedTracks
-        guard tracks.indices.contains(index) else { return }
-        let playlist = SavedPlaylist(
+        return SavedPlaylist(
             playlistId: "history",
             title: L.string("history.title"),
             sourceInput: "",
@@ -3935,7 +3996,26 @@ struct HistoryAllView: View {
             tracks: tracks,
             source: tracks.first?.source
         )
-        viewModel.player.play(playlist: playlist, at: index)
+    }
+
+    /// AlbumPlay pause detection (Jack 2026-12-20): the
+    /// capsule shows Pause only while this exact list is
+    /// the queue and playing.
+    private var isThisListQueue: Bool {
+        viewModel.player.isCurrentQueue(
+            trackIDs: displayedTracks.map(\.videoId))
+    }
+
+    private func playDisplayed(from index: Int) {
+        guard displayedTracks.indices.contains(index) else { return }
+        viewModel.player.play(playlist: displayedPlaylist, at: index)
+    }
+
+    /// Shuffle round button left of Play (Jack 2026-12-20,
+    /// recents only): whole list shuffled, first random.
+    private func playShuffledDisplayed() {
+        guard !displayedTracks.isEmpty else { return }
+        viewModel.player.playShuffled(playlist: displayedPlaylist)
     }
 
     private var immersiveBody: some View {
@@ -3977,7 +4057,18 @@ struct HistoryAllView: View {
             searchPlaceholderKey: "tracklist.searchSongs",
             searchDisabled: !isLoaded,
             canPlay: !displayedTracks.isEmpty,
-            onPlay: { playDisplayed(from: 0) },
+            showsPause: isThisListQueue && viewModel.player.isPlaying,
+            onPlay: {
+                if isThisListQueue {
+                    viewModel.player.togglePlayPause()
+                } else {
+                    playDisplayed(from: 0)
+                }
+            },
+            leadingIcon: "shuffle",
+            leadingAccessibilityLabel: L.string("collection.shuffle"),
+            leadingDisabled: displayedTracks.isEmpty,
+            onLeading: { playShuffledDisplayed() },
             accent: .primary
         ) {
             AlohaCollectionSortMenu(sort: $sortOrder)
@@ -4938,6 +5029,24 @@ struct TrackListView: View {
     /// (Coda playable = orderedTracks, PlaylistDetailView
     /// .swift:402), so sort reaches the queue; classic
     /// queues the whole playlist from the song, as before.
+    private var isThisListQueue: Bool {
+        player.isCurrentQueue(trackIDs: orderedTracks.map(\.videoId))
+    }
+
+    private func playShuffledShown() {
+        guard !orderedTracks.isEmpty else { return }
+        let queue = SavedPlaylist(
+            playlistId: currentPlaylist.playlistId,
+            title: currentPlaylist.title,
+            customTitle: currentPlaylist.customTitle,
+            sourceInput: currentPlaylist.sourceInput,
+            isComplete: currentPlaylist.isComplete,
+            tracks: orderedTracks,
+            source: currentPlaylist.source)
+        player.playShuffled(playlist: queue,
+                            savedPlaylist: currentPlaylist)
+    }
+
     private func playShown(_ track: PlaylistTrack) {
         if immersive {
             let queue = SavedPlaylist(
@@ -5019,14 +5128,22 @@ struct TrackListView: View {
                 searchPlaceholderKey: "coda.searchInPlaylist",
                 isSaved: true, canSave: false,
                 canPlay: !shownTracks.isEmpty,
+                showsPause: isThisListQueue && player.isPlaying,
                 onPlay: {
-                    guard let first = orderedTracks.first else { return }
-                    playShown(first)
+                    if isThisListQueue {
+                        player.togglePlayPause()
+                    } else if let first = orderedTracks.first {
+                        playShown(first)
+                    }
                 },
                 // Coda checkmark is .primary, no accent
                 // tint (PlaylistDetailHero.swift:514).
                 accent: .primary
             ) {
+                Button { playShuffledShown() } label: {
+                    Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+                }
+                .disabled(orderedTracks.isEmpty)
                 Button(L.string("coda.renamePlaylist")) {
                     viewModel.playlistPrompt =
                         MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))

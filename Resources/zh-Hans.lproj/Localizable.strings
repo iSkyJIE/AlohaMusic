@@ -96,7 +96,7 @@
 "settings.noteGD" = "GD Studio 频道：个人非商业使用，每 5 分钟最多 50 次请求，超了会先限流。";
 "settings.noteXinghai" = "星海频道：只在其他通道都失败时才用（备用通道）。";
 "settings.subscription" = "订阅";
-"settings.subscriptionNote" = "音源列表来自默认音源的公开订阅；离线时用上次缓存，缓存也没有时用内置快照。";
+"settings.subscriptionNote" = "音源列表来自%@的公开订阅；离线时用上次缓存，缓存也没有时用内置快照。";
 
 "search.placeholder" = "搜歌名、歌手或专辑";
 "search.searching" = "搜索中…";
@@ -886,13 +886,13 @@
 "sources.turnOn" = "开启";
 "sources.turnOff" = "关闭";
 "sources.add" = "添加来源";
-"sources.add.hint" = "粘贴默认音源、洛雪音源或音乐扩展链接，Aloha 会自动识别。";
-"sources.official" = "默认音源";
-"sources.official.remove" = "移除默认音源";
-"sources.official.footer" = "默认音源的全部渠道，适用于 QQ 音乐、网易云音乐、酷我和咪咕的歌曲。Aloha 不自带任何音源，请只添加你信任的音源。";
+"sources.add.hint" = "粘贴%@、洛雪音源或音乐扩展链接，Aloha 会自动识别。";
+"sources.official" = "Aloha音源";
+"sources.official.remove" = "移除%@";
+"sources.official.footer" = "%@的全部渠道，适用于 QQ 音乐、网易云音乐、酷我和咪咕的歌曲。Aloha 不自带任何音源，请只添加你信任的音源。";
 "sources.recommended.title" = "推荐音源";
 "sources.recommended.empty" = "暂无推荐音源";
-"sources.recommended.empty.note" = "安装默认音源插件后，这里显示它的播放渠道。";
+"sources.recommended.empty.note" = "安装%@插件后，这里显示它的播放渠道。";
 "sources.recommended.changeOrder" = "调整所有音源的顺序";
 "sources.recommended.catalogs" = "曲库";
 "sources.recommended.useChannel" = "使用此音源";

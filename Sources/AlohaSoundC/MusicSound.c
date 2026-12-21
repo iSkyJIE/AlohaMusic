@@ -445,6 +445,51 @@ static void process_block(YXSoundEngine *e, float **ch, const int *st, int nch, 
         return;
     }
 
+    // Neutral fast path (heat, Jack 2026-12-20): the engine is
+    // latched on but every parameter has settled at neutral —
+    // no band, gain, effect or fade, mix fully wet — so the
+    // processed sound is the input through the limiter's delay
+    // line alone. When the limiter also has nothing to do (off,
+    // or this block peaks under the ceiling with its envelope
+    // and box average back at unity), skip the work-buffer and
+    // dry copies and the limiter's deque/box bookkeeping: run
+    // the delay line directly. Output samples are identical to
+    // the full path's, delay included, so switching between
+    // the paths mid-song is inaudible; the moment a parameter
+    // leaves neutral the full path resumes with the delay
+    // line already fed.
+    {
+        double ceiling = e->p.ceiling > 0 ? e->p.ceiling : 1.0;
+        int neutral = e->mix == 1.0
+            && e->gain_db == 0 && e->level_db == 0 && e->gain_lin == 1.0
+            && e->p.gain_db == 0 && e->p.level_db == 0
+            && e->bass == 0 && e->p.bass == 0
+            && e->vocal == 0 && e->p.vocal == 0
+            && e->crossfeed == 0 && e->p.crossfeed == 0
+            && e->width == 1.0 && e->p.width == 1.0
+            && fade_gain(e, t0, out_start, out_len, in_len) == 1.0
+            && fade_gain(e, t0 + n / rate, out_start, out_len, in_len) == 1.0
+            && (!e->p.limit || (peak <= ceiling && e->env == 1.0 && e->box_nonunit == 0));
+        for (int b = 0; neutral && b < BANDS; b++)
+            neutral = e->band_db[b] == 0 && e->p.band_db[b] == 0;
+        if (neutral) {
+            for (int b = 0; b < BANDS; b++) e->band_on[b] = 0;
+            e->bass_on = 0;
+            for (int i = 0; i < n; i++) {
+                int read = (e->dpos + 1) % e->la;
+                for (int c = 0; c < nch; c++) {
+                    double *line = e->delay + (size_t)c * LOOKAHEAD_MAX;
+                    double y = line[read];
+                    line[e->dpos] = ch[c][(size_t)(off + i) * st[c]];
+                    ch[c][(size_t)(off + i) * st[c]] = (float)y;
+                }
+                e->dpos = read;
+                e->count++;
+            }
+            return;
+        }
+    }
+
     // Glide the parameters; design what moved.
     double alpha = 1.0 - exp(-(double)n / (GLIDE * rate));
     double level_alpha = e->p.level_tau > 0 ? 1.0 - exp(-(double)n / (e->p.level_tau * rate)) : alpha;

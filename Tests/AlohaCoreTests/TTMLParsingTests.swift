@@ -57,9 +57,11 @@ final class TTMLParsingTests: XCTestCase {
         XCTAssertEqual(lines[0].text, "Timed")
     }
 
-    func testParseTTMLPartiallyTimedLineLosesWords() {
-        // One timed span + one untimed span: the text survives,
-        // the word timings do not (they would be wrong).
+    func testParseTTMLPartiallyTimedLineKeepsWords() {
+        // One timed span + untimed text: Jack 2026-12-20, the
+        // timed word keeps its timing and the untimed rest is
+        // spread over the gap after it instead of the whole
+        // line losing its word timings.
         let lines = LyricParser.parseTTML("""
         <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
         <p begin="00:01.00"><span begin="00:01.00" dur="1s">Timed</span> untimed</p>
@@ -67,7 +69,9 @@ final class TTMLParsingTests: XCTestCase {
         """)
         XCTAssertEqual(lines.count, 1)
         XCTAssertEqual(lines[0].text, "Timed untimed")
-        XCTAssertTrue(lines[0].words.isEmpty)
+        XCTAssertEqual(lines[0].words.map(\.text), ["Timed", "untimed"])
+        XCTAssertEqual(lines[0].words[0].time, 1, accuracy: 0.01)
+        XCTAssertEqual(lines[0].words[1].time, 2, accuracy: 0.01)
     }
 
     func testParseTTMLRejectsDoctypeAndEntity() {

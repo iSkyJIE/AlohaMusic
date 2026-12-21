@@ -87,11 +87,12 @@ final class AlohaWidgetPublisher {
                 // Polling twice a second forever — background
                 // audio keeps the process alive — kept waking
                 // the main actor for nothing. One second in
-                // front, four behind; a widget-button command
-                // and the scenePhase flush still publish at
-                // once, so only a lock-screen pause waits.
+                // front; behind, fifteen (2026-12-20, was
+                // four): a widget-button command and the
+                // scenePhase flush still publish at once, so
+                // only a lock-screen pause waits for the poll.
                 let background = UIApplication.shared.applicationState == .background
-                try? await Task.sleep(for: .seconds(background ? 4 : 1))
+                try? await Task.sleep(for: .seconds(background ? 15 : 1))
             }
         }
     }

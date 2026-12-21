@@ -80,10 +80,34 @@ public struct Lyrics: Codable, Sendable, Equatable {
     public var synced: Bool
 
     public init(lines: [LyricLine], sourceLabel: String, isMirrored: Bool = false, synced: Bool = true) {
-        self.lines = lines
+        // Jack 2026-12-20: a lyric that is word-timed on some
+        // lines and plain on others read as broken ("一句有逐字
+        // 下一句没有"). Lines without word timings in an
+        // otherwise word-timed lyric get synthesized timings
+        // spread over the line (see `fillingWordTimings`), so
+        // every sung line sweeps. Yingxia itself never
+        // synthesizes (`MusicLyrics.swift:11-12`, words nil for
+        // line-only lyrics); this is Jack's deviation.
+        self.lines = synced ? LyricParser.fillingWordTimings(lines) : lines
         self.sourceLabel = sourceLabel
         self.isMirrored = isMirrored
         self.synced = synced
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case lines, sourceLabel, isMirrored, synced
+    }
+
+    /// Cached lyrics (DownloadsStore) decode through here, so
+    /// the word-timing fill applies to them too, not only to
+    /// freshly parsed lyrics.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedLines = try container.decode([LyricLine].self, forKey: .lines)
+        sourceLabel = try container.decode(String.self, forKey: .sourceLabel)
+        isMirrored = try container.decodeIfPresent(Bool.self, forKey: .isMirrored) ?? false
+        synced = try container.decodeIfPresent(Bool.self, forKey: .synced) ?? true
+        lines = synced ? LyricParser.fillingWordTimings(decodedLines) : decodedLines
     }
 
     /// The line playing at `time` (the last line whose start is
@@ -273,13 +297,85 @@ public enum LyricParser {
         }
     }
 
+    /// Fill synthesized word timings into lines that have none,
+    /// when the lyric as a whole is word-timed (at least one
+    /// line carries words). The line's span is its explicit end,
+    /// else the next line's start, capped by a per-character
+    /// estimate so a line before a long interlude does not
+    /// stretch its sweep across the gap. Credit / empty /
+    /// symbol-only lines stay plain. A wholly plain lyric is
+    /// returned untouched — synthesis never invents a
+    /// word-timed lyric out of LRC.
+    public static func fillingWordTimings(_ lines: [LyricLine]) -> [LyricLine] {
+        guard lines.contains(where: { !$0.words.isEmpty }) else { return lines }
+        return lines.enumerated().map { index, line in
+            guard line.words.isEmpty, !line.text.isEmpty,
+                  !isCredit(line.text) else { return line }
+            let characters = Double(line.text.count)
+            let estimate = min(max(characters * 0.4, 1.2), 9)
+            var end = line.time + estimate
+            if let explicit = line.endTime, explicit > line.time {
+                end = min(explicit, line.time + max(estimate, explicit - line.time))
+            } else if index + 1 < lines.count, lines[index + 1].time > line.time {
+                end = line.time + min(lines[index + 1].time - line.time, estimate + 0.8)
+            }
+            let words = synthesizedWords(text: line.text, start: line.time, end: end)
+            guard !words.isEmpty else { return line }
+            var filled = line
+            filled.words = words
+            if filled.endTime == nil { filled.endTime = end }
+            return filled
+        }
+    }
+
+    /// Split `text` into sung tokens (each CJK character, each
+    /// run of letters/digits, punctuation attached to the token
+    /// before it) and spread them over `[start, end]`
+    /// proportionally to token length.
+    static func synthesizedWords(text: String, start: Double, end: Double) -> [LyricWord] {
+        var tokens: [String] = []
+        var current = ""
+        func flush() {
+            if !current.isEmpty { tokens.append(current); current = "" }
+        }
+        for character in text {
+            if character.isWhitespace {
+                current.append(character)
+                flush()
+            } else if character.unicodeScalars.allSatisfy({ $0.value < 0x2E80 }) && (character.isLetter || character.isNumber) {
+                current.append(character)
+            } else if character.isLetter || character.isNumber {
+                flush()
+                tokens.append(String(character))
+            } else if tokens.isEmpty && current.isEmpty {
+                current.append(character)
+            } else {
+                current.append(character)
+                flush()
+            }
+        }
+        flush()
+        let sung = tokens.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !sung.isEmpty, end > start else { return [] }
+        let weights = sung.map { Double(max($0.trimmingCharacters(in: .whitespaces).count, 1)) }
+        let total = weights.reduce(0, +)
+        var cursor = start
+        return zip(sung, weights).map { token, weight in
+            let span = (end - start) * weight / total
+            defer { cursor += span }
+            return LyricWord(time: cursor, endTime: cursor + span,
+                             text: token.trimmingCharacters(in: .whitespaces))
+        }
+    }
+
     /// Parse NetEase YRC into lines with word timings (Yingxia
     /// `MusicLyrics.parseYRC`, `MusicTimedLyrics.swift:29-77`).
     /// A line is `[startMs,durationMs]` followed by
-    /// `(beginMs,lengthMs,0)` word segments. Strict: a malformed
-    /// line fails the whole parse (returns nil) so a broken word
-    /// timeline never surfaces as plain text full of timing
-    /// tokens — the caller falls back to the LRC text instead.
+    /// `(beginMs,lengthMs,0)` word segments. Per-line tolerant
+    /// (Jack 2026-12-20): a malformed line is salvaged as a
+    /// plain timed line, never failing the whole parse into
+    /// the LRC fallback; nil only when nothing readable
+    /// remains.
     /// Credit lines come untimed as `[0,0](0,0,0) 作词 : …` and
     /// are skipped (duration 0). Punctuation carries zero-length
     /// intervals and attaches to the following sung word.
@@ -293,30 +389,66 @@ public enum LyricParser {
             let row = raw.trimmingCharacters(in: .whitespaces)
             guard row.hasPrefix("[") else { continue } // YRC also includes JSON credit records.
             let ns = row as NSString
+            // Jack 2026-12-20: one malformed line used to fail
+            // the whole parse and the caller fell back to plain
+            // LRC, losing every word timing in the song. Bad
+            // lines are now salvaged as plain timed lines (or
+            // skipped when nothing readable remains); the rest
+            // of the song keeps its word timings.
             guard let header = linePattern.firstMatch(in: row, range: NSRange(location: 0, length: ns.length)),
                   let start = Double(ns.substring(with: header.range(at: 1))),
                   let duration = Double(ns.substring(with: header.range(at: 2))),
-                  start.isFinite, duration.isFinite, (start + duration).isFinite else { return nil }
+                  start.isFinite, duration.isFinite, (start + duration).isFinite else { continue }
             if duration == 0 { continue }
             let range = NSRange(location: header.range.length, length: ns.length - header.range.length)
             let matches = wordPattern.matches(in: row, range: range)
-            guard let first = matches.first, first.range.location == range.location else { return nil }
+            func salvagedLine() -> LyricLine? {
+                // Strip word tags from the body only: replacing
+                // in the whole row would keep the `[start,dur]`
+                // header in the salvaged text.
+                let body = ns.substring(from: range.location)
+                let plain = wordPattern.stringByReplacingMatches(
+                    in: body, range: NSRange(location: 0, length: (body as NSString).length),
+                    withTemplate: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !plain.isEmpty else { return nil }
+                return LyricLine(time: start / 1000, text: plain,
+                                 endTime: (start + duration) / 1000)
+            }
+            guard let first = matches.first, first.range.location == range.location else {
+                if let salvaged = salvagedLine() { result.append(salvaged) }
+                continue
+            }
             var words: [LyricWord] = []
             var punctuation = ""
             for (index, match) in matches.enumerated() {
-                guard let begin = Double(ns.substring(with: match.range(at: 1))),
-                      let length = Double(ns.substring(with: match.range(at: 2))),
-                      begin.isFinite, length.isFinite,
-                      (begin + length).isFinite, begin >= start, begin + length <= start + duration,
-                      words.last.map({ begin / 1000 >= $0.time }) ?? true else { return nil }
                 let textStart = NSMaxRange(match.range)
                 let textEnd = index + 1 < matches.count ? matches[index + 1].range.location : ns.length
                 let token = ns.substring(with: NSRange(location: textStart, length: textEnd - textStart))
-                if length == 0 { punctuation += token; continue }
-                words.append(LyricWord(time: begin / 1000, endTime: (begin + length) / 1000, text: punctuation + token))
+                guard let rawBegin = Double(ns.substring(with: match.range(at: 1))),
+                      let rawLength = Double(ns.substring(with: match.range(at: 2))),
+                      rawBegin.isFinite, rawLength.isFinite else {
+                    // Unreadable timing: keep the token as text
+                    // attached to the previous word.
+                    if words.isEmpty { punctuation += token }
+                    else { words[words.count - 1].text += token }
+                    continue
+                }
+                if rawLength == 0 { punctuation += token; continue }
+                // Clamp out-of-line / out-of-order timings into
+                // the line instead of failing it.
+                let begin = min(max(rawBegin, start), start + duration)
+                let length = min(rawLength, start + duration - begin)
+                let time = max(begin / 1000, words.last?.time ?? 0)
+                words.append(LyricWord(time: time,
+                                       endTime: max((begin + length) / 1000, time),
+                                       text: punctuation + token))
                 punctuation = ""
             }
-            guard !words.isEmpty else { return nil }
+            guard !words.isEmpty else {
+                if let salvaged = salvagedLine() { result.append(salvaged) }
+                continue
+            }
             words[words.count - 1].text += punctuation
             words[0].text = words[0].text.replacingOccurrences(of: #"^\s+"#, with: "", options: .regularExpression)
             words[words.count - 1].text = words[words.count - 1].text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
@@ -390,8 +522,9 @@ public enum LyricParser {
     /// Wow-CaiCai/Coda). Times accept the
     /// TTML clock forms (`SS.s`, `MM:SS.ms`, `HH:MM:SS.ms`) and
     /// the suffixed forms (`500ms`, `12.5s`, `1m`, `1h`).
-    /// Untimed paragraphs keep time 0. Paragraphs whose sung text
-    /// is partly untimed keep their text but no word timings.
+    /// Untimed paragraphs keep time 0. Partly untimed
+    /// paragraphs keep their timed words and spread the rest
+    /// over the gap (Jack 2026-12-20).
     /// Documents with a DOCTYPE/ENTITY declaration are rejected
     /// outright (XXE safety, as in Yingxia). Pure, covered by tests.
     public static func parseTTML(_ text: String) -> [LyricLine] {
@@ -433,6 +566,13 @@ public enum LyricParser {
             return nil
         }
 
+        func effectiveEnd() -> Double? {
+            for frame in stack.reversed() where frame.name == "span" {
+                if frame.begin != nil { return frame.end }
+            }
+            return nil
+        }
+
         func suppressed() -> Bool {
             stack.contains { $0.suppressText }
         }
@@ -470,11 +610,11 @@ public enum LyricParser {
             let decoded = decodeEntities(raw)
             if decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if decoded.contains("\n") { return } // Indentation between tags.
-                paragraph?.appendFragment(" ", begin: effectiveBegin())
+                paragraph?.appendFragment(" ", begin: effectiveBegin(), end: effectiveEnd())
                 return
             }
             let collapsed = decoded.replacingOccurrences(of: "[\\t\\r\\n ]+", with: " ", options: .regularExpression)
-            paragraph?.appendFragment(collapsed, begin: effectiveBegin())
+            paragraph?.appendFragment(collapsed, begin: effectiveBegin(), end: effectiveEnd())
         }
 
         while index < text.endIndex {
@@ -544,7 +684,7 @@ public enum LyricParser {
                     // span is not sung text (Coda excludes those
                     // roles from the line text, `:155`).
                     if captureIndex() == nil, !suppressed() {
-                        paragraph?.appendFragment("\n", begin: effectiveBegin())
+                        paragraph?.appendFragment("\n", begin: effectiveBegin(), end: effectiveEnd())
                     }
                     continue
                 }
@@ -558,7 +698,7 @@ public enum LyricParser {
                     || name == "translation" || name == "transliteration"
                     || role == "x-translation" || role == "x-roman" || role == "x-romanization"
                 if name == "p", paragraph == nil {
-                    paragraph = TTMLParagraph(begin: begin, key: attributes["key"])
+                    paragraph = TTMLParagraph(begin: begin, end: end, key: attributes["key"])
                 }
                 if !selfClosing {
                     stack.append(TTMLFrame(
@@ -753,47 +893,65 @@ private struct TTMLFrame {
 /// whether any sung text in it had no timing.
 private struct TTMLParagraph {
     var text = ""
-    var words: [LyricWord] = []
-    var hasUntimedText = false
+    /// Sung fragments in order, each with its span timing when
+    /// it had one. Jack 2026-12-20: a partly untimed paragraph
+    /// used to lose ALL its word timings; timed fragments now
+    /// keep theirs and untimed ones are spread over the gap
+    /// between their timed neighbours in `finish()`.
+    var fragments: [(text: String, begin: Double?, end: Double?)] = []
     var begin: Double?
+    var end: Double?
     /// `itunes:key`, matched against head translation tracks.
     var key: String?
     /// Inline `x-translation` spans, in document order.
     var inlineTranslations: [TTMLTranslationCandidate] = []
 
-    mutating func appendFragment(_ fragment: String, begin: Double?) {
+    mutating func appendFragment(_ fragment: String, begin: Double?, end: Double?) {
         text += fragment
         guard !fragment.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        guard let begin else {
-            hasUntimedText = true
-            return
-        }
-        if let last = words.last, last.time == begin {
-            words[words.count - 1].text += fragment
-        } else {
-            words.append(LyricWord(time: begin, text: fragment))
-        }
+        fragments.append((fragment, begin, end))
     }
 
     func finish() -> (line: LyricLine, timed: Bool, key: String?,
                       inline: [TTMLTranslationCandidate])? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        var words = hasUntimedText ? [] : self.words
-        if !words.isEmpty {
-            // Each word is one sung token: edge whitespace in it
-            // is only the separator to the next word, kept in the
-            // line text, not in the word.
-            words = words.map { word in
-                var trimmed = word
-                trimmed.text = word.text.trimmingCharacters(in: .whitespaces)
-                return trimmed
+        var words: [LyricWord] = []
+        if fragments.contains(where: { $0.begin != nil }) {
+            for (index, fragment) in fragments.enumerated() {
+                if let begin = fragment.begin {
+                    let fragmentText = fragment.text.trimmingCharacters(in: .whitespaces)
+                    guard !fragmentText.isEmpty else { continue }
+                    if let last = words.last, last.time == begin {
+                        words[words.count - 1].text += fragmentText
+                    } else {
+                        words.append(LyricWord(
+                            time: begin,
+                            endTime: fragment.end.flatMap { $0 > begin ? $0 : nil },
+                            text: fragmentText))
+                    }
+                } else {
+                    // Untimed text between timed neighbours:
+                    // spread its tokens over the gap.
+                    let anchorStart = words.last?.endTime ?? words.last?.time
+                        ?? begin ?? fragments[index...].compactMap(\.begin).first ?? 0
+                    let nextBegin = fragments[(index + 1)...].compactMap(\.begin).first
+                    var anchorEnd = nextBegin ?? end ?? anchorStart
+                    if anchorEnd <= anchorStart {
+                        anchorEnd = anchorStart
+                            + Double(max(fragment.text.count, 1)) * 0.35
+                    }
+                    words += LyricParser.synthesizedWords(
+                        text: fragment.text, start: anchorStart, end: anchorEnd)
+                }
             }
             words.removeAll { $0.text.isEmpty }
         }
         let time = begin ?? words.first?.time ?? 0
         let timed = begin != nil || !words.isEmpty
-        return (LyricLine(time: time, text: trimmed, words: words), timed, key, inlineTranslations)
+        let lineEnd = end ?? words.last?.endTime
+        return (LyricLine(time: time, text: trimmed, endTime: lineEnd, words: words),
+                timed, key, inlineTranslations)
     }
 }
 

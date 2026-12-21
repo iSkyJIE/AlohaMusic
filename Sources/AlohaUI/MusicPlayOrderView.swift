@@ -154,7 +154,7 @@ final class AlohaPlayOrderModel: ObservableObject {
             result.append(AlohaPlayOrderEntry(
                 provider: "plugin:" + entry.source.id,
                 name: official
-                    ? L.string("sources.official")
+                    ? manager.officialSourceDisplayName
                     : entry.source.name.localized,
                 kindTag: official
                     ? L.string("sources.playOrder.kind.official")

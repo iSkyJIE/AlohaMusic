@@ -230,10 +230,29 @@ struct MusicSkinLyrics: View {
         let look = LyricsLook.shared
         let dim = look.upcoming(dim)
         return VStack(alignment: .leading, spacing: 3) {
-            Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
-                .font(look.font(size: (now ? currentSize : size) * look.scale, weight: now ? .semibold : .regular))
-                .foregroundStyle(now ? look.sung(lit) : dim)
-                .lineLimit(2)
+            // Jack 2026-12-20: the glass/studio skins never read
+            // `line.words`, so word-timed lyrics lit whole-line
+            // here while the other skins swept word by word.
+            // The current line now sweeps in this skin's own
+            // colours (sung/highlight for words already sung,
+            // dim for the rest), as one wrapping Text so long
+            // lines still wrap inside the panel.
+            if now, synced, !line.words.isEmpty {
+                let sung = look.highlight ?? look.sung(lit)
+                AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
+                    line.words.reduce(Text("")) { text, word in
+                        text + Text(store.displayText(word.text))
+                            .foregroundStyle(word.time <= playhead ? sung : dim)
+                    }
+                    .font(look.font(size: currentSize * look.scale, weight: .semibold))
+                    .lineLimit(2)
+                }
+            } else {
+                Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
+                    .font(look.font(size: (now ? currentSize : size) * look.scale, weight: now ? .semibold : .regular))
+                    .foregroundStyle(now ? look.sung(lit) : dim)
+                    .lineLimit(2)
+            }
             if now, let translation = line.translation, !translation.isEmpty {
                 Text(translation)
                     .font(look.font(size: size * 0.9 * look.scale, weight: .regular))

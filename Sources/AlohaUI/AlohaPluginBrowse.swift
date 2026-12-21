@@ -7012,6 +7012,10 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var canSave = false
     var onToggleSaved: () -> Void = {}
     var canPlay = true
+    /// True while this list itself is playing: the capsule
+    /// reads Pause (Jack 2026-12-20); onPlay then pauses /
+    /// resumes instead of restarting the list.
+    var showsPause = false
     var onPlay: () -> Void = {}
     /// Coda leadingMenu slot left of Play
     /// (PlaylistDetailHero.swift:437-517 leadingMenu,
@@ -7021,6 +7025,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var leadingBadge = 0
     var leadingBadgeColor: Color = .primary
     var leadingAccessibilityLabel: String? = nil
+    var leadingDisabled = false
     var onLeading: () -> Void = {}
     var showsActions = true
     let accent: Color
@@ -7204,12 +7209,15 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                         }
                 }
                 .buttonStyle(.plain)
+                .disabled(leadingDisabled)
+                .opacity(leadingDisabled ? 0.4 : 1)
                 .accessibilityLabel(leadingAccessibilityLabel ?? "")
-                .accessibilityIdentifier("download-tasks")
+                .accessibilityIdentifier(leadingIcon == "shuffle" ? "shuffle-play" : "download-tasks")
             }
 
             Button { onPlay() } label: {
-                Label(L.string("player.play"), systemImage: "play.fill")
+                Label(L.string(showsPause ? "player.pause" : "player.play"),
+                      systemImage: showsPause ? "pause.fill" : "play.fill")
                     .font(.headline)
                     .frame(minWidth: 116, maxWidth: .infinity)
                     .frame(height: 56)
@@ -8035,9 +8043,14 @@ private struct AlohaPluginSongListPage: View {
             }
 
             Button {
-                alohaPlayPluginSongs(displayed, at: 0, title: title, viewModel: viewModel)
+                if isThisListQueue {
+                    viewModel.player.togglePlayPause()
+                } else {
+                    alohaPlayPluginSongs(displayed, at: 0, title: title, viewModel: viewModel)
+                }
             } label: {
-                Label(L.string("player.play"), systemImage: "play.fill")
+                Label(L.string(showsPause ? "player.pause" : "player.play"),
+                      systemImage: showsPause ? "pause.fill" : "play.fill")
                     .font(.headline)
                     .frame(minWidth: 116, maxWidth: .infinity)
                     .frame(height: 56)
@@ -8065,8 +8078,28 @@ private struct AlohaPluginSongListPage: View {
     /// (PlaylistDetailView.swift:351-390) 歌单简介 / 心动 /
     /// 重命名歌单 / 删除歌单 / 排序方式 / 下载. Items with
     /// no data behind them are omitted, never dead.
+    /// Queue is this album/playlist (沉浸 only; artist page
+    /// keeps plain Play).
+    private var isThisListQueue: Bool {
+        (album != nil || playlist != nil)
+            && viewModel.player.isCurrentQueue(
+                trackIDs: displayed.map { $0.playlistTrack.videoId })
+    }
+    private var showsPause: Bool {
+        isThisListQueue && viewModel.player.isPlaying
+    }
+
     private var moreMenu: some View {
         Menu {
+            if album != nil || playlist != nil {
+                Button {
+                    alohaPlayPluginSongs(displayed.shuffled(), at: 0,
+                                         title: title, viewModel: viewModel)
+                } label: {
+                    Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+                }
+                .disabled(displayed.isEmpty)
+            }
             if let album, let artistID = album.artistID, !artistID.isEmpty, let platform {
                 NavigationLink(value: AlohaBrowseRoute.artist(
                     AlohaPluginArtist(id: artistID, name: album.artistName,
