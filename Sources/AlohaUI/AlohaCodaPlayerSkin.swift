@@ -499,21 +499,19 @@ struct CodaPlayerSkinView: View {
     /// Playback error on the line under the 音源优选 badge
     /// (Jack 2026-12-20), centred in the existing gap below
     /// the scrubber so appearing/clearing never shifts the
-    /// controls. Same copy as the standard player's status
-    /// row; stays while the error stands.
+    /// controls. Inline like the standard player's status
+    /// row (NowPlayingStatusRow: caption semibold in
+    /// themeAmber, no background) — Jack 2026-12-20: not a
+    /// floating capsule. Stays while the error stands.
     @ViewBuilder
     private var errorLine: some View {
         if let errorKey = player.errorKey {
             Text(L.string(errorKey))
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(player.themeAmber)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
                 .padding(.horizontal, 16)
                 .allowsHitTesting(false)
                 .transition(.opacity)
