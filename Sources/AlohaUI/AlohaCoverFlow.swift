@@ -2119,6 +2119,16 @@ struct AlohaLandscapeChromeBar: View {
     let accent: Color
     let current: AlohaCoverFlowShortcut?
     let onSelect: (AlohaCoverFlowShortcut) -> Void
+    /// Gear in the auxiliary (trailing) navigation bar
+    /// (Jack 2026-12-21): settings lives beside the
+    /// trailing capsule, not floating top-trailing.
+    var showsSettingsButton = true
+    var onOpenSettings: (() -> Void)? = nil
+    /// Extra lift above the bottom edge. The Gnoix
+    /// plugin passes the host main navigation bar's
+    /// clearance on the Duo inner landscape so this
+    /// bar never overlaps it (Jack 2026-12-21).
+    var bottomClearance: CGFloat = 0
 
     /// `LandscapeChromeBar.sideInset`
     /// (GlassTabBar.swift:416-426): 52 with a home
@@ -2172,11 +2182,25 @@ struct AlohaLandscapeChromeBar: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    AlohaChromeCapsule(items: AlohaCoverFlowShortcut.trailing,
-                                       selection: shown, cellWidth: cell,
-                                       engine: trailingEngine,
-                                       glassScheme: $trailingGlassScheme,
-                                       onSelect: choose)
+                    HStack(spacing: 10) {
+                        AlohaChromeCapsule(items: AlohaCoverFlowShortcut.trailing,
+                                           selection: shown, cellWidth: cell,
+                                           engine: trailingEngine,
+                                           glassScheme: $trailingGlassScheme,
+                                           onSelect: choose)
+                        if showsSettingsButton, let onOpenSettings {
+                            Button(action: onOpenSettings) {
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .frame(width: 52, height: 52)
+                                    .glassSurface(.regular.interactive(), in: Circle())
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L.string("settings.title"))
+                        }
+                    }
                 }
                 // Layer 2 (:499-519).
                 HStack(spacing: 10) {
@@ -2185,10 +2209,15 @@ struct AlohaLandscapeChromeBar: View {
                                             glassScheme: leadingGlassScheme,
                                             accent: accent)
                     Spacer(minLength: 0)
-                    AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.trailing,
-                                            cellWidth: cell, engine: trailingEngine,
-                                            glassScheme: trailingGlassScheme,
-                                            accent: accent)
+                    HStack(spacing: 10) {
+                        AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.trailing,
+                                                cellWidth: cell, engine: trailingEngine,
+                                                glassScheme: trailingGlassScheme,
+                                                accent: accent)
+                        if showsSettingsButton, onOpenSettings != nil {
+                            Color.clear.frame(width: 52, height: 52)
+                        }
+                    }
                 }
                 .allowsHitTesting(false)
                 .zIndex(1)
@@ -2208,7 +2237,7 @@ struct AlohaLandscapeChromeBar: View {
         // 2026-12-15). sideInset itself stays for the
         // Cover Flow title/back button (:416-426).
         .padding(.horizontal, usesAdaptivePlayer ? 20 : 16)
-        .padding(.bottom, 12)
+        .padding(.bottom, 12 + bottomClearance)
         .onChange(of: current) { _ in chosen = nil }
     }
 
@@ -2267,8 +2296,6 @@ struct AlohaLandscapeChromeBar: View {
 /// its settings entry (app sheet / plugin sheet).
 struct AlohaWideTopChrome: View {
     var expected: AlohaCoverFlowShortcut? = nil
-    var showsSettingsButton = true
-    var onOpenSettings: (() -> Void)? = nil
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @ObservedObject private var wideCoverFlow = AlohaWideCoverFlowState.shared
     @ObservedObject private var center = AlohaCoverFlowCenter.shared
@@ -2333,19 +2360,6 @@ struct AlohaWideTopChrome: View {
                         ? "切换到一般样式" : "切换到封面流")
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
-                if showsSettingsButton, let onOpenSettings {
-                    Button(action: onOpenSettings) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 44, height: 44)
-                            .glassSurface(.regular.interactive(), in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L.string("settings.title"))
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
             }
             .padding(.top, 12)
             .padding(.trailing, 20)
@@ -2357,7 +2371,6 @@ struct AlohaWideTopChrome: View {
             .allowsHitTesting(!scrollHidden)
             .animation(snappy, value: canToggleCoverFlow)
             .animation(snappy, value: wideCoverFlow.enabled)
-            .animation(snappy, value: showsSettingsButton)
             .animation(snappy, value: scrollHidden)
             .onChange(of: orientation.isWideScreen) { _, _ in
                 scrollHidden = false

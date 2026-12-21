@@ -1042,10 +1042,7 @@ struct AlohaRootView: View {
             // (showsSettingsButton: !isShowingSettings,
             // MainWindow.swift:189-191).
             .overlay {
-                AlohaWideTopChrome(
-                    expected: coverFlowChrome.current,
-                    showsSettingsButton: !navPathStore.showSettings,
-                    onOpenSettings: { AlohaPluginNavPathStore.shared.settingsRoute = nil; AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false; AlohaPluginNavPathStore.shared.showSettings = true })
+                AlohaWideTopChrome(expected: coverFlowChrome.current)
             }
             .overlay {
                 if orientation.isLandscape, miniBarStyle == .coda {
@@ -1063,7 +1060,13 @@ struct AlohaRootView: View {
                         // shown, ordinary pages included —
                         // not only a Cover Flow row's mark.
                         current: coverFlowChrome.current ?? coverFlowCenter.top?.current,
-                        onSelect: { AlohaCoverFlowChrome.shared.request($0) })
+                        onSelect: { AlohaCoverFlowChrome.shared.request($0) },
+                        showsSettingsButton: !navPathStore.showSettings,
+                        onOpenSettings: { AlohaPluginNavPathStore.shared.settingsRoute = nil; AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false; AlohaPluginNavPathStore.shared.showSettings = true },
+                        // Duo inner landscape: lift clear
+                        // of the Gnoix host main navigation
+                        // bar (Jack 2026-12-21).
+                        bottomClearance: orientation.isWideScreen ? 64 : 0)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                     }
                     .ignoresSafeArea()
@@ -5345,6 +5348,13 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if miniBarStyle == .coda, landscape {
                     if chromeAtRoot || coverFlowRowUp {
+                        #if !ALOHA_APP
+                        // Plugin Duo inner landscape: the
+                        // bar rides 64pt higher to clear
+                        // the host main navigation bar, so
+                        // page clearance grows with it.
+                        Color.clear.frame(height: orientation.isWideScreen ? 52 + 64 : 52)
+                        #else
                         // Coda's ordinary-page clearance is
                         // the bar's height alone
                         // (IOSMainWindow.swift:1104
@@ -5353,6 +5363,7 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         // that 64 is Cover Flow's row inset
                         // (PhoneCoverFlow.swift:211).
                         Color.clear.frame(height: 52)
+                        #endif
                     } else {
                         // No root bar (a sheet outside the
                         // root): clearance only, never a

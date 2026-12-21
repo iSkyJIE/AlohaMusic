@@ -417,14 +417,7 @@ private struct AlohaMainNavigation: View {
         // MainWindow.swift:189-191) — the settings tab,
         // settings folded into More, or the gear sheet.
         .overlay {
-            AlohaWideTopChrome(
-                expected: landscapeShortcut,
-                showsSettingsButton: selection != .settings
-                    && !showGearSettings
-                    && !(selection == .more
-                         && moreShortcutTarget == .settings
-                         && (paths[.more]?.count ?? 0) > 0),
-                onOpenSettings: { showGearSettings = true })
+            AlohaWideTopChrome(expected: landscapeShortcut)
         }
         .sheet(isPresented: $showGearSettings,
                onDismiss: { gearSettingsPath = NavigationPath() }) {
@@ -458,7 +451,13 @@ private struct AlohaMainNavigation: View {
                         player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         current: landscapeShortcut,
-                        onSelect: applyCoverFlowShortcut)
+                        onSelect: applyCoverFlowShortcut,
+                        showsSettingsButton: selection != .settings
+                            && !showGearSettings
+                            && !(selection == .more
+                                 && moreShortcutTarget == .settings
+                                 && (paths[.more]?.count ?? 0) > 0),
+                        onOpenSettings: { showGearSettings = true })
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 .ignoresSafeArea()
