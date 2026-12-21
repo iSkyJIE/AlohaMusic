@@ -1354,6 +1354,7 @@ private struct AlohaPluginNavigationPage: View {
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var downloadsStore: DownloadsStore
     @AppStorage("aloha.moreLayout") private var layout = "tiles"
+    @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
     @State private var historyCount: Int?
 
@@ -1632,6 +1633,31 @@ final class AlohaPluginNavPathStore: ObservableObject {
     /// 2026-12-16 cross-page). A fresh stack identity
     /// carrying the target path has no stale top.
     @Published var stackID = 0
+    /// Launch page applied once per session (Jack
+    /// 2026-12-20): the host rebuilds the plugin root on
+    /// rotation/background return, and re-applying would
+    /// push the launch section over wherever the listener
+    /// already is — the plugin-page back-many-times
+    /// disease. Session-scoped, never persisted.
+    private var didApplyLaunchTab = false
+
+    /// Plugin first appearance: push the 启动页面 section
+    /// onto the music root (音乐 itself is the root, no
+    /// push). Value push in the shared path, no route
+    /// store, no animation — it is where the plugin
+    /// opens, not a navigation the listener made.
+    func applyLaunchTabIfNeeded() {
+        guard !didApplyLaunchTab else { return }
+        didApplyLaunchTab = true
+        guard path.isEmpty,
+              let tab = AlohaMainTab(rawValue:
+                  UserDefaults.standard.string(forKey: "aloha.launchTab") ?? ""),
+              tab != .home,
+              AlohaMainTab.launchChoices.contains(tab) else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { path.append(tab) }
+    }
 }
 
 struct AlohaHomeView: View {
@@ -2030,6 +2056,7 @@ struct AlohaHomeView: View {
             // capsule order (`slide`, :1252-1291;
             // PageSlide 0.38s 0.32/0.72/0/1).
             .onAppear {
+                AlohaPluginNavPathStore.shared.applyLaunchTabIfNeeded()
                 AlohaCoverFlowChrome.shared.registerHandler { shortcut in
                     let chrome = AlohaCoverFlowChrome.shared
                     if shortcut == .cloud, !AlohaCoverFlowChrome.hasCloudPlatform {

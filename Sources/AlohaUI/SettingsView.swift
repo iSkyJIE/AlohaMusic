@@ -4622,6 +4622,7 @@ struct AlohaAppearancePage: View {
     @AppStorage("aloha.launchTab") private var launchTab = "home"
     @AppStorage("aloha.tabLabels") private var showsTabLabels = true
     @AppStorage("aloha.tabBarCollapses") private var collapsesTabBar = true
+    @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
 
     /// The language choice the app was opened with, which its
     /// text is in (Yingxia `AppLanguage.launched`,
@@ -4754,7 +4755,6 @@ struct AlohaAppearancePage: View {
                         Text(L.string("settings.appearance.languageNote"))
                     }
                 }
-                #if ALOHA_APP
                 Section {
                     // A stored page no longer offered (search,
                     // history, settings from before) reads as
@@ -4789,6 +4789,7 @@ struct AlohaAppearancePage: View {
                                           subtitle: L.string("settings.appearance.editTabBarNote"),
                                           titleColor: accent)
                     }
+                    #if ALOHA_APP
                     Toggle(isOn: $showsTabLabels) {
                         SettingsFormLabel(symbol: "dock.rectangle", tint: .mint,
                                           title: L.string("settings.appearance.tabLabels"),
@@ -4802,8 +4803,8 @@ struct AlohaAppearancePage: View {
                                               titleColor: accent)
                         }
                     }
+                    #endif
                 }
-                #endif
                 // Aloha extra, after the Yingxia groups: the
                 // lyrics appearance page (Jack kept it; it
                 // also sits in Settings proper).
@@ -4954,6 +4955,8 @@ struct AlohaAppIconPage: View {
     }
 }
 
+#endif
+
 /// Edit Tab Bar — exact Yingxia port (Jack 2026-12-11
 /// 23:25 HST: no self-drawn substitute). Yingxia
 /// `TabBarEditor` (App/MoreView.swift:440-560) +
@@ -4978,9 +4981,16 @@ struct AlohaTabBarEditorPage: View {
     }
     /// Yingxia `PhoneTabs.inUse` (MoreView.swift:26-29).
     private var sidebar: Bool {
+        #if !ALOHA_APP
+        // Plugin: no tab bar of its own, so the editor is
+        // the plain reorder list only (Jack 2026-12-20);
+        // the order still drives the plugin More page.
+        return true
+        #else
         if #unavailable(iOS 18) { return false }
         return horizontalSizeClass != .compact
             && UIDevice.current.userInterfaceIdiom != .phone
+        #endif
     }
     private var standard: [AlohaMainTab] {
         AlohaMainTab.allCases.filter { $0 != .more }
@@ -5018,12 +5028,14 @@ struct AlohaTabBarEditorPage: View {
                 .environment(\.editMode, .constant(.active))
                 .scrollContentBackground(.hidden)
             } else {
+                #if ALOHA_APP
                 AlohaTabBarCollectionView(bar: $bar, more: $more, slots: slots,
                                           footerText: footerText,
                                           accent: settingsStore.settings.themeAccent,
                                           palette: settingsStore.settings.themePalette,
                                           settings: settingsStore.settings)
                     .ignoresSafeArea()
+                #endif
             }
         }
         .background {
@@ -5042,12 +5054,22 @@ struct AlohaTabBarEditorPage: View {
         // Done saves once the page is gone (Yingxia :520-523).
         .onDisappear {
             if done {
+                #if !ALOHA_APP
+                // Plain order: the plugin More page reads
+                // `storedOrder`, which splits on commas
+                // only — a "bar|more" half would drop the
+                // boundary section there.
+                UserDefaults.standard.set(
+                    (bar + more).map(\.rawValue).joined(separator: ","),
+                    forKey: "aloha.tabOrder")
+                #else
                 var trimmedBar = bar
                 if bar.count < slots { trimmedBar.append(.more) }
                 UserDefaults.standard.set(
                     trimmedBar.map(\.rawValue).joined(separator: ",")
                         + "|" + more.map(\.rawValue).joined(separator: ","),
                     forKey: "aloha.tabOrder")
+                #endif
             }
         }
         .toolbar(sidebar ? .automatic : .hidden, for: .tabBar)
@@ -5086,6 +5108,7 @@ struct AlohaTabBarEditorPage: View {
     }
 }
 
+#if ALOHA_APP
 /// Yingxia `TabBarPreview` (MoreView.swift:153-174).
 private struct AlohaTabBarPreview: View {
     let bar: [AlohaMainTab]
