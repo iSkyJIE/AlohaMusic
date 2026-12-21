@@ -2128,6 +2128,7 @@ struct TurntableSkinView: View {
     /// The header/footer heights, measured from the chrome
     /// itself (Yingxia's `measure`): the lyrics panel's
     /// top/bottom padding.
+    @Environment(\.scenePhase) private var scenePhase
     @State private var topInset: CGFloat = 0
     @State private var bottomInset: CGFloat = 0
 
@@ -2233,6 +2234,15 @@ struct TurntableSkinView: View {
                 .frame(width: size.width + reclaim, height: size.height)
                 .offset(x: reclaim / 2)
             }
+            // Pin the stack to the reader's size (Jack
+            // 2026-12-21, landscape still ran off the
+            // right): the stage and backdrop ignore the
+            // safe area and are wider than this reader
+            // (DuoCameraFill pads the camera side), so
+            // an unpinned ZStack grew to the stage and
+            // centred itself in the reader, shifting
+            // the chrome right by half the difference.
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
             // Yingxia's `TurntableSync`: the stage hears only
             // when what it follows changes — never from the
             // representable's own update path (1.0.33), and
@@ -2256,6 +2266,16 @@ struct TurntableSkinView: View {
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
             averageColor.load(url: player.currentCoverURL)
+        }
+        // Back from the home screen (Jack 2026-12-21:
+        // the stage came back tiny and misplaced): a
+        // still stage does not redraw, so the snapshot
+        // taken on the way out (another shape) stayed
+        // stretched on screen and the framing kept the
+        // stale drawn aspect. Drop the stale shape and
+        // wake the stage so it reframes and redraws.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { director.resume() }
         }
     }
 
@@ -2443,7 +2463,7 @@ struct TurntableSkinView: View {
         // column (trailing padding keeps it clear of
         // the status column itself).
         .padding(.leading, wide ? 10 : (duoPortrait ? 48 : 16))
-        .padding(.trailing, wide ? 10 : (duoPortrait ? 28 + reclaim * 0.45 : 16))
+        .padding(.trailing, wide ? 10 : (duoPortrait ? 16 + reclaim * 0.2 : 16))
         .padding(.top, wide ? 2 : (duoPortrait ? 18 : 6))
     }
 
@@ -2563,7 +2583,7 @@ struct TurntableSkinView: View {
         // of the reclaimed width (Jack 2026-12-21);
         // ordinary portrait keeps Yingxia's 24.
         .padding(.leading, duoPortrait ? 32 : 24)
-        .padding(.trailing, duoPortrait ? 28 : 24)
+        .padding(.trailing, duoPortrait ? 14 : 24)
         .padding(.top, 18)
         .padding(.bottom, 12)
         .background {

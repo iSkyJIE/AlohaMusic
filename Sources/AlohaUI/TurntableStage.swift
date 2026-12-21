@@ -762,6 +762,26 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         lock.withLock { _ = $0.covers.removeValue(forKey: id) }
     }
 
+    /// Back in the foreground: forget the shape drawn
+    /// before backgrounding (the snapshot viewport can
+    /// be another aspect entirely, which framed the
+    /// deck tiny on return) and wake so the stage
+    /// reframes at the real aspect and redraws even
+    /// when still.
+    func resume() {
+        lastTime = nil
+        drawnAspect = nil
+        settled = nil
+        drawnPortrait = nil
+        turnHold = 0
+        turnFade = 1
+        reshaping = 0.7
+        cameraPosition = nil
+        cameraLook = nil
+        shelfPlace = nil
+        wake()
+    }
+
     /// Something changed: the view draws again (if it had stopped) until everything has settled.
     private func wake() {
         let stopped = lock.withLock { state -> Bool in
@@ -2118,6 +2138,8 @@ final class TurntableStageDirector: ObservableObject {
     /// ("records"/"lyrics"/"deck"): records -> shelf out, lyrics -> shelf away with the deck
     /// aside (the lyrics fill the left), deck -> shelf away. `top`/`bottom` are the chrome's
     /// measured heights in points (Yingxia's `sync(size:top:bottom:)`).
+    func resume() { stage?.resume() }
+
     func sync(_ player: PlayerViewModel, size: CGSize, top: CGFloat, bottom: CGFloat, panel: String) {
         guard let stage, size.width > 0, size.height > 0 else { return }
         browsing = panel == "records"
@@ -2393,9 +2415,18 @@ final class TurntableSCNView: SCNView {
     /// When the phone turns, SceneKit doesn't draw while the screen rotates: its last picture would be stretched (or zoomed)
     /// into the new shape. The scene steps out for the turn, over the backdrop, and fades back in at its new place while the
     /// stage finishes sliding the deck and the shelf there.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // Returning from the home screen: force one
+        // fresh frame at the real bounds instead of
+        // keeping the background snapshot stretched.
+        if window != nil { setNeedsDisplay() }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let size = bounds.size
+        if size != shape { setNeedsDisplay() }
         defer { shape = size }
         guard shape.width > 0, shape.height > 0, size.width > 0, size.height > 0,
               (shape.width > shape.height) != (size.width > size.height) else { return }
