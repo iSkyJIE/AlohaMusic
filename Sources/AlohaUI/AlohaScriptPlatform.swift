@@ -101,6 +101,11 @@ final class AlohaScriptPlatform: ObservableObject {
     // Session
     private var credentials: [String: String] = [:]
     private var profile: AlohaPlatformProfile?
+    /// Signed-in profile for 音源优选's account header
+    /// (Coda PlaybackSourceAccountHeader :642-707):
+    /// nickname/avatar/membership (vipType) when the
+    /// plugin reported one; nil shows 未登录, no badge.
+    var signedInProfile: AlohaPlatformProfile? { profile }
     /// Session changes the plugin has yet to see; every call waits for them.
     private var sessionUpdate: Task<Void, Never>?
 

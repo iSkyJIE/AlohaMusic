@@ -1528,6 +1528,8 @@
 "coda.sourcePicker.expectedTier" = "Expected quality";
 "coda.sourcePicker.loadingQuality" = "Getting quality…";
 "coda.sourcePicker.noQuality" = "Song not found or no playable quality";
+"coda.sourcePicker.member" = "Member";
+"coda.sourcePicker.nonMember" = "Non-member";
 "coda.sourcePicker.officialFooter" = "Choosing an official quality also sets it as the expected quality for the current network.";
 "coda.channel.nianxin" = "Nianxin";
 "coda.channel.gdstudio" = "GD Music";

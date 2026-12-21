@@ -1501,6 +1501,8 @@
 "coda.sourcePicker.expectedTier" = "희망 음질";
 "coda.sourcePicker.loadingQuality" = "음질 가져오는 중…";
 "coda.sourcePicker.noQuality" = "곡을 찾을 수 없거나 재생 가능한 음질이 없습니다";
+"coda.sourcePicker.member" = "회원";
+"coda.sourcePicker.nonMember" = "비회원";
 "coda.sourcePicker.officialFooter" = "공식 음질을 선택하면 현재 네트워크의 희망 음질로도 설정됩니다.";
 "coda.channel.nianxin" = "念心";
 "coda.channel.gdstudio" = "GD음악대";

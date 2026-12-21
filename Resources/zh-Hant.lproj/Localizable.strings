@@ -1501,6 +1501,8 @@
 "coda.sourcePicker.expectedTier" = "期望音質";
 "coda.sourcePicker.loadingQuality" = "正在取得音質…";
 "coda.sourcePicker.noQuality" = "找不到這首歌或暫無可播放音質";
+"coda.sourcePicker.member" = "會員";
+"coda.sourcePicker.nonMember" = "非會員";
 "coda.sourcePicker.officialFooter" = "選擇官方音質會同時設為目前網路的期望音質。";
 "coda.channel.nianxin" = "念心";
 "coda.channel.gdstudio" = "GD音樂台";

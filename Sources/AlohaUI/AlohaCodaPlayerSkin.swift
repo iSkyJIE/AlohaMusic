@@ -8351,7 +8351,10 @@ private struct AlohaQualityWaveMark: Shape {
 /// ask, so a platform's catalogue is its channels'
 /// answers; no tier is invented. Membership badge:
 /// Aloha account records carry no membership tier, so
-/// it is omitted (stated gap, shown only with data).
+/// it shows only when a plugin profile reports one
+/// (vipType). 扩展 channels group per platform
+/// (Jack 2026-12-21), failed platforms show one
+/// grey line, never stacked red channel errors.
 struct AlohaSourcePickerSheet: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
@@ -8754,43 +8757,77 @@ struct AlohaSourcePickerSheet: View {
         }
     }
 
+    /// One platform's section (Coda platformSection
+    /// :298-330, Jack 2026-12-21): 扩展 channels each
+    /// belong to their own platform (QQ/YouTube/波点/
+    /// 酷狗/酷我/咪咕/汽水/网易…), never one 扩展
+    /// section stacking every channel.
     private struct PlatformSection: Identifiable {
-        let platform: MusicPlatform
+        let key: String
+        let title: String
         let rows: [ChannelRow]
-        var id: String { platform.rawValue }
+        var id: String { key }
+    }
+
+    /// The platform a channel belongs to: a plugin
+    /// source id naming a platform (qq/aloha-qq/…)
+    /// is that platform; catalog attempts group by
+    /// their catalog platform; anything else is its
+    /// own section under its channel name.
+    private func sectionKey(provider: String, platform: MusicPlatform) -> String {
+        var bare = provider.hasPrefix("plugin:")
+            ? String(provider.dropFirst("plugin:".count)) : provider
+        if bare.hasPrefix("aloha-") { bare = String(bare.dropFirst("aloha-".count)) }
+        let platforms: Set<String> = ["qq", "netease", "kuwo", "migu",
+                                      "kugou", "bodian", "qishui",
+                                      "youtube", "spotify", "apple"]
+        if platforms.contains(bare) { return bare }
+        if platform != .ext { return platform.rawValue }
+        return bare
+    }
+
+    private func sectionTitle(key: String) -> String {
+        if let platform = MusicPlatform(rawValue: key) {
+            return platformName(platform)
+        }
+        return player.channelDisplayName(for: key)
     }
 
     /// The song's own platform first (Coda's official
-    /// section), then every other platform the resolver
-    /// tried, in attempt order. Untried 官方源 channels join
-    /// the song's platform section.
+    /// section), then every other platform tried, in
+    /// attempt order. Untried 官方源 channels join the
+    /// song's platform section.
     private var platformSections: [PlatformSection] {
-        var order: [MusicPlatform] = []
-        var grouped: [MusicPlatform: [ChannelRow]] = [:]
+        var order: [String] = []
+        var grouped: [String: [ChannelRow]] = [:]
+        func add(_ key: String, _ row: ChannelRow) {
+            if grouped[key] == nil { order.append(key) }
+            grouped[key, default: []].append(row)
+        }
         for attempt in player.channelAttempts where !attempt.provider.hasPrefix("lx:") {
-            if grouped[attempt.platform] == nil { order.append(attempt.platform) }
-            grouped[attempt.platform, default: []].append(
+            add(sectionKey(provider: attempt.provider, platform: attempt.platform),
                 ChannelRow(provider: attempt.provider,
                            platform: attempt.platform, attempt: attempt))
         }
-        let own = ownPlatform
+        let own = ownSectionKey
         let tried = Set(player.channelAttempts.map(\.provider))
         for id in player.officialChannelIDs where !tried.contains(id) {
-            if grouped[own] == nil { order.append(own) }
-            grouped[own, default: []].append(
-                ChannelRow(provider: id, platform: own, attempt: nil))
+            add(own, ChannelRow(provider: id, platform: ownPlatform, attempt: nil))
         }
         // Every catalog platform the song has an ID for
         // gets a section (loadPlatforms :322-360), even
         // before its channels answer.
         for platform in [MusicPlatform.qq, .netease, .kuwo, .migu]
         where player.currentTrack?.allSongIDs[platform] != nil
-            && !order.contains(platform) {
-            order.append(platform)
+            && !order.contains(platform.rawValue) {
+            order.append(platform.rawValue)
         }
         if order.isEmpty { order = [own] }
         order.sort { $0 == own && $1 != own }
-        return order.map { PlatformSection(platform: $0, rows: grouped[$0] ?? []) }
+        return order.map {
+            PlatformSection(key: $0, title: sectionTitle(key: $0),
+                            rows: grouped[$0] ?? [])
+        }
     }
 
     private var allRows: [ChannelRow] { platformSections.flatMap(\.rows) }
@@ -8803,6 +8840,26 @@ struct AlohaSourcePickerSheet: View {
         return player.channelAttempts.first?.platform ?? .netease
     }
 
+    /// The song's own section key: its catalog
+    /// platform, or the plugin platform serving it.
+    private var ownSectionKey: String {
+        if ownPlatform != .ext { return ownPlatform.rawValue }
+        if let ext = player.currentTrack?.catalogIDs?[.ext],
+           let first = ext.split(separator: "\u{1}").first, !first.isEmpty {
+            return sectionKey(provider: String(first), platform: .ext)
+        }
+        if let videoId = player.currentTrack?.videoId,
+           videoId.hasPrefix("plugin:") {
+            let parts = videoId.split(separator: ":", maxSplits: 2)
+            if parts.count == 3 {
+                return sectionKey(provider: String(parts[1]), platform: .ext)
+            }
+        }
+        return player.channelAttempts.first.map {
+            sectionKey(provider: $0.provider, platform: $0.platform)
+        } ?? ownPlatform.rawValue
+    }
+
     /// The playing row: the first succeeded attempt.
     private var currentRowID: String? {
         allRows.first { if case .succeeded = $0.attempt?.outcome { return true }
@@ -8810,8 +8867,15 @@ struct AlohaSourcePickerSheet: View {
     }
 
     private func platformSection(_ section: PlatformSection) -> some View {
-        Section {
-            if section.rows.isEmpty {
+        // Failed channels are not stacked as red rows
+        // (Coda :307): a platform with no playable tier
+        // shows one grey line in its section.
+        let shown = section.rows.filter { row in
+            if case .failed = row.attempt?.outcome { return false }
+            return true
+        }
+        return Section {
+            if shown.isEmpty {
                 if isComparing {
                     HStack(spacing: 8) {
                         AlohaLoadingMark(size: 20, color: player.themeAccent)
@@ -8823,13 +8887,13 @@ struct AlohaSourcePickerSheet: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
-            ForEach(section.rows) { row in
+            ForEach(shown) { row in
                 channelRow(row, in: section)
             }
         } header: {
-            accountHeader(platform: section.platform)
+            accountHeader(section: section)
         } footer: {
-            if section.platform == ownPlatform {
+            if section.key == ownSectionKey {
                 Text(L.string("coda.sourcePicker.officialFooter"))
             }
         }
@@ -8843,17 +8907,16 @@ struct AlohaSourcePickerSheet: View {
             // The song's own platform: picking a tier also
             // sets the active network's expected quality
             // (chooseOfficial, :627-638).
-            if section.platform == ownPlatform, let level = row.level {
+            if section.key == ownSectionKey, let level = row.level {
                 player.setExpectedQuality(level, metered: usesCellular)
                 qualityRevision &+= 1
             }
             player.chooseChannel(provider: row.provider)
         } label: {
             AlohaSourceOptionLabel(
-                title: row.level?.title
+                title: row.level.map { "\($0.title) · \($0.detail)" }
                     ?? player.channelDisplayName(for: row.provider),
                 detail: rowDetail(row, isCurrent: isCurrent),
-                warning: rowWarning(row),
                 isAvailable: row.isPlayable || isCurrent,
                 isBest: isBest, isCurrent: isCurrent,
                 accent: player.themeAccent)
@@ -8864,9 +8927,6 @@ struct AlohaSourcePickerSheet: View {
 
     private func rowDetail(_ row: ChannelRow, isCurrent: Bool) -> String {
         var parts: [String] = []
-        if row.level != nil {
-            parts.append(player.channelDisplayName(for: row.provider))
-        }
         if isCurrent {
             parts.append(L.string("coda.sourcePicker.playing"))
         } else if let level = row.level,
@@ -8882,15 +8942,9 @@ struct AlohaSourcePickerSheet: View {
         return parts.joined(separator: " · ")
     }
 
-    private func rowWarning(_ row: ChannelRow) -> String? {
-        if case .failed(let error) = row.attempt?.outcome {
-            return L.sourceErrorText(error)
-        }
-        return nil
-    }
-
     // MARK: - Account header (PlaybackSourceAccountHeader
-    // :642-707; avatar 18, spacing 6, 未登录 tertiary)
+    // :642-707; avatar 18, spacing 6, 未登录 tertiary,
+    // membership badge only with profile data)
 
     private func platformName(_ platform: MusicPlatform) -> String {
         switch platform {
@@ -8904,32 +8958,59 @@ struct AlohaSourcePickerSheet: View {
         }
     }
 
-    private func accountHeader(platform: MusicPlatform) -> some View {
-        let record = accounts.accounts[platform.rawValue]
-            ?? accounts.accounts["aloha-\(platform.rawValue)"]
+    private func accountHeader(section: PlatformSection) -> some View {
+        let keys = [section.key, "aloha-\(section.key)"]
+            + section.rows.map(\.provider)
+        let record = keys.lazy.compactMap { accounts.accounts[$0] }.first
+        let profile = AlohaPluginManager.shared.browsingPlatforms
+            .first { keys.contains($0.provider) }?.signedInProfile
+        let nickname = profile?.nickname.isEmpty == false
+            ? profile?.nickname : record?.nickname
+        let avatar = profile?.avatarURL ?? record?.avatarURL
         return HStack(spacing: 6) {
-            Text(platformName(platform))
+            Text(section.title)
             Text("·").accessibilityHidden(true)
-            if let record, !record.nickname.isEmpty {
+            if let nickname, !nickname.isEmpty {
                 CachedCoverImage(
-                    url: record.avatarURL.flatMap { $0.isEmpty ? nil : URL(string: $0) }
+                    url: avatar.flatMap { $0.isEmpty ? nil : URL(string: $0) }
                 ) { $0.resizable().scaledToFill() } placeholder: {
                     ZStack {
                         Circle().fill(.secondary.opacity(0.25))
-                        Text(String(record.nickname.prefix(1)))
+                        Text(String(nickname.prefix(1)))
                             .font(.system(size: 10, weight: .semibold))
                     }
                 }
                 .frame(width: 18, height: 18)
                 .clipShape(Circle())
                 .accessibilityHidden(true)
-                Text(record.nickname).lineLimit(1).truncationMode(.tail)
+                Text(nickname).lineLimit(1).truncationMode(.tail)
+                if let profile {
+                    membershipBadge(isMember: profile.vipType > 0)
+                }
             } else {
                 Text(L.string("accounts.notLoggedIn")).foregroundStyle(.tertiary)
             }
         }
         .textCase(nil)
         .accessibilityElement(children: .combine)
+    }
+
+    /// Membership badge (Coda :696-707): accent when a
+    /// member, secondary otherwise, 1pt rounded outline.
+    private func membershipBadge(isMember: Bool) -> some View {
+        let tint = isMember ? player.themeAccent : Color.secondary
+        return Text(L.string(isMember
+            ? "coda.sourcePicker.member" : "coda.sourcePicker.nonMember"))
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(tint)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .overlay(
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .stroke(tint.opacity(0.8), lineWidth: 1)
+            )
     }
 
     // MARK: - Current (currentDescription :520-534)
