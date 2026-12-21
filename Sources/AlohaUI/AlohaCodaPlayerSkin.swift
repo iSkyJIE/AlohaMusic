@@ -1292,16 +1292,29 @@ struct CodaPlayerSkinView: View {
     }
 
     private func header(width: CGFloat, artworkSize: CGFloat) -> some View {
+        // Duo portrait top-right corner: the header row
+        // ends clear of the status column; lyrics and
+        // controls below fill the full width. The corner
+        // inset must shrink the metadata row itself, not
+        // just the outer frame: with the row still sized
+        // for the full width, the HStack compressed the
+        // artwork slot and the title slid under the
+        // shared artwork overlay (Jack 2026-12-21). The
+        // extra 8pt moves the star / more buttons a
+        // little further left, clear of the status
+        // column, as Jack asked the same day.
+        let cornerInset = duoCorner.topTrailingInset
+        let headerWidth = max(0, width - cornerInset
+                              - (cornerInset > 0 ? 8 : 0))
         HStack(spacing: 12) {
             // Slot for the shared artwork overlay (72pt header).
             portraitArtworkLink(size: artworkSize, expanded: false)
-            trackInfoRow(width: max(0, width - artworkSize - 12))
-                .frame(maxWidth: .infinity)
+                .frame(width: artworkSize, height: artworkSize)
+                .fixedSize()
+            trackInfoRow(width: max(0, headerWidth - artworkSize - 12))
+                .frame(width: max(0, headerWidth - artworkSize - 12))
         }
-        // Duo portrait top-right corner: the header row
-        // ends clear of the status column; lyrics and
-        // controls below fill the full width.
-        .frame(width: max(0, width - duoCorner.topTrailingInset))
+        .frame(width: headerWidth, alignment: .leading)
         .frame(width: width, alignment: .leading)
         .frame(minHeight: max(72, metadataHeight))
         .fixedSize(horizontal: false, vertical: true)
