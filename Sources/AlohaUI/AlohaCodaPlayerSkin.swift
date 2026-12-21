@@ -4624,7 +4624,7 @@ private struct AlohaSplitGeometry: Equatable {
     var halfWidth: CGFloat { max(0, (size.width - handleWidth) * 0.5) }
     var horizontalInset: CGFloat {
         if let fixedHorizontalInset { return min(halfWidth * 0.5, fixedHorizontalInset) }
-        let preferred = preferredHorizontalInset ?? min(72, max(24, size.width * 0.05))
+        let preferred = preferredHorizontalInset ?? min(40, max(24, size.width * 0.03))
         // Increase the equal side margins when a short viewport
         // limits the square cover.
         let availableCoverHeight = max(0, contentHeight - reservedLeftHeight)
@@ -4687,7 +4687,7 @@ private struct AlohaSplitColumnPlan: Equatable {
                                      handleToContentSpacing: 16)
         let content = base.contentHeight
         let half = base.halfWidth
-        let preferredInset = min(72, max(24, size.width * 0.05))
+        let preferredInset = min(40, max(24, size.width * 0.03))
         let minimumInset = min(preferredInset, max(32, size.width * 0.03))
 
         // Compact when the content height cannot carry the

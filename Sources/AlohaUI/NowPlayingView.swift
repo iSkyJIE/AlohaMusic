@@ -142,6 +142,17 @@ struct NowPlayingView: View {
 
     private var sideways: Bool { verticalSizeClass == .compact }
 
+    /// Inner-screen landscape (tall enough that no sidebar
+    /// strip is drawn): the player fills the full width
+    /// instead of honouring the empty leading safe area.
+    private var fillsLandscapeWidth: Bool {
+        let size = UIApplication.shared.appWindowScene?
+            .keyWindow?.bounds.size ?? .zero
+        let width = max(size.width, size.height)
+        let height = min(size.width, size.height)
+        return size.width > size.height && height > 520 && width > 700
+    }
+
     /// The page is always presented full-screen here, so
     /// Yingxia's `coversScreen` is true.
     private var coversScreen: Bool { true }
@@ -168,6 +179,14 @@ struct NowPlayingView: View {
         // lyrics editor, lyrics timing, channels) live on
         // this view as `menuSheet`, as on Yingxia's screen.
         content()
+        // Duo inner landscape: the system reserves a wide
+        // leading safe-area strip with nothing drawn in it,
+        // pushing every skin right and leaving the left
+        // empty (Jack 2026-12-21, all players). Fill the
+        // width there; each skin keeps its own padding.
+        // Outer landscape (short height) keeps the safe
+        // area: its sidebar strip is real UI.
+        .ignoresSafeArea(.container, edges: fillsLandscapeWidth ? .horizontal : [])
         .sheet(item: $menuSheet) { sheet in
             switch sheet {
             case .songInfo:
