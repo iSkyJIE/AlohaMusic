@@ -283,30 +283,68 @@ enum AlohaPluginModels {
     // MARK: Lyrics (PluginModels.swift:196-252)
 
     /// `lyrics@1.getLyrics` → `AlohaPluginLyrics`. Encrypted
-    /// QRC / KRC are opened by `AlohaContentDecryption`.
-    /// Coda additionally normalizes QRC word timing into YRC
-    /// and parses KRC/lrcx into timed lines
-    /// (`QRCLyricNormalizer`, `AlternativeLyricsAPI.parseKRC`,
-    /// `LRCXTiming.lyricResponse`); Aloha's lyric parser takes
-    /// plain LRC/YRC, so QRC/KRC land as their decrypted text
-    /// and lrcx word timing is left to `coda.decrypt.lrcxTiming`
-    /// inside the plugin (stated gap).
+    /// QRC / KRC are opened by `AlohaContentDecryption`; QRC,
+    /// KRC and lrcx word timing become YRC, as in Coda
+    /// (`PluginModels.swift:196-252`) — Jack 2026-12-20: the
+    /// decrypted text used to land in `lrc`, where the LRC
+    /// parser found no `[mm:ss]` stamps and every word timing
+    /// was lost, so no player skin could sweep word by word.
+    /// TTML (Apple) converts through `LyricParser.parseTTML`
+    /// into the same YRC shape.
     static func lyrics(_ value: AlohaJSONValue) throws -> AlohaPluginLyrics {
         if value["instrumental"]?.bool == true { return AlohaPluginLyrics(instrumental: true) }
         var lrc = value["lrc"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         var yrc = value["yrc"]?.string.flatMap { $0.isEmpty ? nil : $0 }
-        let translation = value["translation"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        var translation = value["translation"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let romanization = value["romanization"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         if let main = value["main"], let text = main["text"]?.string, !text.isEmpty {
             let format = (main["format"]?.string ?? "lrc").lowercased()
             let encrypted = main["encrypted"]?.bool == true
             switch format {
             case "qrc":
-                if lrc == nil { lrc = encrypted ? try AlohaContentDecryption.lyrics(.qrc, text) : text }
+                let plain = encrypted ? try AlohaContentDecryption.lyrics(.qrc, text) : text
+                let normalized = AlohaQRCLyricNormalizer.normalize(plain)
+                if !normalized.isEmpty,
+                   let parsed = LyricParser.parseYRC(normalized),
+                   parsed.contains(where: { !$0.words.isEmpty }) {
+                    yrc = normalized
+                    lrc = lrc ?? lrcLines(from: parsed)
+                } else if lrc == nil {
+                    // No word layout to normalize: keep the text
+                    // only when it also reads as LRC.
+                    let parsed = LyricParser.parseLRCWithSync(plain)
+                    if !parsed.lines.isEmpty { lrc = plain }
+                }
             case "krc":
-                if lrc == nil { lrc = encrypted ? try AlohaContentDecryption.lyrics(.krc, text) : text }
+                let plain = encrypted ? try AlohaContentDecryption.lyrics(.krc, text) : text
+                let parsed = AlohaKRCLyrics.parse(plain)
+                if !parsed.lrc.isEmpty {
+                    lrc = parsed.lrc
+                    yrc = parsed.yrc ?? yrc
+                    translation = translation ?? parsed.translation
+                }
+            case "lrcx":
+                let parsed = AlohaLRCXLyrics.parse(text)
+                if !parsed.lrc.isEmpty {
+                    lrc = parsed.lrc
+                    yrc = parsed.yrc ?? yrc
+                    translation = translation ?? parsed.translation
+                }
+            case "ttml":
+                let parsed = LyricParser.parseTTML(text)
+                if parsed.contains(where: { !$0.words.isEmpty }) {
+                    yrc = yrcText(from: parsed)
+                    lrc = lrc ?? lrcLines(from: parsed)
+                    translation = translation ?? translationLines(from: parsed)
+                } else if !parsed.isEmpty {
+                    lrc = lrc ?? lrcLines(from: parsed)
+                    translation = translation ?? translationLines(from: parsed)
+                }
             case "yrc":
                 yrc = text
+                if lrc == nil, let parsed = LyricParser.parseYRC(text) {
+                    lrc = lrcLines(from: parsed)
+                }
             default:
                 lrc = text
             }
@@ -314,5 +352,53 @@ enum AlohaPluginModels {
         return AlohaPluginLyrics(lrc: lrc, translation: translation,
                                  romanization: romanization, yrc: yrc,
                                  instrumental: (lrc?.isEmpty ?? true) && (yrc?.isEmpty ?? true))
+    }
+
+    /// Parsed lines as plain LRC (Coda `lrcLines(fromYRC:)`,
+    /// `PluginModels.swift:254-259`).
+    private static func lrcLines(from lines: [LyricLine]) -> String {
+        lines.map { line in
+            let milliseconds = Int((line.time * 1000).rounded())
+            return String(format: "[%02d:%02d.%03d]%@",
+                          milliseconds / 60000, milliseconds / 1000 % 60,
+                          milliseconds % 1000, line.text)
+        }.joined(separator: "\n")
+    }
+
+    /// Parsed lines' translations as an LRC track, nil when no
+    /// line carries one.
+    private static func translationLines(from lines: [LyricLine]) -> String? {
+        let rows = lines.compactMap { line -> String? in
+            guard let translation = line.translation, !translation.isEmpty else { return nil }
+            let milliseconds = Int((line.time * 1000).rounded())
+            return String(format: "[%02d:%02d.%03d]%@",
+                          milliseconds / 60000, milliseconds / 1000 % 60,
+                          milliseconds % 1000, translation)
+        }
+        return rows.isEmpty ? nil : rows.joined(separator: "\n")
+    }
+
+    /// Word-timed parsed lines as YRC text, so TTML word
+    /// timings ride the same `yrc` field every consumer
+    /// already parses with `LyricParser.parseYRC`.
+    private static func yrcText(from lines: [LyricLine]) -> String {
+        lines.compactMap { line -> String? in
+            guard !line.words.isEmpty else { return nil }
+            // `parseYRC` is strict (every word inside the line
+            // span), so the span covers the words themselves.
+            let lineStart = min(line.time, line.words.first?.time ?? line.time)
+            let start = Int((lineStart * 1000).rounded())
+            let end = max(line.endTime ?? 0, line.words.last?.endTime ?? 0,
+                          line.words.last.map { $0.time + 0.5 } ?? line.time)
+            let duration = max(1, Int(((end - lineStart) * 1000).rounded()))
+            let words = line.words.enumerated().map { index, word -> String in
+                let begin = Int((word.time * 1000).rounded())
+                let wordEnd = word.endTime
+                    ?? (index + 1 < line.words.count ? line.words[index + 1].time : end)
+                let length = max(1, Int(((wordEnd - word.time) * 1000).rounded()))
+                return "(\(begin),\(length),0)\(word.text)"
+            }.joined()
+            return "[\(start),\(duration)]\(words)"
+        }.joined(separator: "\n")
     }
 }

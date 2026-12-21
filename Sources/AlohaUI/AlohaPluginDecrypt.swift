@@ -443,3 +443,169 @@ enum AlohaQQMusicModifiedDES {
         [13,2,8,4,6,15,11,1,10,9,3,14,5,0,12,7,1,15,13,8,10,3,7,4,12,5,6,11,0,14,9,2,7,11,4,1,9,12,14,2,0,6,10,13,15,3,5,8,2,1,14,7,4,10,8,13,15,12,9,0,3,5,6,11],
     ]
 }
+
+// MARK: - Word-timed plugin lyrics → YRC
+//
+// Jack 2026-12-20: 简约逐字好像没接入. The karaoke renderer
+// was wired, but plugin QRC/KRC/lrcx word timing was dropped
+// here — decrypted text landed in `lrc`, which the LRC parser
+// cannot read (`[start,dur]word(start,dur)` carries no
+// `[mm:ss]` stamp), so QQ/KuGou/Kuwo plugin lyrics never
+// carried `words`. Ported from Coda (Wow-CaiCai/Coda):
+// `QRCLyricNormalizer.swift:9-51`,
+// `AlternativeLyricsAPI.parseKRC` (`:465-508`),
+// `LRCXTiming.lyricResponse` (`LyricDecryption.swift:47-77`),
+// adapted to return Aloha's (lrc, translation, yrc) triple.
+
+/// Converts QQ's `text(start,duration)` word layout into the
+/// NetEase-style `(start,duration,0)text` layout `LyricParser`
+/// consumes (Coda `QRCLyricNormalizer`, verbatim).
+enum AlohaQRCLyricNormalizer {
+    static func normalize(_ source: String) -> String {
+        source.split(whereSeparator: \.isNewline).compactMap { rawLine in
+            normalizeLine(String(rawLine))
+        }.joined(separator: "\n")
+    }
+
+    private static func normalizeLine(_ line: String) -> String? {
+        let range = NSRange(line.startIndex..., in: line)
+        guard let lineMatch = lineExpression.firstMatch(in: line, range: range),
+              let startRange = Range(lineMatch.range(at: 1), in: line),
+              let durationRange = Range(lineMatch.range(at: 2), in: line),
+              let contentRange = Range(lineMatch.range(at: 3), in: line) else {
+            return nil
+        }
+        let content = String(line[contentRange])
+        let matches = wordExpression.matches(
+            in: content,
+            range: NSRange(content.startIndex..., in: content)
+        )
+        guard !matches.isEmpty else { return line }
+
+        let words = matches.compactMap { match -> String? in
+            guard let textRange = Range(match.range(at: 1), in: content),
+                  let startRange = Range(match.range(at: 2), in: content),
+                  let durationRange = Range(match.range(at: 3), in: content) else {
+                return nil
+            }
+            let text = String(content[textRange])
+            guard !text.isEmpty else { return nil }
+            return "(\(content[startRange]),\(content[durationRange]),0)\(text)"
+        }.joined()
+        guard !words.isEmpty else { return nil }
+        return "[\(line[startRange]),\(line[durationRange])]\(words)"
+    }
+
+    private static let lineExpression = try! NSRegularExpression(
+        pattern: #"^\[(\d+),(\d+)\](.*)$"#
+    )
+    private static let wordExpression = try! NSRegularExpression(
+        pattern: #"([^()]*)\((\d+),(\d+)\)"#
+    )
+}
+
+/// KuGou KRC text → (lrc, translation, yrc): each
+/// `[start,dur]<offset,dur,0>word…` line becomes an LRC line
+/// plus a YRC line; `[language:]` type-1 rows are the
+/// translation, aligned by lyric-line index including empty
+/// placeholders (Coda `AlternativeLyricsAPI.parseKRC` +
+/// `krcTranslations`, `:465-508`).
+enum AlohaKRCLyrics {
+    static func parse(_ text: String) -> (lrc: String, translation: String?, yrc: String?) {
+        let translations = krcTranslations(text)
+        var lrc: [String] = [], yrc: [String] = [], translatedLRC: [String] = []
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\u{feff}", with: "")
+            guard let head = line.firstMatch(of: #/^\[(\d+),(\d+)\]/#),
+                  let start = Int(head.output.1) else { continue }
+            let words = line.matches(of: #/<(\d+),(\d+),\d+>(.*?)(?=<\d+,\d+,\d+>|$)/#)
+            guard !words.isEmpty else { continue }
+            let plain = words.map { String($0.output.3) }.joined()
+            let timestamp = String(format: "[%02d:%02d.%03d]",
+                                   start / 60000, start / 1000 % 60, start % 1000)
+            let lineIndex = lrc.count
+            if lineIndex < translations.count,
+               let translation = translations[lineIndex],
+               !translation.isEmpty, translation != "//" {
+                translatedLRC.append(timestamp + translation)
+            }
+            lrc.append(timestamp + plain)
+            let timed = words.compactMap { word -> String? in
+                guard let offset = Int(word.output.1), offset <= Int.max - start else { return nil }
+                return "(\(start + offset),\(word.output.2),0)\(word.output.3)"
+            }
+            guard timed.count == words.count else { continue }
+            yrc.append("[\(start),\(head.output.2)]\(timed.joined())")
+        }
+        return (lrc.joined(separator: "\n"),
+                translatedLRC.isEmpty ? nil : translatedLRC.joined(separator: "\n"),
+                yrc.isEmpty ? nil : yrc.joined(separator: "\n"))
+    }
+
+    private static func krcTranslations(_ text: String) -> [String?] {
+        guard let tag = text.range(of: "[language:"),
+              let end = text[tag.upperBound...].firstIndex(of: "]"),
+              let data = Data(base64Encoded: String(text[tag.upperBound..<end])),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let content = json["content"] as? [[String: Any]],
+              let translation = content.first(where: { ($0["type"] as? Int) == 1 }),
+              let rows = translation["lyricContent"] as? [Any] else { return [] }
+        return rows.map { row in
+            ((row as? [Any])?.first as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+}
+
+/// Kuwo / Bodian `lrcx` text → (lrc, translation, yrc): a
+/// repeated timestamp carries that line's translation; any
+/// line without word tags voids the word timing whole (Coda
+/// `LRCXTiming.lyricResponse`, `LyricDecryption.swift:47-77`).
+enum AlohaLRCXLyrics {
+    static func parse(_ content: String) -> (lrc: String, translation: String?, yrc: String?) {
+        let factors = AlohaLRCXTiming.factors(in: content)
+        var lrc: [String] = [], translation: [String] = [], yrc: [String] = []
+        var seenTimes = Set<Int>()
+        var wordTiming = true
+        for raw in content.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard let head = line.firstMatch(of: #/^\[(\d+):(\d+(?:\.\d+)?)\]/#),
+                  let minutes = Int(head.output.1),
+                  let seconds = Double(head.output.2) else { continue }
+            let start = minutes * 60_000 + Int((seconds * 1000).rounded())
+            let body = String(line[head.range.upperBound...])
+            let words = body.matches(of: #/<(-?\d+),(-?\d+)>([^<]*)/#)
+            let plain = words.isEmpty ? body : words.map { String($0.output.3) }.joined()
+            let stamp = String(line[head.range])
+            if !seenTimes.insert(start).inserted {
+                if !plain.trimmingCharacters(in: .whitespaces).isEmpty {
+                    translation.append(stamp + plain)
+                }
+                continue
+            }
+            lrc.append(stamp + plain)
+            guard wordTiming, !words.isEmpty else {
+                if words.isEmpty && !plain.isEmpty { wordTiming = false }
+                continue
+            }
+            var timed: [String] = []
+            var end = start
+            for word in words {
+                guard let a = Int(word.output.1), let b = Int(word.output.2),
+                      let timing = AlohaLRCXTiming.decode(a, b, factors: factors) else {
+                    wordTiming = false
+                    break
+                }
+                timed.append("(\(start + timing.start),\(timing.duration),0)\(word.output.3)")
+                end = max(end, start + timing.start + timing.duration)
+            }
+            if wordTiming, !timed.isEmpty {
+                yrc.append("[\(start),\(end - start)]\(timed.joined())")
+            }
+        }
+        return (lrc.joined(separator: "\n"),
+                translation.isEmpty ? nil : translation.joined(separator: "\n"),
+                wordTiming && !yrc.isEmpty ? yrc.joined(separator: "\n") : nil)
+    }
+}
