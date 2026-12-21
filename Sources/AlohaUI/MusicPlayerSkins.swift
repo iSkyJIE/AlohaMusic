@@ -1099,39 +1099,57 @@ struct StudioSkinView: View {
     /// visible volume ruler, so the bottom-left cell holds
     /// the transport alone, centred.
     private func wideContent(_ size: CGSize) -> some View {
-        // Fill the screen (Jack 2026-12-21: too much empty
-        // space): no 1.25 cap, slim margins, and whichever
-        // axis has slack goes into the layout — extra height
-        // stretches the right column's waveform and drops
-        // the lower row to the bottom; extra width widens
-        // the right column.
-        let scale = max(0.1, min((size.width - 48) / Self.wideDesignWidth,
-                                 (size.height - 48) / Self.wideDesignHeight))
-        let extraH = max(0, (size.height - 48) / scale - Self.wideDesignHeight)
-        let extraW = max(0, (size.width - 48) / scale - Self.wideDesignWidth)
-        let rightWidth = Self.wideRight + extraW
-        return VStack(spacing: Self.wideGap) {
-            HStack(alignment: .top, spacing: 64) {
-                StudioTurntableView(player: player, volume: volumeBinding, side: Self.wideDeck)
+        // Fill the screen at real point sizes (Jack
+        // 2026-12-21: landscape rendered smaller than
+        // portrait, lyrics included). The old 1020x608
+        // design scaled below 1 on Duo-sized windows while
+        // portrait scales up to 1.15, so every fixed size
+        // shrank. Lay out in actual points instead: the
+        // deck and right column take all the width, the
+        // waveform takes all leftover height, and lyric /
+        // time sizes are at least their portrait-effective
+        // size (design size x portrait scale, floor 1).
+        let portraitScale = min(1.15, size.height / Self.designWidth,
+                                size.width / Self.designHeight)
+        let fontScale = max(1, portraitScale)
+        let compact = size.height < 520
+        let lower: CGFloat = compact ? 96 : 104
+        let upper = max(180, size.height - 32 - 14 - lower)
+        // Deck as large as the upper row allows, while
+        // leaving the right column at least ~340pt.
+        let deck = min(upper, size.width * 0.46,
+                       max(220, size.width - 68 - 340))
+        let rightWidth = max(260, size.width - 40 - 28 - deck)
+        let timeSize = compact ? 58 * fontScale
+            : min(96, max(58 * fontScale, size.height * 0.11))
+        return VStack(spacing: 14) {
+            HStack(alignment: .top, spacing: 28) {
+                StudioTurntableView(player: player, volume: volumeBinding, side: deck)
+                    .frame(width: deck, height: upper, alignment: .top)
                 VStack(spacing: 0) {
-                    header(hit: 52, spacing: 8)
-                    timeRow(size: 100)
-                        .padding(.top, 12)
-                    StudioWaveformView(player: player)
+                    header(hit: size.width < 760 ? 44 : 52,
+                           spacing: size.width < 760 ? 4 : 8)
+                    timeRow(size: timeSize)
+                        .padding(.top, compact ? 4 : 12)
+                    StudioWaveformView(player: player,
+                                       lyricSize: 13 * fontScale,
+                                       currentLyricSize: 16 * fontScale,
+                                       lyricHeight: compact ? 56 : 70 * fontScale,
+                                       waveMinHeight: compact ? 24 : 40)
                         .frame(maxHeight: .infinity)
-                        .padding(.top, 14)
+                        .padding(.top, compact ? 8 : 14)
                 }
-                .frame(width: rightWidth, height: Self.wideDeck + extraH)
+                .frame(width: rightWidth, height: upper)
             }
-            HStack(alignment: .top, spacing: 64) {
+            HStack(alignment: .center, spacing: 28) {
                 transport
-                    .frame(width: Self.wideDeck, height: Self.wideLower)
+                    .frame(width: deck, height: lower)
                 modes
-                    .frame(width: rightWidth, height: Self.wideLower)
+                    .frame(width: rightWidth, height: lower)
             }
         }
-        .frame(width: Self.wideDesignWidth + extraW, height: Self.wideDesignHeight + extraH)
-        .scaleEffect(scale)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
         .frame(width: size.width, height: size.height)
     }
 
@@ -1525,6 +1543,14 @@ enum HeroNoise {
 /// light. Drag across it to seek.
 private struct StudioWaveformView: View {
     let player: PlayerViewModel
+    /// Lyric sizes: portrait keeps Yingxia's 13/16 in a
+    /// 70pt block; landscape passes portrait-effective
+    /// sizes so lyrics never shrink when rotating
+    /// (Jack 2026-12-21).
+    var lyricSize: CGFloat = 13
+    var currentLyricSize: CGFloat = 16
+    var lyricHeight: CGFloat = 70
+    var waveMinHeight: CGFloat = 40
     @State private var dragging: Double?
 
     var body: some View {
@@ -1534,10 +1560,10 @@ private struct StudioWaveformView: View {
             // there is no lyric (Yingxia `StudioWaveform`,
             // `App/MusicStudioSkin.swift:309-311` at 903fe33:
             // lines 2, before 1, size 13, current 16).
-            MusicSkinLyrics(player: player, lines: 2, before: 1, size: 13, currentSize: 16,
+            MusicSkinLyrics(player: player, lines: 2, before: 1, size: lyricSize, currentSize: currentLyricSize,
                             lit: StudioPalette.ink, dim: StudioPalette.grey,
                             empty: player.currentTrack?.album ?? L.string("lyrics.none"))
-                .frame(height: 70, alignment: .top)
+                .frame(height: lyricHeight, alignment: .top)
                 .clipped()
             GeometryReader { proxy in
                 let size = proxy.size
@@ -1554,7 +1580,7 @@ private struct StudioWaveformView: View {
                         dragging = nil
                     })
             }
-            .frame(minHeight: 40, maxHeight: .infinity)
+            .frame(minHeight: waveMinHeight, maxHeight: .infinity)
             .padding(.top, 2)
         }
         .padding(14)
