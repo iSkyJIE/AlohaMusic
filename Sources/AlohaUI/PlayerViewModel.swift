@@ -787,6 +787,24 @@ public final class PlayerViewModel {
     /// resolves, cleared with the track. Prefetch does not touch
     /// it — the sheet is about the playing track, not the next.
     var channelAttempts: [ResolveAttempt] = []
+    /// One answered tier for one platform, from asking a
+    /// channel at that tier on purpose (Jack 2026-12-21:
+    /// 逐档真问渠道做全表，有答才列）. Channels take three
+    /// distinct requests （标准/极高/无损）; the answer is
+    /// classified on the seven-stop scale by its probed
+    /// format or claim, so Hi-Res/母带 rows appear only
+    /// when a channel really answered one.
+    struct PlatformTierAnswer: Identifiable {
+        let provider: String
+        let platform: MusicPlatform
+        let songID: String
+        let level: AlohaExpectedQualityLevel
+        var id: String { "\(platform.rawValue)|\(provider)|\(level.rawValue)" }
+    }
+    private(set) var platformTierAnswers: [PlatformTierAnswer] = []
+    private(set) var isLoadingPlatformTiers = false
+    private var platformTierTrackID: String?
+    private var platformTierLoadDone = false
     /// The provider the Channels sheet's row tap chose: the next
     /// resolution asks it first, then clears this (one-shot).
     private var preferredProviderForNextResolve: String?
@@ -3740,21 +3758,25 @@ public final class PlayerViewModel {
     /// (YouTube / own / local, or a resolver built without a
     /// prober) keeps the old behaviour: the next resolution asks
     /// that provider first and the track restarts.
-    public func chooseChannel(provider: String) {
+    public func chooseChannel(provider: String,
+                              level: AlohaExpectedQualityLevel? = nil,
+                              platform: MusicPlatform? = nil,
+                              songID: String? = nil) {
         guard let track = queue?.currentTrack else { return }
         dropPrepared()
         dropIncoming()
         guard let resolved = currentResolved, let previous = currentProbe,
-              let platform = resolved.candidate.platform else {
+              let platform = platform ?? resolved.candidate.platform else {
             preferredProviderForNextResolve = provider
             launchLoad()
             return
         }
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { return }
-        let preference = effectiveQualityPreference(settings)
+        let preference = level?.preference ?? effectiveQualityPreference(settings)
         let candidate = MusicCandidate(
-            route: MusicRoutes.Route(platform, provider), songID: resolved.candidate.songID)
+            route: MusicRoutes.Route(platform, provider),
+            songID: songID ?? track.allSongIDs[platform] ?? resolved.candidate.songID)
         let at = currentTime
         let run = playGeneration
         Task {
@@ -3997,40 +4019,109 @@ public final class PlayerViewModel {
         }
     }
 
-    /// Ask the official channels not yet tried for this
-    /// song, so each platform section lists its tiers
+    /// Ask every platform's channels tier by tier, so
+    /// each platform section lists its full tier table
     /// (Coda loadPlatforms/loadOfficial on open,
-    /// PlaybackSourcePicker.swift:241-360). Channels
-    /// answer one stream per ask, so a platform's
-    /// catalogue is its channels' answers at the
-    /// highest preference; no tier is invented.
+    /// PlaybackSourcePicker.swift:241-360; Jack
+    /// 2026-12-21 逐档真问、有答才列）. Per platform and
+    /// tier, channels are asked in order until one
+    /// answers that tier; an answer at another tier is
+    /// recorded at its real tier and the hunt for the
+    /// asked tier continues. Answers publish as they
+    /// land. Cached per track so reopening the sheet
+    /// does not burn channel budgets again.
     func loadPlatformCatalogue() async {
         guard let track = currentTrack else { return }
+        if platformTierTrackID == track.videoId, platformTierLoadDone { return }
+        if platformTierTrackID != track.videoId {
+            platformTierTrackID = track.videoId
+            platformTierAnswers = []
+            platformTierLoadDone = false
+        }
+        guard !isLoadingPlatformTiers else { return }
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { return }
-        let tried = Set(channelAttempts.filter { $0.outcome != .notTried }
-            .map { "\($0.provider)|\($0.platform.rawValue)" })
-        var asks: [(String, MusicPlatform)] = channelAttempts
-            .filter { $0.outcome == .notTried && !$0.provider.hasPrefix("lx:") }
-            .map { ($0.provider, $0.platform) }
-        let own = track.allSongIDs.keys.first
-        for id in officialChannelIDs {
-            for platform in track.allSongIDs.keys
-            where !tried.contains("\(id)|\(platform.rawValue)")
-                && !asks.contains(where: { $0.0 == id && $0.1 == platform }) {
-                asks.append((id, platform))
+        isLoadingPlatformTiers = true
+        defer {
+            isLoadingPlatformTiers = false
+            if platformTierTrackID == track.videoId { platformTierLoadDone = true }
+        }
+        let attemptsSnapshot = channelAttempts
+        // Groups to ask: each catalog platform the song
+        // has an ID for (its channels), plus each
+        // extension platform serving the song (its own
+        // provider, e.g. Apple Music).
+        struct Group { let platform: MusicPlatform; let songID: String; var providers: [String] }
+        var groups: [Group] = []
+        func addGroup(platform: MusicPlatform, songID: String, providers: [String]) {
+            var seen: Set<String> = []
+            let unique = providers.filter { !$0.hasPrefix("lx:") && seen.insert($0).inserted }
+            guard !unique.isEmpty else { return }
+            if let index = groups.firstIndex(where: { $0.platform == platform && $0.songID == songID }) {
+                for provider in unique where !groups[index].providers.contains(provider) {
+                    groups[index].providers.append(provider)
+                }
+            } else {
+                groups.append(Group(platform: platform, songID: songID, providers: unique))
             }
         }
-        _ = own
-        for (provider, platform) in asks {
+        for platform in [MusicPlatform.qq, .netease, .kuwo, .migu] {
             guard let songID = track.allSongIDs[platform] else { continue }
-            let candidate = MusicCandidate(
-                route: MusicRoutes.Route(platform, provider), songID: songID)
-            _ = try? await resolver.refresh(
-                candidate: candidate, track: track, preference: .highest,
-                key: settings.key(for: "hyw"))
+            addGroup(platform: platform, songID: songID,
+                     providers: channelAttempts.filter { $0.platform == platform }.map(\.provider)
+                        + officialChannelIDs)
         }
-        await refreshChannelAttempts()
+        for attempt in channelAttempts where attempt.platform == .ext {
+            addGroup(platform: .ext, songID: attempt.songID, providers: [attempt.provider])
+        }
+        // The playing channel first in its group, so the
+        // playing tier is confirmed before the rest.
+        let playingProvider = channelAttempts.first {
+            if case .succeeded = $0.outcome { return true }
+            return false
+        }?.provider
+        let tiers: [(AlohaExpectedQualityLevel, MusicQualityPreference)] = [
+            (.standard, .standard), (.exhigh, .high), (.lossless, .losslessPreferred),
+        ]
+        for group in groups {
+            let providers = group.providers.sorted {
+                ($0 == playingProvider ? 0 : 1) < ($1 == playingProvider ? 0 : 1)
+            }
+            for (asked, preference) in tiers {
+                if platformTierAnswers.contains(where: {
+                    $0.platform == group.platform && $0.songID == group.songID && $0.level == asked
+                }) { continue }
+                for provider in providers {
+                    guard platformTierTrackID == track.videoId else { return }
+                    let candidate = MusicCandidate(
+                        route: MusicRoutes.Route(group.platform, provider), songID: group.songID)
+                    guard let found = try? await resolver.refresh(
+                        candidate: candidate, track: track, preference: preference,
+                        key: settings.key(for: "hyw")) else { continue }
+                    guard platformTierTrackID == track.videoId else { return }
+                    let level = AlohaExpectedQualityLevel.actual(format: found.probe?.format)
+                        ?? AlohaExpectedQualityLevel.claimed(found.stream.claimedQuality)
+                        ?? asked
+                    let answer = PlatformTierAnswer(
+                        provider: provider, platform: group.platform,
+                        songID: group.songID, level: level)
+                    if !platformTierAnswers.contains(where: { $0.id == answer.id }) {
+                        platformTierAnswers.append(answer)
+                    }
+                    // Asked tier answered (a Hi-Res/母带
+                    // answer satisfies the 无损 ask); an
+                    // answer at another tier is recorded
+                    // above and the next channel is asked.
+                    if level == asked || (asked == .lossless && (level == .hires || level == .master)) {
+                        break
+                    }
+                }
+            }
+        }
+        // Tier probing overwrote the resolver's attempt
+        // rows; the sheet's playing row reads the
+        // pre-probe attempts, so restore them.
+        if !attemptsSnapshot.isEmpty { channelAttempts = attemptsSnapshot }
     }
 
     /// A local copy of the current song (Coda local

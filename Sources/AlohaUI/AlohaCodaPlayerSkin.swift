@@ -8382,6 +8382,10 @@ private struct AlohaQualityWaveMark: Shape {
 /// Platform sections show answered tier rows only
 /// (Jack 2026-12-21, Coda screenshot): untried parse
 /// channels never stack into the song's section.
+/// Tiers are asked one by one per platform
+/// (loadPlatformCatalogue), so a platform lists
+/// 标准/极高/无损/… rows only where a channel really
+/// answered that tier, like Coda's Apple Music table.
 struct AlohaSourcePickerSheet: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
@@ -8574,7 +8578,7 @@ struct AlohaSourcePickerSheet: View {
     }
     private func customRow(_ row: PlayerViewModel.CustomSourceRow) -> some View {
         let queried = queriedCustom[row.id]
-        let isCurrent = currentRowID == "\(row.platform.rawValue)|\(row.provider)"
+        let isCurrent = playingProvider == row.provider
         return Button {
             if queried != nil {
                 player.chooseChannel(provider: row.provider)
@@ -8679,7 +8683,7 @@ struct AlohaSourcePickerSheet: View {
     }
 
     private var isComparing: Bool {
-        player.isResolving || player.changingQuality
+        player.isResolving || player.changingQuality || player.isLoadingPlatformTiers
     }
 
     private var best: BestCandidate? {
@@ -8743,7 +8747,9 @@ struct AlohaSourcePickerSheet: View {
                    let copy = player.localCopies.first(where: { $0.id == localID }) {
                     player.chooseLocal(copy)
                 } else if let provider = best.provider {
-                    player.chooseChannel(provider: provider)
+                    let row = allRows.first { $0.id == best.rowID }
+                    player.chooseChannel(provider: provider, level: best.level,
+                                         platform: row?.platform, songID: row?.songID)
                 } else {
                     player.playQuality(.losslessPreferred)
                 }
@@ -8773,12 +8779,18 @@ struct AlohaSourcePickerSheet: View {
         let provider: String
         let platform: MusicPlatform
         let attempt: ResolveAttempt?
-        var id: String { "\(platform.rawValue)|\(provider)" }
+        /// Set for a row from tier-by-tier probing: the
+        /// tier that channel really answered.
+        var tierLevel: AlohaExpectedQualityLevel? = nil
+        var songID: String? = nil
+        var id: String { "\(platform.rawValue)|\(provider)|\(level?.rawValue ?? "")" }
         var level: AlohaExpectedQualityLevel? {
+            if let tierLevel { return tierLevel }
             guard case .succeeded(let format) = attempt?.outcome else { return nil }
             return AlohaExpectedQualityLevel.claimed(format)
         }
         var isPlayable: Bool {
+            if tierLevel != nil { return true }
             if case .succeeded = attempt?.outcome { return true }
             return attempt == nil
         }
@@ -8831,10 +8843,27 @@ struct AlohaSourcePickerSheet: View {
             if grouped[key] == nil { order.append(key) }
             grouped[key, default: []].append(row)
         }
+        for answer in player.platformTierAnswers {
+            add(sectionKey(provider: answer.provider, platform: answer.platform),
+                ChannelRow(provider: answer.provider,
+                           platform: answer.platform, attempt: nil,
+                           tierLevel: answer.level, songID: answer.songID))
+        }
         for attempt in player.channelAttempts where !attempt.provider.hasPrefix("lx:") {
-            add(sectionKey(provider: attempt.provider, platform: attempt.platform),
-                ChannelRow(provider: attempt.provider,
-                           platform: attempt.platform, attempt: attempt))
+            // The playing attempt stays as a fallback row
+            // until probing confirms its tier; other
+            // attempts are superseded by tier answers.
+            guard case .succeeded = attempt.outcome else { continue }
+            let key = sectionKey(provider: attempt.provider, platform: attempt.platform)
+            let level = AlohaExpectedQualityLevel.claimed(
+                { if case .succeeded(let format) = attempt.outcome { return format }
+                  return nil }())
+            if grouped[key]?.contains(where: { $0.level == level && level != nil }) == true {
+                continue
+            }
+            add(key, ChannelRow(provider: attempt.provider,
+                                platform: attempt.platform, attempt: attempt,
+                                songID: attempt.songID))
         }
         let own = ownSectionKey
         // Coda platformIDs (:298-305): every enabled
@@ -8877,7 +8906,7 @@ struct AlohaSourcePickerSheet: View {
             guard let level = row.level else { continue }
             if let kept = byLevel[level] {
                 // The playing channel keeps its tier row.
-                if kept.id != currentRowIDAll, row.id == currentRowIDAll {
+                if kept.provider != playingProvider, row.provider == playingProvider {
                     byLevel[level] = row
                 }
             } else {
@@ -8887,12 +8916,12 @@ struct AlohaSourcePickerSheet: View {
         return byLevel.values.sorted { rank($0.level!) < rank($1.level!) }
     }
 
-    /// The playing attempt before tier dedupe.
-    private var currentRowIDAll: String? {
+    /// The playing channel before tier dedupe.
+    private var playingProvider: String? {
         player.channelAttempts.first {
             if case .succeeded = $0.outcome { return true }
             return false
-        }.map { "\($0.platform.rawValue)|\($0.provider)" }
+        }?.provider
     }
 
     private var ownPlatform: MusicPlatform {
@@ -8923,10 +8952,21 @@ struct AlohaSourcePickerSheet: View {
         } ?? ownPlatform.rawValue
     }
 
-    /// The playing row: the first succeeded attempt.
+    /// The playing row: the playing channel's row at
+    /// the tier actually playing.
     private var currentRowID: String? {
-        allRows.first { if case .succeeded = $0.attempt?.outcome { return true }
-                        return false }?.id
+        let playingProvider = player.channelAttempts.first {
+            if case .succeeded = $0.outcome { return true }
+            return false
+        }?.provider
+        if let playingProvider,
+           let row = allRows.first(where: {
+               $0.provider == playingProvider && $0.level == player.currentQualityLevel
+           }) {
+            return row.id
+        }
+        return allRows.first { if case .succeeded = $0.attempt?.outcome { return true }
+                               return false }?.id
     }
 
     private func platformSection(_ section: PlatformSection) -> some View {
@@ -8971,7 +9011,8 @@ struct AlohaSourcePickerSheet: View {
                 player.setExpectedQuality(level, metered: usesCellular)
                 qualityRevision &+= 1
             }
-            player.chooseChannel(provider: row.provider)
+            player.chooseChannel(provider: row.provider, level: row.level,
+                                 platform: row.platform, songID: row.songID)
         } label: {
             AlohaSourceOptionLabel(
                 title: row.level.map { "\($0.title) · \($0.detail)" } ?? "",
