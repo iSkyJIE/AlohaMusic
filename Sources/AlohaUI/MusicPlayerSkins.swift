@@ -541,9 +541,15 @@ struct GlassSkinView: View {
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        // Duo top corner: close / AirPlay stay clear of
-        // the camera; the card below fills.
-        .padding(.leading, duoCorner.topLeadingInset)
+        // Jack 2026-12-21: glass needs no Duo change on
+        // the close side — the card is centred at most
+        // 560pt wide (Yingxia `card(in:insets:)`), so in
+        // landscape the close button already sits in the
+        // margin column left of the card (Yingxia topBar
+        // horizontal 16, `App/MusicPlayerSkins.swift:946`).
+        // The top-leading corner inset pushed it right
+        // onto the card, over the song pane's first row.
+        // AirPlay keeps its top-trailing corner inset.
         .padding(.trailing, duoCorner.topTrailingInset)
     }
 
