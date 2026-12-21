@@ -1,0 +1,24 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: ['mininext-bootstrap.zip']
+permissions:
+  contents: write
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - name: Unpack and commit
+        run: |
+          unzip -o mininext-bootstrap.zip
+          rm -f mininext-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "iSkyJIE"
+          git config user.email "xpcity@msn.com"
+          git add -A
+          git commit -m "MiniNext"
+          git push origin dev
