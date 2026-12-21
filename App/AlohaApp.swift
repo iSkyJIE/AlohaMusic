@@ -1083,6 +1083,7 @@ private struct AppMorePage: View {
         self.model = model
     }
     @AppStorage("aloha.moreLayout") private var layout = MoreLayout.tiles
+    @State private var showsTabBarEditor = false
 
     private var settings: PluginSettings { viewModel.settingsStore.settings }
 
@@ -1231,12 +1232,28 @@ private struct AppMorePage: View {
                         ForEach(MoreLayout.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.inline)
+                    // Yingxia More menu (Jack 2026-12-20
+                    // screenshot, newer than local source
+                    // MoreView.swift:232-245): divider, then
+                    // Edit Tab Bar with the up/down glyph.
+                    Divider()
+                    Button { showsTabBarEditor = true } label: {
+                        Label {
+                            Text(L.string("settings.appearance.editTabBar"))
+                        } icon: {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .foregroundStyle(settings.themeAccent)
+                        }
+                    }
                 } label: {
                     Label(L.string("more.layout"),
                           systemImage: layout == .tiles ? "list.bullet" : "square.grid.2x2")
                 }
                 .accessibilityIdentifier("more.layout")
             }
+        }
+        .navigationDestination(isPresented: $showsTabBarEditor) {
+            AlohaTabBarEditorPage(settingsStore: viewModel.settingsStore)
         }
         .task { historyCount = await viewModel.loadAllHistory().count }
         .onAppear { Task { historyCount = await viewModel.loadAllHistory().count } }

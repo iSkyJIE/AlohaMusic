@@ -1357,6 +1357,7 @@ private struct AlohaPluginNavigationPage: View {
     @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
     @State private var historyCount: Int?
+    @State private var showsTabBarEditor = false
 
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
@@ -1438,12 +1439,28 @@ private struct AlohaPluginNavigationPage: View {
                         Text(L.string("more.layout.list")).tag("list")
                     }
                     .pickerStyle(.inline)
+                    // Yingxia More menu (Jack 2026-12-20
+                    // screenshot): divider, then Edit Tab
+                    // Bar; plugin opens the plain reorder
+                    // form of the same editor.
+                    Divider()
+                    Button { showsTabBarEditor = true } label: {
+                        Label {
+                            Text(L.string("settings.appearance.editTabBar"))
+                        } icon: {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .foregroundStyle(viewModel.settingsStore.settings.themeAccent)
+                        }
+                    }
                 } label: {
                     Label(L.string("more.layout"),
                           systemImage: layout == "tiles" ? "list.bullet" : "square.grid.2x2")
                 }
                 .accessibilityIdentifier("more.layout")
             }
+        }
+        .navigationDestination(isPresented: $showsTabBarEditor) {
+            AlohaTabBarEditorPage(settingsStore: viewModel.settingsStore)
         }
         .task { historyCount = await viewModel.loadAllHistory().count }
         .onAppear {
