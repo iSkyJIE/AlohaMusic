@@ -4026,8 +4026,13 @@ public final class PlayerViewModel {
         let level: AlohaExpectedQualityLevel?
         let formatLabel: String?
     }
-    var localCopies: [LocalCopy] {
-        guard let track = currentTrack else { return [] }
+    /// Refreshed by `refreshLocalCopies()` when the source
+    /// picker opens: the cached copy lives behind the
+    /// `SongCacheStore` actor, so it cannot be read from a
+    /// synchronous computed property (Build #439).
+    private(set) var localCopies: [LocalCopy] = []
+    func refreshLocalCopies() async {
+        guard let track = currentTrack else { localCopies = []; return }
         var copies: [LocalCopy] = []
         if let selection = localSelection(for: track) {
             copies.append(LocalCopy(
@@ -4036,7 +4041,7 @@ public final class PlayerViewModel {
                 formatLabel: selection.probe.probeResult()?.format.label))
         }
         if let store = songCache(),
-           let entry = try? store.storedEntry(trackKey: SongCacheKey.key(for: track)),
+           let entry = try? await store.storedEntry(trackKey: SongCacheKey.key(for: track)),
            entry.fileURL != copies.first?.url {
             let tier = entry.metadata.servedQuality ?? entry.metadata.requestedQuality
             copies.append(LocalCopy(
@@ -4044,7 +4049,8 @@ public final class PlayerViewModel {
                 level: AlohaExpectedQualityLevel(rawValue: tier == "jymaster" ? "master" : tier),
                 formatLabel: entry.metadata.source))
         }
-        return copies
+        guard currentTrack?.videoId == track.videoId else { return }
+        localCopies = copies
     }
     func isPlayingLocal(_ copy: LocalCopy) -> Bool {
         currentPlaybackURL == copy.url
@@ -4054,16 +4060,30 @@ public final class PlayerViewModel {
     func chooseLocal(_ copy: LocalCopy) {
         guard let track = currentTrack, !isPlayingLocal(copy) else { return }
         let at = currentTime
-        dropPrepared(); dropIncoming()
-        if copy.isCached, let store = songCache(),
-           let entry = try? store.storedEntry(trackKey: SongCacheKey.key(for: track)) {
-            startCachedFile(url: entry.fileURL, lease: store.retain(entry),
-                            track: track, resumePosition: nil, run: playGeneration)
+        if copy.isCached, let store = songCache() {
+            // storedEntry/retain are actor-isolated on
+            // SongCacheStore (Build #439): hop, then re-check
+            // the track is still current before mounting.
+            Task { @MainActor in
+                guard let entry = try? await store.storedEntry(
+                        trackKey: SongCacheKey.key(for: track)) else { return }
+                let lease = await store.retain(entry)
+                guard currentTrack?.videoId == track.videoId,
+                      !isPlayingLocal(copy) else {
+                    try? await store.release(lease)
+                    return
+                }
+                dropPrepared(); dropIncoming()
+                startCachedFile(url: entry.fileURL, lease: lease,
+                                track: track, resumePosition: nil, run: playGeneration)
+                if at > 1 { seek(to: at) }
+            }
         } else if let selection = localSelection(for: track) {
+            dropPrepared(); dropIncoming()
             startLocalFile(selection: selection, track: track,
                            resumePosition: nil, run: playGeneration)
-        } else { return }
-        if at > 1 { seek(to: at) }
+            if at > 1 { seek(to: at) }
+        }
     }
 
     /// Measured bitrate of what is playing, kbps

@@ -8453,6 +8453,7 @@ struct AlohaSourcePickerSheet: View {
                 }
             }
             .task {
+                await player.refreshLocalCopies()
                 await player.loadOfficialChannels()
                 await player.loadPlatformCatalogue()
                 while !Task.isCancelled {
