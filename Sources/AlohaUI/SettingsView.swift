@@ -4580,7 +4580,8 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     static var storedOrder: [AlohaMainTab] {
         var stored: [AlohaMainTab] = []
         for tab in (UserDefaults.standard.string(forKey: "aloha.tabOrder") ?? "")
-            .split(separator: ",").compactMap({ AlohaMainTab(rawValue: String($0)) })
+            .split(whereSeparator: { $0 == "," || $0 == "|" })
+            .compactMap({ AlohaMainTab(rawValue: String($0)) })
         where tab != .more && !stored.contains(tab) { stored.append(tab) }
         return stored + allCases.filter { $0 != .more && !stored.contains($0) }
     }

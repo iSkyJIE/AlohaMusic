@@ -2215,14 +2215,13 @@ struct AlohaLandscapeChromeBar: View {
     /// forms), re-read when `aloha.tabOrder` changes.
     private var leadingTabs: [AlohaMainTab] {
         _ = tabOrderRaw
-        let arranged = AlohaMainTab.arranged(slots: 7)
-        return Array((arranged.bar + arranged.more).prefix(4))
+        return Array(AlohaMainTab.storedOrder.prefix(4))
     }
     private var leadingItems: [AlohaChromeItem] {
         (leadingTabs + [.more]).map { tab in
             AlohaChromeItem(
                 id: tab.rawValue,
-                icon: tab == .library ? NavigationSymbol.library : tab.symbol,
+                icon: tab.symbol,
                 title: tab.title)
         }
     }
