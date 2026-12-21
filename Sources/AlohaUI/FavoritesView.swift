@@ -318,7 +318,7 @@ struct LikedSongsView: View {
             // home route), never a tab root: detail, so
             // back pops to 我的收藏 instead of jumping
             // to the library root (Jack 2026-12-16).
-            isDetail: true, allowsEmpty: true,
+            isDetail: true, isSongList: true, allowsEmpty: true,
             onPlay: { playFiltered(from: $0) })
         .navigationTitle(L.string("home.likedSongs"))
         .navigationBarTitleDisplayMode(.inline)

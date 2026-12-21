@@ -291,7 +291,7 @@ struct AlohaDownloadedView: View {
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: player, current: .downloaded,
-            allowsEmpty: true,
+            isSongList: true, allowsEmpty: true,
             onPlay: { player.playLocalTracks(displayedTracks, at: $0) })
         .alert(String(format: L.string("coda.downloaded.removeConfirm"), pendingRemoval.count),
                isPresented: $confirmRemoval) {
@@ -925,7 +925,7 @@ struct MusicDownloadsView: View {
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: player, current: .downloaded,
-            allowsEmpty: true,
+            isSongList: true, allowsEmpty: true,
             onPlay: { player.playLocalTracks(cachedTracks, at: $0) })
         // A downloaded album/playlist opens its saved songs
         // (1.0.78) — Yingxia `MusicDownloadedTile`'s `RouteLink`
@@ -1383,7 +1383,7 @@ private struct MusicDownloadedCollectionView: View {
                 isLoading: false,
                 settings: viewModel.settingsStore.settings,
                 player: player, current: .downloaded,
-                isDetail: true,
+                isDetail: true, isSongList: true,
                 allowsEmpty: true,
                 onPlay: { player.playLocalTracks(orderedTracks, at: $0) })
             // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.

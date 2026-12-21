@@ -7542,6 +7542,7 @@ private struct AlohaPluginSongListPage: View {
             // nil for it (PhoneCoverFlow.swift:157-176), so
             // the artist page publishes no row.
             isDetail: album != nil || playlist != nil,
+            isSongList: true,
             allowsEmpty: album != nil || playlist != nil,
             hasRow: artist == nil,
             onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })

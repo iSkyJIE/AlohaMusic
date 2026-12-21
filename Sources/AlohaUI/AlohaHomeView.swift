@@ -3856,6 +3856,7 @@ struct HistoryAllView: View {
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: .recents,
+            isSongList: true,
             // Empty/loading history is still the
             // landscape row page (empty state), like
             // 音乐库: without this the portrait page
@@ -4704,7 +4705,7 @@ struct TrackListView: View {
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: nil,
-            isDetail: true, allowsEmpty: true,
+            isDetail: true, isSongList: true, allowsEmpty: true,
             onPlay: { shownIndex in
                 guard shownTracks.indices.contains(shownIndex) else { return }
                 playShown(shownTracks[shownIndex])

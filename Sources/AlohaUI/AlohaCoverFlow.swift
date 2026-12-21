@@ -1241,6 +1241,7 @@ extension View {
                              player: PlayerViewModel,
                              current: AlohaCoverFlowShortcut?,
                              isDetail: Bool = false,
+                             isSongList: Bool = false,
                              allowsEmpty: Bool = false,
                              hasRow: Bool = true,
                              emptyMessageKey: String? = nil,
@@ -1250,6 +1251,7 @@ extension View {
                                         isLoading: isLoading, settings: settings,
                                         player: player, current: current,
                                         isDetail: isDetail,
+                                        isSongList: isSongList,
                                         allowsEmpty: allowsEmpty,
                                         hasRow: hasRow,
                                         emptyMessageKey: emptyMessageKey,
@@ -1288,6 +1290,19 @@ final class AlohaCoverFlowCenter: ObservableObject {
         /// shortcut (music home) or a different mark
         /// (library albums marked .collections).
         var isDetail: Bool = false
+        /// Coda `CoverFlowOverlay.Page` (PhoneCoverFlow
+        /// .swift:156-176): .songs pages (album/playlist
+        /// detail, daily/liked, recents, downloaded,
+        /// cloud) vs .playlists/.albums grids. This —
+        /// not isDetail — picks the top-trailing toggle
+        /// icon (GlassTabBar.swift:726-728, MainWindow
+        /// .swift:184-187): song lists list.bullet,
+        /// grids square.grid.2x2. isDetail conflated
+        /// the two (Jack 2026-12-21: explore detail
+        /// icon wrong, function right): recents/
+        /// downloaded song lists showed the grid icon,
+        /// playlist/collection grids the list icon.
+        var isSongList: Bool = false
         var allowsEmpty: Bool
         /// Page-specific empty text (PhoneCoverFlow.swift:
         /// 536-547: albums 暂无收藏的专辑); nil keeps the
@@ -1874,6 +1889,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     let player: PlayerViewModel
     let current: AlohaCoverFlowShortcut?
     var isDetail: Bool = false
+    var isSongList: Bool = false
     let allowsEmpty: Bool
     var hasRow: Bool = true
     var emptyMessageKey: String? = nil
@@ -1889,7 +1905,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             owner: owner, title: title, items: items,
             isLoading: isLoading, settings: settings,
             player: player, current: current,
-            isDetail: isDetail,
+            isDetail: isDetail, isSongList: isSongList,
             allowsEmpty: allowsEmpty,
             emptyMessageKey: emptyMessageKey,
             onPlay: onPlay, onOpen: onOpen,
@@ -1943,6 +1959,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             .onChange(of: isLoading) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
             .onChange(of: title) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
             .onChange(of: isDetail) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
+            .onChange(of: isSongList) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
             .onChange(of: current) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
     }
 }
@@ -2505,11 +2522,21 @@ struct AlohaWideTopChrome: View {
     }
 
     /// Coda `standardStyleIcon` (GlassTabBar.swift:
-    /// 723-725): song-list pages switch back to a
-    /// list, playlist/album grids to a grid. Aloha's
-    /// song-list rows are the detail rows.
+    /// 726-728) on `isSongListCoverFlowPage`
+    /// (MainWindow.swift:184-187: the showing page is
+    /// a .songs page, PhoneCoverFlow.swift:156-176):
+    /// song-list pages switch back to a list,
+    /// playlist/album grids to a grid. The showing
+    /// entry is the newest detail row when one is up
+    /// (a stale grid publisher above it must not pick
+    /// the icon), else the expected shortcut's row.
     private var standardStyleIcon: String {
-        center.top?.isDetail == true
+        let showing = center.stack.last { $0.isDetail }
+            ?? expected.flatMap { mark in
+                center.stack.last { !$0.isDetail && $0.current == mark }
+            }
+            ?? center.top
+        return showing?.isSongList == true
             ? "list.bullet" : "square.grid.2x2"
     }
 
@@ -2528,7 +2555,9 @@ struct AlohaWideTopChrome: View {
                     } label: {
                         Image(systemName: wideCoverFlow.enabled
                               ? standardStyleIcon : "rectangle.stack")
-                            .font(.system(size: 17, weight: .semibold))
+                            // GlassSurface.swift:409-413
+                            // defaultIconSize 18 (iOS).
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(.primary)
                             .frame(width: 44, height: 44)
                             .glassSurface(.regular.interactive(), in: Circle())
