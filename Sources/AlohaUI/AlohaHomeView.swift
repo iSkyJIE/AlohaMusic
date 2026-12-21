@@ -4938,6 +4938,24 @@ struct TrackListView: View {
     /// (Coda playable = orderedTracks, PlaylistDetailView
     /// .swift:402), so sort reaches the queue; classic
     /// queues the whole playlist from the song, as before.
+    private var isThisListQueue: Bool {
+        player.isCurrentQueue(trackIDs: orderedTracks.map(\.videoId))
+    }
+
+    private func playShuffledShown() {
+        guard !orderedTracks.isEmpty else { return }
+        let queue = SavedPlaylist(
+            playlistId: currentPlaylist.playlistId,
+            title: currentPlaylist.title,
+            customTitle: currentPlaylist.customTitle,
+            sourceInput: currentPlaylist.sourceInput,
+            isComplete: currentPlaylist.isComplete,
+            tracks: orderedTracks,
+            source: currentPlaylist.source)
+        player.playShuffled(playlist: queue,
+                            savedPlaylist: currentPlaylist)
+    }
+
     private func playShown(_ track: PlaylistTrack) {
         if immersive {
             let queue = SavedPlaylist(
@@ -5019,14 +5037,22 @@ struct TrackListView: View {
                 searchPlaceholderKey: "coda.searchInPlaylist",
                 isSaved: true, canSave: false,
                 canPlay: !shownTracks.isEmpty,
+                showsPause: isThisListQueue && player.isPlaying,
                 onPlay: {
-                    guard let first = orderedTracks.first else { return }
-                    playShown(first)
+                    if isThisListQueue {
+                        player.togglePlayPause()
+                    } else if let first = orderedTracks.first {
+                        playShown(first)
+                    }
                 },
                 // Coda checkmark is .primary, no accent
                 // tint (PlaylistDetailHero.swift:514).
                 accent: .primary
             ) {
+                Button { playShuffledShown() } label: {
+                    Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+                }
+                .disabled(orderedTracks.isEmpty)
                 Button(L.string("coda.renamePlaylist")) {
                     viewModel.playlistPrompt =
                         MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))

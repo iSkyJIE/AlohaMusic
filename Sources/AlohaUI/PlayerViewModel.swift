@@ -1368,6 +1368,20 @@ public final class PlayerViewModel {
         launchLoad()
     }
 
+    /// Whether the current queue is exactly this track list
+    /// (same id set, current track inside it) — the 沉浸
+    /// album/playlist Play capsule shows Pause only then
+    /// (Jack 2026-12-20); another list holding the same song
+    /// does not match.
+    public func isCurrentQueue(trackIDs: [String]) -> Bool {
+        guard let queue, !trackIDs.isEmpty,
+              queue.tracks.count == trackIDs.count,
+              let currentTrack else { return false }
+        let ids = Set(trackIDs)
+        return ids.contains(currentTrack.videoId)
+            && queue.tracks.allSatisfy { ids.contains($0.videoId) }
+    }
+
     public func togglePlayPause() {
         if player.timeControlStatus == .playing {
             pause()

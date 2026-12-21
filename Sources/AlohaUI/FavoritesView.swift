@@ -111,7 +111,14 @@ struct LikedSongsView: View {
                         // (TrackListScrollView.swift:614-617,
                         // LikedSongsView.swift:68).
                         canPlay: !filteredTracks.isEmpty,
-                        onPlay: { playFiltered(from: 0) },
+                        showsPause: isThisListQueue && viewModel.player.isPlaying,
+                        onPlay: {
+                            if isThisListQueue {
+                                viewModel.player.togglePlayPause()
+                            } else {
+                                playFiltered(from: 0)
+                            }
+                        },
                         accent: .primary
                     ) {
                         // Coda liked-playlist menu
@@ -121,6 +128,10 @@ struct LikedSongsView: View {
                         // host liked list has none, so no
                         // fake item. Shuffle/enqueue are
                         // Yingxia's, classic-only.
+                        Button { playShuffledFiltered() } label: {
+                            Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+                        }
+                        .disabled(filteredTracks.isEmpty)
                         AlohaCollectionSortMenu(sort: $sortOrder)
                         Button { downloadMenuAction() } label: {
                             Label(L.string(downloadMenuState.labelKey),
@@ -335,6 +346,11 @@ struct LikedSongsView: View {
     /// list (Coda LikedSongsView.swift:54-56: search narrows
     /// rows, playback queues the sorted list), so sort
     /// reaches the queue; classic queues the filtered list.
+    private var isThisListQueue: Bool {
+        viewModel.player.isCurrentQueue(
+            trackIDs: sortOrder.sorted(viewModel.favorites.tracks).map(\.videoId))
+    }
+
     private func playFiltered(from index: Int) {
         guard filteredTracks.indices.contains(index) else { return }
         let queue = immersive
@@ -405,14 +421,17 @@ struct LikedSongsView: View {
     /// whole list is shuffled, first track random — Yingxia
     /// `MusicQueue.shuffled(tracks)` (`MusicQueue.swift:22-26`).
     private func playShuffledFiltered() {
-        guard !filteredTracks.isEmpty else { return }
+        let list = immersive
+            ? sortOrder.sorted(viewModel.favorites.tracks)
+            : filteredTracks
+        guard !list.isEmpty else { return }
         let playlist = SavedPlaylist(
             playlistId: "favorites",
             title: L.string("home.likedSongs"),
             sourceInput: "",
             isComplete: true,
-            tracks: filteredTracks,
-            source: filteredTracks.first?.source
+            tracks: list,
+            source: list.first?.source
         )
         viewModel.player.playShuffled(playlist: playlist)
     }

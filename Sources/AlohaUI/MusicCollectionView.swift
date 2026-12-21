@@ -143,6 +143,11 @@ struct MusicCollectionView: View {
     /// shows only for an album naming its artist (subtitle)
     /// and jumps by name, as the row menu does. Shuffle /
     /// select are Yingxia's and stay classic-only.
+    private var isThisListQueue: Bool {
+        viewModel.player.isCurrentQueue(
+            trackIDs: displayedTracks.map(\.videoId))
+    }
+
     private var codaHeader: some View {
         AlohaCodaCollectionHeader(
             coverURL: apple?.artworkURL ?? collection.artworkURL,
@@ -164,13 +169,24 @@ struct MusicCollectionView: View {
                 && (collection.kind == .playlist || !isLoading),
             onToggleSaved: { toggleSaved() },
             canPlay: !displayedTracks.isEmpty,
-            onPlay: { playTracks(from: 0, in: displayedTracks) },
+            showsPause: isThisListQueue && viewModel.player.isPlaying,
+            onPlay: {
+                if isThisListQueue {
+                    viewModel.player.togglePlayPause()
+                } else {
+                    playTracks(from: 0, in: displayedTracks)
+                }
+            },
             // Coda star/checkmark is .primary, no accent
             // tint (PlaylistDetailHero.swift:514,
             // Components.swift:485-499); the header tints
             // the saved checkmark with `accent`.
             accent: .primary
         ) {
+            Button { playShuffled(displayedTracks) } label: {
+                Label(L.string("collection.shuffle"), menuIcon: "shuffle")
+            }
+            .disabled(displayedTracks.isEmpty)
             if collection.kind == .album,
                let artist = collection.subtitle, !artist.isEmpty {
                 Button { viewModel.artistDestination = artist } label: {
