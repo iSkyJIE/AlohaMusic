@@ -293,7 +293,8 @@ struct NowPlayingView: View {
                 // grabber's own row, wide enough for a thumb.
                 Button { player.closeNowPlaying() } label: {
                     grabber
-                        .frame(width: 120, height: 34)
+                        // 44pt tall hit row, capsule unchanged at top.
+                        .frame(width: 120, height: 44, alignment: .top)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -591,7 +592,9 @@ struct NowPlayingView: View {
     /// holding the matched-geometry source (Yingxia verbatim)
     /// — the artwork overlay lands here while a panel is open.
     private func header(compact: Bool) -> some View {
-        HStack(spacing: 14) {
+        // Spacing 12 (was 14): the menu label is a 44pt hit
+        // frame now (Jack 2026-12-20), circle still 40pt.
+        HStack(spacing: 12) {
             if compact {
                 Color.clear.frame(width: 64, height: 64)
                     .matchedGeometryEffect(id: "cover", in: cover)
@@ -645,7 +648,6 @@ struct NowPlayingView: View {
             // tappable (explicit content shape). The 40pt
             // frame below sizes the menu in this header.
             moreMenu(labelStyle: .standard(compact: compact)).equatable()
-                .frame(width: 40, height: 40)
         }
         .padding(.bottom, compact ? 14 : 0)
     }
@@ -2174,19 +2176,28 @@ struct NowPlayingMoreMenu: View, Equatable {
                 .font(.system(size: compact ? 20 : 22, weight: .bold))
                 .frame(width: 40, height: 40)
                 .background(.white.opacity(0.16), in: Circle())
-                // Yingxia makes the whole round button
-                // tappable with an explicit content shape.
-                .contentShape(.rect)
+                // Jack 2026-12-20: every skin's top-row menu
+                // answers over 44pt; the circle stays 40pt.
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         case .glass:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-                .frame(width: 34, height: 34).contentShape(.rect)
+                .frame(width: 34, height: 34)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         case .studio:
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
-                .frame(width: 36, height: 36).contentShape(.rect)
+                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         case .turntable:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-                .frame(width: 40, height: 40).contentShape(.rect)
-        case .coda, .codaBar:
+                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        case .coda:
+            Image(systemName: "ellipsis").font(.title3.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        case .codaBar:
             // Primary, not white: the 简约 skin forces a dark
             // environment (primary = white there), the wide
             // bar follows the theme (primary = dark on light).

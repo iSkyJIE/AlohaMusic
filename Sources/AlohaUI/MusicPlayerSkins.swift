@@ -395,8 +395,10 @@ struct GlassSkinView: View {
                     .simultaneousGesture(SpatialTapGesture().onEnded { ripple(at: $0.location) })
                     .offset(x: card.minX, y: card.minY)
                     topBar
-                        .padding(.horizontal, 16)
-                        .padding(.top, insets.top + 6)
+                        // 44pt hit frames: 2pt less padding keeps the
+                        // 40pt circles where they were.
+                        .padding(.horizontal, 14)
+                        .padding(.top, insets.top + 4)
                 }
                 .frame(width: canvas.width, height: canvas.height)
                 // (1.0.81) The scene draws from the cached song's
@@ -497,14 +499,16 @@ struct GlassSkinView: View {
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .glassSurface(.regular, in: Circle())
-                    .contentShape(Circle())
+                    // Jack 2026-12-20: 44pt hit area, 40pt circle unchanged.
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L.string("player.close"))
             Spacer()
             GlassRoutePicker()
-                .frame(width: 40, height: 40)
-                .glassSurface(.regular, in: Circle())
+                .frame(width: 44, height: 44)
+                .background { Color.clear.frame(width: 40, height: 40).glassSurface(.regular, in: Circle()) }
                 .accessibilityLabel(L.string("nowplaying.airPlay"))
         }
         .foregroundStyle(.white)
@@ -552,7 +556,10 @@ struct GlassSkinView: View {
                 // a content shape out here never widened it.
                 menu.equatable()
                     .glassInk(ink)
-                    .offset(y: -8)
+                    // Label hit frame is 44pt (Jack 2026-12-20);
+                    // keep the row 34pt tall and the glyph put.
+                    .frame(height: 34)
+                    .offset(x: 5, y: -8)
             }
             Text(player.currentTrack?.title ?? "")
                 .font(.system(size: 26, weight: .bold))
@@ -809,6 +816,9 @@ struct LikeCurrentButton<Plate: View>: View {
     let player: PlayerViewModel
     var size: CGFloat = 15
     var frame: CGFloat = 30
+    /// Tap area when larger than the plate (Jack 2026-12-20:
+    /// studio header knobs answer over 44pt, plate stays 36pt).
+    var hitFrame: CGFloat? = nil
     var on: Color = Color(red: 0.95, green: 0.38, blue: 0.42)
     var off: Color = .secondary
     @ViewBuilder var plate: () -> Plate
@@ -823,7 +833,8 @@ struct LikeCurrentButton<Plate: View>: View {
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: frame, height: frame)
                     .background { plate() }
-                    .contentShape(Circle())
+                    .frame(width: hitFrame ?? frame, height: hitFrame ?? frame)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L.string(liked ? "favorites.unlike" : "favorites.like"))
@@ -1013,7 +1024,10 @@ struct StudioSkinView: View {
     /// Close, the song, AirPlay, Up Next and the song's menu
     /// (Yingxia's `MusicStudioPhone.header`).
     private var header: some View {
-        HStack(spacing: 10) {
+        // Spacing 2 (was 10): every knob now sits in a 44pt hit
+        // frame (Jack 2026-12-20), so the row keeps its width and
+        // the 36pt knobs keep their pitch.
+        HStack(spacing: 2) {
             knobButton(systemName: "chevron.down") {
                 player.closeNowPlaying()
             }
@@ -1028,11 +1042,11 @@ struct StudioSkinView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            LikeCurrentButton(player: player, size: 14, frame: 36, on: studioRed, off: ink) {
+            LikeCurrentButton(player: player, size: 14, frame: 36, hitFrame: 44, on: studioRed, off: ink) {
                 StudioKnobView(diameter: 36)
             }
             StudioRoutePickerView()
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .background { StudioKnobView(diameter: 36) }
             knobButton(systemName: "list.bullet") {
                 showingQueue.toggle()
@@ -1043,8 +1057,9 @@ struct StudioSkinView: View {
             }
             // The passed-in menu in its 36pt knob, like the other knobs on this row (Yingxia's
             // `moreMenu`, built once by the parent).
-            // (1.0.112) The tap area is the label's own 36pt
-            // frame (see `NowPlayingMoreMenu.label`).
+            // (1.0.112) The tap area is the label's own frame
+            // (see `NowPlayingMoreMenu.label`); 44pt since
+            // Jack 2026-12-20, knob still 36pt.
             menu.equatable()
                 .background { StudioKnobView(diameter: 36) }
         }
@@ -1065,7 +1080,8 @@ struct StudioSkinView: View {
                 .foregroundStyle(ink)
                 .frame(width: 36, height: 36)
                 .background { StudioKnobView(diameter: 36) }
-                .contentShape(Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -2204,13 +2220,17 @@ struct TurntableSkinView: View {
     /// (the toggle glyphs sit in 32pt frames). Padding horizontal
     /// wide ? 12 : 18, top wide ? 4 : 8.
     private func phoneHeader(wide: Bool) -> some View {
-        HStack(spacing: 12) {
+        // Spacing 0 (was 12): every header button now sits in a
+        // 44pt hit frame (Jack 2026-12-20), circles unchanged,
+        // pitch kept.
+        HStack(spacing: 0) {
             Button { player.closeNowPlaying() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 17, weight: .semibold))
                     .frame(width: 40, height: 40)
                     .glassSurface(.regular, in: Circle())
-                    .contentShape(Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L.string("player.close"))
@@ -2221,15 +2241,16 @@ struct TurntableSkinView: View {
             headerToggleButton(symbol: panelState == "records" ? "square.stack.3d.down.forward.fill" : "square.stack.3d.down.forward", label: L.string("turntable.panel.rack"), isSelected: panelState == "records") {
                 withAnimation { panelState = panelState == "records" ? "deck" : "records" }
             }
-            deckButton(size: 16).frame(width: 40, height: 40).glassSurface(.regular, in: Circle())
+            deckButton(size: 16)
+                .frame(width: 44, height: 44)
+                .background { Color.clear.frame(width: 40, height: 40).glassSurface(.regular, in: Circle()) }
             // The passed-in menu (Yingxia's `moreMenu`),
             // built once by the parent.
             menu.equatable()
-                .frame(width: 40, height: 40)
-                .glassSurface(.regular, in: Circle())
+                .background { Color.clear.frame(width: 40, height: 40).glassSurface(.regular, in: Circle()) }
         }
-        .padding(.horizontal, wide ? 12 : 18)
-        .padding(.top, wide ? 4 : 8)
+        .padding(.horizontal, wide ? 10 : 16)
+        .padding(.top, wide ? 2 : 6)
     }
 
     /// Yingxia's shared small header button: the glyph at
@@ -2240,10 +2261,11 @@ struct TurntableSkinView: View {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .medium))
                 .frame(width: 32, height: 32)
-                .contentShape(.rect)
+                .background { Color.clear.frame(width: 32, height: 32).glassSurface(.regular, in: Circle()) }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .glassSurface(.regular, in: Circle())
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -2261,7 +2283,7 @@ struct TurntableSkinView: View {
             .pickerStyle(.inline)
         } label: {
             Image(systemName: "record.circle")
-                .font(.system(size: size, weight: .medium)).frame(width: size * 2, height: size * 2).contentShape(.rect)
+                .font(.system(size: size, weight: .medium)).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .accessibilityLabel(L.string("turntable.deck"))
