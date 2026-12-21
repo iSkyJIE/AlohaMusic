@@ -1126,8 +1126,8 @@ struct CodaPlayerSkinView: View {
             Color.clear.frame(height: plan.topPadding)
             // Jack 2026-12-21: the height-limited cover is
             // narrower than the controls, so centre it in the
-            // left column (controls width, 16pt each side)
-            // instead of pinning it to the leading edge.
+            // controls width instead of pinning it to the
+            // leading edge.
             landscapeArtwork(size: plan.coverSize)
                 .accessibilityIdentifier("splitPlayerArtwork")
                 .frame(width: controlsWidth, alignment: .center)
@@ -1180,7 +1180,11 @@ struct CodaPlayerSkinView: View {
                 .accessibilityIdentifier("splitPlayerLeftFooter")
             }
         }
-        .padding(.leading, 8)
+        // Jack 2026-12-21: the left column sat too close to
+        // the edge; its leading margin matches the right
+        // column's trailing horizontalInset (24pt), so the
+        // two outer margins align.
+        .padding(.leading, plan.geometry.horizontalInset)
         .frame(width: columnWidth, alignment: .leading)
     }
 
@@ -4785,15 +4789,16 @@ private struct AlohaSplitColumnPlan: Equatable {
         self.footerGap = (compact ? 8 : Self.minimumFooterGap) + remaining * 0.5
         self.showsVolume = !compact
         self.showsLeftFooter = true
-        // Compact controls span the left column, wider than
-        // the height-limited cover; otherwise they match it.
-        // Jack 2026-12-21: controls span the left column
-        // (8pt each side, Jack 2026-12-21 left expand)
-        // in every landscape; progress,
-        // transport and footer share this width instead of
-        // the narrower height-limited cover width, and the
-        // cover centres within it.
-        self.controlsWidthValue = max(0, half - 16)
+        // Jack 2026-12-21: controls span the left column in
+        // every landscape; progress, transport and footer
+        // share this width instead of the narrower
+        // height-limited cover width, and the cover centres
+        // within it. The leading margin matches the right
+        // column's trailing inset (geometry.horizontalInset,
+        // 24pt) so the outer margins align, keeping the 8pt
+        // gap to the divider.
+        self.controlsWidthValue = max(
+            0, half - min(half * 0.5, 24) - 8)
     }
 }
 
