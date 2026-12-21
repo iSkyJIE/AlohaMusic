@@ -22,7 +22,9 @@
 </p>
 <p align="center"><sub>The 9 in-app icon sets</sub></p>
 
-## Screenshots
+## Music, Recommend, Explore — find the next song.
+
+The Music page is Yingxia's catalog: charts, recommended playlists and new releases in horizontal shelves, with a My Library group gathering Liked, playlists, podcasts and MV. Switch to the Immersive style and Recommend / Explore take on Coda's look — big cards, two-row playlists, covers never cropped.
 
 <p align="center">
   <img src="docs/images/screenshots/music.jpg" width="260" alt="Music">
@@ -30,23 +32,19 @@
   <img src="docs/images/screenshots/explore.jpg" width="260" alt="Explore">
 </p>
 
+## Albums and playlists, each with its own face.
+
+The page tint comes from the cover — dark playlists stay quiet, bright albums glow. Cover, track count and duration sit in one place, ready to play or collect; Daily Picks changes its face every day.
+
 <p align="center">
   <img src="docs/images/screenshots/playlist.jpg" width="260" alt="Playlist">
   <img src="docs/images/screenshots/album.jpg" width="260" alt="Album">
   <img src="docs/images/screenshots/daily.jpg" width="260" alt="Daily recommendations">
 </p>
 
-<p align="center">
-  <img src="docs/images/screenshots/sources.jpg" width="260" alt="Sources & Accounts">
-  <img src="docs/images/screenshots/settings.jpg" width="260" alt="Settings">
-  <img src="docs/images/screenshots/report.jpg" width="260" alt="Listening report">
-</p>
+## Five players, five moods.
 
-<p align="center">
-  <img src="docs/images/screenshots/appearance.jpg" width="260" alt="Appearance & tab bar">
-  <img src="docs/images/screenshots/themes.jpg" width="260" alt="Color themes">
-  <img src="docs/images/screenshots/tabbar.jpg" width="260" alt="Edit tab bar">
-</p>
+The minimal player takes its color from the cover, the background flowing slowly with the music while lyrics light up word by word; the vinyl and white-vinyl players set the record spinning; the card player stays clean; the classic player goes big on the cover, quality badge in plain sight.
 
 <p align="center">
   <img src="docs/images/screenshots/player-minimal.jpg" width="260" alt="Minimal player">
@@ -57,13 +55,11 @@
 <p align="center">
   <img src="docs/images/screenshots/player-card.jpg" width="260" alt="Card player">
   <img src="docs/images/screenshots/player-classic.jpg" width="260" alt="Classic player">
-  <img src="docs/images/screenshots/more.jpg" width="260" alt="More">
 </p>
 
-<p align="center">
-  <img src="docs/images/screenshots/playback.jpg" width="260" alt="Playback settings">
-  <img src="docs/images/screenshots/loading.jpg" width="260" alt="Loading animation">
-</p>
+## Turn it sideways, flip through covers.
+
+In landscape, Daily Picks and the music library become a Cover Flow with reflections — slide past each cover, and the one resting in the center is the next song.
 
 <p align="center">
   <img src="docs/images/screenshots/coverflow.jpg" width="820" alt="Cover Flow in landscape">
@@ -73,17 +69,49 @@
   <img src="docs/images/screenshots/coverflow-library.jpg" width="820" alt="Library Cover Flow in landscape">
 </p>
 
-<p align="center">
-  <img src="docs/images/screenshots/wide-recommend.jpg" width="820" alt="Recommend in landscape">
-</p>
+## Unfold the inner screen, get the wide bar.
+
+On the iPhone Duo's expanded inner screen, the bottom becomes a wide bar: an adaptive capsule player, lyrics and play-queue panels switching in place, and a queue you can drag to reorder. In split screen, the bar follows the window size.
 
 <p align="center">
   <img src="docs/images/screenshots/wide-music.jpg" width="820" alt="Music in landscape">
 </p>
 
 <p align="center">
+  <img src="docs/images/screenshots/wide-recommend.jpg" width="820" alt="Recommend in landscape">
+</p>
+
+<p align="center">
   <img src="docs/images/screenshots/wide-queue.jpg" width="820" alt="Play queue in landscape">
 </p>
+
+## Sources & Accounts, and your listening report.
+
+Add sources and sign in under Sources & Accounts, where cloud drives, servers and local files live too. The listening report tallies time and favorites by week, month or year and makes share cards; the two styles switch with one tap in Settings.
+
+<p align="center">
+  <img src="docs/images/screenshots/sources.jpg" width="260" alt="Sources & Accounts">
+  <img src="docs/images/screenshots/report.jpg" width="260" alt="Listening report">
+  <img src="docs/images/screenshots/settings.jpg" width="260" alt="Settings">
+</p>
+
+## Appearance, your call.
+
+20 color themes run through the whole app and apply the moment you tap; edit which tabs show and their order, and keep the start page, loading-animation patterns and playback settings close at hand. The More page gathers Recommend, Explore, the listening report and the music library.
+
+<p align="center">
+  <img src="docs/images/screenshots/appearance.jpg" width="260" alt="Appearance & tab bar">
+  <img src="docs/images/screenshots/themes.jpg" width="260" alt="Color themes">
+  <img src="docs/images/screenshots/tabbar.jpg" width="260" alt="Edit tab bar">
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshots/playback.jpg" width="260" alt="Playback settings">
+  <img src="docs/images/screenshots/loading.jpg" width="260" alt="Loading animation">
+  <img src="docs/images/screenshots/more.jpg" width="260" alt="More">
+</p>
+
+---
 
 ## What is Aloha
 

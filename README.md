@@ -22,7 +22,9 @@
 </p>
 <p align="center"><sub>应用内可选的 9 套图标</sub></p>
 
-## 界面
+## 音乐、推荐、探索——发现下一首。
+
+音乐页是映匣的目录：排行榜、推荐歌单、新碟上架横向成排，「我的资料库」把喜欢、歌单、播客、MV 收进一组。切到沉浸风格，推荐与探索换上 Coda 的样子，大卡片、双排歌单，封面不裁切。
 
 <p align="center">
   <img src="docs/images/screenshots/music.jpg" width="260" alt="音乐">
@@ -30,23 +32,19 @@
   <img src="docs/images/screenshots/explore.jpg" width="260" alt="探索">
 </p>
 
+## 专辑与歌单，各有各的样子。
+
+页面底色取自封面，深色歌单沉静，浅色专辑明亮。封面、曲目数与时长安放在同一处，一键播放或收藏；每日推荐每天换一副面孔。
+
 <p align="center">
   <img src="docs/images/screenshots/playlist.jpg" width="260" alt="歌单详情">
   <img src="docs/images/screenshots/album.jpg" width="260" alt="专辑详情">
   <img src="docs/images/screenshots/daily.jpg" width="260" alt="每日推荐">
 </p>
 
-<p align="center">
-  <img src="docs/images/screenshots/sources.jpg" width="260" alt="来源与账号">
-  <img src="docs/images/screenshots/settings.jpg" width="260" alt="设置">
-  <img src="docs/images/screenshots/report.jpg" width="260" alt="听歌报告">
-</p>
+## 五套播放器，换一种心情。
 
-<p align="center">
-  <img src="docs/images/screenshots/appearance.jpg" width="260" alt="外观与标签栏">
-  <img src="docs/images/screenshots/themes.jpg" width="260" alt="配色主题">
-  <img src="docs/images/screenshots/tabbar.jpg" width="260" alt="编辑标签栏">
-</p>
+简约播放器从封面取色，背景随旋律缓缓流动，歌词逐字走；唱机与白色唱机让唱片转起来；卡片干净利落；经典大封面，音质徽章一眼可见。
 
 <p align="center">
   <img src="docs/images/screenshots/player-minimal.jpg" width="260" alt="简约播放器">
@@ -57,20 +55,26 @@
 <p align="center">
   <img src="docs/images/screenshots/player-card.jpg" width="260" alt="卡片播放器">
   <img src="docs/images/screenshots/player-classic.jpg" width="260" alt="经典播放器">
-  <img src="docs/images/screenshots/more.jpg" width="260" alt="更多">
+</p>
+
+## 横过来，翻一翻封面。
+
+横屏时，每日推荐与音乐库变成带倒影的 Cover Flow，滑过每张封面，停在中央的那张就是下一首。
+
+<p align="center">
+  <img src="docs/images/screenshots/coverflow.jpg" width="820" alt="Cover Flow 横屏">
 </p>
 
 <p align="center">
-  <img src="docs/images/screenshots/playback.jpg" width="260" alt="播放设置">
-  <img src="docs/images/screenshots/loading.jpg" width="260" alt="加载动画">
+  <img src="docs/images/screenshots/coverflow-library.jpg" width="820" alt="音乐库 Cover Flow 横屏">
 </p>
 
-<p align="center">
-  <img src="docs/images/screenshots/coverflow.jpg" width="820" alt="Cover Flow 横屏宽屏">
-</p>
+## 展开内屏，宽屏底栏。
+
+iPhone Duo 展开内屏，底部换上宽屏底栏：自适应胶囊播放器，歌词与播放队列面板原地切换，队列可拖拽排序。分屏时按窗口大小自动换形态。
 
 <p align="center">
-  <img src="docs/images/screenshots/coverflow-library.jpg" width="820" alt="音乐库 Cover Flow 横屏宽屏">
+  <img src="docs/images/screenshots/wide-music.jpg" width="820" alt="音乐横屏宽屏">
 </p>
 
 <p align="center">
@@ -78,12 +82,36 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/screenshots/wide-music.jpg" width="820" alt="音乐横屏宽屏">
+  <img src="docs/images/screenshots/wide-queue.jpg" width="820" alt="播放队列横屏宽屏">
+</p>
+
+## 来源与账号，听歌报告。
+
+在「来源与账号」里添加来源、登录账号，网盘、服务器与本地文件都在这里。听歌报告按周、月、年统计时长与常听，可生成分享卡片；设置里两种风格一键切换。
+
+<p align="center">
+  <img src="docs/images/screenshots/sources.jpg" width="260" alt="来源与账号">
+  <img src="docs/images/screenshots/report.jpg" width="260" alt="听歌报告">
+  <img src="docs/images/screenshots/settings.jpg" width="260" alt="设置">
+</p>
+
+## 外观，随你定。
+
+20 套配色主题全应用统一，点选即时生效；标签栏可编辑显示与顺序，启动页面、加载动画图案、播放设置都在手边。「更多」页收纳推荐、探索、听歌报告与音乐库。
+
+<p align="center">
+  <img src="docs/images/screenshots/appearance.jpg" width="260" alt="外观与标签栏">
+  <img src="docs/images/screenshots/themes.jpg" width="260" alt="配色主题">
+  <img src="docs/images/screenshots/tabbar.jpg" width="260" alt="编辑标签栏">
 </p>
 
 <p align="center">
-  <img src="docs/images/screenshots/wide-queue.jpg" width="820" alt="播放队列横屏宽屏">
+  <img src="docs/images/screenshots/playback.jpg" width="260" alt="播放设置">
+  <img src="docs/images/screenshots/loading.jpg" width="260" alt="加载动画">
+  <img src="docs/images/screenshots/more.jpg" width="260" alt="更多">
 </p>
+
+---
 
 ## Aloha 是什么
 
