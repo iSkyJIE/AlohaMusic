@@ -153,6 +153,26 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Short spec for a tier row title (Coda unifiedTitle,
+    /// Models.swift:864-878: name + bitrate/spec only).
+    /// The long `detail` is the slider stop's label
+    /// (SettingsManager.swift:166-177), never a row title:
+    /// 母带 · 母带音质，没有时取最好的一档 wrapped the row
+    /// (Jack 2026-12-21).
+    var rowSpec: String? {
+        switch self {
+        case .standard: return "128 kbps"
+        case .higher: return "192 kbps"
+        case .exhigh: return "320 kbps"
+        case .lossless: return "16 bit / 44.1 kHz"
+        case .hires, .master: return "24 bit"
+        case .highest: return nil
+        }
+    }
+    var rowTitle: String {
+        rowSpec.map { "\(title) · \($0)" } ?? title
+    }
+
     /// What the resolver is asked for at this stop.
     var preference: MusicQualityPreference {
         switch self {
@@ -4133,7 +4153,7 @@ public final class PlayerViewModel {
         // only groups with no plugin table probe below.
         var tableDone: Set<String> = []
         let tableGroups = groups
-        let tables = await withTaskGroup(
+        await withTaskGroup(
             of: (Int, String, [AlohaExpectedQualityLevel]).self
         ) { group in
             for (index, entry) in tableGroups.enumerated() {
@@ -4161,23 +4181,27 @@ public final class PlayerViewModel {
                     }
                 }
             }
-            var out: [(Int, String, [AlohaExpectedQualityLevel])] = []
-            for await triple in group { out.append(triple) }
-            return out
-        }
-        guard platformTierTrackID == track.videoId else { return }
-        for (index, provider, levels) in tables where !levels.isEmpty {
-            let entry = groups[index]
-            tableDone.insert("\(entry.platform.rawValue)|\(entry.songID)")
-            for level in levels {
-                let answer = PlatformTierAnswer(
-                    provider: provider, platform: entry.platform,
-                    songID: entry.songID, level: level)
-                if !platformTierAnswers.contains(where: { $0.id == answer.id }) {
-                    platformTierAnswers.append(answer)
+            // Publish each platform's table the moment it
+            // lands (Coda loadPlatforms, PlaybackSourcePicker
+            // .swift:368-390): collecting every table first
+            // left the sheet blank until the slowest plugin
+            // answered (Jack 2026-12-21).
+            for await (index, provider, levels) in group
+            where !levels.isEmpty {
+                guard platformTierTrackID == track.videoId else { continue }
+                let entry = tableGroups[index]
+                tableDone.insert("\(entry.platform.rawValue)|\(entry.songID)")
+                for level in levels {
+                    let answer = PlatformTierAnswer(
+                        provider: provider, platform: entry.platform,
+                        songID: entry.songID, level: level)
+                    if !platformTierAnswers.contains(where: { $0.id == answer.id }) {
+                        platformTierAnswers.append(answer)
+                    }
                 }
             }
         }
+        guard platformTierTrackID == track.videoId else { return }
         // The playing channel first in its group, so the
         // playing tier is confirmed before the rest.
         let playingProvider = channelAttempts.first {

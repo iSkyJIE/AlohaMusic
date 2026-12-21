@@ -8498,7 +8498,11 @@ struct AlohaSourcePickerSheet: View {
                 // platform for its profile on open (Coda
                 // loads membership with the page).
                 Task { await accounts.refreshProfiles() }
-                await player.refreshLocalCopies()
+                // Local copies load beside the catalogue,
+                // not before it (Coda separate .task,
+                // PlaybackSourcePicker.swift:145-147):
+                // tiers list at once, 本地 joins when ready.
+                Task { await player.refreshLocalCopies() }
                 await player.loadOfficialChannels()
                 await player.loadPlatformCatalogue()
                 while !Task.isCancelled {
@@ -8553,7 +8557,7 @@ struct AlohaSourcePickerSheet: View {
                     let current = player.isPlayingLocal(copy)
                     Button { if !current { player.chooseLocal(copy) } } label: {
                         AlohaSourceOptionLabel(
-                            title: copy.level?.title ?? L.string("coda.sourcePicker.local"),
+                            title: copy.level?.rowTitle ?? L.string("coda.sourcePicker.local"),
                             detail: [L.string(copy.isCached
                                 ? "coda.sourcePicker.cached" : "coda.sourcePicker.downloaded"),
                                 copy.formatLabel,
@@ -9026,7 +9030,7 @@ struct AlohaSourcePickerSheet: View {
                                  platform: row.platform, songID: row.songID)
         } label: {
             AlohaSourceOptionLabel(
-                title: row.level.map { "\($0.title) · \($0.detail)" } ?? "",
+                title: row.level?.rowTitle ?? "",
                 detail: rowDetail(row, isCurrent: isCurrent),
                 isAvailable: row.isPlayable || isCurrent,
                 isBest: isBest, isCurrent: isCurrent,
