@@ -3986,10 +3986,9 @@ struct HistoryAllView: View {
     /// Coda header play / row tap queues the displayed list
     /// (LibraryPages.swift:74-76, MusicTrackPanel context
     /// .recents :98-104); classic keeps one-track play.
-    private func playDisplayed(from index: Int) {
+    private var displayedPlaylist: SavedPlaylist {
         let tracks = displayedTracks
-        guard tracks.indices.contains(index) else { return }
-        let playlist = SavedPlaylist(
+        return SavedPlaylist(
             playlistId: "history",
             title: L.string("history.title"),
             sourceInput: "",
@@ -3997,7 +3996,26 @@ struct HistoryAllView: View {
             tracks: tracks,
             source: tracks.first?.source
         )
-        viewModel.player.play(playlist: playlist, at: index)
+    }
+
+    /// AlbumPlay pause detection (Jack 2026-12-20): the
+    /// capsule shows Pause only while this exact list is
+    /// the queue and playing.
+    private var isThisListQueue: Bool {
+        viewModel.player.isCurrentQueue(
+            trackIDs: displayedTracks.map(\.videoId))
+    }
+
+    private func playDisplayed(from index: Int) {
+        guard displayedTracks.indices.contains(index) else { return }
+        viewModel.player.play(playlist: displayedPlaylist, at: index)
+    }
+
+    /// Shuffle round button left of Play (Jack 2026-12-20,
+    /// recents only): whole list shuffled, first random.
+    private func playShuffledDisplayed() {
+        guard !displayedTracks.isEmpty else { return }
+        viewModel.player.playShuffled(playlist: displayedPlaylist)
     }
 
     private var immersiveBody: some View {
@@ -4039,7 +4057,18 @@ struct HistoryAllView: View {
             searchPlaceholderKey: "tracklist.searchSongs",
             searchDisabled: !isLoaded,
             canPlay: !displayedTracks.isEmpty,
-            onPlay: { playDisplayed(from: 0) },
+            showsPause: isThisListQueue && viewModel.player.isPlaying,
+            onPlay: {
+                if isThisListQueue {
+                    viewModel.player.togglePlayPause()
+                } else {
+                    playDisplayed(from: 0)
+                }
+            },
+            leadingIcon: "shuffle",
+            leadingAccessibilityLabel: L.string("collection.shuffle"),
+            leadingDisabled: displayedTracks.isEmpty,
+            onLeading: { playShuffledDisplayed() },
             accent: .primary
         ) {
             AlohaCollectionSortMenu(sort: $sortOrder)

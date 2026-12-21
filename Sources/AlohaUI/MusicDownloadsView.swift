@@ -231,6 +231,10 @@ struct AlohaDownloadedView: View {
 
     private var displayedTracks: [PlaylistTrack] { displayed.map { playlistTrack(for: $0) } }
 
+    private var isThisListQueue: Bool {
+        player.isCurrentQueue(trackIDs: displayedTracks.map(\.videoId))
+    }
+
     var body: some View {
         // SongCollectionSplitPage phone form: one scroll,
         // header above the tracks (同最近播放沉浸).
@@ -321,7 +325,14 @@ struct AlohaDownloadedView: View {
             filter: $filter,
             searchPlaceholderKey: "tracklist.searchSongs",
             canPlay: !displayed.isEmpty,
-            onPlay: { player.playLocalTracks(displayedTracks, at: 0) },
+            showsPause: isThisListQueue && player.isPlaying,
+            onPlay: {
+                if isThisListQueue {
+                    player.togglePlayPause()
+                } else {
+                    player.playLocalTracks(displayedTracks, at: 0)
+                }
+            },
             leadingIcon: "arrow.down.circle",
             leadingBadge: pendingCount,
             leadingBadgeColor: viewModel.settingsStore.settings.themeAccent,
@@ -1223,6 +1234,10 @@ private struct MusicDownloadedCollectionView: View {
         }
     }
 
+    private var isThisListQueue: Bool {
+        player.isCurrentQueue(trackIDs: displayedTracks.map(\.videoId))
+    }
+
     /// The songs still on their way — Yingxia `:195`:
     /// `items.filter(\.isPending)`.
     private var pendingItems: [PendingDownload] {
@@ -1249,7 +1264,14 @@ private struct MusicDownloadedCollectionView: View {
                             // 614-617, DownloadedMusicView
                             // .swift:34).
                             canPlay: !displayedTracks.isEmpty,
-                            onPlay: { player.playLocalTracks(displayedTracks, at: 0) },
+                            showsPause: isThisListQueue && player.isPlaying,
+                            onPlay: {
+                                if isThisListQueue {
+                                    player.togglePlayPause()
+                                } else {
+                                    player.playLocalTracks(displayedTracks, at: 0)
+                                }
+                            },
                             accent: .primary
                         ) {
                             // Coda downloaded collection:

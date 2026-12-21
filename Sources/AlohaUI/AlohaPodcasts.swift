@@ -2129,6 +2129,13 @@ struct PodcastShowView: View {
         return ref.showID == episode.showID && ref.episodeID == episode.id
     }
 
+    /// Pause detection: an episode of this show is current.
+    private var isThisShowCurrent: Bool {
+        guard let track = viewModel.player.currentTrack,
+              let ref = AlohaPodcastPlayback.ref(for: track) else { return false }
+        return ref.showID == show.id
+    }
+
     // MARK: 沉浸 header(Coda collection header,同既有沉浸详情页)
 
     private var immersiveHeader: some View {
@@ -2149,7 +2156,14 @@ struct PodcastShowView: View {
                     else { store.subscribe(show) }
                 },
                 canPlay: nextEpisode != nil,
-                onPlay: { playNext() },
+                showsPause: isThisShowCurrent && viewModel.player.isPlaying,
+                onPlay: {
+                    if isThisShowCurrent {
+                        viewModel.player.togglePlayPause()
+                    } else {
+                        playNext()
+                    }
+                },
                 accent: .primary
             ) {
                 Button {

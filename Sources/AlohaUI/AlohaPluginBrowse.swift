@@ -7025,6 +7025,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var leadingBadge = 0
     var leadingBadgeColor: Color = .primary
     var leadingAccessibilityLabel: String? = nil
+    var leadingDisabled = false
     var onLeading: () -> Void = {}
     var showsActions = true
     let accent: Color
@@ -7208,8 +7209,10 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                         }
                 }
                 .buttonStyle(.plain)
+                .disabled(leadingDisabled)
+                .opacity(leadingDisabled ? 0.4 : 1)
                 .accessibilityLabel(leadingAccessibilityLabel ?? "")
-                .accessibilityIdentifier("download-tasks")
+                .accessibilityIdentifier(leadingIcon == "shuffle" ? "shuffle-play" : "download-tasks")
             }
 
             Button { onPlay() } label: {

@@ -116,7 +116,14 @@ struct MusicArtistView: View {
                     canSave: true,
                     onToggleSaved: { toggleFollow() },
                     canPlay: !songs.isEmpty,
-                    onPlay: { playSongs(from: 0) },
+                    showsPause: isThisListQueue && viewModel.player.isPlaying,
+                    onPlay: {
+                        if isThisListQueue {
+                            viewModel.player.togglePlayPause()
+                        } else {
+                            playSongs(from: 0)
+                        }
+                    },
                     accent: .primary
                 ) {
                     Button {
@@ -778,6 +785,10 @@ struct MusicArtistView: View {
     }
 
     // MARK: Play
+
+    private var isThisListQueue: Bool {
+        viewModel.player.isCurrentQueue(trackIDs: songs.map(\.videoId))
+    }
 
     private func playSongs(from index: Int) {
         guard !songs.isEmpty else { return }
