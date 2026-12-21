@@ -1053,9 +1053,9 @@ struct StudioSkinView: View {
     private func portraitContent(_ size: CGSize) -> some View {
         let scale = min(1.15, size.width / Self.designWidth, size.height / Self.designHeight)
         return VStack(spacing: 0) {
-            header
+            header(hit: 44, spacing: 2)
             StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
-                .padding(.top, 14)
+                .padding(.top, 6)
             timeRow()
                 .padding(.top, 12)
             StudioWaveformView(player: player)
@@ -1097,7 +1097,7 @@ struct StudioSkinView: View {
             HStack(alignment: .top, spacing: 64) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: Self.wideDeck)
                 VStack(spacing: 0) {
-                    header
+                    header(hit: 52, spacing: 8)
                     timeRow(size: 100)
                         .padding(.top, 12)
                     StudioWaveformView(player: player)
@@ -1122,11 +1122,13 @@ struct StudioSkinView: View {
 
     /// Close, the song, AirPlay, Up Next and the song's menu
     /// (Yingxia's `MusicStudioPhone.header`).
-    private var header: some View {
-        // Spacing 2 (was 10): every knob now sits in a 44pt hit
-        // frame (Jack 2026-12-20), so the row keeps its width and
-        // the 36pt knobs keep their pitch.
-        HStack(spacing: 2) {
+    private func header(hit: CGFloat, spacing: CGFloat) -> some View {
+        // Portrait: 44pt hit frames, spacing 2, so the title
+        // keeps its width. Wide/landscape (Jack 2026-12-21:
+        // the top-right row was still hard to tap): the right
+        // knobs answer over 52pt with 8pt between hit frames;
+        // the 36pt knobs themselves are unchanged.
+        HStack(spacing: spacing) {
             knobButton(systemName: "chevron.down") {
                 player.closeNowPlaying()
             }
@@ -1141,13 +1143,13 @@ struct StudioSkinView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            LikeCurrentButton(player: player, size: 14, frame: 36, hitFrame: 44, on: studioAccent, off: ink) {
+            LikeCurrentButton(player: player, size: 14, frame: 36, hitFrame: hit, on: studioAccent, off: ink) {
                 StudioKnobView(diameter: 36)
             }
             StudioRoutePickerView(accent: studioAccent)
-                .frame(width: 44, height: 44)
+                .frame(width: hit, height: hit)
                 .background { StudioKnobView(diameter: 36) }
-            knobButton(systemName: "list.bullet") {
+            knobButton(systemName: "list.bullet", hit: hit) {
                 showingQueue.toggle()
             }
             .accessibilityLabel(L.string("nowplaying.upNext"))
@@ -1157,12 +1159,12 @@ struct StudioSkinView: View {
             // The passed-in menu in its 36pt knob, like the other knobs on this row (Yingxia's
             // `moreMenu`, built once by the parent).
             // (1.0.112) The tap area is the label's own frame
-            // (see `NowPlayingMoreMenu.label`); 44pt since
-            // Jack 2026-12-20, knob still 36pt.
+            // (see `NowPlayingMoreMenu.label`); 52pt since
+            // Jack 2026-12-21, knob still 36pt.
             menu.equatable()
                 .background { StudioKnobView(diameter: 36) }
         }
-        .frame(height: 40)
+        .frame(height: max(hit, 52))
     }
 
     private var studioSubtitle: String {
@@ -1172,14 +1174,14 @@ struct StudioSkinView: View {
         return parts.joined(separator: " — ")
     }
 
-    private func knobButton(systemName: String, action: @escaping () -> Void) -> some View {
+    private func knobButton(systemName: String, hit: CGFloat = 44, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(ink)
                 .frame(width: 36, height: 36)
                 .background { StudioKnobView(diameter: 36) }
-                .frame(width: 44, height: 44)
+                .frame(width: hit, height: hit)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

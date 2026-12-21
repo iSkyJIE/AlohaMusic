@@ -2213,9 +2213,12 @@ struct NowPlayingMoreMenu: View, Equatable {
                 .frame(width: 34, height: 34)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         case .studio:
+            // 52pt tap area (Jack 2026-12-21: studio's
+            // top-right row was still hard to tap); the
+            // skin's knob stays 36pt.
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
                 .frame(width: 36, height: 36)
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+                .frame(width: 52, height: 52).contentShape(Rectangle())
         case .turntable:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 40, height: 40)
