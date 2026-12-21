@@ -99,9 +99,11 @@
 //
 // - Fluid Metal backdrop: NowPlayingFluidBackground.swift
 //   (motion model, shader, preparation, texture cache, frame
-//   producer, native view) ported below; bands rest at zero
-//   (Aloha has no spectrum tap on this path), which the shader
-//   defines as the original artwork flow.
+//   producer, native view) ported below; bands/onsets fed
+//   from the song's audio tap (AlohaFluidSpectrum in
+//   MusicAudioTap.swift, Coda AudioSpectrum.swift), resting
+//   at zero on untappable HLS, which the shader defines as
+//   the original artwork flow.
 // - Comments panel: SongCommentsColumn.swift + store/model
 //   (SongCommentsStore.swift, SongComment.swift,
 //   SongCommentSources.swift) over the plugin
@@ -183,14 +185,13 @@
 // the "…" menu's tint / dark scheme / immersiveMoreMenu id
 // (NowPlayingView.swift:1633-1643) live in
 // NowPlayingMoreMenu (NowPlayingView.swift, Aloha tree),
-// outside this file. No audio-reactive spectrum
-// bands/onsets in the fluid backdrop (flow + cover crossfade
-// only); LyricsRomaji / LyricsTiming* assets are not in
+// outside this file. LyricsRomaji / LyricsTiming* assets are not in
 // Aloha (SF glyphs at the same sizes; romaji button
 // omitted with its data); no
 // handoff / FM / AutoMix (Aloha has no
 // beat-matched hand-over or transition status; its crossfade
-// is the sound setting); lyrics use
+// is the sound setting); fluid bands rest on HLS (AVPlayer
+// runs no tap there, Coda's deck always has PCM); lyrics use
 // Coda's column (AppleMusicLyricsColumn.swift, audited
 // against Wow-CaiCai/Coda 0.1.7) with its MeloX cascade,
 // scroll tracking and karaoke glyph renderer over Aloha's
@@ -648,6 +649,18 @@ struct CodaPlayerSkinView: View {
                              colors: colors, playing: player.isPlaying)
             .ignoresSafeArea()
             .task(id: player.currentCoverURL) { await loadArtwork() }
+            // Music-reactive bands only while this skin is on
+            // screen (Coda sampling gate, PlayerService.swift:
+            // 1223-1225); Reduce Motion keeps the tap off.
+            .onAppear {
+                MusicSoundController.shared.setFluidSpectrumWanted(!reduceMotion)
+            }
+            .onDisappear {
+                MusicSoundController.shared.setFluidSpectrumWanted(false)
+            }
+            .onChange(of: reduceMotion) { _, reduced in
+                MusicSoundController.shared.setFluidSpectrumWanted(!reduced)
+            }
     }
 
     private func loadArtwork() async {
@@ -7527,7 +7540,8 @@ private struct AlohaCodaQueueItem: Identifiable {
 }
 
 // MARK: - Fluid background (NowPlayingFluidBackground.swift, iOS only;
-// spectrum bands rest at zero — no tap on Aloha's playback path)
+// spectrum bands/onsets from AlohaFluidSpectrum over the
+// song's audio tap; zero on untappable HLS)
 
 struct AlohaFluidBackground: View {
     let artwork: UIImage?
@@ -8113,8 +8127,10 @@ final class AlohaFluidNativeView: UIView {
 
     @objc private func suspendRendering() {
         link?.invalidate(); link = nil; lastTime = nil
+        AlohaFluidSpectrum.shared.setSampling(false)
     }
     @objc private func resumeRendering() {
+        AlohaFluidSpectrum.shared.setSampling(true)
         lastTime = nil; updateLink(); drawFrame()
     }
 
@@ -8213,8 +8229,18 @@ final class AlohaFluidNativeView: UIView {
         let delta = min(now - lastTime, 0.1)
         self.lastTime = now
         dark += (targetDark - dark) * Float(1 - exp(-delta / 0.25))
-        // No spectrum tap: bands/onsets rest at zero, flow runs.
-        motion.advance(delta: delta, levels: [], flowing: running)
+        // Coda step (NowPlayingFluidBackground.swift:773-782):
+        // live tap levels/onsets drive energy/pulse/spot
+        // levels; paused or untappable (HLS) rests at zero
+        // and the flow holds / time-flows as before.
+        let spectrum = AlohaFluidSpectrum.shared.snapshot()
+        let live = running && spectrum.live
+        motion.advance(delta: delta,
+                       levels: live ? spectrum.levels
+                                    : [Double](repeating: 0, count: FluidBackgroundMotion.bandCount),
+                       bassOnset: live ? spectrum.bassOnset : 0,
+                       melodyOnset: live ? spectrum.melodyOnset : 0,
+                       flowing: running)
         drawFrame()
         updateLink()
     }

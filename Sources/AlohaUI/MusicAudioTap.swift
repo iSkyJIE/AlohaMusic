@@ -7,10 +7,11 @@
 // anything. It lives in the plugin layer (AVFoundation /
 // MediaToolbox), where Yingxia keeps it in TVCore. The level
 // listener (`MusicAudioListener`, the Studio skin's wave in
-// Yingxia) is ported with it; Aloha's Studio wave does not read
-// it yet — that wiring is not part of this version's scope and
-// is stated as a gap, not invented around.
+// Yingxia) is ported with it; Aloha's fluid player backdrop
+// reads it through `AlohaFluidSpectrum` below (Jack
+// 2026-12-20).
 
+import Accelerate
 import AVFoundation
 import Foundation
 import MediaToolbox
@@ -245,5 +246,313 @@ public final class MusicAudioTap: @unchecked Sendable {
         guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first, let mix = audioMix(for: track) else { return false }
         item.audioMix = mix
         return true
+    }
+}
+// MARK: - Fluid backdrop spectrum (Coda AudioSpectrum.swift)
+//
+// Coda's minimal-player backdrop is driven by real audio:
+// `AudioSpectrum` (Sources/Coda/Core/Player/
+// AudioSpectrum.swift:12-133) receives decoded PCM from the
+// deck's frame filter (`AudioPlaybackDeck.swift:116`
+// `player.frameFiltering.add(entry: "coda.spectrum")`, sink
+// wired in `PlayerService.swift:1992`), FFTs it in
+// `SpectrumStore` (:191-618: 1024 Hann, 4 bar bands + 6
+// background bands :377-398, adaptive dB windows, spectral-
+// flux onset detectors :136-159, bass = band 0, melody =
+// bands 1-2 :570-572, peak mailbox :162-189), and the fluid
+// view reads 6 background levels + bass/melody onsets per
+// frame (`NowPlayingFluidBackground.swift:773-782`).
+// Sampling stops while nothing can see it
+// (`PlayerService.swift:1223-1225`).
+//
+// Aloha's playback is AVPlayer, so the PCM comes from the
+// existing `MusicAudioTap` listener channel instead — the
+// same tap EQ/AutoMix ride, put on only while the fluid
+// skin is visible (MusicSoundController.setFluidSpectrum-
+// Wanted) and never deferring play. HLS items cannot be
+// tapped (`MusicAudioTap.install`): no samples arrive, the
+// snapshot stays not-live, and the backdrop falls back to
+// its time-only flow, as Coda's untappable state does.
+// Heat: non-overlapping 1024-sample blocks (half Coda's
+// 512 hop, ~47 FFT/s at 48 kHz, fewer at Hi-Res rates),
+// analysis only while wanted and foregrounded, backdrop
+// still 30 fps.
+
+/// Band levels + onsets for the fluid backdrop, fed by the
+/// current song's tap listener. Audio thread writes, main
+/// thread snapshots; published values sit behind a lock the
+/// audio side only ever tries, never waits on.
+public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
+    public static let shared = AlohaFluidSpectrum()
+
+    public struct Snapshot {
+        public var levels: [Double]
+        public var bassOnset: Double
+        public var melodyOnset: Double
+        public var live: Bool
+    }
+
+    private struct Published {
+        var levels = [Float](repeating: 0, count: 6)
+        var bass: Float = 0
+        var melody: Float = 0
+        var stamp: Double = 0
+    }
+    private let published = OSAllocatedUnfairLock(initialState: Published())
+    /// Wanted = fluid skin visible; sampling = app foregrounded.
+    private let gates = OSAllocatedUnfairLock(initialState: (wanted: false, sampling: true))
+
+    func setWanted(_ wanted: Bool) {
+        gates.withLock { $0.wanted = wanted }
+        if !wanted { reset() }
+    }
+    func setSampling(_ sampling: Bool) { gates.withLock { $0.sampling = sampling } }
+    private var enabled: Bool {
+        gates.withLockIfAvailable { $0.wanted && $0.sampling } ?? false
+    }
+
+    /// Latest 6 background levels and the onset peaks since
+    /// the last snapshot (Coda `backgroundLevel`/`takeOnsets`,
+    /// AudioSpectrum.swift:62-73). Not live when no tap sample
+    /// has arrived recently (HLS, paused long, no tap).
+    public func snapshot() -> Snapshot {
+        let now = Self.uptime()
+        return published.withLock { state in
+            let live = state.stamp > 0 && now - state.stamp < 0.3
+            let snap = Snapshot(levels: live ? state.levels.map(Double.init)
+                                             : [Double](repeating: 0, count: 6),
+                                bassOnset: live ? Double(state.bass) : 0,
+                                melodyOnset: live ? Double(state.melody) : 0,
+                                live: live)
+            state.bass = 0
+            state.melody = 0
+            return snap
+        }
+    }
+
+    func reset() {
+        published.withLock { $0 = Published() }
+        stateLock.withLock { resetState() }
+    }
+
+    private static func uptime() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+    }
+
+    // MARK: Analysis state (audio thread; reset under lock)
+
+    private let stateLock = OSAllocatedUnfairLock(initialState: 0)
+    private static let fftSize = 1024
+    private static let binCount = fftSize / 2
+    /// Coda band edges + dB windows (AudioSpectrum.swift:386-398):
+    /// 4 onset bands, then the 6 background bands.
+    private static let bandEdges: [(low: Float, high: Float, floorDB: Float, ceilingDB: Float)] = [
+        (60, 250, -44, -20), (250, 800, -46, -26),
+        (800, 2_500, -62, -36), (2_500, 8_000, -72, -50),
+        (40, 120, -44, -18), (120, 300, -44, -20),
+        (300, 800, -46, -26), (800, 2_000, -60, -34),
+        (2_000, 5_000, -68, -44), (5_000, 12_000, -76, -54),
+    ]
+    private var sampleRate = 44_100.0
+    private var channelCount = 2
+    private var interleaved = true
+    private var ring = [Float](repeating: 0, count: fftSize)
+    private var ringFill = 0
+    private var blockSkip = 1
+    private var blockCounter = 0
+    private var window = [Float](repeating: 0, count: fftSize)
+    private var mono = [Float](repeating: 0, count: fftSize)
+    private var realp = [Float](repeating: 0, count: binCount)
+    private var imagp = [Float](repeating: 0, count: binCount)
+    private var magnitudes = [Float](repeating: 0, count: binCount)
+    private var previous = [Float](repeating: 0, count: binCount)
+    private var compressed = [Float](repeating: 0, count: binCount)
+    private var levels = [Float](repeating: 0, count: 10)
+    private var binLo = [Int](repeating: 1, count: 10)
+    private var binHi = [Int](repeating: 1, count: 10)
+    private var windowHiDB = [Float](repeating: 0, count: 10)
+    private var windowLoDB = [Float](repeating: 0, count: 10)
+    private var detectors = [OnsetDetector](repeating: OnsetDetector(), count: 4)
+    private var pendingBass: Float = 0
+    private var pendingMelody: Float = 0
+    private let fftSetup = vDSP_create_fftsetup(vDSP_Length(10), FFTRadix(kFFTRadix2))
+
+    /// Spectral-flux onset detector (Coda
+    /// `SpectrumOnsetDetector`, AudioSpectrum.swift:138-159).
+    private struct OnsetDetector {
+        var average: Float = 0
+        var deviation: Float = 0
+        var cooldown: Float = 0
+        var primed = false
+        mutating func advance(flux: Float, audible: Bool, delta: Float) -> Float {
+            cooldown = max(0, cooldown - delta)
+            guard primed else { primed = true; average = flux; return 0 }
+            let threshold = max(0.012, average + deviation * 1.5)
+            let onset = audible && cooldown == 0 && flux > threshold
+                ? min(1, (flux - threshold) / max(0.05, threshold * 2)) : 0
+            let coefficient = 1 - expf(-delta / 0.45)
+            deviation += (abs(flux - average) - deviation) * coefficient
+            average += (flux - average) * coefficient
+            if onset > 0 { cooldown = 0.08 }
+            return onset
+        }
+    }
+
+    private init() {
+        vDSP_hann_window(&window, vDSP_Length(Self.fftSize), Int32(vDSP_HANN_NORM))
+        resetState()
+    }
+
+    private func resetState() {
+        ringFill = 0
+        blockCounter = 0
+        previous = [Float](repeating: 0, count: Self.binCount)
+        levels = [Float](repeating: 0, count: 10)
+        detectors = [OnsetDetector](repeating: OnsetDetector(), count: 4)
+        pendingBass = 0
+        pendingMelody = 0
+        let binWidth = Float(sampleRate) / Float(Self.fftSize)
+        for i in 0..<10 {
+            let band = Self.bandEdges[i]
+            binLo[i] = max(1, Int(band.low / binWidth))
+            binHi[i] = min(Self.binCount - 1, Int(band.high / binWidth))
+            windowHiDB[i] = band.ceilingDB
+            windowLoDB[i] = band.floorDB
+        }
+    }
+
+    public func prepare(_ format: AudioStreamBasicDescription) {
+        stateLock.withLock { _ in
+            sampleRate = format.mSampleRate > 0 ? format.mSampleRate : 44_100
+            channelCount = max(1, Int(format.mChannelsPerFrame))
+            interleaved = (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
+            blockSkip = sampleRate > 60_000 ? max(1, Int((sampleRate / 48_000).rounded())) : 1
+            resetState()
+        }
+    }
+
+    public func add(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int, start: Double) {
+        guard enabled, frames > 0 else { return }
+        let abl = UnsafeMutableAudioBufferListPointer(list)
+        guard let first = abl.first, let raw = first.mData else { return }
+        let src = raw.bindMemory(to: Float.self,
+                                 capacity: Int(first.mDataByteSize) / MemoryLayout<Float>.size)
+        let floatCount = Int(first.mDataByteSize) / MemoryLayout<Float>.size
+        let right = abl.count > 1 ? abl[1] : nil
+        let rightSamples = right?.mData?.assumingMemoryBound(to: Float.self)
+        let rightCount = right.map { Int($0.mDataByteSize) / MemoryLayout<Float>.size } ?? 0
+        // Try-only lock, no allocation: a contended buffer is
+        // dropped, the next one lands ~20 ms later.
+        stateLock.withLockIfAvailable { _ in
+            let available = interleaved && channelCount > 1
+                ? min(frames, floatCount / channelCount) : min(frames, floatCount)
+            guard available > 0 else { return }
+            for frame in 0..<available {
+                var value: Float
+                if interleaved && channelCount > 1 {
+                    value = (src[frame * channelCount] + src[frame * channelCount + 1]) * 0.5
+                } else if let rightSamples, frame < rightCount {
+                    value = (src[frame] + rightSamples[frame]) * 0.5
+                } else {
+                    value = src[frame]
+                }
+                ring[ringFill] = value.isFinite ? value : 0
+                ringFill += 1
+                if ringFill == Self.fftSize {
+                    ringFill = 0
+                    blockCounter += 1
+                    if blockCounter >= blockSkip {
+                        blockCounter = 0
+                        analyze()
+                    }
+                }
+            }
+        }
+    }
+
+    /// One FFT over `ring`, folded into levels/onsets (Coda
+    /// `SpectrumStore.analyze`, AudioSpectrum.swift:520-618).
+    private func analyze() {
+        guard let fftSetup else { return }
+        let n = Self.fftSize
+        vDSP_vmul(ring, 1, window, 1, &mono, 1, vDSP_Length(n))
+        realp.withUnsafeMutableBufferPointer { realBuffer in
+            imagp.withUnsafeMutableBufferPointer { imagBuffer in
+                var split = DSPSplitComplex(realp: realBuffer.baseAddress!,
+                                            imagp: imagBuffer.baseAddress!)
+                mono.withMemoryRebound(to: DSPComplex.self, capacity: n / 2) { ptr in
+                    vDSP_ctoz(ptr, 2, &split, 1, vDSP_Length(n / 2))
+                }
+                vDSP_fft_zrip(fftSetup, &split, 1, vDSP_Length(10), FFTDirection(FFT_FORWARD))
+                magnitudes.withUnsafeMutableBufferPointer { magBuffer in
+                    var splitOut = DSPSplitComplex(realp: realBuffer.baseAddress!,
+                                                   imagp: imagBuffer.baseAddress!)
+                    vDSP_zvabs(&splitOut, 1, magBuffer.baseAddress!, 1, vDSP_Length(Self.binCount))
+                }
+            }
+        }
+        var scale: Float = 1.0 / Float(2 * n)
+        vDSP_vsmul(magnitudes, 1, &scale, &magnitudes, 1, vDSP_Length(Self.binCount))
+        var gain: Float = 1000
+        vDSP_vsmul(magnitudes, 1, &gain, &compressed, 1, vDSP_Length(Self.binCount))
+        var binCount = Int32(Self.binCount)
+        vvlog1pf(&compressed, compressed, &binCount)
+
+        let dt = Float(n * blockSkip) / Float(sampleRate)
+        let attack = 1 - expf(-dt / 0.03)
+        let release = 1 - expf(-dt / 0.16)
+        let relax = 1.0 * dt
+        let riseCoefficient = 1 - expf(-dt / 0.15)
+        let fallCoefficient = 1 - expf(-dt / 0.5)
+        pendingBass *= expf(-dt / 0.15)
+        pendingMelody *= expf(-dt / 0.15)
+        var sawSignal = false
+        for i in 0..<10 {
+            let lo = binLo[i], hi = binHi[i]
+            guard hi >= lo else { continue }
+            var sum: Float = 0
+            for bin in lo...hi { sum += magnitudes[bin] }
+            let mean = sum / Float(hi - lo + 1)
+            if mean > 1e-7 { sawSignal = true }
+            let db = 20 * log10f(max(mean, 1e-9))
+            if i < 4 {
+                var flux: Float = 0
+                for bin in lo...hi { flux += max(0, compressed[bin] - previous[bin]) }
+                flux /= Float(hi - lo + 1)
+                let onset = detectors[i].advance(flux: flux, audible: db > -70, delta: dt)
+                if i == 0 { pendingBass = max(pendingBass, onset) }
+                if i == 1 || i == 2 { pendingMelody = max(pendingMelody, onset) }
+            }
+            var hiDB = windowHiDB[i], loDB = windowLoDB[i]
+            if db > -95 {
+                if db > hiDB { hiDB += (db - hiDB) * riseCoefficient } else { hiDB -= relax }
+                if db < loDB { loDB += (db - loDB) * fallCoefficient } else { loDB += relax }
+                if hiDB - loDB > 42 { loDB = hiDB - 42 }
+                if hiDB - loDB < 6 {
+                    let mid = (hiDB + loDB) * 0.5
+                    hiDB = mid + 3
+                    loDB = mid - 3
+                }
+            }
+            windowHiDB[i] = hiDB
+            windowLoDB[i] = loDB
+            var target: Float = 0
+            if hiDB > -70 {
+                target = min(max((db - loDB) / (hiDB - loDB), 0), 1)
+            }
+            let coefficient = target > levels[i] ? attack : release
+            levels[i] += (target - levels[i]) * coefficient
+        }
+        for bin in 0..<Self.binCount { previous[bin] = compressed[bin] }
+        let background = Array(levels[4..<10])
+        let bass = pendingBass, melody = pendingMelody
+        let publishedNow = published.withLockIfAvailable { state -> Bool in
+            state.levels = background
+            state.bass = max(state.bass, bass)
+            state.melody = max(state.melody, melody)
+            if sawSignal { state.stamp = Self.uptime() }
+            return true
+        } ?? false
+        if publishedNow { pendingBass = 0; pendingMelody = 0 }
     }
 }
