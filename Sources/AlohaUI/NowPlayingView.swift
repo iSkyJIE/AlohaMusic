@@ -75,6 +75,27 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
+/// The appearance Studio follows, resolved explicitly
+/// (Jack 2026-12-20: light system, Studio still dark).
+/// `preferredColorScheme(nil)` does not undo the `.dark`
+/// the other skins force on this same cover — switching
+/// style inside the cover left the hosting traits dark,
+/// so StudioPalette's dynamic colours all resolved dark.
+/// Resolve the same way the app root does (Custom's
+/// scheme, else the appearance pick, else the system)
+/// and hand Studio the concrete scheme.
+enum StudioAppearance {
+    static func resolved(settings: PluginSettings) -> ColorScheme {
+        if let custom = settings.customScheme { return custom }
+        switch UserDefaults.standard.string(forKey: "aloha.appearance") {
+        case "light": return .light
+        case "dark": return .dark
+        default:
+            return UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        }
+    }
+}
+
 struct NowPlayingView: View {
     let player: PlayerViewModel
     /// The home view model (1.0.114), for the menu's Add to
@@ -188,7 +209,11 @@ struct NowPlayingView: View {
         // Studio follows the appearance (Yingxia 1.8.52,
         // `MusicNowPlayingScreen.swift:39-42`: the forced
         // `.light` is gone); the other skins stay dark.
-        .preferredColorScheme(player.presentedStyle == .studio ? nil : .dark)
+        // Explicit, not nil: nil left the cover's traits
+        // dark after a style switch (Jack 2026-12-20).
+        .preferredColorScheme(player.presentedStyle == .studio
+            ? StudioAppearance.resolved(settings: viewModel.settingsStore.settings)
+            : .dark)
         .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
         .onAppear {
@@ -952,7 +977,7 @@ struct NowPlayingOpening: View {
                     .ignoresSafeArea()
             }
             if needsWait && phaseStore.phase != .open {
-                NowPlayingWait(player: player, tint: averageColor.color)
+                NowPlayingWait(player: player, tint: averageColor.color, settings: viewModel.settingsStore.settings)
             }
             if !needsWait || phaseStore.phase != .opening {
                 NowPlayingView(player: player, viewModel: viewModel)
@@ -990,11 +1015,12 @@ struct NowPlayingOpening: View {
 private struct NowPlayingWait: View {
     let player: PlayerViewModel
     let tint: Color
+    let settings: PluginSettings
     @Environment(\.colorScheme) private var scheme
 
     /// Studio's ground is light only in the light appearance
     /// (Yingxia 1.8.52, `MusicNowPlayingScreen.swift:789-816`).
-    private var light: Bool { player.presentedStyle == .studio && scheme == .light }
+    private var light: Bool { player.presentedStyle == .studio && StudioAppearance.resolved(settings: settings) == .light }
 
     var body: some View {
         ZStack {
@@ -1010,7 +1036,9 @@ private struct NowPlayingWait: View {
                 BreathingField(pattern: .current).ignoresSafeArea()
             }
         }
-        .preferredColorScheme(player.presentedStyle == .studio ? nil : .dark)
+        .preferredColorScheme(player.presentedStyle == .studio
+            ? StudioAppearance.resolved(settings: settings)
+            : .dark)
         .accessibilityElement()
         .accessibilityLabel(L.string("nowplaying.playingNow"))
     }
