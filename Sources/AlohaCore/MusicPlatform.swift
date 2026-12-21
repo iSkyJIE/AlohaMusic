@@ -114,15 +114,33 @@ public enum MusicQualityPreference: String, Codable, Sendable, CaseIterable {
     case losslessOnly
     /// 320 kbps audio, lossy.
     case high
+    /// 192 kbps audio (Coda PlaybackQualityLevel.higher,
+    /// SettingsManager.swift:149-189): channels are asked
+    /// for their high tier, ranking picks the stream
+    /// nearest 192k.
+    case higher
     /// 128 kbps audio, lossy and the lightest on data.
     case standard
+    /// Hi-Res: lossless above CD depth/rate first
+    /// (Coda .hires).
+    case hires
+    /// Master first, best tier below it otherwise
+    /// (Coda .jymaster).
+    case master
+    /// Always the highest tier on offer (Coda
+    /// alwaysHighestAudioQuality).
+    case highest
+    /// Spatial mix first (Coda preferSpatialAudio,
+    /// PlaybackSourceResolver.swift:126-133), else the
+    /// expected tier.
+    case spatial
 
     /// The tier every channel is asked for (Yingxia
     /// `MusicQualityPreference.requested`).
     public var requested: MusicAudioQuality {
         switch self {
-        case .losslessPreferred, .losslessOnly: return .lossless
-        case .high: return .high
+        case .losslessPreferred, .losslessOnly, .hires, .master, .highest, .spatial: return .lossless
+        case .high, .higher: return .high
         case .standard: return .standard
         }
     }

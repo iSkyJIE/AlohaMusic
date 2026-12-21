@@ -1027,8 +1027,8 @@ public actor SourceResolver {
     private static func usable(_ found: [Found], for preference: MusicQualityPreference) -> [Found] {
         switch preference {
         case .losslessOnly: return found.filter(\.probe.format.isLossless)
-        case .losslessPreferred: return found
-        case .high, .standard:
+        case .losslessPreferred, .hires, .master, .highest, .spatial: return found
+        case .high, .higher, .standard:
             let lossy = found.filter { !$0.probe.format.isLossless }
             return lossy.isEmpty ? found : lossy
         }
@@ -1042,6 +1042,22 @@ public actor SourceResolver {
             let format = found.probe.format
             let complete = found.probe.completeness == .complete ? 0 : 1
             switch preference {
+            case .hires, .master, .highest, .spatial:
+                // Coda preference() (PlaybackSourcePicker
+                // .swift:551-569): master/effect/spatial
+                // share the top rank; spatial wins that
+                // rank only when preferred, else master.
+                let claim = (found.stream.claimedQuality ?? "").lowercased()
+                let isSpatial = claim.contains("sky") || claim.contains("spatial")
+                    || claim.contains("atmos") || claim.contains("dolby") || claim.contains("全景")
+                let isMaster = claim.contains("master") || claim.contains("母带")
+                let top: Int
+                if preference == .spatial { top = isSpatial ? 0 : isMaster ? 1 : 2 }
+                else if preference == .master { top = isMaster ? 0 : isSpatial ? 2 : 1 }
+                else { top = isMaster ? 0 : isSpatial ? 2 : 1 }
+                return [complete, format.isLossless ? 0 : 1, top,
+                        -(format.bitDepth ?? 0), -(format.sampleRate ?? 0),
+                        -(format.bitrate ?? 0), found.order]
             case .losslessPreferred, .losslessOnly:
                 // A marked source's complete lossy stream ranks
                 // with lossless at its play-order place under
@@ -1062,6 +1078,13 @@ public actor SourceResolver {
             case .high:
                 return [complete, format.isLossless ? 1 : 0,
                         -(format.bitrate ?? 0), -(format.sampleRate ?? 0), found.order]
+            case .higher:
+                // Nearest 192k, at-or-below first (Coda
+                // preferredSongURL best at or below tier).
+                let rate = format.bitrate ?? 0
+                return [complete, format.isLossless ? 1 : 0,
+                        rate == 0 ? 2 : rate <= 192 ? 0 : 1,
+                        rate <= 192 ? -rate : rate, found.order]
             case .standard:
                 // The lightest stream wins, and one whose rate the
                 // header stated beats an unknown one.
