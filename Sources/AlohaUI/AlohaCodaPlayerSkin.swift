@@ -1112,8 +1112,13 @@ struct CodaPlayerSkinView: View {
         let metadataScale = max(plan.scale, 0.85) * metadataHeight / 56
         return VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: plan.topPadding)
+            // Jack 2026-12-21: the height-limited cover is
+            // narrower than the controls, so centre it in the
+            // left column (controls width, 16pt each side)
+            // instead of pinning it to the leading edge.
             landscapeArtwork(size: plan.coverSize)
                 .accessibilityIdentifier("splitPlayerArtwork")
+                .frame(width: controlsWidth, alignment: .center)
                 .padding(.bottom, plan.artworkGap)
             VStack(spacing: 0) {
                 trackInfoRow(width: controlsWidth,
@@ -4762,10 +4767,10 @@ private struct AlohaSplitColumnPlan: Equatable {
         // Compact controls span the left column, wider than
         // the height-limited cover; otherwise they match it.
         // Jack 2026-12-21: controls span the left column
-        // (16pt each side) in every landscape, aligned with
-        // the cover's leading edge; progress, transport and
-        // footer share this width instead of the narrower
-        // height-limited cover width.
+        // (16pt each side) in every landscape; progress,
+        // transport and footer share this width instead of
+        // the narrower height-limited cover width, and the
+        // cover centres within it.
         self.controlsWidthValue = max(0, half - 32)
     }
 }
