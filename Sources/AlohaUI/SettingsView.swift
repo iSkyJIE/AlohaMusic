@@ -1306,9 +1306,10 @@ struct SettingsView: View {
 
     private var audioQualitySection: some View {
         Section {
-            // Jack 2026-12-19 linkage: changing 音质 also
-            // moves both 音源优选 sliders (through the
-            // player's linked setter; written directly
+            // Jack 2026-12-21 linkage: changing 音质 moves
+            // only the current network's 音源优选 slider
+            // (Wi-Fi/cellular independent; through the
+            // player's linked setter, written directly
             // when no player is threaded through).
             Picker(L.string("settings.audioQuality"), selection: Binding(
                 get: { settingsStore.settings.audioQuality },
@@ -1316,14 +1317,23 @@ struct SettingsView: View {
                     if let sourcePickerPlayer {
                         sourcePickerPlayer.defaultAudioQuality = quality
                     } else {
+                        let metered = MusicNetworkPath.shared.expensive
+                        let otherKey = metered
+                            ? "settings.wifiPlaybackQuality"
+                            : "settings.cellularPlaybackQuality"
+                        if UserDefaults.standard.string(forKey: otherKey) == nil {
+                            UserDefaults.standard.set(
+                                AlohaExpectedQualityLevel.level(
+                                    for: settingsStore.settings.audioQuality).rawValue,
+                                forKey: otherKey)
+                        }
                         settingsStore.settings.audioQuality = quality
                         let level = AlohaExpectedQualityLevel.level(for: quality)
                         UserDefaults.standard.set(
                             level.rawValue,
-                            forKey: "settings.wifiPlaybackQuality")
-                        UserDefaults.standard.set(
-                            level.rawValue,
-                            forKey: "settings.cellularPlaybackQuality")
+                            forKey: metered
+                                ? "settings.cellularPlaybackQuality"
+                                : "settings.wifiPlaybackQuality")
                     }
                 }
             )) {

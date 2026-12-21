@@ -177,10 +177,10 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The slider stop a settings tier shows as (Jack
-    /// 2026-12-19 linkage): changing 音质 moves both
-    /// 音源优选 sliders to this stop, so the two surfaces
-    /// always agree. 高 shows as 极高 and both lossless
+    /// The slider stop a settings tier shows as: changing
+    /// 音质 moves the current network's 音源优选 slider
+    /// to this stop (Jack 2026-12-21; the other network
+    /// is independent). 高 shows as 极高 and both lossless
     /// tiers as 无损, matching `shownLevel` in the picker.
     static func level(for quality: AudioQualityPreference) -> AlohaExpectedQualityLevel {
         switch quality {
@@ -3807,36 +3807,49 @@ public final class PlayerViewModel {
 
     /// The default audio quality (Settings › Audio Quality), for
     /// the More menu's Default Quality picker. Setting it also
-    /// moves both 音源优选 sliders to the matching stop (Jack
-    /// 2026-12-19: 音质 and 音源优选 are linked — adjusting
-    /// either adjusts the other, so neither can silently
-    /// override the other any more).
+    /// moves the current network's 音源优选 slider to the
+    /// matching stop (Jack 2026-12-21: 音质 links only with
+    /// the current network's slider — Wi-Fi and cellular are
+    /// independent and never move each other).
     var defaultAudioQuality: AudioQualityPreference {
         get { settingsStore?.settings.audioQuality ?? .losslessFirst }
         set {
+            materializeOtherExpectedQualitySlider(
+                thanMetered: usesCellularQuality)
             settingsStore?.settings.audioQuality = newValue
-            syncExpectedQualitySliders(
-                to: AlohaExpectedQualityLevel.level(for: newValue))
+            writeExpectedQualitySlider(
+                AlohaExpectedQualityLevel.level(for: newValue),
+                metered: usesCellularQuality)
         }
     }
 
-    /// Write both network slider stops at once (the linkage
-    /// above): the Wi-Fi and cellular sliders always show
-    /// the same stop as each other and as 音质.
-    func syncExpectedQualitySliders(to level: AlohaExpectedQualityLevel) {
+    /// Write one network's slider stop only; the other
+    /// network's stop is untouched (Jack 2026-12-21).
+    func writeExpectedQualitySlider(_ level: AlohaExpectedQualityLevel,
+                                    metered: Bool) {
         UserDefaults.standard.set(level.rawValue,
-                                  forKey: "settings.wifiPlaybackQuality")
-        UserDefaults.standard.set(level.rawValue,
-                                  forKey: "settings.cellularPlaybackQuality")
+            forKey: metered ? "settings.cellularPlaybackQuality"
+                            : "settings.wifiPlaybackQuality")
+    }
+
+    /// Pin the other network's slider at the stop it
+    /// currently shows when it has no stored stop yet, so
+    /// changing this network (or 音质) cannot move it
+    /// through the picker's settings-tier fallback.
+    func materializeOtherExpectedQualitySlider(thanMetered metered: Bool) {
+        guard expectedQuality(metered: !metered) == nil else { return }
+        writeExpectedQualitySlider(
+            AlohaExpectedQualityLevel.level(for: defaultAudioQuality),
+            metered: !metered)
     }
 
     // MARK: Expected quality (Coda 音源优选 sliders)
     //
     // Persisted under Coda's own keys
     // (SettingsManager.swift:215-219): the Wi-Fi and cellular
-    // stops and the spatial-audio preference. Linked with
-    // 音质 since Jack 2026-12-19: adjusting either surface
-    // writes both stops and the settings tier together.
+    // stops and the spatial-audio preference. The two
+    // stops are independent (Jack 2026-12-21); only the
+    // current network's stop links with 音质.
 
     /// Whether the current network is metered, so the cellular
     /// slider applies (Coda `usesCellularQuality`): an
@@ -3855,17 +3868,21 @@ public final class PlayerViewModel {
         expectedQuality(metered: usesCellularQuality)
     }
 
-    /// Store a slider stop. Either slider also moves the
-    /// other slider and becomes the settings tier (Jack
-    /// 2026-12-19 linkage), so 音质 and 音源优选 always
-    /// agree whichever surface was adjusted; the caller
-    /// moves the playing song. The settings tier is written
-    /// directly, not through `defaultAudioQuality`, so a
-    /// 母带/Hi-Res stop keeps its own display instead of
-    /// collapsing to 无损.
+    /// Store a slider stop for that network only: the
+    /// other network's slider never moves (Jack
+    /// 2026-12-21). Only the current network's slider
+    /// also becomes the settings tier 音质; adjusting
+    /// the other network leaves 音质 alone. The caller
+    /// moves the playing song. The settings tier is
+    /// written directly, not through
+    /// `defaultAudioQuality`, so a 母带/Hi-Res stop keeps
+    /// its own display instead of collapsing to 无损.
     func setExpectedQuality(_ level: AlohaExpectedQualityLevel, metered: Bool) {
-        syncExpectedQualitySliders(to: level)
-        settingsStore?.settings.audioQuality = level.audioQualityPreference
+        materializeOtherExpectedQualitySlider(thanMetered: metered)
+        writeExpectedQualitySlider(level, metered: metered)
+        if metered == usesCellularQuality {
+            settingsStore?.settings.audioQuality = level.audioQualityPreference
+        }
     }
 
     /// 优先全景声 (Coda `settings.preferSpatialAudio`):
