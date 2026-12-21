@@ -2130,3 +2130,7 @@
 "coda.sourcePicker.customNotLoaded" = "Not loaded yet; loads when queried";
 "coda.sourcePicker.bestFooterCustom" = "Compares local files, each enabled platform and queried custom-source results and switches to the highest quality one, for this song only. Local files win ties. Custom sources are not asked automatically; tap Query Rest to fill them in.";
 "coda.sourcePicker.currentWarning" = "This file measures about %2$d kbps, below its named %@ quality.";
+"coda.sourcePicker.queryRestHelp" = "Query custom sources with no result yet; each platform stops at the first usable quality";
+"coda.sourcePicker.officialNoQuality" = "No playable quality from the official source";
+"coda.sourcePicker.unknownQuality" = "Unknown quality";
+"coda.sourcePicker.belowTier" = "Actually %@, below the named %@ quality.";

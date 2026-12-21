@@ -8393,6 +8393,20 @@ private struct AlohaQualityWaveMark: Shape {
 /// (loadPlatformCatalogue), so a platform lists
 /// 标准/极高/无损/… rows only where a channel really
 /// answered that tier, like Coda's Apple Music table.
+/// Whole page re-audited item by item against Coda
+/// (Jack 2026-12-21 完全一样): parallel loads
+/// (:145-147), dismiss on track change (:150-152),
+/// 查询其余 disabled/help (:119-127), best over
+/// local+platforms+queried custom (:537-601),
+/// current description (:520-534), row details
+/// （期望音质 own section only, 正在播放 platform,
+/// 已缓存 mark, :241-360), custom rows
+/// (DownloadSourcePicker.swift:110-145). Data gaps
+/// Aloha cannot fill are stated in the report, not
+/// invented: no restricted-tier rows (channels
+/// answer one stream, no permission table), no
+/// sky/effect tiers, membership name is 会员/非会员
+/// (plugin reports vipType only).
 struct AlohaSourcePickerSheet: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
@@ -8408,12 +8422,22 @@ struct AlohaSourcePickerSheet: View {
     /// Bumped on a slider commit so the stored stops redraw.
     @State private var qualityRevision = 0
     @State private var sourceMode: AlohaPlaybackSourceMode
+    /// Custom row answers: "ok:<claim>" / "err:<reason>"
+    /// (Coda DownloadCandidateResult found/failed).
     @State private var queriedCustom: [String: String] = [:]
     @State private var queryingCustom: Set<String> = []
     @State private var isQueryingRest = false
+    @State private var queryRestTask: Task<Void, Never>?
+    /// Coda localLoaded (:31, :145-147): best compares
+    /// only once the local copies are in.
+    @State private var localLoaded = false
+    /// The song the sheet opened for (Coda track, :13);
+    /// playback moving on dismisses it (:150-152).
+    private let openedTrackID: String?
 
     init(player: PlayerViewModel) {
         self.player = player
+        self.openedTrackID = player.currentTrack?.videoId
         _preferSpatialAudio = State(initialValue: player.preferSpatialAudio)
         _usesCellular = State(initialValue: player.usesCellularQuality)
         _sourceMode = State(initialValue: player.playbackSourceMode)
@@ -8467,18 +8491,36 @@ struct AlohaSourcePickerSheet: View {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             isQueryingRest = true
-                            Task {
+                            queryRestTask = Task {
                                 let rows = player.customSourceSections.flatMap(\.rows)
                                     .filter { queriedCustom[$0.id] == nil }
-                                await player.queryRemainingCustomRows(rows)
-                                for row in rows { queriedCustom[row.id] = queriedCustom[row.id] ?? "" }
+                                // Per-row answers land in the
+                                // rows (Coda search.start());
+                                // a platform stops once one
+                                // tier answers.
+                                var satisfied: Set<String> = []
+                                for row in rows {
+                                    if Task.isCancelled { break }
+                                    let key = "\(row.provider)|\(row.platform.rawValue)"
+                                    if satisfied.contains(key) { continue }
+                                    queryingCustom.insert(row.id)
+                                    do {
+                                        let claim = try await player.queryCustomRow(row)
+                                        queriedCustom[row.id] = "ok:" + (claim ?? "")
+                                        satisfied.insert(key)
+                                    } catch {
+                                        queriedCustom[row.id] = "err:" + error.localizedDescription
+                                    }
+                                    queryingCustom.remove(row.id)
+                                }
                                 isQueryingRest = false
                             }
                         } label: {
                             Label(L.string("coda.sourcePicker.queryRest"),
                                   systemImage: "magnifyingglass")
                         }
-                        .disabled(isQueryingRest)
+                        .disabled(isQueryingRest || !hasUnaskedCustom)
+                        .help(L.string("coda.sourcePicker.queryRestHelp"))
                     }
                 }
             }
@@ -8493,22 +8535,28 @@ struct AlohaSourcePickerSheet: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
+            // Coda's separate tasks (:145-147): official +
+            // platforms, local, bitrate — none waits on
+            // another, so tiers list the moment a platform
+            // answers.
             .task {
-                // Membership badge data: ask every signed-in
-                // platform for its profile on open (Coda
-                // loads membership with the page).
                 Task { await accounts.refreshProfiles() }
-                // Local copies load beside the catalogue,
-                // not before it (Coda separate .task,
-                // PlaybackSourcePicker.swift:145-147):
-                // tiers list at once, 本地 joins when ready.
-                Task { await player.refreshLocalCopies() }
                 await player.loadOfficialChannels()
                 await player.loadPlatformCatalogue()
+            }
+            .task {
+                await player.refreshLocalCopies()
+                localLoaded = true
+            }
+            .task {
                 while !Task.isCancelled {
                     usesCellular = player.usesCellularQuality
                     try? await Task.sleep(for: .seconds(2))
                 }
+            }
+            .onDisappear { queryRestTask?.cancel() }
+            .onChange(of: player.currentTrack?.videoId) { id in
+                if id != openedTrackID { dismiss() }
             }
         }
     }
@@ -8547,6 +8595,13 @@ struct AlohaSourcePickerSheet: View {
         return text + L.string("coda.sourcePicker.mode.localFirst")
     }
 
+    /// Coda search.hasUnasked (:124): a custom row not
+    /// yet asked remains.
+    private var hasUnaskedCustom: Bool {
+        player.customSourceSections.flatMap(\.rows)
+            .contains { queriedCustom[$0.id] == nil }
+    }
+
     // MARK: - 本地 (PlaybackSourcePicker.swift:148-172)
 
     @ViewBuilder
@@ -8558,11 +8613,12 @@ struct AlohaSourcePickerSheet: View {
                     Button { if !current { player.chooseLocal(copy) } } label: {
                         AlohaSourceOptionLabel(
                             title: copy.level?.rowTitle ?? L.string("coda.sourcePicker.local"),
-                            detail: [L.string(copy.isCached
-                                ? "coda.sourcePicker.cached" : "coda.sourcePicker.downloaded"),
-                                copy.formatLabel,
-                                current ? L.string("coda.sourcePicker.playing") : nil]
-                                .compactMap { $0 }.joined(separator: " · "),
+                            // Coda localRow (:165-172):
+                            // 已下载 · FORMAT / 已缓存 · 来源，
+                            // then 正在播放； the playing copy
+                            // carries the measured warning.
+                            detail: localDetail(copy, current: current),
+                            warning: current ? currentWarning : nil,
                             isBest: best?.localID == copy.id,
                             isCurrent: current, accent: player.themeAccent)
                     }
@@ -8574,6 +8630,21 @@ struct AlohaSourcePickerSheet: View {
                 Text(L.string("coda.sourcePicker.localFooter"))
             }
         }
+    }
+
+    private func localDetail(_ copy: PlayerViewModel.LocalCopy,
+                             current: Bool) -> String {
+        var detail = L.string(copy.isCached
+            ? "coda.sourcePicker.cached" : "coda.sourcePicker.downloaded")
+        if let label = copy.formatLabel, !label.isEmpty {
+            detail += " · " + (copy.isCached
+                ? player.channelDisplayName(for: label)
+                : label.uppercased())
+        }
+        if current {
+            detail += " · " + L.string("coda.sourcePicker.playing")
+        }
+        return detail
     }
 
     // MARK: - 自定义音源 (DownloadSourcePicker.swift:88-175)
@@ -8588,38 +8659,104 @@ struct AlohaSourcePickerSheet: View {
                 customRow(row)
             }
         } header: {
-            Text(section.name).textCase(nil)
+            // Coda header (:102-107): name, mini spinner
+            // while the source loads.
+            HStack(spacing: 6) {
+                Text(section.name)
+                if section.rows.contains(where: {
+                    queryingCustom.contains($0.id)
+                }) {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .textCase(nil)
         }
     }
     private func customRow(_ row: PlayerViewModel.CustomSourceRow) -> some View {
-        let queried = queriedCustom[row.id]
+        // Coda candidateRow (DownloadSourcePicker.swift
+        // :110-145): unasked tap asks (one request),
+        // found tap picks it, failed shows its reason
+        // and can be asked again.
+        let answer = queriedCustom[row.id]
+        let found = answer?.hasPrefix("ok:") == true
         let isCurrent = playingProvider == row.provider
+        let querying = queryingCustom.contains(row.id)
+        let canAsk = !found && !querying
         return Button {
-            if queried != nil {
-                player.chooseChannel(provider: row.provider)
-            } else {
+            if found {
+                player.chooseChannel(provider: row.provider,
+                                     level: customLevel(row),
+                                     platform: row.platform)
+            } else if canAsk {
                 queryingCustom.insert(row.id)
                 Task {
-                    let claim = try? await player.queryCustomRow(row)
-                    queriedCustom[row.id] = claim ?? ""
+                    do {
+                        let claim = try await player.queryCustomRow(row)
+                        queriedCustom[row.id] = "ok:" + (claim ?? "")
+                    } catch {
+                        queriedCustom[row.id] = "err:" + error.localizedDescription
+                    }
                     queryingCustom.remove(row.id)
                 }
             }
         } label: {
             AlohaSourceOptionLabel(
                 title: "\(platformName(row.platform)) · \(row.level.title)",
-                detail: queryingCustom.contains(row.id)
-                    ? L.string("coda.sourcePicker.querying")
-                    : queried == nil
-                        ? L.string("coda.sourcePicker.notQueried")
-                        : [queried?.isEmpty == false ? queried : row.level.title,
-                           isCurrent ? L.string("coda.sourcePicker.playing") : nil]
-                            .compactMap { $0 }.joined(separator: " · "),
-                isLoading: queryingCustom.contains(row.id),
-                isBest: best?.rowID == "\(row.platform.rawValue)|\(row.provider)",
+                detail: customDetail(row, answer: answer,
+                                     isCurrent: isCurrent, querying: querying),
+                warning: customWarning(row, answer: answer),
+                isLoading: querying,
+                isAvailable: found || isCurrent || canAsk,
+                isBest: best?.customRowID == row.id,
                 isCurrent: isCurrent, accent: player.themeAccent)
         }
         .buttonStyle(.plain)
+        .disabled(!found && !canAsk)
+    }
+
+    /// The tier a found custom row holds: its claim,
+    /// else the tier it was asked for.
+    private func customLevel(_ row: PlayerViewModel.CustomSourceRow)
+        -> AlohaExpectedQualityLevel {
+        if let answer = queriedCustom[row.id], answer.hasPrefix("ok:"),
+           let level = AlohaExpectedQualityLevel.claimed(
+               String(answer.dropFirst(3))) {
+            return level
+        }
+        return row.level
+    }
+
+    private func customDetail(_ row: PlayerViewModel.CustomSourceRow,
+                              answer: String?, isCurrent: Bool,
+                              querying: Bool) -> String {
+        if querying { return L.string("coda.sourcePicker.querying") }
+        guard let answer else {
+            return L.string("coda.sourcePicker.notQueried")
+        }
+        if answer.hasPrefix("err:") {
+            let reason = String(answer.dropFirst(4))
+            // The playing row stays visible as such even
+            // when its own check failed (Coda :118-124).
+            return isCurrent
+                ? L.string("coda.sourcePicker.playing") + " · " + reason
+                : reason
+        }
+        var parts = [customLevel(row).rowTitle]
+        if isCurrent {
+            parts.append(L.string("coda.sourcePicker.playing"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Red line when the found file holds less than the
+    /// tier asked for (Coda warning, :161-167).
+    private func customWarning(_ row: PlayerViewModel.CustomSourceRow,
+                               answer: String?) -> String? {
+        guard answer?.hasPrefix("ok:") == true else { return nil }
+        let held = customLevel(row)
+        guard rank(held) < rank(row.level) else { return nil }
+        return String(format: L.string("coda.sourcePicker.belowTier"),
+                      held.rowTitle, row.level.title)
     }
 
     // MARK: - 期望音质 (PlaybackPreferenceSections.swift:40-151)
@@ -8695,10 +8832,15 @@ struct AlohaSourcePickerSheet: View {
         let level: AlohaExpectedQualityLevel
         let isCurrent: Bool
         var localID: String? = nil
+        var customRowID: String? = nil
+        var platform: MusicPlatform? = nil
     }
 
+    /// Coda isComparing (:513-517): platforms, the
+    /// custom search the user asked for, local load.
     private var isComparing: Bool {
-        player.isResolving || player.changingQuality || player.isLoadingPlatformTiers
+        player.isLoadingPlatformTiers || !localLoaded
+            || isQueryingRest || !queryingCustom.isEmpty
     }
 
     private var best: BestCandidate? {
@@ -8722,13 +8864,20 @@ struct AlohaSourcePickerSheet: View {
                 platformName: player.channelDisplayName(for: row.provider),
                 level: level, isCurrent: row.id == currentRowID))
         }
-        if candidates.allSatisfy({ $0.isCurrent }),
-           player.offersQuality,
-           let current = player.currentQualityLevel,
-           rank(current) < rank(.lossless) {
-            candidates.append(BestCandidate(
-                rowID: nil, provider: nil, platformName: currentPlatformName,
-                level: .lossless, isCurrent: false))
+        // Queried custom sources join the comparison
+        // (Coda best :537-569, search.best); unqueried
+        // rows never count.
+        for section in player.customSourceSections {
+            for row in section.rows
+            where queriedCustom[row.id]?.hasPrefix("ok:") == true {
+                candidates.append(BestCandidate(
+                    rowID: nil, provider: row.provider,
+                    platformName: section.name + " · "
+                        + platformName(row.platform),
+                    level: customLevel(row),
+                    isCurrent: playingProvider == row.provider,
+                    customRowID: row.id, platform: row.platform))
+            }
         }
         // Strictly-greater wins, so a tie keeps the earlier
         // candidate: own platform before the others, in row
@@ -8751,7 +8900,7 @@ struct AlohaSourcePickerSheet: View {
                 ? L.string("coda.sourcePicker.bestComparing")
                 : L.string("coda.sourcePicker.bestNone")
         }
-        return "\(best.platformName) · \(best.level.title)"
+        return "\(best.platformName) · \(best.level.rowTitle)"
     }
 
     private var bestSection: some View {
@@ -8764,9 +8913,8 @@ struct AlohaSourcePickerSheet: View {
                 } else if let provider = best.provider {
                     let row = allRows.first { $0.id == best.rowID }
                     player.chooseChannel(provider: provider, level: best.level,
-                                         platform: row?.platform, songID: row?.songID)
-                } else {
-                    player.playQuality(.losslessPreferred)
+                                         platform: row?.platform ?? best.platform,
+                                         songID: row?.songID)
                 }
             } label: {
                 AlohaSourceOptionLabel(
@@ -8991,14 +9139,19 @@ struct AlohaSourcePickerSheet: View {
         let shown = section.rows
         return Section {
             if shown.isEmpty {
-                if isComparing {
+                if player.isLoadingPlatformTiers {
                     HStack(spacing: 8) {
-                        AlohaLoadingMark(size: 20, color: player.themeAccent)
+                        ProgressView().controlSize(.small)
                         Text(L.string("coda.sourcePicker.loadingQuality"))
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    Text(L.string("coda.sourcePicker.noQuality"))
+                    // Own platform: 官方音源暂无可播放音质
+                    // (Coda :256); other platforms:
+                    // 没有找到这首歌或暂无可播放音质 (:328).
+                    Text(L.string(section.key == ownSectionKey
+                        ? "coda.sourcePicker.officialNoQuality"
+                        : "coda.sourcePicker.noQuality"))
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -9018,7 +9171,10 @@ struct AlohaSourcePickerSheet: View {
         let isCurrent = row.id == currentRowID
         let isBest = best?.rowID == row.id
         return Button {
-            guard !isCurrent else { return }
+            // Coda: a platform's playing row does nothing
+            // (:335); the own platform's row still sets
+            // the expected tier (:627-638).
+            guard !isCurrent || section.key == ownSectionKey else { return }
             // The song's own platform: picking a tier also
             // sets the active network's expected quality
             // (chooseOfficial, :627-638).
@@ -9031,7 +9187,8 @@ struct AlohaSourcePickerSheet: View {
         } label: {
             AlohaSourceOptionLabel(
                 title: row.level?.rowTitle ?? "",
-                detail: rowDetail(row, isCurrent: isCurrent),
+                detail: rowDetail(row, in: section, isCurrent: isCurrent),
+                warning: isCurrent ? currentWarning : nil,
                 isAvailable: row.isPlayable || isCurrent,
                 isBest: isBest, isCurrent: isCurrent,
                 accent: player.themeAccent)
@@ -9040,15 +9197,30 @@ struct AlohaSourcePickerSheet: View {
         .disabled(!row.isPlayable)
     }
 
-    private func rowDetail(_ row: ChannelRow, isCurrent: Bool) -> String {
-        var parts: [String] = []
-        if isCurrent {
-            parts.append(L.string("coda.sourcePicker.playing"))
-        } else if let level = row.level,
-                  level == player.activeExpectedQuality {
-            parts.append(L.string("coda.sourcePicker.expectedTier"))
+    /// Coda row details (:266-273 official, :338-343
+    /// platform): the own platform marks 期望音质，
+    /// other platforms mark 正在播放， and a row whose
+    /// stream is the cached file says 已缓存.
+    private func rowDetail(_ row: ChannelRow, in section: PlatformSection,
+                           isCurrent: Bool) -> String {
+        var detail = ""
+        if section.key == ownSectionKey {
+            if let level = row.level,
+               level == player.activeExpectedQuality {
+                detail = L.string("coda.sourcePicker.expectedTier")
+            }
+        } else if isCurrent {
+            detail = L.string("coda.sourcePicker.playing")
         }
-        return parts.joined(separator: " · ")
+        let cached = player.localCopies.contains {
+            $0.isCached && $0.level != nil && $0.level == row.level
+                && $0.formatLabel == row.provider
+        }
+        if cached {
+            let mark = L.string("coda.sourcePicker.cached")
+            detail = detail.isEmpty ? mark : detail + " · " + mark
+        }
+        return detail
     }
 
     // MARK: - Account header (PlaybackSourceAccountHeader
@@ -9124,7 +9296,7 @@ struct AlohaSourcePickerSheet: View {
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 4)
-            .padding(.vertical, 1)
+            .padding(.vertical, 2)
             .overlay(
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .stroke(tint.opacity(0.8), lineWidth: 1)
@@ -9157,15 +9329,37 @@ struct AlohaSourcePickerSheet: View {
         return String(format: L.string("coda.sourcePicker.currentWarning"),
                       level.title, kbps)
     }
+    /// Coda currentDescription (:520-534): 当前：来源 ·
+    /// 音质 · 实测码率， local and custom sources named
+    /// as themselves.
     private var currentDescription: String {
         guard player.currentTrack != nil else { return "" }
-        var tier = player.currentQualityLevel?.title
-            ?? L.string("play.quality.unconfirmed")
+        var tier = player.currentQualityLevel?.rowTitle
+            ?? L.string("coda.sourcePicker.unknownQuality")
         if let kbps = player.currentMeasuredBitrateKbps {
             tier += " · \(kbps) kbps"
         }
+        let source: String
+        if let copy = player.localCopies.first(where: {
+            player.isPlayingLocal($0)
+        }) {
+            source = L.string(copy.isCached
+                ? "coda.sourcePicker.cachedFile"
+                : "coda.sourcePicker.downloadedFile")
+        } else if let provider = playingProvider,
+                  provider.hasPrefix("lx:"),
+                  let section = player.customSourceSections.first(where: {
+                      $0.rows.contains { $0.provider == provider }
+                  }),
+                  let row = section.rows.first(where: {
+                      $0.provider == provider
+                  }) {
+            source = section.name + " · " + platformName(row.platform)
+        } else {
+            source = currentPlatformName
+        }
         return L.string("coda.sourcePicker.current")
-            + currentPlatformName + " · " + tier
+            + source + " · " + tier
     }
 }
 

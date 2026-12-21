@@ -2103,3 +2103,7 @@
 "coda.sourcePicker.customNotLoaded" = "未読み込み、検索時に読み込みます";
 "coda.sourcePicker.bestFooterCustom" = "ローカルファイル、各プラットフォーム、検索済みカスタム音源を比較し最高音質に切り替えます（この曲のみ）。同音質ではローカル優先。カスタム音源は自動検索されません。";
 "coda.sourcePicker.currentWarning" = "このファイルは実測約 %2$d kbps で、表示の%@音質を下回っています。";
+"coda.sourcePicker.queryRestHelp" = "結果のないカスタム音源を検索します。各プラットフォームで再生可能な音質が見つかれば停止します";
+"coda.sourcePicker.officialNoQuality" = "公式音源で再生可能な音質がありません";
+"coda.sourcePicker.unknownQuality" = "不明な音質";
+"coda.sourcePicker.belowTier" = "実際は%@で、表示の%@音質を下回ります。";

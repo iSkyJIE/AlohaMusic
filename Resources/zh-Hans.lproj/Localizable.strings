@@ -2130,3 +2130,7 @@
 "coda.sourcePicker.customNotLoaded" = "尚未加载，查询时载入";
 "coda.sourcePicker.bestFooterCustom" = "比对本地文件、各已启用平台与已查到的自定义音源结果，切换到音质最高的一个，只影响当前歌曲；音质相同时优先本地文件。自定义音源不会自动发出请求，可点右上角「查询其余」补全。";
 "coda.sourcePicker.currentWarning" = "当前文件实测约 %2$d kbps，低于标称的%@音质。";
+"coda.sourcePicker.queryRestHelp" = "查询还没有结果的自定义音源，每个平台查到可用音质即停";
+"coda.sourcePicker.officialNoQuality" = "官方音源暂无可播放音质";
+"coda.sourcePicker.unknownQuality" = "未知音质";
+"coda.sourcePicker.belowTier" = "实际为%@，低于标称的%@音质。";
