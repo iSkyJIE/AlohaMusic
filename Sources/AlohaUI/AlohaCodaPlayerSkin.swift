@@ -1306,7 +1306,7 @@ struct CodaPlayerSkinView: View {
         let cornerInset = duoCorner.topTrailingInset
         let headerWidth = max(0, width - cornerInset
                               - (cornerInset > 0 ? 8 : 0))
-        HStack(spacing: 12) {
+        return HStack(spacing: 12) {
             // Slot for the shared artwork overlay (72pt header).
             portraitArtworkLink(size: artworkSize, expanded: false)
                 .frame(width: artworkSize, height: artworkSize)
@@ -8838,15 +8838,12 @@ struct AlohaSourcePickerSheet: View {
     }
 
     /// The stop a slider shows: the stored stop, else the
-    /// settings tier it corresponds to （高 -> 极高， 无损优先 ->
-    /// 无损）, so the page opens on what playback asks for.
+    /// removed 音质 tier's migration stop （高 -> 极高，
+    /// 无损优先 -> 无损）, so the page opens on what
+    /// playback asks for.
     private func shownLevel(metered: Bool) -> AlohaExpectedQualityLevel {
-        if let stored = player.expectedQuality(metered: metered) { return stored }
-        switch player.defaultAudioQuality {
-        case .standard: return .standard
-        case .high: return .exhigh
-        case .losslessFirst, .losslessOnly: return .lossless
-        }
+        player.expectedQuality(metered: metered)
+            ?? player.migratedExpectedQualityLevel
     }
 
     private func qualitySliderRow(metered: Bool) -> some View {
