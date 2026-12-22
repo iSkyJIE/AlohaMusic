@@ -274,7 +274,11 @@ public final class MusicAudioTap: @unchecked Sendable {
 // snapshot stays not-live, and the backdrop falls back to
 // its time-only flow, as Coda's untappable state does.
 // Calibration (Jack 2026-12-21, fluid less accurate than
-// Coda): the hop is Coda's exactly — 1024 Hann window,
+// Coda; FluidAcc2 same day): live stays set once signal is
+// seen (no freshness zeroing in quiet passages), opening the
+// skin resets to calibrated state, and a seek/dropped buffer
+// re-primes flux instead of splicing. The hop is Coda's
+// exactly — 1024 Hann window,
 // 512-sample hop, half-window overlap
 // (AudioSpectrum.swift:191-193, process :470-522), so
 // onset flux, detector statistics, envelope dt and the
@@ -314,7 +318,14 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
 
     func setWanted(_ wanted: Bool) {
         gates.withLock { $0.wanted = wanted }
-        if !wanted { reset() }
+        // Fresh calibrated state on open, like Coda's fresh
+        // store per item (AudioSpectrum.swift:25-35): opening
+        // the skin mid-song otherwise inherits the previous
+        // song's adaptive windows/detectors/ring, so the first
+        // seconds pulse against the wrong calibration.
+        // Foreground resume goes through setSampling, not
+        // here, and keeps its state as Coda's does.
+        reset()
     }
     func setSampling(_ sampling: Bool) { gates.withLock { $0.sampling = sampling } }
     private var enabled: Bool {
@@ -323,12 +334,18 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
 
     /// Latest 6 background levels and the onset peaks since
     /// the last snapshot (Coda `backgroundLevel`/`takeOnsets`,
-    /// AudioSpectrum.swift:62-73). Not live when no tap sample
-    /// has arrived recently (HLS, paused long, no tap).
+    /// AudioSpectrum.swift:62-73). Not live until a tap sample
+    /// with signal has arrived since the last reset (HLS, no
+    /// tap); paused is the view's own `running` gate, as Coda.
     public func snapshot() -> Snapshot {
         let now = Self.uptime()
         return published.withLock { state in
-            let live = state.stamp > 0 && now - state.stamp < 0.3
+            // Coda's liveFlag (AudioSpectrum.swift:617) stays
+            // set once signal has been seen, until reset; a
+            // freshness window here zeroed the bands in every
+            // quiet passage longer than it, snapping the
+            // backdrop to rest mid-song and dropping onsets.
+            let live = state.stamp > 0
             let fresh = live && now - state.onsetStamp <= 0.15
             let snap = Snapshot(levels: live ? state.levels.map(Double.init)
                                              : [Double](repeating: 0, count: 6),
@@ -386,6 +403,11 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
     private var detectors = [OnsetDetector](repeating: OnsetDetector(), count: 4)
     private var pendingBass: Float = 0
     private var pendingMelody: Float = 0
+    /// Song time the next tap buffer should start at; a jump
+    /// (seek, dropped buffer) splices non-contiguous audio
+    /// into the ring and fluxes against the pre-jump spectrum,
+    /// firing false onsets. NaN until the first timed buffer.
+    private var expectedStart = Double.nan
     private let fftSetup = vDSP_create_fftsetup(vDSP_Length(10), FFTRadix(kFFTRadix2))
 
     /// Spectral-flux onset detector (Coda
@@ -422,6 +444,7 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
         detectors = [OnsetDetector](repeating: OnsetDetector(), count: 4)
         pendingBass = 0
         pendingMelody = 0
+        expectedStart = .nan
         let binWidth = Float(sampleRate) / Float(Self.fftSize)
         for i in 0..<10 {
             let band = Self.bandEdges[i]
@@ -468,6 +491,21 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
         // Try-only lock, no allocation: a contended buffer is
         // dropped, the next one lands ~20 ms later.
         stateLock.withLockIfAvailable { _ in
+            if start.isFinite {
+                if expectedStart.isFinite,
+                   abs(start - expectedStart) > 0.05 {
+                    // Seek or dropped audio: drop the spliced
+                    // ring and re-prime flux, keep the adapted
+                    // windows/levels (same song, same loudness).
+                    ringFill = 0
+                    blockCounter = 0
+                    previous = [Float](repeating: 0, count: Self.binCount)
+                    detectors = [OnsetDetector](repeating: OnsetDetector(), count: 4)
+                    pendingBass = 0
+                    pendingMelody = 0
+                }
+                expectedStart = start + Double(frames) / sampleRate
+            }
             let available = interleaved && channelCount > 1
                 ? min(frames, floatCount / channelCount) : min(frames, floatCount)
             guard available > 0 else { return }
