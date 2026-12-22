@@ -4118,7 +4118,8 @@ public final class PlayerViewModel {
             ?? claimed ?? row.level)
         let duration = found.probe?.duration ?? track.durationSeconds
         var kbps: Double?
-        if let bytes = found.probe?.byteLength, bytes > 0, duration > 0 {
+        if let bytes = found.probe?.byteLength, bytes > 0,
+           let duration, duration > 0 {
             kbps = Double(bytes) * 8 / duration / 1000
         } else if let rate = found.probe?.format.bitrate {
             kbps = Double(rate)
