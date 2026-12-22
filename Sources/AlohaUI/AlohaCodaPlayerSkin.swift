@@ -9123,10 +9123,70 @@ struct AlohaSourcePickerSheet: View {
         }
         if !order.contains(own) { order.insert(own, at: 0) }
         order.sort { $0 == own && $1 != own }
-        return order.map {
+        var sections = order.map {
             PlatformSection(key: $0, title: sectionTitle(key: $0),
                             rows: tierRows(grouped[$0] ?? []))
         }
+        // Coda platformOptions (:340-360): the served
+        // tier is appended to its platform's options
+        // when the loaded table lacks it, so the check
+        // always has its row. Aloha's table comes from
+        // tier probing / qualityOptions, which can
+        // miss the playing tier entirely (a 母带
+        // stream served by an official channel probing
+        // only up to 无损 recorded Hi-Res), leaving
+        // 当前行 reading QQ音乐 · 母带 · 1591 kbps
+        // with no checked row below (Jack 2026-12-21).
+        if let key = playingSectionKey,
+           let level = player.currentQualityLevel, level != .highest,
+           let index = sections.firstIndex(where: { $0.key == key }),
+           !sections[index].rows.contains(where: { $0.level == level }) {
+            let attempt = playingAttempt
+            let row = ChannelRow(
+                provider: attempt?.provider
+                    ?? sections[index].rows.first?.provider ?? key,
+                platform: attempt?.platform ?? ownPlatform,
+                attempt: attempt, tierLevel: level,
+                songID: attempt?.songID)
+            sections[index] = PlatformSection(
+                key: key, title: sections[index].title,
+                rows: tierRows(sections[index].rows + [row]))
+        }
+        return sections
+    }
+
+    /// The succeeded attempt serving playback.
+    private var playingAttempt: ResolveAttempt? {
+        player.channelAttempts.first {
+            if case .succeeded = $0.outcome { return true }
+            return false
+        }
+    }
+
+    /// The section the playing stream belongs to, for
+    /// the check (Coda isCurrentPlatform /
+    /// isCurrentOfficial, :363-375: the serving
+    /// platform at the served tier, never while a
+    /// local copy plays). A custom (LX) stream checks
+    /// in its custom section instead; one with no
+    /// custom row falls back to the song's own
+    /// section, where 当前行 names it.
+    private var playingSectionKey: String? {
+        guard player.currentTrack != nil,
+              !player.isPlayingLocalFile else { return nil }
+        // No succeeded attempt, no known serving
+        // channel: currentQualityLevel then falls
+        // back to the slider stop, which must not
+        // invent a checked row.
+        guard let attempt = playingAttempt else { return nil }
+        if attempt.provider.hasPrefix("lx:"),
+           player.customSourceSections.contains(where: {
+               $0.rows.contains { $0.provider == attempt.provider }
+           }) {
+            return nil
+        }
+        return sectionKey(provider: attempt.provider,
+                          platform: attempt.platform)
     }
 
     private var allRows: [ChannelRow] { platformSections.flatMap(\.rows) }
@@ -9189,21 +9249,28 @@ struct AlohaSourcePickerSheet: View {
         } ?? ownPlatform.rawValue
     }
 
-    /// The playing row: the playing channel's row at
-    /// the tier actually playing.
+    /// The playing row (Coda isCurrentPlatform /
+    /// isCurrentOfficial, :363-375): the serving
+    /// section's row at the tier actually playing.
+    /// Matching the exact provider string failed
+    /// whenever the section's tier row was answered
+    /// by another channel of the same platform (QQ
+    /// section rows from probing channels, playback
+    /// served by a different one), and the old
+    /// fallback — first succeeded attempt row — was
+    /// usually deduped away, so no row was checked
+    /// at all under a 母带 当前行 (Jack 2026-12-21).
+    /// No arbitrary fallback: a wrong check is worse
+    /// than none, and platformSections injects the
+    /// served tier row when the table lacks it.
     private var currentRowID: String? {
-        let playingProvider = player.channelAttempts.first {
-            if case .succeeded = $0.outcome { return true }
-            return false
-        }?.provider
-        if let playingProvider,
-           let row = allRows.first(where: {
-               $0.provider == playingProvider && $0.level == player.currentQualityLevel
-           }) {
-            return row.id
-        }
-        return allRows.first { if case .succeeded = $0.attempt?.outcome { return true }
-                               return false }?.id
+        guard let key = playingSectionKey,
+              let level = player.currentQualityLevel,
+              let section = platformSections.first(where: { $0.key == key })
+        else { return nil }
+        let atLevel = section.rows.filter { $0.level == level }
+        return (atLevel.first { $0.provider == playingProvider }
+            ?? atLevel.first)?.id
     }
 
     private func platformSection(_ section: PlatformSection) -> some View {

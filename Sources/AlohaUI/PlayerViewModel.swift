@@ -4306,8 +4306,20 @@ public final class PlayerViewModel {
                         candidate: candidate, track: track, preference: preference,
                         key: settings.key(for: "hyw")) else { continue }
                     guard platformTierTrackID == track.videoId else { return }
-                    let level = AlohaExpectedQualityLevel.actual(format: found.probe?.format)
-                        ?? AlohaExpectedQualityLevel.claimed(found.stream.claimedQuality)
+                    // A 母带 claim outranks the probed
+                    // format, as in currentQualityLevel:
+                    // the file only ever probes Hi-Res
+                    // (24 bit), so actual-first recorded
+                    // every probed 母带 answer as Hi-Res
+                    // and the platform section never had
+                    // a 母带 row for the check to land on
+                    // while 当前行 read QQ音乐 · 母带
+                    // (Jack 2026-12-21).
+                    let claimed = AlohaExpectedQualityLevel
+                        .claimed(found.stream.claimedQuality)
+                    let level = claimed == .master ? .master
+                        : AlohaExpectedQualityLevel.actual(format: found.probe?.format)
+                        ?? claimed
                         ?? asked
                     let answer = PlatformTierAnswer(
                         provider: provider, platform: group.platform,
@@ -4369,6 +4381,15 @@ public final class PlayerViewModel {
     }
     func isPlayingLocal(_ copy: LocalCopy) -> Bool {
         currentPlaybackURL == copy.url
+    }
+    /// Playing a local file (downloaded/cached), known
+    /// before localCopies refresh: Coda's platform
+    /// check guards on playsDownloadedCopy /
+    /// playsCachedCopy (PlaybackSourcePicker.swift
+    /// :363-375), so no platform row is checked or
+    /// injected while a local copy plays.
+    var isPlayingLocalFile: Bool {
+        currentPlaybackURL?.isFileURL == true
     }
     /// Switch playback to a local copy at the current
     /// position (Coda choose(.downloaded/.cached)).
