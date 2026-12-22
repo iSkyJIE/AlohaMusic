@@ -2536,6 +2536,16 @@ struct TurntableSkinView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L.string("player.close"))
+            // Duo right-rotated landscape (Jack 2026-12-21):
+            // the camera-corner inset pushes the close
+            // button right onto the sleeve stack, whose top
+            // record reaches the top edge. Keep the button
+            // at the left edge (clear of the sleeves, as in
+            // left rotation) and drop it below the camera
+            // corner instead; the right group keeps its
+            // corner padding, layout unchanged.
+            .offset(x: wide && duoCorner.topLeadingInset > 0 ? -duoCorner.topLeadingInset : 0,
+                    y: wide && duoCorner.topLeadingInset > 0 ? 44 : 0)
             Spacer()
             headerToggleButton(symbol: panelState == "lyrics" ? "quote.bubble.fill" : "quote.bubble", label: L.string("lyrics.title"), isSelected: panelState == "lyrics") {
                 withAnimation { panelState = panelState == "lyrics" ? "deck" : "lyrics" }
