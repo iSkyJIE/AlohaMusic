@@ -468,6 +468,8 @@ private struct LikedSearchGate: ViewModifier {
 struct LikedCollectionsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
     /// Coda `CardGrid` compact rule (`Cards.swift:146-159`),
     /// same grid as My Playlists (Jack 2026-12-16: 专辑和歌单
     /// 改网格).
@@ -580,10 +582,37 @@ struct LikedCollectionsView: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
+                            if immersive {
+                                // Coda playlistMenu shape
+                                // (AggregateLibrarySections
+                                // .swift:305-329): open /
+                                // Divider / unsubscribe
+                                // (star.slash). No 播放 row:
+                                // a host collection's tracks
+                                // load on its page, unlike a
+                                // library playlist entry
+                                // (Jack 2026-12-22: 音乐库统一).
+                                Button {
+                                    selectedCollection = collection
+                                } label: {
+                                    Label(L.string(collection.kind == .album
+                                                   ? "collection.viewAlbum"
+                                                   : "coda.library.open"),
+                                          menuIcon: collection.kind == .album
+                                          ? "square.stack" : "music.note.list")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    Task { await viewModel.toggleLike(collection: collection) }
+                                } label: {
+                                    Label(L.string("favorites.unlike"), menuIcon: "star.slash")
+                                }
+                            } else {
                             Button(role: .destructive) {
                                 Task { await viewModel.toggleLike(collection: collection) }
                             } label: {
                                 Label(L.string("favorites.unlike"), menuIcon: "heart.slash")
+                            }
                             }
                         }
                     }

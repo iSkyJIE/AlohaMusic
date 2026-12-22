@@ -2156,7 +2156,8 @@ struct AlohaPluginSongMenu: View {
 
 /// The same Coda song menu (TrackList.swift:545-622) over a
 /// host `PlaylistTrack` — 专辑/歌单 detail, 收藏, 最近播放,
-/// 歌手 and 我的歌单 rows in 沉浸 style, which kept the
+/// 歌手, 我的歌单, 音乐库已下载 and 听歌报告 rows in 沉浸
+/// style, which kept the
 /// Yingxia icon menu (like / enqueue / MV / download-last)
 /// while the page around them was Coda (Jack 2026-12-22:
 /// 探索页还有音乐页、专辑页歌单页一起对齐). Plain text,
@@ -2174,13 +2175,26 @@ struct AlohaHostSongMenu: View {
     let play: () -> Void
     var removeFromHistory: (() -> Void)? = nil
     var removeFromPlaylist: (() -> Void)? = nil
+    /// 沉浸已下载 rows: Coda's second row is 移除下载
+    /// (TrackDownloadActions complete state,
+    /// DownloadedMusicView.swift:405-408), not 下载…;
+    /// export is Aloha's existing finished-file action,
+    /// kept plain-text after 分享 so unifying the menu
+    /// drops no function (Coda has no export row).
+    var removeDownload: (() -> Void)? = nil
+    var export: (() -> Void)? = nil
 
     private var shareURL: URL? { NowPlayingMoreMenu.shareURL(for: track) }
 
     var body: some View {
         Button(L.string("player.play")) { play() }
-        Button(L.string("collection.download")) {
-            Task { await viewModel.player.download(track: track) }
+        if let removeDownload {
+            Button(L.string("coda.menu.removeDownload"),
+                   role: .destructive, action: removeDownload)
+        } else {
+            Button(L.string("collection.download")) {
+                Task { await viewModel.player.download(track: track) }
+            }
         }
         Button(L.string("search.playNext")) {
             viewModel.player.playNext(track: track)
@@ -2217,6 +2231,9 @@ struct AlohaHostSongMenu: View {
         }
         if let shareURL {
             ShareLink(item: shareURL) { Text(L.string("coda.share")) }
+        }
+        if let export {
+            Button(L.string("downloads.export"), action: export)
         }
     }
 }

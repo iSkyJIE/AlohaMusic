@@ -3427,6 +3427,8 @@ struct MyPlaylistsView: View {
     var path: Binding<NavigationPath>? = nil
     @State private var selectedPlaylist: SavedPlaylist?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
 
     /// Coda `CardGrid` compact rule (`Cards.swift:146-159`).
     private var isCompact: Bool { horizontalSizeClass == .compact }
@@ -3507,6 +3509,50 @@ struct MyPlaylistsView: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
+                                if immersive {
+                                    // Coda playlistMenu
+                                    // (AggregateLibrarySections
+                                    // .swift:305-329): 播放 /
+                                    // 打开歌单 / Divider /
+                                    // 重命名 / 删除歌单, icons
+                                    // play / music.note.list /
+                                    // pencil / trash. 刷新 is
+                                    // Aloha's imported-playlist
+                                    // action, kept between
+                                    // rename and delete (Jack
+                                    // 2026-12-22: 音乐库统一).
+                                    Button {
+                                        viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
+                                    } label: {
+                                        Label(L.string("coda.library.play"), menuIcon: "play")
+                                    }
+                                    .disabled(playlist.tracks.isEmpty)
+                                    Button {
+                                        if let path {
+                                            path.wrappedValue.append(AlohaHomeRoute.playlist(playlist))
+                                        } else {
+                                            selectedPlaylist = playlist
+                                        }
+                                    } label: {
+                                        Label(L.string("coda.library.open"), menuIcon: "music.note.list")
+                                    }
+                                    Divider()
+                                    Button {
+                                        viewModel.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.playlistId))
+                                    } label: {
+                                        Label(L.string("coda.library.renameAction"), menuIcon: "pencil")
+                                    }
+                                    Button {
+                                        Task { await viewModel.refresh(playlist) }
+                                    } label: {
+                                        Label(L.string("home.refresh"), menuIcon: "arrow.clockwise")
+                                    }
+                                    Button(role: .destructive) {
+                                        viewModel.delete(playlist)
+                                    } label: {
+                                        Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
+                                    }
+                                } else {
                                 Button {
                                     viewModel.player.play(playlist: playlist, at: 0, savedPlaylist: playlist)
                                 } label: {
@@ -3528,6 +3574,7 @@ struct MyPlaylistsView: View {
                                     viewModel.delete(playlist)
                                 } label: {
                                     Label(L.string("tracklist.deletePlaylist"), menuIcon: "trash")
+                                }
                                 }
                             }
                         }

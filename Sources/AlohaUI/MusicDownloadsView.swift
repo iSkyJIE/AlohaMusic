@@ -157,7 +157,7 @@ private struct StorageCard: View {
 // Gaps: no download-tasks page (queue lives on 已缓存页),
 // no wide split sidebar header (phone hero in both widths,
 // as 最近播放沉浸), no loading/error header (store is
-// synchronous local), selection rows keep Aloha's row menu.
+// synchronous local).
 
 /// Download entry routing by style (Jack 2026-12-19):
 /// 沉浸 first the Coda 已下载 page, 默认 straight to the
@@ -476,14 +476,22 @@ struct AlohaDownloadedView: View {
                           showsFavoriteMark: false,
                           downloadedMark: true,
                           localCoverURL: downloadsStore.localArtworkURL(for: track),
-                          menuContent: AnyView(MusicDownloadTrackMenu(
+                          // Coda downloaded rows are
+                          // MusicTrackPanel rows
+                          // (DownloadedMusicView.swift:66-71)
+                          // with the TrackList song menu
+                          // (TrackList.swift:545-622), second
+                          // row 移除下载; this page kept the
+                          // Yingxia icon menu (Jack
+                          // 2026-12-22: 音乐库页面统一菜单).
+                          // 已缓存页 (MusicDownloadsView)
+                          // stays Yingxia, as routed.
+                          menuContent: AnyView(AlohaHostSongMenu(
                               track: playlistTrack,
                               viewModel: viewModel,
-                              player: player,
-                              downloadsStore: downloadsStore,
                               play: { player.playLocalTracks(displayedTracks, at: index) },
-                              remove: { removeDownload(track) },
-                              share: { share(track) }
+                              removeDownload: { removeDownload(track) },
+                              export: { share(track) }
                           )),
                           codaDetail: true,
                           codaDivider: !isLast) {
