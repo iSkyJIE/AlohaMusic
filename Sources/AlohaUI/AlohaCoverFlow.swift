@@ -748,15 +748,23 @@ private final class AlohaTabAccessoryGlassSync {
     }
 
     private func refresh() {
-        // Off screen (turned, or under a full-screen
-        // player) the last colour stands.
+        // Jack 2026-12-21 (still white): in the Duo
+        // portrait sidebar form the tab bar itself is
+        // hidden/replaced by the sidebar, so probing
+        // only `tabs.tabBar` (and bailing on
+        // `isTabBarHidden`) never read the black sidebar
+        // icons and the ink stayed white from a dark
+        // page. Probe the sidebar when the bar is not
+        // the visible form; Coda never meets this (its
+        // bar is always the bottom bar with titles).
         if tabs == nil { tabs = locate?() }
-        guard let tabs, !tabs.isTabBarHidden, tabs.tabBar.window != nil else { return }
-        if label.map({ !Self.isPlainTitle($0) }) ?? true {
-            label = Self.plainTitle(in: tabs.tabBar)
+        guard let tabs, tabs.view.window != nil else { return }
+        let root = Self.probeRoot(of: tabs)
+        if label.map({ !Self.isPlainTitle($0) || !$0.isDescendant(of: root) }) ?? true {
+            label = Self.plainTitle(in: root)
         }
-        if label == nil, icon.map({ !Self.isPlainIcon($0) }) ?? true {
-            icon = Self.plainIcon(in: tabs.tabBar)
+        if label == nil, icon.map({ !Self.isPlainIcon($0) || !$0.isDescendant(of: root) }) ?? true {
+            icon = Self.plainIcon(in: root)
         }
         let probe: UIView? = label ?? icon
         if probe !== registered {
@@ -768,9 +776,13 @@ private final class AlohaTabAccessoryGlassSync {
             }
             registered = probe
         }
+        // Median of every plain candidate, not the
+        // first found: a white glass/badge element in
+        // the bar must not outvote the unselected
+        // titles/icons themselves.
         let white: CGFloat?
-        if let label { white = Self.gray(of: label) }
-        else if let icon { white = Self.gray(of: icon) }
+        if label != nil { white = Self.medianGray(Self.plainTitles(in: root).compactMap { Self.gray(of: $0) }) }
+        else if icon != nil { white = Self.medianGray(Self.plainIcons(in: root).compactMap { Self.gray(of: $0) }) }
         else { white = nil }
         guard let white else { return }
         let isLight = white > 0.5
@@ -800,12 +812,44 @@ private final class AlohaTabAccessoryGlassSync {
         return view is UIWindow ? nil : view
     }
 
-    private static func plainTitle(in view: UIView) -> UILabel? {
-        for child in view.subviews where !child.isHidden {
-            if let label = child as? UILabel, isPlainTitle(label) { return label }
-            if let label = plainTitle(in: child) { return label }
+    /// The visible tab form to probe: the tab bar
+    /// when it is showing, else the sidebar that
+    /// replaced it (private class, matched by name),
+    /// else the tab bar anyway.
+    private static func probeRoot(of tabs: UITabBarController) -> UIView {
+        if !tabs.isTabBarHidden, tabs.tabBar.window != nil { return tabs.tabBar }
+        if let sidebar = sidebar(in: tabs.view) { return sidebar }
+        return tabs.tabBar
+    }
+
+    private static func sidebar(in view: UIView) -> UIView? {
+        for child in view.subviews where !child.isHidden && child.alpha > 0.01 {
+            if String(describing: type(of: child)).localizedCaseInsensitiveContains("sidebar"),
+               child.window != nil, child.bounds.width > 0, child.bounds.height > 0 {
+                return child
+            }
+            if let found = sidebar(in: child) { return found }
         }
         return nil
+    }
+
+    private static func medianGray(_ grays: [CGFloat]) -> CGFloat? {
+        guard !grays.isEmpty else { return nil }
+        let sorted = grays.sorted()
+        return sorted[sorted.count / 2]
+    }
+
+    private static func plainTitle(in view: UIView) -> UILabel? {
+        plainTitles(in: view).first
+    }
+
+    private static func plainTitles(in view: UIView) -> [UILabel] {
+        var found: [UILabel] = []
+        for child in view.subviews where !child.isHidden {
+            if let label = child as? UILabel, isPlainTitle(label) { found.append(label) }
+            found += plainTitles(in: child)
+        }
+        return found
     }
 
     private static func isPlainTitle(_ label: UILabel) -> Bool {
@@ -817,16 +861,27 @@ private final class AlohaTabAccessoryGlassSync {
     /// carries the accent and is skipped, as the
     /// selected title is).
     private static func plainIcon(in view: UIView) -> UIImageView? {
+        plainIcons(in: view).first
+    }
+
+    private static func plainIcons(in view: UIView) -> [UIImageView] {
+        var found: [UIImageView] = []
         for child in view.subviews where !child.isHidden {
-            if let image = child as? UIImageView, isPlainIcon(image) { return image }
-            if let found = plainIcon(in: child) { return found }
+            if let image = child as? UIImageView, isPlainIcon(image) { found.append(image) }
+            found += plainIcons(in: child)
         }
-        return nil
+        return found
     }
 
     private static func isPlainIcon(_ image: UIImageView) -> Bool {
-        image.window != nil && !image.isHidden && image.image != nil
-            && image.bounds.width <= 40 && image.bounds.height <= 40
+        // A real tab icon: symbol/template image at
+        // icon size — not a glass highlight or badge
+        // backdrop that happens to be small and gray.
+        guard let picture = image.image else { return false }
+        return image.window != nil && !image.isHidden
+            && (picture.isSymbolImage || picture.renderingMode == .alwaysTemplate)
+            && image.bounds.width >= 12 && image.bounds.width <= 40
+            && image.bounds.height >= 12 && image.bounds.height <= 40
             && gray(of: image) != nil
     }
 
