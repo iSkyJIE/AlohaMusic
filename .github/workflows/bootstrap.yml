@@ -1,0 +1,22 @@
+name: Bootstrap
+on:
+  push:
+    branches: [main]
+    paths: [ver1261222-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: main, fetch-depth: 0}
+      - run: |
+          set -euo pipefail
+          unzip -o ver1261222-bootstrap.zip
+          rm -f ver1261222-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -A
+          git commit -m Ver1261222
+          git push origin main
