@@ -1,0 +1,27 @@
+name: Bootstrap
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - favcoda-bootstrap.zip
+
+permissions:
+  contents: write
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - name: Unpack and commit
+        run: |
+          unzip -o favcoda-bootstrap.zip
+          rm -f favcoda-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "iSkyJIE"
+          git config user.email "xpcity@msn.com"
+          git add -A
+          git commit -m "FavCoda"
+          git push origin dev
