@@ -6314,6 +6314,7 @@ struct AlohaSongCommentsColumn: View {
     /// Opens the existing login sheet for this platform when
     /// signed out; nil keeps the plain login hint.
     var onLogin: (() -> Void)? = nil
+    @Environment(\.duoCorner) private var duoCorner
     @FocusState private var isComposing: Bool
     @State private var deleting: AlohaSongComment?
 
@@ -6357,6 +6358,13 @@ struct AlohaSongCommentsColumn: View {
                 .frame(width: 164)
                 .disabled(model.isSubmitting || model.isUnavailable)
             }
+            // Duo portrait top-right corner: only this title
+            // row moves left, so the hot/latest buttons clear
+            // the camera/status column like the header star /
+            // more buttons above (Jack 2026-12-21); the
+            // comment list below still fills the full width.
+            .padding(.trailing, duoCorner.topTrailingInset > 0
+                     ? duoCorner.topTrailingInset + 8 : 0)
             if model.providers.count > 1 { platformBar }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             if model.acceptsChanges {
