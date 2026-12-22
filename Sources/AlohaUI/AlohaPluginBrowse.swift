@@ -572,11 +572,12 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
     private func stream(_ song: AlohaPluginSong,
                         quality: MusicAudioQuality) async throws -> ResolvedSourceStream {
         // Coda AudioQuality raw values (SettingsManager.swift:4-9).
-        let level = switch quality {
-        case .lossless: "lossless"
-        case .high: "exhigh"
-        case .standard: "standard"
-        }
+        // Coda AudioQuality raw values verbatim
+        // (SettingsManager.swift:4-13): 母带 asks
+        // "jymaster", Hi-Res "hires", 全景声 "sky" —
+        // collapsing them to "lossless" played 无损
+        // under a 母带 badge (Jack 2026-12-21).
+        let level = quality == .high ? "exhigh" : quality.rawValue
         let value = try await platform.call(
             "playback.audio@1", "getAudioSource", AlohaPluginModels.json(song), .string(level))
         // HLS rendition extra first, same order as the saved
@@ -604,7 +605,7 @@ struct AlohaPluginStreamProvider: MusicStreamProvider {
         }
         return ResolvedSourceStream(
             url: url, headers: headers,
-            claimedQuality: value["quality"]?.string,
+            claimedQuality: value["quality"]?.string ?? level,
             upstream: await platform.descriptor.name)
     }
 }
@@ -655,11 +656,12 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
             withJSONObject: lossyFirstChannels.sorted()))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         try? runtime.storage.set("lossyFirst", .string(lossyJSON))
-        let level = switch quality {
-        case .lossless: "lossless"
-        case .high: "exhigh"
-        case .standard: "standard"
-        }
+        // Coda AudioQuality raw values verbatim
+        // (SettingsManager.swift:4-13): 母带 asks
+        // "jymaster", Hi-Res "hires", 全景声 "sky" —
+        // collapsing them to "lossless" played 无损
+        // under a 母带 badge (Jack 2026-12-21).
+        let level = quality == .high ? "exhigh" : quality.rawValue
         let item = AlohaJSONValue.object([
             "id": .string(songID),
             "data": .object(["platform": .string(platform.rawValue),
@@ -680,7 +682,7 @@ struct AlohaForeignStreamProvider: MusicStreamProvider {
         }
         return ResolvedSourceStream(
             url: url, headers: headers,
-            claimedQuality: value["quality"]?.string,
+            claimedQuality: value["quality"]?.string ?? level,
             upstream: value["upstream"]?.string,
             lossyFirstAccepted: value["lossyFirst"]?.bool ?? false)
     }
@@ -2051,6 +2053,44 @@ struct AlohaPluginSongRow: View {
     }
 }
 
+/// Coda `musicShareURL` (Track.swift:199-207) for a plugin
+/// song, by provider: QQ mid, NetEase/Kuwo id, Kugou hash,
+/// Qishui track id, Bodian's Kuwo-catalog music id. The
+/// host-track builder only knew qq/netease/kuwo catalog
+/// ids, so 分享 never appeared for kugou/qishui/bodian
+/// chart songs (Jack 2026-12-22).
+func alohaPluginShareURL(_ song: AlohaPluginSong) -> URL? {
+    func encoded(_ id: String?) -> String? {
+        guard let id else { return nil }
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return trimmed.addingPercentEncoding(
+            withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_")))
+    }
+    switch song.provider {
+    case "qq", "aloha-qq":
+        guard let id = encoded(song.data["qqMid"]?.string ?? song.id) else { return nil }
+        return URL(string: "https://y.qq.com/n/ryqq/songDetail/\(id)")
+    case "netease", "aloha-netease":
+        guard let id = encoded(song.id) else { return nil }
+        return URL(string: "https://music.163.com/#/song?id=\(id)")
+    case "kuwo", "aloha-kuwo", "bodian":
+        guard let id = encoded(song.id) else { return nil }
+        return URL(string: "https://www.kuwo.cn/play_detail/\(id)")
+    case "kugou":
+        guard let id = encoded(song.data["kugouHash"]?.string ?? song.id) else { return nil }
+        return URL(string: "https://www.kugou.com/song/#hash=\(id)")
+    case "qishui":
+        guard let id = encoded(song.data["qishui"]?["trackID"]?.string ?? song.id) else { return nil }
+        return URL(string: "https://music.douyin.com/qishui/share/track?track_id=\(id)")
+    case "youtube":
+        guard let id = encoded(song.id) else { return nil }
+        return URL(string: "https://www.youtube.com/watch?v=\(id)")
+    default:
+        return NowPlayingMoreMenu.shareURL(for: song.playlistTrack)
+    }
+}
+
 /// Song long-press menu, whole-page port of Coda TrackRow
 /// `contextMenuItems` (TrackList.swift:545-622, attached at
 /// :288 on every MusicTrackPanel row — 推荐 songs
@@ -2058,7 +2098,14 @@ struct AlohaPluginSongRow: View {
 /// HomeView.swift:564, 探索 search songs SearchView.swift:
 /// 723,750-756). Order: 播放 / 下载 / 下一首播放 / Divider /
 /// 收藏… / Divider / 查看专辑 / 查看歌手：… (≤3) / Divider /
-/// 复制链接 / 分享. Aloha wording: 下载 is 缓存 (Jack).
+/// 复制链接 / 分享. Plain text, no icons, as Coda's
+/// Button("播放") rows and TrackDownloadActions
+/// showsIcons=false (DownloadedMusicView.swift:393-437);
+/// Jack 2026-12-22: Aloha's icon menu differed too much.
+/// Aloha wording: 下载 is 缓存 (Jack), and it caches
+/// directly — Coda's 下载… opens its download source
+/// picker (MeteredDownloadCenter.chooseSource), which
+/// Aloha has no per-track equivalent of (stated gap).
 /// Gaps stated: Coda's QQ-only 歌曲相关内容 (:553-555) has
 /// no Aloha page; 从云盘/歌单中删除 (:565-580) only exist
 /// on those pages, not 推荐/探索; 减少推荐 is macOS-only
@@ -2092,48 +2139,163 @@ struct AlohaPluginSongMenu: View {
 
     /// Coda `musicShareURL` (Track.swift:199-207) via Aloha's
     /// own share-URL builder (NowPlayingView.swift:2499, NowPlayingMoreMenu).
-    private var shareURL: URL? { NowPlayingMoreMenu.shareURL(for: song.playlistTrack) }
+    private var shareURL: URL? { alohaPluginShareURL(song) }
 
     var body: some View {
-        Button(L.string("player.play"), menuIcon: "play.fill") {
+        Button(L.string("player.play")) {
             alohaPlayPluginSongs(songs, at: index, title: title, viewModel: viewModel)
         }
-        Button(L.string("collection.download"), menuIcon: "arrow.down.to.line") {
+        Button(L.string("collection.download")) {
             AlohaPluginSongRegistry.shared.remember([song])
             Task { await viewModel.player.download(track: song.playlistTrack) }
         }
-        Button(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward") {
+        Button(L.string("search.playNext")) {
             AlohaPluginSongRegistry.shared.remember([song])
-            viewModel.player.enqueue(tracks: [song.playlistTrack])
+            viewModel.player.playNext(track: song.playlistTrack)
         }
         Divider()
-        Button(L.string("coda.songMenu.collect"), menuIcon: "text.badge.plus") {
+        Button(L.string("coda.songMenu.collect")) {
             AlohaPluginSongRegistry.shared.remember([song])
             viewModel.addToPlaylistTrack = song.playlistTrack
         }
-        if album != nil || !artists.isEmpty {
-            Divider()
-            if let album {
-                NavigationLink(value: AlohaBrowseRoute.album(
-                    album, provider: song.provider, current: current)) {
-                    Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
+        // Coda's two Dividers and 复制链接 are unconditional
+        // (TrackList.swift:601-622): the album/artist section
+        // may be empty and 分享 needs a share URL, but the
+        // separators and copy row always show — gating them
+        // on credits/shareURL shrank the menu to four rows
+        // on 探索 charts (Jack 2026-12-22). Copy falls back
+        // to Coda's literal NetEase link when no public page
+        // is known for the provider.
+        Divider()
+        // Buttons, not NavigationLinks: a NavigationLink
+        // inside a contextMenu is dropped by SwiftUI, so
+        // 查看专辑/查看歌手 never appeared however complete
+        // the credits were (Jack 2026-12-22). Coda's rows
+        // are Buttons calling openDestination
+        // (TrackList.swift:600-608); here they set
+        // `browseDestination`, as albumDestination works.
+        // A song whose plugin gave names but no credit ids
+        // still gets the rows, opening the host album/
+        // artist lookup by name (AlohaHostSongMenu's way).
+        if let album {
+            Button(L.string("collection.viewAlbum")) {
+                viewModel.browseDestination = .album(
+                    album, provider: song.provider, current: current)
+            }
+        } else if !song.album.isEmpty {
+            Button(L.string("collection.viewAlbum")) {
+                Task { await viewModel.openAlbum(for: song.playlistTrack) }
+            }
+        }
+        if artists.isEmpty {
+            ForEach(song.artists.components(separatedBy: " / ")
+                        .filter { !$0.isEmpty }.prefix(3), id: \.self) { name in
+                Button(String(format: L.string("coda.songMenu.viewArtist"),
+                              AlohaContentText.display(name))) {
+                    viewModel.artistDestination = name
                 }
             }
+        } else {
             ForEach(artists) { artist in
-                NavigationLink(value: AlohaBrowseRoute.artist(
-                    artist, provider: song.provider)) {
-                    Label(String(format: L.string("coda.songMenu.viewArtist"),
-                                AlohaContentText.display(artist.name)), menuIcon: "music.mic")
+                Button(String(format: L.string("coda.songMenu.viewArtist"),
+                              AlohaContentText.display(artist.name))) {
+                    viewModel.browseDestination = .artist(
+                        artist, provider: song.provider)
                 }
             }
         }
+        Divider()
+        Button(L.string("coda.songMenu.copyLink")) {
+            UIPasteboard.general.string = shareURL?.absoluteString
+                ?? "https://music.163.com/#/song?id=\(song.id)"
+            AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
+        }
         if let shareURL {
-            Divider()
-            Button(L.string("coda.songMenu.copyLink"), menuIcon: "link") {
-                UIPasteboard.general.string = shareURL.absoluteString
-                AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
+            ShareLink(item: shareURL) { Text(L.string("coda.share")) }
+        }
+    }
+}
+
+/// The same Coda song menu (TrackList.swift:545-622) over a
+/// host `PlaylistTrack` — 专辑/歌单 detail, 收藏, 最近播放,
+/// 歌手, 我的歌单, 音乐库已下载 and 听歌报告 rows in 沉浸
+/// style, which kept the
+/// Yingxia icon menu (like / enqueue / MV / download-last)
+/// while the page around them was Coda (Jack 2026-12-22:
+/// 探索页还有音乐页、专辑页歌单页一起对齐). Plain text,
+/// Coda order: 播放 / 缓存 / 下一首播放 / Divider / 收藏… /
+/// destructive removes (Coda 从云盘/歌单中删除 position) /
+/// Divider / 查看专辑 / 查看歌手：… / Divider / 复制链接 /
+/// 分享. 默认 style keeps the Yingxia menus untouched.
+/// Gaps stated: 查看歌手 opens Aloha's host artist page by
+/// name (host tracks carry no artist id); 查看专辑 shows
+/// when the track names an album, as Coda shows it when
+/// `track.album.id != 0`.
+struct AlohaHostSongMenu: View {
+    let track: PlaylistTrack
+    @ObservedObject var viewModel: AlohaViewModel
+    let play: () -> Void
+    var removeFromHistory: (() -> Void)? = nil
+    var removeFromPlaylist: (() -> Void)? = nil
+    /// 沉浸已下载 rows: Coda's second row is 移除下载
+    /// (TrackDownloadActions complete state,
+    /// DownloadedMusicView.swift:405-408), not 下载…;
+    /// export is Aloha's existing finished-file action,
+    /// kept plain-text after 分享 so unifying the menu
+    /// drops no function (Coda has no export row).
+    var removeDownload: (() -> Void)? = nil
+    var export: (() -> Void)? = nil
+
+    private var shareURL: URL? { NowPlayingMoreMenu.shareURL(for: track) }
+
+    var body: some View {
+        Button(L.string("player.play")) { play() }
+        if let removeDownload {
+            Button(L.string("coda.menu.removeDownload"),
+                   role: .destructive, action: removeDownload)
+        } else {
+            Button(L.string("collection.download")) {
+                Task { await viewModel.player.download(track: track) }
             }
-            ShareLink(item: shareURL) { Label(L.string("coda.share"), menuIcon: "square.and.arrow.up") }
+        }
+        Button(L.string("search.playNext")) {
+            viewModel.player.playNext(track: track)
+        }
+        Divider()
+        Button(L.string("coda.songMenu.collect")) {
+            viewModel.addToPlaylistTrack = track
+        }
+        if let removeFromHistory {
+            Button(L.string("history.removeFromHistory"),
+                   role: .destructive, action: removeFromHistory)
+        }
+        if let removeFromPlaylist {
+            Button(L.string("tracklist.removeFromPlaylist"),
+                   role: .destructive, action: removeFromPlaylist)
+        }
+        Divider()
+        if MusicAlbumLookup.canLook(track) || !(track.album ?? "").isEmpty {
+            Button(L.string("collection.viewAlbum")) {
+                Task { await viewModel.openAlbum(for: track) }
+            }
+        }
+        if let artist = track.displayArtist {
+            Button(String(format: L.string("coda.songMenu.viewArtist"),
+                          AlohaContentText.display(artist))) {
+                viewModel.artistDestination = artist
+            }
+        }
+        Divider()
+        Button(L.string("coda.songMenu.copyLink")) {
+            UIPasteboard.general.string = shareURL?.absoluteString
+                ?? "https://music.163.com/#/song?id=\(track.videoId)"
+            AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
+        }
+        if let shareURL {
+            ShareLink(item: shareURL) { Text(L.string("coda.share")) }
+        }
+        if let export {
+            Button(L.string("downloads.export"), action: export)
         }
     }
 }
@@ -2445,6 +2607,18 @@ extension View {
         navigationDestination(for: AlohaBrowseRoute.self) { route in
             AlohaBrowseDestination(route: route, viewModel: viewModel)
         }
+        // Menu-pushed routes (查看专辑/查看歌手 Buttons set
+        // `browseDestination`), the albumDestination shape:
+        // mounted on every stack root, the showing stack
+        // pushes it.
+        .navigationDestination(isPresented: Binding(
+            get: { viewModel.browseDestination != nil },
+            set: { if !$0 { viewModel.browseDestination = nil } }
+        )) {
+            if let route = viewModel.browseDestination {
+                AlohaBrowseDestination(route: route, viewModel: viewModel)
+            }
+        }
     }
 
     /// Plugin build only: the app registers the same
@@ -2471,6 +2645,15 @@ private struct AlohaBrowseDestination: View {
 
     @ViewBuilder
     var body: some View {
+        #if ALOHA_APP
+        destination
+        #else
+        destination.modifier(AlohaPluginGearModifier())
+        #endif
+    }
+
+    @ViewBuilder
+    private var destination: some View {
         switch route {
         case .playlist(let playlist, let provider, let current):
             if let platform = platform(provider) {
@@ -2587,6 +2770,14 @@ struct AlohaRecommendView: View {
         .background { ThemeBackdrop(settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(L.string("coda.recommend"))
+        #if !ALOHA_APP
+        .alohaSettingsGearToolbar(
+            shows: !AlohaPluginNavPathStore.shared.showSettings) {
+            AlohaPluginNavPathStore.shared.settingsRoute = nil
+            AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false
+            AlohaPluginNavPathStore.shared.showSettings = true
+        }
+        #endif
         // Coda pageTitle = .largeTitle.bold() (Theme.swift:74),
         // tab-root title (AggregateHomeView:54 / SearchView:360-362).
         .navigationBarTitleDisplayMode(.large)
@@ -4398,15 +4589,16 @@ struct AlohaExploreSongMenu: View {
         }.prefix(3).map { $0 }
     }
     private var shareURL: URL? {
-        hit.queueTrack.flatMap { NowPlayingMoreMenu.shareURL(for: $0) }
+        if let song = pluginSong { return alohaPluginShareURL(song) }
+        return hit.queueTrack.flatMap { NowPlayingMoreMenu.shareURL(for: $0) }
     }
 
     var body: some View {
         if hit.queueTrack != nil {
-            Button(L.string("player.play"), menuIcon: "play.fill") {
+            Button(L.string("player.play")) {
                 alohaPlayExploreSongs(hits, at: index, title: title, viewModel: viewModel)
             }
-            Button(L.string("collection.download"), menuIcon: "arrow.down.to.line") {
+            Button(L.string("collection.download")) {
                 if let song = pluginSong {
                     AlohaPluginSongRegistry.shared.remember([song])
                 }
@@ -4414,50 +4606,73 @@ struct AlohaExploreSongMenu: View {
                     Task { await viewModel.player.download(track: track) }
                 }
             }
-            Button(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward") {
+            Button(L.string("search.playNext")) {
                 if let song = pluginSong {
                     AlohaPluginSongRegistry.shared.remember([song])
                 }
                 if let track = hit.queueTrack {
-                    viewModel.player.enqueue(tracks: [track])
+                    viewModel.player.playNext(track: track)
                 }
             }
             Divider()
-            Button(L.string("coda.songMenu.collect"), menuIcon: "text.badge.plus") {
+            Button(L.string("coda.songMenu.collect")) {
                 if let song = pluginSong {
                     AlohaPluginSongRegistry.shared.remember([song])
                 }
                 viewModel.addToPlaylistTrack = hit.queueTrack
             }
         }
-        if album != nil || !artists.isEmpty || hit.appleAlbum != nil {
-            if hit.queueTrack != nil { Divider() }
+        if hit.queueTrack != nil {
+            // Coda's separators/copy row are unconditional
+            // (TrackList.swift:601-622), as in
+            // AlohaPluginSongMenu above.
+            Divider()
+            // Buttons setting browseDestination, as in
+            // AlohaPluginSongMenu above: NavigationLink
+            // rows are dropped inside a contextMenu.
             if let album, let song = pluginSong {
-                NavigationLink(value: AlohaBrowseRoute.album(
-                    album, provider: song.provider, current: current)) {
-                    Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
+                Button(L.string("collection.viewAlbum")) {
+                    viewModel.browseDestination = .album(
+                        album, provider: song.provider, current: current)
+                }
+            } else if let song = pluginSong, !song.album.isEmpty {
+                Button(L.string("collection.viewAlbum")) {
+                    Task { await viewModel.openAlbum(for: song.playlistTrack) }
                 }
             }
             if let appleAlbum = hit.appleAlbum {
-                NavigationLink(value: AlohaBrowseRoute.appleAlbum(appleAlbum)) {
-                    Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
+                Button(L.string("collection.viewAlbum")) {
+                    viewModel.browseDestination = .appleAlbum(appleAlbum)
                 }
             }
-            ForEach(artists) { artist in
-                NavigationLink(value: AlohaBrowseRoute.artist(
-                    artist, provider: pluginSong?.provider ?? artist.provider)) {
-                    Label(String(format: L.string("coda.songMenu.viewArtist"),
-                                 AlohaContentText.display(artist.name)), menuIcon: "music.mic")
+            if artists.isEmpty, let song = pluginSong {
+                ForEach(song.artists.components(separatedBy: " / ")
+                            .filter { !$0.isEmpty }.prefix(3), id: \.self) { name in
+                    Button(String(format: L.string("coda.songMenu.viewArtist"),
+                                  AlohaContentText.display(name))) {
+                        viewModel.artistDestination = name
+                    }
+                }
+            } else {
+                ForEach(artists) { artist in
+                    Button(String(format: L.string("coda.songMenu.viewArtist"),
+                                  AlohaContentText.display(artist.name))) {
+                        viewModel.browseDestination = .artist(
+                            artist, provider: pluginSong?.provider ?? artist.provider)
+                    }
                 }
             }
         }
-        if let shareURL {
+        if hit.queueTrack != nil {
             Divider()
-            Button(L.string("coda.songMenu.copyLink"), menuIcon: "link") {
-                UIPasteboard.general.string = shareURL.absoluteString
+            Button(L.string("coda.songMenu.copyLink")) {
+                UIPasteboard.general.string = shareURL?.absoluteString
+                    ?? "https://music.163.com/#/song?id=\(hit.queueTrack?.videoId ?? "")"
                 AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
             }
-            ShareLink(item: shareURL) { Label(L.string("coda.share"), menuIcon: "square.and.arrow.up") }
+            if let shareURL {
+                ShareLink(item: shareURL) { Text(L.string("coda.share")) }
+            }
         }
     }
 }
@@ -4919,6 +5134,14 @@ struct AlohaExploreView: View {
                          ? L.string(searchOnly ? "more.globalSearch" : "coda.explore")
                          : String(format: L.string("coda.search.titleFormat"), searchText))
         .navigationBarTitleDisplayMode(.large)
+        #if !ALOHA_APP
+        .alohaSettingsGearToolbar(
+            shows: !AlohaPluginNavPathStore.shared.showSettings) {
+            AlohaPluginNavPathStore.shared.settingsRoute = nil
+            AlohaPluginNavPathStore.shared.settingsStartsAtMusic = false
+            AlohaPluginNavPathStore.shared.showSettings = true
+        }
+        #endif
         .alohaPlayerInset(player: viewModel.player)
         .task(id: platformsKey) {
             guard !searchOnly else { return }
@@ -7515,6 +7738,7 @@ private struct AlohaPluginSongListPage: View {
             // nil for it (PhoneCoverFlow.swift:157-176), so
             // the artist page publishes no row.
             isDetail: album != nil || playlist != nil,
+            isSongList: true,
             allowsEmpty: album != nil || playlist != nil,
             hasRow: artist == nil,
             onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })
@@ -8620,8 +8844,10 @@ private struct AlohaPluginSongListPage: View {
             && !songs.isEmpty && !caching
         if offersQuality {
             Menu {
-                ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
-                    Button(qualityTitle(quality)) { cacheAll(quality: quality) }
+                ForEach(AlohaDownloadQuality.fixedChoices) { choice in
+                    if let level = choice.fixedLevel {
+                        Button(qualityTitle(level)) { cacheAll(quality: level) }
+                    }
                 }
             } label: {
                 Label(L.string("coda.menu.downloadAll"),
@@ -8655,21 +8881,17 @@ private struct AlohaPluginSongListPage: View {
         }
     }
 
-    /// A tier's menu title; the settings tier is marked
-    /// （默认） (TrackDownloadButton.swift:146-151). The
-    /// choice applies to this download only — see
+    /// A tier's menu title; the tier 下载音质 picks is
+    /// marked （默认） (Coda DownloadQualityMenu,
+    /// TrackDownloadButton.swift:138-157). The choice
+    /// applies to this download only — see
     /// cacheAll(quality:).
-    private func qualityTitle(_ quality: AudioQualityPreference) -> String {
-        let name: String
-        switch quality {
-        case .losslessFirst: name = L.string("settings.audioQuality.losslessFirst")
-        case .losslessOnly: name = L.string("settings.audioQuality.losslessOnly")
-        case .high: name = L.string("settings.audioQuality.high")
-        case .standard: name = L.string("settings.audioQuality.standard")
-        }
-        return quality == settingsStore.settings.audioQuality
-            ? String(format: L.string("coda.menu.qualityWithDefault"), name)
-            : name
+    private func qualityTitle(_ level: AlohaExpectedQualityLevel) -> String {
+        // Coda DownloadQuality.displayName: name alone.
+        level == viewModel.player.downloadQualityLevel
+            ? String(format: L.string("coda.menu.qualityWithDefault"),
+                     level.title)
+            : level.title
     }
 
     /// The primary item's tap (activate,
@@ -8760,27 +8982,22 @@ private struct AlohaPluginSongListPage: View {
     /// Cache every song of the page (not just the
     /// filtered rows), skipping saved ones — the queue
     /// dedupes and retries paused/failed items. With a
-    /// chosen tier (下载全部 quality submenu) the tier
-    /// really governs these songs' resolves: Aloha's
-    /// download path takes no per-download tier
-    /// (PlayerViewModel.download queues only; the
-    /// transfer resolves later through
-    /// effectiveQualityPreference, where an expected-
-    /// quality slider stop overrides the settings tier),
-    /// so the settings tier is set to the choice and
-    /// the slider stops are lifted for exactly as long
-    /// as this page's songs are still queued or
-    /// resolving — a queued song resolves only when it
-    /// starts, so restoring at enqueue time would hand
-    /// every song past the first two the old tier. Both
-    /// are put back afterwards unless the listener
-    /// changed them meanwhile. Stated gaps: playback
-    /// and other downloads started in that window ask
-    /// for the chosen tier too, a song paused or failed
-    /// in the window resumes later at the then-current
-    /// tier, and killing the app in the window leaves
-    /// the chosen tier saved as the setting.
-    private func cacheAll(quality: AudioQualityPreference? = nil) {
+    /// chosen tier (下载全部 quality submenu, Coda
+    /// DownloadQualityMenu TrackDownloadButton.swift:
+    /// 138-157) the tier really governs these songs'
+    /// resolves through the player's download-quality
+    /// override, held for exactly as long as this page's
+    /// songs are still queued or resolving — a queued
+    /// song resolves only when it starts, so restoring
+    /// at enqueue time would hand every song past the
+    /// first two the setting's tier. The override is put
+    /// back afterwards unless it was changed meanwhile;
+    /// the 下载音质 setting itself is never touched.
+    /// Stated gaps: other downloads started in that
+    /// window ask for the chosen tier too, and a song
+    /// paused or failed in the window resumes later at
+    /// the then-current tier.
+    private func cacheAll(quality: AlohaExpectedQualityLevel? = nil) {
         guard !caching, !songs.isEmpty else { return }
         caching = true
         AlohaPluginSongRegistry.shared.remember(songs)
@@ -8797,21 +9014,14 @@ private struct AlohaPluginSongListPage: View {
     }
 
     private func downloadAll(_ tracks: [PlaylistTrack],
-                             quality: AudioQualityPreference) async {
-        let previous = settingsStore.settings.audioQuality
-        let wifiStop = UserDefaults.standard
-            .string(forKey: "settings.wifiPlaybackQuality")
-        let cellularStop = UserDefaults.standard
-            .string(forKey: "settings.cellularPlaybackQuality")
-        UserDefaults.standard.removeObject(forKey: "settings.wifiPlaybackQuality")
-        UserDefaults.standard.removeObject(forKey: "settings.cellularPlaybackQuality")
-        if previous != quality {
-            settingsStore.settings.audioQuality = quality
-        }
-        for track in tracks { await viewModel.player.download(track: track) }
+                             quality: AlohaExpectedQualityLevel) async {
+        let player = viewModel.player
+        let previous = player.downloadQualityOverride
+        player.downloadQualityOverride = quality
+        for track in tracks { await player.download(track: track) }
         caching = false
         let ids = tracks.map(\.videoId)
-        while let queue = viewModel.player.downloadQueue,
+        while let queue = player.downloadQueue,
               ids.contains(where: { id in
                   queue.item(id: id).map {
                       $0.status == .queued || $0.isActive
@@ -8819,21 +9029,8 @@ private struct AlohaPluginSongListPage: View {
               }) {
             try? await Task.sleep(for: .seconds(1))
         }
-        if previous != quality,
-           settingsStore.settings.audioQuality == quality {
-            settingsStore.settings.audioQuality = previous
-        }
-        if wifiStop != nil,
-           UserDefaults.standard.string(
-               forKey: "settings.wifiPlaybackQuality") == nil {
-            UserDefaults.standard.set(wifiStop,
-                                      forKey: "settings.wifiPlaybackQuality")
-        }
-        if cellularStop != nil,
-           UserDefaults.standard.string(
-               forKey: "settings.cellularPlaybackQuality") == nil {
-            UserDefaults.standard.set(cellularStop,
-                                      forKey: "settings.cellularPlaybackQuality")
+        if player.downloadQualityOverride == quality {
+            player.downloadQualityOverride = previous
         }
     }
 
@@ -9374,6 +9571,16 @@ struct AlohaPluginHomeShelves: View {
                                 alohaPlayPluginSongs(songs, at: index, title: block.title, viewModel: viewModel)
                             } label: { AlohaPluginSongRow(song: song, rank: index + 1, accent: viewModel.settingsStore.settings.themeAccent, isCurrent: viewModel.player.currentTrack?.videoId == song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying) }
                             .buttonStyle(.plain)
+                            // 音乐 page plugin shelves had no
+                            // long-press menu at all (Jack
+                            // 2026-12-22); same Coda menu as
+                            // 推荐/探索 rows.
+                            .contextMenu {
+                                AlohaPluginSongMenu(song: song, songs: songs,
+                                                    index: index, title: block.title,
+                                                    viewModel: viewModel,
+                                                    current: .recommend)
+                            }
                         }
                     }
                 }

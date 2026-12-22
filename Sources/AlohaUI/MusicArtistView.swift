@@ -299,41 +299,13 @@ struct MusicArtistView: View {
         .contextMenu { codaRowMenu(track: songs[index], index: index) }
     }
 
-    /// The classic page's row menu, same items, for the
-    /// Coda rows (Coda track menu shape is the shared
-    /// MusicTrackRow menu's own).
-    @ViewBuilder
+    /// 沉浸 artist rows take the shared Coda song menu
+    /// (TrackList.swift:545-622), as 专辑/歌单 detail rows
+    /// do; this used to be the Yingxia icon menu under a
+    /// Coda name (Jack 2026-12-22).
     private func codaRowMenu(track: PlaylistTrack, index: Int) -> some View {
-        Button {
-            Task { await viewModel.toggleLike(track: track) }
-        } label: {
-            Label(L.string(viewModel.isLikedSync(track: track)
-                           ? "favorites.unlike" : "favorites.like"),
-                  menuIcon: viewModel.isLikedSync(track: track)
-                    ? "heart.slash" : "heart")
-        }
-        Button { viewModel.player.playNext(track: track) } label: {
-            Label(L.string("search.playNext"),
-                  menuIcon: "text.line.first.and.arrowtriangle.forward")
-        }
-        Button { viewModel.player.enqueue(track: track) } label: {
-            Label(L.string("search.enqueue"), menuIcon: "text.append")
-        }
-        Button { viewModel.addToPlaylistTrack = track } label: {
-            Label(L.string("search.addToPlaylist"), menuIcon: "plus")
-        }
-        if MusicAlbumLookup.canLook(track) {
-            Button { Task { await viewModel.openAlbum(for: track) } } label: {
-                Label(L.string("collection.viewAlbum"), menuIcon: "opticaldisc")
-            }
-        }
-        Button { playMusicVideo(for: track, at: index) } label: {
-            Label(L.string("search.playMV"), menuIcon: "play.rectangle")
-        }
-        Divider()
-        Button { Task { await viewModel.player.download(track: track) } } label: {
-            Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
-        }
+        AlohaHostSongMenu(track: track, viewModel: viewModel,
+                          play: { playSongs(from: index) })
     }
 
     private var albumsSection: some View {

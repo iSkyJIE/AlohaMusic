@@ -286,19 +286,28 @@ public final class MusicNetworkPath: @unchecked Sendable {
     private let monitor = NWPathMonitor()
     private let lock = NSLock()
     private var expensiveNow = false
+    private var connectedNow = true
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
-            self.lock.withLock { self.expensiveNow = path.isExpensive || path.usesInterfaceType(.cellular) }
+            self.lock.withLock {
+                self.expensiveNow = path.isExpensive || path.usesInterfaceType(.cellular)
+                self.connectedNow = path.status == .satisfied
+            }
         }
         monitor.start(queue: DispatchQueue(label: "MusicNetworkPath", qos: .utility))
     }
 
     public var expensive: Bool { lock.withLock { expensiveNow } }
+    /// Any satisfied path; true until the first report, so
+    /// a downloaded copy below the expected tier still
+    /// gives the sources their turn at launch.
+    public var connected: Bool { lock.withLock { connectedNow } }
 #else
     private init() {}
 
     public var expensive: Bool { false }
+    public var connected: Bool { true }
 #endif
 }

@@ -118,12 +118,12 @@ private final class PlayerObservationTokens {
 /// (PlaybackPreferenceSections.swift `QualitySliderRow`,
 /// SettingsManager.swift:149-189 `PlaybackQualityLevel`):
 /// 标准 / 较高 / 极高 / 无损 / Hi-Res / 母带 / 最高. Aloha's
-/// channels answer only standard (128k) / high (320k) /
-/// lossless, so 较高 and 极高 both ask high and 无损 and
-/// above all ask lossless-first — the stops persist and
-/// display as Coda's, the request collapses to what the
-/// resolver can ask for (stated gap: no 192k, Hi-Res,
-/// master or spatial tier reaches a channel).
+/// Each stop asks the resolver for its own tier
+/// (MusicQualityPreference.higher/hires/master/highest,
+/// Coda SettingsManager.swift:149-189): ranking picks
+/// nearest-192k / Hi-Res / master-claimed / highest
+/// among what channels answer. Channels that name no
+/// master/spatial tier simply never win those ranks.
 enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
     case standard, higher, exhigh, lossless, hires, master, highest
 
@@ -153,31 +153,47 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Short spec for a tier row title (Coda unifiedTitle,
+    /// Models.swift:864-878: name + bitrate/spec only).
+    /// The long `detail` is the slider stop's label
+    /// (SettingsManager.swift:166-177), never a row title:
+    /// 母带 · 母带音质，没有时取最好的一档 wrapped the row
+    /// (Jack 2026-12-21).
+    var rowSpec: String? {
+        switch self {
+        case .standard: return "128 kbps"
+        case .higher: return "192 kbps"
+        case .exhigh: return "320 kbps"
+        case .lossless: return "16 bit / 44.1 kHz"
+        case .hires, .master: return "24 bit"
+        case .highest: return nil
+        }
+    }
+    var rowTitle: String {
+        rowSpec.map { "\(title) · \($0)" } ?? title
+    }
+
     /// What the resolver is asked for at this stop.
     var preference: MusicQualityPreference {
         switch self {
         case .standard: return .standard
-        case .higher, .exhigh: return .high
-        case .lossless, .hires, .master, .highest: return .losslessPreferred
+        case .higher: return .higher
+        case .exhigh: return .high
+        case .lossless: return .losslessPreferred
+        case .hires: return .hires
+        case .master: return .master
+        case .highest: return .highest
         }
     }
 
-    /// The persisted settings tier this stop corresponds to,
-    /// so Settings › Audio Quality and the More menu agree
-    /// with the active network's slider.
-    var audioQualityPreference: AudioQualityPreference {
-        switch self {
-        case .standard: return .standard
-        case .higher, .exhigh: return .high
-        case .lossless, .hires, .master, .highest: return .losslessFirst
-        }
-    }
-
-    /// The slider stop a settings tier shows as (Jack
-    /// 2026-12-19 linkage): changing 音质 moves both
-    /// 音源优选 sliders to this stop, so the two surfaces
-    /// always agree. 高 shows as 极高 and both lossless
-    /// tiers as 无损, matching `shownLevel` in the picker.
+    /// The slider stop the removed 音质 setting migrates to,
+    /// once, when a network has no stored stop yet (Jack
+    /// 2026-12-21: 音质项去除，全用 Coda 音源优选；Coda
+    /// SettingsManager.swift:505-512 likewise seeds both
+    /// sliders from the single legacy preference). 高 shows
+    /// as 极高 and both lossless tiers as 无损；仅无损 no
+    /// longer overrides the slider, which is what kept
+    /// 母带 from ever being asked for.
     static func level(for quality: AudioQualityPreference) -> AlohaExpectedQualityLevel {
         switch quality {
         case .standard: return .standard
@@ -212,7 +228,7 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
     static func claimed(_ claim: String?) -> AlohaExpectedQualityLevel? {
         guard let claim else { return nil }
         let text = claim.lowercased()
-        if text.contains("master") || text.contains("母带") { return .master }
+        if text.contains("master") || text.contains("母带") { return .master } // jymaster too
         if text.contains("hires") || text.contains("hi-res") || text.contains("24bit") { return .hires }
         if text.contains("lossless") || text.contains("flac") || text.contains("alac")
             || text.contains("wav") || text == "999" { return .lossless }
@@ -221,6 +237,45 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         if text.contains("standard") || text.contains("128") { return .standard }
         return nil
     }
+}
+
+/// 下载音质 (Coda DownloadQuality,
+/// SettingsManager.swift:46-75): 跟随播放音质 or one fixed
+/// tier, persisted under Coda's `settings.downloadQuality`.
+enum AlohaDownloadQuality: String, CaseIterable, Identifiable {
+    case followPlayback, standard, higher, exhigh, lossless, hires, master
+    var id: String { rawValue }
+    /// The fixed stop, or nil following playback (:58-68).
+    var fixedLevel: AlohaExpectedQualityLevel? {
+        switch self {
+        case .followPlayback: return nil
+        case .standard: return .standard
+        case .higher: return .higher
+        case .exhigh: return .exhigh
+        case .lossless: return .lossless
+        case .hires: return .hires
+        case .master: return .master
+        }
+    }
+    var title: String {
+        // Coda DownloadQuality.displayName
+        // (SettingsManager.swift:70-72): the unified
+        // name alone, no spec suffix.
+        fixedLevel?.title ?? L.string("storage.downloadQuality.followPlayback")
+    }
+    /// The submenu tiers (Coda fixedChoices, :74).
+    static var fixedChoices: [AlohaDownloadQuality] {
+        allCases.filter { $0 != .followPlayback }
+    }
+}
+
+/// 音源模式 (Coda PlaybackSourceMode,
+/// SettingsManager.swift:117-147).
+enum AlohaPlaybackSourceMode: String, CaseIterable, Identifiable {
+    case auto, official, custom
+    var id: String { rawValue }
+    var usesOfficial: Bool { self != .custom }
+    var usesCustom: Bool { self != .official }
 }
 
 @MainActor @Observable
@@ -774,6 +829,27 @@ public final class PlayerViewModel {
     /// resolves, cleared with the track. Prefetch does not touch
     /// it — the sheet is about the playing track, not the next.
     var channelAttempts: [ResolveAttempt] = []
+    /// One answered tier for one platform, from asking a
+    /// channel at that tier on purpose (Jack 2026-12-21:
+    /// 逐档真问渠道做全表，有答才列）. Channels take three
+    /// distinct requests （标准/极高/无损）; the answer is
+    /// classified on the seven-stop scale by its probed
+    /// format or claim, so Hi-Res/母带 rows appear only
+    /// when a channel really answered one.
+    struct PlatformTierAnswer: Identifiable {
+        let provider: String
+        let platform: MusicPlatform
+        let songID: String
+        let level: AlohaExpectedQualityLevel
+        /// The plugin's own row title (Coda option.title),
+        /// nil for a probed answer.
+        var title: String? = nil
+        var id: String { "\(platform.rawValue)|\(provider)|\(level.rawValue)" }
+    }
+    private(set) var platformTierAnswers: [PlatformTierAnswer] = []
+    private(set) var isLoadingPlatformTiers = false
+    private var platformTierTrackID: String?
+    private var platformTierLoadDone = false
     /// The provider the Channels sheet's row tap chose: the next
     /// resolution asks it first, then clears this (one-shot).
     private var preferredProviderForNextResolve: String?
@@ -2169,7 +2245,8 @@ public final class PlayerViewModel {
                 var chosen = try await resolver.refresh(
                     candidate: candidate, track: track, preference: preference,
                     key: settings.key(for: "hyw"),
-                    requireCompleteLossless: preference == .losslessOnly)
+                    requireCompleteLossless: preference == .losslessOnly,
+                    preferSpatial: preferSpatialAudio)
                 guard playGeneration == run else { return }
                 // The tried candidate leaves the untried list, as
                 // Yingxia's `chosen.untried = alternatives.filter
@@ -2696,7 +2773,8 @@ public final class PlayerViewModel {
             // extension).
             let resolved: ResolvedSource
             do {
-                resolved = try await resolveSourcedTrack(track)
+                resolved = try await resolveSourcedTrack(
+                    track, preference: downloadQualityLevel.preference)
             } catch SourceError.noChannels where resolverHasProviders {
                 throw SourceError.noSourceCouldPlay
             }
@@ -3360,8 +3438,24 @@ public final class PlayerViewModel {
         // checked before any channel lookup. The queue stays the
         // whole table, so the next song takes the same branch.
         if let selection = localSelection(for: track) {
-            startLocalFile(selection: selection, track: track, resumePosition: resumePosition, run: run)
-            return
+            // Coda downloadFilter (PlayerService.swift
+            // :2694-2705): online a downloaded copy plays
+            // first only when it meets the 音源优选 tier;
+            // below it the sources are asked (a 母带 slider
+            // over a Hi-Res download never resolved at all
+            // before). Offline any copy plays. A failed
+            // resolve falls back to the file in the catches
+            // below.
+            let settings = settingsStore?.settings ?? PluginSettings()
+            let wanted = SongCacheQuality.tier(
+                forRequested: effectiveQualityPreference(settings).requested)
+            let served = SongCacheQuality.tier(
+                forFormat: selection.probe.probeResult()?.format)
+            if !MusicNetworkPath.shared.connected
+                || SongCacheQuality.serves(served, wanted) {
+                startLocalFile(selection: selection, track: track, resumePosition: resumePosition, run: run)
+                return
+            }
         }
         // Song cache (Coda cache-first): a complete cached
         // copy at a serving quality plays locally, no resolve.
@@ -3562,6 +3656,10 @@ public final class PlayerViewModel {
             // counting/advance itself lives in `notePlayFailure`
             // (1.0.85), shared with `handleItemFailed`.
             guard playGeneration == run else { return }
+            if let selection = localSelection(for: track) {
+                startLocalFile(selection: selection, track: track, resumePosition: resumePosition, run: run)
+                return
+            }
             errorKey = error.localizationKey
             log("Play failed: \(error)")
             await notePlayFailure(run: run)
@@ -3588,6 +3686,10 @@ public final class PlayerViewModel {
                 guard playGeneration == run, !Task.isCancelled else { return }
                 notice = nil
                 await playCurrent(resumePosition: resumePosition, budgetRetriesUsed: budgetRetriesUsed + 1)
+                return
+            }
+            if let selection = localSelection(for: track) {
+                startLocalFile(selection: selection, track: track, resumePosition: resumePosition, run: run)
                 return
             }
             // A detail-carrying error shows its detail (HTTP
@@ -3673,8 +3775,8 @@ public final class PlayerViewModel {
             url: stream.url, headers: stream.headers, track: track,
             requestedQuality: SongCacheQuality.tier(
                 forRequested: effectiveQualityPreference(settings).requested),
-            servedQuality: SongCacheQuality.tier(forFormat: resolved.probe?.format)
-                ?? SongCacheQuality.tier(forClaim: stream.claimedQuality),
+            servedQuality: SongCacheQuality.tier(
+                format: resolved.probe?.format, claim: stream.claimedQuality),
             source: stream.upstream)
             ?? AVPlayerItem(asset: asset)
         // (1.0.86) Watch this item's status and arm the
@@ -3727,28 +3829,35 @@ public final class PlayerViewModel {
     /// (YouTube / own / local, or a resolver built without a
     /// prober) keeps the old behaviour: the next resolution asks
     /// that provider first and the track restarts.
-    public func chooseChannel(provider: String) {
+    func chooseChannel(provider: String,
+                              level: AlohaExpectedQualityLevel? = nil,
+                              platform: MusicPlatform? = nil,
+                              songID: String? = nil) {
         guard let track = queue?.currentTrack else { return }
         dropPrepared()
         dropIncoming()
         guard let resolved = currentResolved, let previous = currentProbe,
-              let platform = resolved.candidate.platform else {
+              let platform = platform ?? resolved.candidate.platform else {
             preferredProviderForNextResolve = provider
             launchLoad()
             return
         }
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { return }
-        let preference = effectiveQualityPreference(settings)
+        let preference = level?.preference ?? effectiveQualityPreference(settings)
         let candidate = MusicCandidate(
-            route: MusicRoutes.Route(platform, provider), songID: resolved.candidate.songID)
+            route: MusicRoutes.Route(platform, provider),
+            songID: songID ?? track.allSongIDs[platform] ?? resolved.candidate.songID)
         let at = currentTime
         let run = playGeneration
         Task {
             do {
                 var chosen = try await resolver.refresh(
                     candidate: candidate, track: track, preference: preference,
-                    key: settings.key(for: "hyw"))
+                    key: settings.key(for: "hyw"),
+                    // An explicit tier row （母带/最佳） is asked
+                    // exactly; spatial only rides the slider.
+                    preferSpatial: level == nil && preferSpatialAudio)
                 guard self.playGeneration == run else { return }
                 chosen = ResolvedSource(
                     stream: chosen.stream, candidate: chosen.candidate, probe: chosen.probe,
@@ -3792,38 +3901,44 @@ public final class PlayerViewModel {
     /// be confirmed".
     var currentQualityFormat: MusicAudioFormat? { currentProbe?.format }
 
-    /// The default audio quality (Settings › Audio Quality), for
-    /// the More menu's Default Quality picker. Setting it also
-    /// moves both 音源优选 sliders to the matching stop (Jack
-    /// 2026-12-19: 音质 and 音源优选 are linked — adjusting
-    /// either adjusts the other, so neither can silently
-    /// override the other any more).
-    var defaultAudioQuality: AudioQualityPreference {
-        get { settingsStore?.settings.audioQuality ?? .losslessFirst }
-        set {
-            settingsStore?.settings.audioQuality = newValue
-            syncExpectedQualitySliders(
-                to: AlohaExpectedQualityLevel.level(for: newValue))
-        }
+    /// The legacy 音质 tier's slider stop, for seeding a
+    /// network that has no stored stop yet (migration only;
+    /// nothing reads the removed setting afterwards).
+    var migratedExpectedQualityLevel: AlohaExpectedQualityLevel {
+        // The removed 音质 tier no longer seeds anything
+        // (Jack 2026-12-21: 音源优选是否被之前的音质写死).
+        // A network with no stored stop shows/asks 无损
+        // until its slider is moved; after that the stored
+        // slider alone decides.
+        .lossless
     }
 
-    /// Write both network slider stops at once (the linkage
-    /// above): the Wi-Fi and cellular sliders always show
-    /// the same stop as each other and as 音质.
-    func syncExpectedQualitySliders(to level: AlohaExpectedQualityLevel) {
+    /// Write one network's slider stop only; the other
+    /// network's stop is untouched (Jack 2026-12-21).
+    func writeExpectedQualitySlider(_ level: AlohaExpectedQualityLevel,
+                                    metered: Bool) {
         UserDefaults.standard.set(level.rawValue,
-                                  forKey: "settings.wifiPlaybackQuality")
-        UserDefaults.standard.set(level.rawValue,
-                                  forKey: "settings.cellularPlaybackQuality")
+            forKey: metered ? "settings.cellularPlaybackQuality"
+                            : "settings.wifiPlaybackQuality")
+    }
+
+    /// Pin the other network's slider at the stop it
+    /// currently shows when it has no stored stop yet, so
+    /// changing this network cannot move it through the
+    /// legacy migration fallback.
+    func materializeOtherExpectedQualitySlider(thanMetered metered: Bool) {
+        guard expectedQuality(metered: !metered) == nil else { return }
+        writeExpectedQualitySlider(migratedExpectedQualityLevel,
+                                  metered: !metered)
     }
 
     // MARK: Expected quality (Coda 音源优选 sliders)
     //
     // Persisted under Coda's own keys
     // (SettingsManager.swift:215-219): the Wi-Fi and cellular
-    // stops and the spatial-audio preference. Linked with
-    // 音质 since Jack 2026-12-19: adjusting either surface
-    // writes both stops and the settings tier together.
+    // stops and the spatial-audio preference. The two
+    // stops are independent (Jack 2026-12-21) and are the
+    // only quality setting left: the 音质 item is gone.
 
     /// Whether the current network is metered, so the cellular
     /// slider applies (Coda `usesCellularQuality`): an
@@ -3842,37 +3957,624 @@ public final class PlayerViewModel {
         expectedQuality(metered: usesCellularQuality)
     }
 
-    /// Store a slider stop. Either slider also moves the
-    /// other slider and becomes the settings tier (Jack
-    /// 2026-12-19 linkage), so 音质 and 音源优选 always
-    /// agree whichever surface was adjusted; the caller
-    /// moves the playing song. The settings tier is written
-    /// directly, not through `defaultAudioQuality`, so a
-    /// 母带/Hi-Res stop keeps its own display instead of
-    /// collapsing to 无损.
+    /// Store a slider stop for that network only: the
+    /// other network's slider never moves (Jack
+    /// 2026-12-21). Nothing else is written — the slider
+    /// is the quality setting (Coda
+    /// PlaybackPreferenceSections.swift:140-151). The
+    /// caller moves the playing song.
     func setExpectedQuality(_ level: AlohaExpectedQualityLevel, metered: Bool) {
-        syncExpectedQualitySliders(to: level)
-        settingsStore?.settings.audioQuality = level.audioQualityPreference
+        materializeOtherExpectedQualitySlider(thanMetered: metered)
+        writeExpectedQualitySlider(level, metered: metered)
+        // Anything already resolved for the next song was
+        // asked at the old stop; keeping it would play the
+        // old tier under the new slider (Jack 2026-12-21:
+        // 音源优选没有用到).
+        dropPrepared()
+        dropIncoming()
     }
 
-    /// 优先全景声 (Coda `settings.preferSpatialAudio`).
-    /// Persisted only: no Aloha channel or plugin API asks
-    /// for a spatial mix, so playback cannot honour it yet
-    /// (stated gap).
+    /// 下载音质 (Coda SettingsManager.swift:359-368):
+    /// 跟随播放音质 or a fixed tier, under Coda's key.
+    var downloadQuality: AlohaDownloadQuality {
+        get {
+            UserDefaults.standard.string(forKey: "settings.downloadQuality")
+                .flatMap(AlohaDownloadQuality.init(rawValue:)) ?? .followPlayback
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue,
+                                      forKey: "settings.downloadQuality")
+        }
+    }
+
+    /// One download-all choice's tier, while its songs are
+    /// still queued or resolving (Coda DownloadQualityMenu,
+    /// TrackDownloadButton.swift:138-157: a choice applies
+    /// to this download only and leaves the setting alone).
+    var downloadQualityOverride: AlohaExpectedQualityLevel?
+
+    /// The stop new downloads ask for: the override, else
+    /// the fixed 下载音质， else the active slider — with
+    /// 最高 capped at Hi-Res, as Coda's
+    /// preferredDownloadQuality caps always-highest
+    /// (SettingsManager.swift:364-368).
+    var downloadQualityLevel: AlohaExpectedQualityLevel {
+        if let downloadQualityOverride { return downloadQualityOverride }
+        if let fixed = downloadQuality.fixedLevel { return fixed }
+        let active = activeExpectedQuality ?? migratedExpectedQualityLevel
+        return active == .highest ? .hires : active
+    }
+
+    /// 优先全景声 (Coda `settings.preferSpatialAudio`):
+    /// wired through effectiveQualityPreference ->
+    /// MusicQualityPreference.spatial ranking.
     var preferSpatialAudio: Bool {
         get { UserDefaults.standard.bool(forKey: "settings.preferSpatialAudio") }
         set { UserDefaults.standard.set(newValue, forKey: "settings.preferSpatialAudio") }
     }
 
-    /// What a resolve asks for: the linked expected stop,
-    /// else the settings tier. 仅无损 has no slider stop of
-    /// its own (it shows as 无损), so it is honoured from
-    /// the settings tier directly instead of being softened
-    /// to lossless-first by the slider.
+    /// 音源模式 (Coda PlaybackSourceMode,
+    /// SettingsManager.swift:117-147; section
+    /// PlaybackPreferenceSections.swift:6-38): auto asks
+    /// official plugin channels and custom (LX/ext)
+    /// sources, official only the former, custom only
+    /// the latter. Persisted under Coda's key.
+    var playbackSourceMode: AlohaPlaybackSourceMode {
+        get {
+            UserDefaults.standard.string(forKey: "settings.playbackSourceMode")
+                .flatMap(AlohaPlaybackSourceMode.init(rawValue:)) ?? .auto
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue,
+                                      forKey: "settings.playbackSourceMode")
+            cachedResolver = nil
+        }
+    }
+
+    /// Whether any custom (LX) source is enabled; the
+    /// mode section shows only then, or to undo a
+    /// custom-only setting (PlaybackSourcePicker
+    /// .swift:86-88).
+    var hasEnabledCustomSources: Bool {
+        lxSources?.sources.contains { $0.enabled } ?? false
+    }
+
+    /// One custom source's declared platform/tier rows
+    /// (DownloadSourcePicker.swift:88-175
+    /// CustomSourceSections): one section per enabled
+    /// LX source, one row per platform and declared
+    /// tier. Unqueried until the user asks.
+    struct CustomSourceRow: Identifiable {
+        let provider: String
+        let platform: MusicPlatform
+        let quality: LXQuality
+        var id: String { "\(provider)|\(platform.rawValue)|\(quality.rawValue)" }
+        var level: AlohaExpectedQualityLevel {
+            switch quality {
+            case .q128k: return .standard
+            case .q320k: return .exhigh
+            case .flac: return .lossless
+            case .flac24bit: return .hires
+            }
+        }
+        var preference: MusicQualityPreference {
+            switch quality {
+            case .q128k: return .standard
+            case .q320k: return .high
+            case .flac: return .losslessPreferred
+            case .flac24bit: return .hires
+            }
+        }
+    }
+    struct CustomSourceSection: Identifiable {
+        let id: String
+        let name: String
+        let rows: [CustomSourceRow]
+    }
+    var customSourceSections: [CustomSourceSection] {
+        (lxSources?.sources ?? []).filter(\.enabled).map { source in
+            var rows: [CustomSourceRow] = []
+            for platform in [MusicPlatform.qq, .netease, .kuwo, .migu] {
+                guard let key = LXSourceKey.key(for: platform) else { continue }
+                for quality in source.declaredQualities(for: key) {
+                    rows.append(CustomSourceRow(
+                        provider: "lx:\(source.id)", platform: platform, quality: quality))
+                }
+            }
+            return CustomSourceSection(id: source.id, name: source.info.name, rows: rows)
+        }
+    }
+
+    /// Query one custom row without switching
+    /// (DownloadSourcePicker candidateRow: tap asks,
+    /// one request). Returns the claimed tier title or
+    /// throws the source error.
+    /// Ask one custom row; returns its claim plus the
+    /// detail line and held-tier title in Coda's words
+    /// (DownloadSourcePicker.detail, :146-167: 档名 ·
+    /// 约kbps · 格式 · 大小 · 秒数， the title dropped
+    /// when the file holds less than asked, that case
+    /// told in the red warning instead).
+    func queryCustomRow(_ row: CustomSourceRow) async throws
+        -> (claim: String?, detail: String, heldTitle: String) {
+        guard let track = currentTrack,
+              let songID = track.allSongIDs[row.platform] else {
+            throw SourceError.noResource
+        }
+        let settings = settingsStore?.settings ?? PluginSettings()
+        guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
+        let candidate = MusicCandidate(
+            route: MusicRoutes.Route(row.platform, row.provider), songID: songID)
+        let started = Date()
+        let found = try await resolver.refresh(
+            candidate: candidate, track: track, preference: row.preference,
+            key: settings.key(for: "hyw"))
+        let elapsed = Date().timeIntervalSince(started)
+        await refreshChannelAttempts()
+        let claimed = AlohaExpectedQualityLevel
+            .claimed(found.stream.claimedQuality)
+        let held: AlohaExpectedQualityLevel = claimed == .master ? .master
+            : (AlohaExpectedQualityLevel.actual(format: found.probe?.format)
+            ?? claimed ?? row.level)
+        let duration = found.probe?.duration ?? track.durationSeconds
+        var kbps: Double?
+        if let bytes = found.probe?.byteLength, bytes > 0,
+           let duration, duration > 0 {
+            kbps = Double(bytes) * 8 / duration / 1000
+        } else if let rate = found.probe?.format.bitrate {
+            kbps = Double(rate)
+        }
+        var heldTitle = held.title
+        if let kbps, kbps > 0 {
+            let rounded = String(format: "%.1f", kbps)
+            let text = rounded.hasSuffix(".0")
+                ? String(rounded.dropLast(2)) : rounded
+            heldTitle += " · " + L.string("coda.sourcePicker.approx")
+                + text + " kbps"
+        }
+        var parts = [heldTitle]
+        if let codec = found.probe?.format.codec, codec != .unknown {
+            parts.append(codec.rawValue.uppercased())
+        }
+        if let bytes = found.probe?.byteLength, bytes > 0 {
+            parts.append(ByteCountFormatter.string(
+                fromByteCount: Int64(bytes), countStyle: .file))
+        }
+        if elapsed > 0 {
+            parts.append(String(
+                format: L.string("coda.sourcePicker.seconds"), elapsed))
+        }
+        let rank = { (level: AlohaExpectedQualityLevel) in
+            AlohaExpectedQualityLevel.allCases.firstIndex(of: level) ?? 0
+        }
+        if rank(held) < rank(row.level) { parts.removeFirst() }
+        return (found.stream.claimedQuality,
+                parts.joined(separator: " · "), heldTitle)
+    }
+
+    /// 查询其余 (PlaybackSourcePicker.swift:119-127):
+    /// ask every custom row not yet answered, stopping
+    /// per platform once a usable tier is found.
+    func queryRemainingCustomRows(_ rows: [CustomSourceRow]) async {
+        var satisfied: Set<String> = []
+        for row in rows {
+            let key = "\(row.provider)|\(row.platform.rawValue)"
+            if satisfied.contains(key) { continue }
+            if (try? await queryCustomRow(row)) != nil { satisfied.insert(key) }
+        }
+    }
+
+    /// Ask every platform's channels tier by tier, so
+    /// each platform section lists its full tier table
+    /// (Coda loadPlatforms/loadOfficial on open,
+    /// PlaybackSourcePicker.swift:241-360; Jack
+    /// 2026-12-21 逐档真问、有答才列）. Per platform and
+    /// tier, channels are asked in order until one
+    /// answers that tier; an answer at another tier is
+    /// recorded at its real tier and the hunt for the
+    /// asked tier continues. Answers publish as they
+    /// land. Cached per track so reopening the sheet
+    /// does not burn channel budgets again.
+    func loadPlatformCatalogue() async {
+        guard let current = currentTrack else { return }
+        var track = current
+        if platformTierTrackID == track.videoId, platformTierLoadDone { return }
+        if platformTierTrackID != track.videoId {
+            platformTierTrackID = track.videoId
+            platformTierAnswers = []
+            platformTierLoadDone = false
+        }
+        guard !isLoadingPlatformTiers else { return }
+        let settings = settingsStore?.settings ?? PluginSettings()
+        guard let resolver = resolver(for: settings) else { return }
+        isLoadingPlatformTiers = true
+        defer {
+            isLoadingPlatformTiers = false
+            if platformTierTrackID == track.videoId { platformTierLoadDone = true }
+        }
+        let attemptsSnapshot = channelAttempts
+        // No-ID platforms: companion-match the song into
+        // the catalogs it lacks an ID for first, so those
+        // sections ask tiers too instead of grey-lining.
+        if [MusicPlatform.qq, .netease, .kuwo, .migu]
+            .contains(where: { track.allSongIDs[$0] == nil }),
+           let wider = await resolver.widenedTrack(track),
+           platformTierTrackID == track.videoId {
+            track = wider
+        }
+        // Groups to ask: each catalog platform the song
+        // has an ID for (its channels), plus each
+        // extension platform serving the song (its own
+        // provider, e.g. Apple Music).
+        struct Group { let platform: MusicPlatform; let songID: String; var providers: [String] }
+        var groups: [Group] = []
+        func addGroup(platform: MusicPlatform, songID: String, providers: [String]) {
+            var seen: Set<String> = []
+            let unique = providers.filter { !$0.hasPrefix("lx:") && seen.insert($0).inserted }
+            guard !unique.isEmpty else { return }
+            if let index = groups.firstIndex(where: { $0.platform == platform && $0.songID == songID }) {
+                for provider in unique where !groups[index].providers.contains(provider) {
+                    groups[index].providers.append(provider)
+                }
+            } else {
+                groups.append(Group(platform: platform, songID: songID, providers: unique))
+            }
+        }
+        for platform in [MusicPlatform.qq, .netease, .kuwo, .migu] {
+            guard let songID = track.allSongIDs[platform] else { continue }
+            addGroup(platform: platform, songID: songID,
+                     providers: channelAttempts.filter { $0.platform == platform }.map(\.provider)
+                        + officialChannelIDs)
+        }
+        for attempt in channelAttempts where attempt.platform == .ext {
+            addGroup(platform: .ext, songID: attempt.songID, providers: [attempt.provider])
+        }
+        // Browsing platforms the song is not from: match
+        // it there by title/artist (same pick playback's
+        // cross-platform fallback uses), remember the
+        // matched song, and ask its tiers on the .ext
+        // route — grey line only when truly no match.
+        let knownExt = Set(groups.filter { $0.platform == .ext }
+            .flatMap(\.providers))
+        // Match browsing platforms in parallel (Coda
+        // loadPlatforms task group, PlaybackSourcePicker
+        // .swift:368-390): serial searches made the
+        // sheet crawl before any tier showed.
+        let toMatch = AlohaPluginManager.shared.browsingPlatforms.filter {
+            !knownExt.contains("plugin:\($0.provider)") && $0.provider != "youtube"
+        }
+        let keyword = [track.title, track.artist ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        let matched = await withTaskGroup(
+            of: (String, AlohaPluginSong?).self
+        ) { group in
+            for platform in toMatch {
+                group.addTask {
+                    let songs = try? await AlohaPluginManager.shared
+                        .searchSongs(provider: platform.provider,
+                                     keyword: keyword, limit: 10)
+                    return (platform.provider,
+                            songs.flatMap { AlohaPluginStreamProvider.bestMatch($0, track: track) })
+                }
+            }
+            var out: [(String, AlohaPluginSong?)] = []
+            for await pair in group { out.append(pair) }
+            return out
+        }
+        guard platformTierTrackID == track.videoId else { return }
+        for (provider, match) in matched {
+            guard let match else { continue }
+            AlohaPluginSongRegistry.shared.remember([match])
+            addGroup(platform: .ext,
+                     songID: provider + "\u{1}" + match.id,
+                     providers: ["plugin:\(provider)"])
+        }
+        // Fast path (Coda qualityOptions, Jack
+        // 2026-12-21): one plugin call returns the
+        // whole tier table, master included, for every
+        // platform in parallel — instant rows and best
+        // picks the highest （母带）. Groups answered
+        // this way skip tier-by-tier probing entirely;
+        // only groups with no plugin table probe below.
+        var tableDone: Set<String> = []
+        let tableGroups = groups
+        await withTaskGroup(
+            of: (Int, String,
+                 [(level: AlohaExpectedQualityLevel,
+                   title: String?)]).self
+        ) { group in
+            for (index, entry) in tableGroups.enumerated() {
+                for provider in entry.providers where provider.hasPrefix("plugin:") {
+                    let sourceID = String(provider.dropFirst("plugin:".count))
+                    group.addTask { @MainActor in
+                        guard let platform = AlohaPluginManager.shared
+                                .platform(forSource: sourceID) else {
+                            return (index, provider, [])
+                        }
+                        let bareID = entry.platform == .ext
+                            ? String(entry.songID.split(separator: "\u{1}", maxSplits: 1).last ?? "")
+                            : entry.songID
+                        let song = AlohaPluginSongRegistry.shared
+                            .song(provider: sourceID, id: bareID)
+                            ?? AlohaPluginSong(
+                                id: bareID, title: track.title,
+                                artists: track.artist ?? "",
+                                album: track.album ?? "", coverURL: nil,
+                                duration: track.durationSeconds ?? 0,
+                                fee: 0, data: [:], provider: sourceID)
+                        let levels = await platform.qualityOptionLevels(song: song)
+                            .compactMap { option in
+                                AlohaExpectedQualityLevel.claimed(option.quality)
+                                    .map { (level: $0, title: option.title) }
+                            }
+                        return (index, provider, levels)
+                    }
+                }
+            }
+            // Publish each platform's table the moment it
+            // lands (Coda loadPlatforms, PlaybackSourcePicker
+            // .swift:368-390): collecting every table first
+            // left the sheet blank until the slowest plugin
+            // answered (Jack 2026-12-21).
+            for await (index, provider, levels) in group
+            where !levels.isEmpty {
+                guard platformTierTrackID == track.videoId else { continue }
+                let entry = tableGroups[index]
+                tableDone.insert("\(entry.platform.rawValue)|\(entry.songID)")
+                for option in levels {
+                    let answer = PlatformTierAnswer(
+                        provider: provider, platform: entry.platform,
+                        songID: entry.songID, level: option.level,
+                        title: option.title)
+                    if !platformTierAnswers.contains(where: { $0.id == answer.id }) {
+                        platformTierAnswers.append(answer)
+                    }
+                }
+            }
+        }
+        guard platformTierTrackID == track.videoId else { return }
+        // The playing channel first in its group, so the
+        // playing tier is confirmed before the rest.
+        let playingProvider = channelAttempts.first {
+            if case .succeeded = $0.outcome { return true }
+            return false
+        }?.provider
+        // 较高 asked too (Jack 2026-12-21): the higher
+        // preference ranks nearest 192k
+        // (SourceResolver.swift:1081), so a real 192k
+        // answer lists as its own row; a 320k answer to
+        // the higher ask records at 极高 and the hunt
+        // continues, never relabelled.
+        let tiers: [(AlohaExpectedQualityLevel, MusicQualityPreference)] = [
+            (.standard, .standard), (.higher, .higher),
+            (.exhigh, .high), (.lossless, .losslessPreferred),
+        ]
+        for group in groups where !tableDone.contains("\(group.platform.rawValue)|\(group.songID)") {
+            let providers = group.providers.sorted {
+                ($0 == playingProvider ? 0 : 1) < ($1 == playingProvider ? 0 : 1)
+            }
+            for (asked, preference) in tiers {
+                if platformTierAnswers.contains(where: {
+                    $0.platform == group.platform && $0.songID == group.songID && $0.level == asked
+                }) { continue }
+                for provider in providers {
+                    guard platformTierTrackID == track.videoId else { return }
+                    let candidate = MusicCandidate(
+                        route: MusicRoutes.Route(group.platform, provider), songID: group.songID)
+                    guard let found = try? await resolver.refresh(
+                        candidate: candidate, track: track, preference: preference,
+                        key: settings.key(for: "hyw")) else { continue }
+                    guard platformTierTrackID == track.videoId else { return }
+                    // A 母带 claim outranks the probed
+                    // format, as in currentQualityLevel:
+                    // the file only ever probes Hi-Res
+                    // (24 bit), so actual-first recorded
+                    // every probed 母带 answer as Hi-Res
+                    // and the platform section never had
+                    // a 母带 row for the check to land on
+                    // while 当前行 read QQ音乐 · 母带
+                    // (Jack 2026-12-21).
+                    let claimed = AlohaExpectedQualityLevel
+                        .claimed(found.stream.claimedQuality)
+                    let level = claimed == .master ? .master
+                        : AlohaExpectedQualityLevel.actual(format: found.probe?.format)
+                        ?? claimed
+                        ?? asked
+                    let answer = PlatformTierAnswer(
+                        provider: provider, platform: group.platform,
+                        songID: group.songID, level: level)
+                    if !platformTierAnswers.contains(where: { $0.id == answer.id }) {
+                        platformTierAnswers.append(answer)
+                    }
+                    // Asked tier answered (a Hi-Res/母带
+                    // answer satisfies the 无损 ask); an
+                    // answer at another tier is recorded
+                    // above and the next channel is asked.
+                    if level == asked || (asked == .lossless && (level == .hires || level == .master)) {
+                        break
+                    }
+                }
+            }
+        }
+        // Tier probing overwrote the resolver's attempt
+        // rows; the sheet's playing row reads the
+        // pre-probe attempts, so restore them.
+        if !attemptsSnapshot.isEmpty { channelAttempts = attemptsSnapshot }
+    }
+
+    /// A local copy of the current song (Coda local
+    /// section, PlaybackSourcePicker.swift:148-232):
+    /// the downloaded file and/or the cached file.
+    struct LocalCopy: Identifiable {
+        let id: String
+        let url: URL
+        let isCached: Bool
+        let level: AlohaExpectedQualityLevel?
+        let formatLabel: String?
+    }
+    /// Refreshed by `refreshLocalCopies()` when the source
+    /// picker opens: the cached copy lives behind the
+    /// `SongCacheStore` actor, so it cannot be read from a
+    /// synchronous computed property (Build #439).
+    private(set) var localCopies: [LocalCopy] = []
+    func refreshLocalCopies() async {
+        guard let track = currentTrack else { localCopies = []; return }
+        var copies: [LocalCopy] = []
+        if let selection = localSelection(for: track) {
+            copies.append(LocalCopy(
+                id: "downloaded", url: selection.url, isCached: false,
+                level: AlohaExpectedQualityLevel.actual(format: selection.probe.probeResult()?.format),
+                formatLabel: selection.probe.probeResult()?.format.label))
+        }
+        if let store = songCache(),
+           let entry = try? await store.storedEntry(trackKey: SongCacheKey.key(for: track)),
+           entry.fileURL != copies.first?.url {
+            let tier = entry.metadata.servedQuality ?? entry.metadata.requestedQuality
+            copies.append(LocalCopy(
+                id: "cached", url: entry.fileURL, isCached: true,
+                level: AlohaExpectedQualityLevel(rawValue: tier == "jymaster" ? "master" : tier),
+                formatLabel: entry.metadata.source))
+        }
+        guard currentTrack?.videoId == track.videoId else { return }
+        localCopies = copies
+    }
+    func isPlayingLocal(_ copy: LocalCopy) -> Bool {
+        currentPlaybackURL == copy.url
+    }
+    /// Playing a local file (downloaded/cached), known
+    /// before localCopies refresh: Coda's platform
+    /// check guards on playsDownloadedCopy /
+    /// playsCachedCopy (PlaybackSourcePicker.swift
+    /// :363-375), so no platform row is checked or
+    /// injected while a local copy plays.
+    var isPlayingLocalFile: Bool {
+        currentPlaybackURL?.isFileURL == true
+    }
+    /// Switch playback to a local copy at the current
+    /// position (Coda choose(.downloaded/.cached)).
+    func chooseLocal(_ copy: LocalCopy) {
+        guard let track = currentTrack, !isPlayingLocal(copy) else { return }
+        let at = currentTime
+        if copy.isCached, let store = songCache() {
+            // storedEntry/retain are actor-isolated on
+            // SongCacheStore (Build #439): hop, then re-check
+            // the track is still current before mounting.
+            Task { @MainActor in
+                guard let entry = try? await store.storedEntry(
+                        trackKey: SongCacheKey.key(for: track)) else { return }
+                let lease = await store.retain(entry)
+                guard currentTrack?.videoId == track.videoId,
+                      !isPlayingLocal(copy) else {
+                    try? await store.release(lease)
+                    return
+                }
+                dropPrepared(); dropIncoming()
+                startCachedFile(url: entry.fileURL, lease: lease,
+                                track: track, resumePosition: nil, run: playGeneration)
+                if at > 1 { seek(to: at) }
+            }
+        } else if let selection = localSelection(for: track) {
+            dropPrepared(); dropIncoming()
+            startLocalFile(selection: selection, track: track,
+                           resumePosition: nil, run: playGeneration)
+            if at > 1 { seek(to: at) }
+        }
+    }
+
+    /// Measured bitrate of what is playing, kbps
+    /// (Coda currentBitrate, PlaybackSourcePicker
+    /// .swift:520-534): probed format first, else the
+    /// local/cache file size over duration.
+    var currentMeasuredBitrateKbps: Int? {
+        if let rate = currentProbe?.format.bitrate { return rate }
+        guard duration > 0, let url = currentPlaybackURL, url.isFileURL,
+              let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber
+        else { return nil }
+        return Int((size.doubleValue * 8 / duration / 1000).rounded())
+    }
+    /// Coda PlaybackBitrate.average/byteCount
+    /// (PlaybackBitrate.swift:17-38), measured by the
+    /// 音源优选 page on open (measureBitrate,
+    /// PlaybackSourcePicker.swift:474-487): a remote
+    /// stream's size from a one-byte range, over the
+    /// duration. The probe alone never carried it for
+    /// Apple Music, so 当前行 showed 母带 · 24 bit where
+    /// Coda shows 母带 · 837 kbps (Jack 2026-12-21).
+    func measureCurrentBitrateKbps() async -> Int? {
+        if let rate = currentMeasuredBitrateKbps { return rate }
+        guard duration > 0, let url = currentPlaybackURL,
+              !url.isFileURL else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        for (field, value) in currentPlaybackHeaders {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 6
+        let session = URLSession(configuration: config)
+        guard let (bytes, response) = try? await session.bytes(for: request)
+        else { return nil }
+        bytes.task.cancel()
+        guard let http = response as? HTTPURLResponse else { return nil }
+        let total: Int64?
+        if http.statusCode == 206 {
+            total = http.value(forHTTPHeaderField: "Content-Range")?
+                .split(separator: "/").last.flatMap { Int64($0) }
+        } else {
+            total = http.statusCode == 200 && http.expectedContentLength > 0
+                ? http.expectedContentLength : nil
+        }
+        guard let total, total > 0 else { return nil }
+        return Int((Double(total) * 8 / duration / 1000).rounded())
+    }
+    /// Red warning when the playing file holds less
+    /// than its named tier (Coda currentWarning).
+    var currentQualityWarningLevel: AlohaExpectedQualityLevel? {
+        guard let level = currentQualityLevel,
+              let kbps = currentMeasuredBitrateKbps else { return nil }
+        let floor: Int
+        switch level {
+        case .standard: floor = 100
+        case .higher: floor = 160
+        case .exhigh: floor = 250
+        case .lossless, .hires, .master, .highest: floor = 500
+        }
+        return kbps < floor ? level : nil
+    }
+
+    /// What a resolve asks for: the active network's
+    /// 音源优选 slider stop, and nothing else (Jack
+    /// 2026-12-21: 音质项去除，全用 Coda 音源优选）. A
+    /// network with no stored stop yet is seeded once
+    /// from the removed 音质 tier (Coda
+    /// SettingsManager.swift:505-512), after which the
+    /// slider alone decides — the old 仅无损 tier used to
+    /// override a 最高 slider here, so 母带 was never
+    /// asked for while Coda, same plugin and song,
+    /// played it.
     func effectiveQualityPreference(_ settings: PluginSettings) -> MusicQualityPreference {
-        if settings.audioQuality == .losslessOnly { return .losslessOnly }
-        return activeExpectedQuality?.preference
-            ?? MusicQualityPreference.from(settings.audioQuality)
+        // 优先全景声 is a separate flag, never the expected
+        // tier itself (Coda QualityRace.Goal.current,
+        // AudioSourceResolver.swift:370-380: wanted is the
+        // slider tier, spatial rides beside it; official()
+        // PlaybackSourceResolver.swift:126-133 asks sky alone
+        // first and only a true sky answer wins, else the
+        // slider's own request decides). Returning .spatial
+        // here asked every channel for "sky" instead of
+        // "jymaster" under 最高， so a plugin holding 母带
+        // answered Hi-Res and 母带 never played while Coda,
+        // same plugin/song, played 母带 (Jack 2026-12-21).
+        // Callers pass preferSpatialAudio to the resolver
+        // beside this preference.
+        _ = settings
+        // 音源优选 only: the removed 音质 tier
+        // (settings.audioQuality) is never read here, not
+        // even to seed a network with no stored stop
+        // (Jack 2026-12-21). Unstored = 无损, the stop
+        // both sliders show until moved.
+        return (activeExpectedQuality ?? .lossless).preference
     }
 
     /// The playing stream's actual tier for the quality badge:
@@ -3881,7 +4583,16 @@ public final class PlayerViewModel {
     /// static 音质, and follows quality/source switches
     /// because every switch replaces the probe/stream.
     var currentQualityLevel: AlohaExpectedQualityLevel? {
-        AlohaExpectedQualityLevel.actual(format: currentQualityFormat)
+        // A 母带 claim outranks the probed format: the file
+        // itself only ever probes as Hi-Res (24 bit), so
+        // actual-first capped the badge and the 音源优选
+        // current row/check at Hi-Res while 母带 was
+        // playing (Coda badge reads the served level,
+        // PlayerService.swift:2484; Jack 2026-12-21).
+        if AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality) == .master {
+            return .master
+        }
+        return AlohaExpectedQualityLevel.actual(format: currentQualityFormat)
             ?? AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality)
             ?? activeExpectedQuality
     }
@@ -3913,11 +4624,32 @@ public final class PlayerViewModel {
                 preference: preference,
                 key: settings.key(for: "hyw"),
                 disabledProviders: settings.disabledChannels,
-                hedgeSlowLX: preference == .losslessOnly)
+                hedgeSlowLX: preference == .losslessOnly,
+                preferSpatial: self.preferSpatialAudio)
             // A cancelled switch never touches the flag: the newer
             // switch owns it now (Yingxia's guard order).
             guard !Task.isCancelled, self.currentTrack?.videoId == trackID, self.playGeneration == run else { return }
             self.changingQuality = false
+            // Same file, higher claim: Apple serves 母带 and
+            // Hi-Res from one URL, so the switch found the
+            // playing address again and the old guard kept
+            // the Hi-Res claim/badge/check forever. Take the
+            // new claim; the stream itself need not restart.
+            if let found, found.stream.url == playingStream.url,
+               SongCacheQuality.rank(SongCacheQuality.tier(forClaim: found.stream.claimedQuality))
+                   > SongCacheQuality.rank(SongCacheQuality.tier(forClaim: playingStream.claimedQuality)) {
+                var stream = playingStream
+                stream.claimedQuality = found.stream.claimedQuality
+                currentResolvedStream = stream
+                if let resolved = currentResolved {
+                    currentResolved = ResolvedSource(
+                        stream: stream, candidate: resolved.candidate,
+                        probe: resolved.probe, untried: resolved.untried,
+                        degraded: resolved.degraded)
+                }
+                updateNowPlaying()
+                return
+            }
             guard let found, found.stream.url != playingStream.url,
                   !(preference.wantsLossless && !(found.probe?.format.isLossless ?? false)) else {
                 self.flash(found == nil || preference.wantsLossless
@@ -3956,8 +4688,8 @@ public final class PlayerViewModel {
             url: stream.url, headers: stream.headers, track: track,
             requestedQuality: SongCacheQuality.tier(
                 forRequested: effectiveQualityPreference(settings).requested),
-            servedQuality: SongCacheQuality.tier(forFormat: resolved.probe?.format)
-                ?? SongCacheQuality.tier(forClaim: stream.claimedQuality),
+            servedQuality: SongCacheQuality.tier(
+                format: resolved.probe?.format, claim: stream.claimedQuality),
             source: stream.upstream)
             ?? AVPlayerItem(asset: asset)
         observeItemStatus(item, run: run)
@@ -3986,7 +4718,10 @@ public final class PlayerViewModel {
     /// Resolve a sourced track without touching player state -
     /// prepare-next (1.0.104, G13) uses this so the next track's
     /// channel label is not shown before the track actually plays.
-    private func resolveSourcedTrack(_ track: PlaylistTrack) async throws -> ResolvedSource {
+    private func resolveSourcedTrack(
+        _ track: PlaylistTrack,
+        preference: MusicQualityPreference? = nil
+    ) async throws -> ResolvedSource {
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
         let preferred = preferredProviderForNextResolve
@@ -3995,10 +4730,11 @@ public final class PlayerViewModel {
         return try await resolver.select(
             trackIDs: track.allSongIDs,
             track: track,
-            preference: effectiveQualityPreference(settings),
+            preference: preference ?? effectiveQualityPreference(settings),
             key: settings.key(for: "hyw"),
             disabledProviders: disabled,
-            preferredProvider: preferred
+            preferredProvider: preferred,
+            preferSpatial: preferSpatialAudio
         )
     }
 
@@ -4008,15 +4744,22 @@ public final class PlayerViewModel {
     /// list, or the relevant settings change.
     private func resolver(for settings: PluginSettings) -> SourceResolver? {
         guard let subscription else { return nil }
-        let lx = lxSources?.providersAndRoutes() ?? ([], [])
-        let ext = extSources?.providersAndRoutes() ?? ([], [])
+        let mode = playbackSourceMode
+        let lxAll = lxSources?.providersAndRoutes() ?? ([], [])
+        let extAll = extSources?.providersAndRoutes() ?? ([], [])
+        let lx: ([any MusicStreamProvider], [MusicRoutes.Route]) =
+            mode.usesCustom ? lxAll : ([], [])
+        let ext: ([any MusicStreamProvider], [MusicRoutes.Route]) =
+            mode.usesCustom ? extAll : ([], [])
         // Platform plugins play their own songs through
         // `playback.audio@1.getAudioSource` (Coda
         // ScriptAudioSource), on the `.ext` route after LX/ext.
-        let plugin = AlohaPluginManager.shared.streamProvidersAndRoutes(
+        let pluginAll = AlohaPluginManager.shared.streamProvidersAndRoutes(
             disabledChannels: settings.disabledChannels,
             channelKeys: settings.channelKeys,
             lossyFirstProviders: settings.lossyFirstProviders)
+        let plugin: ([any MusicStreamProvider], [MusicRoutes.Route]) =
+            mode.usesOfficial ? pluginAll : ([], [])
         // Typed array + precomputed pieces: the untyped
         // 14-element literal is a type-checker timeout
         // candidate (Build #313).
@@ -4048,7 +4791,8 @@ public final class PlayerViewModel {
             settings.disabledChannels.sorted().joined(separator: ","),
             settings.lossyFirstProviders.sorted().joined(separator: ","),
             settings.hywKey.isEmpty ? "" : "key",
-            settings.audioQuality.rawValue,
+            (activeExpectedQuality ?? migratedExpectedQualityLevel).rawValue,
+            mode.rawValue,
             MusicPlayOrder.fingerprintComponent()
         ]
         let fingerprint = fingerprintParts.joined(separator: "|")
@@ -4091,9 +4835,10 @@ public final class PlayerViewModel {
     }
 
     /// Whether the HLS rendition picker prefers the high (LC-AAC)
-    /// rendition — from settings (`auto` / `high` = yes).
+    /// rendition — from the 音源优选 slider: every stop above
+    /// 标准 asks for the high rendition.
     private var preferHighQuality: Bool {
-        settingsStore?.preferHighQuality ?? true
+        (activeExpectedQuality ?? migratedExpectedQualityLevel) != .standard
     }
 
     /// The Now Playing style from settings (standard blurred-cover
@@ -4372,8 +5117,8 @@ public final class PlayerViewModel {
                 track: next,
                 requestedQuality: SongCacheQuality.tier(
                     forRequested: effectiveQualityPreference(settings).requested),
-                servedQuality: SongCacheQuality.tier(forFormat: source.probe?.format)
-                    ?? SongCacheQuality.tier(forClaim: source.stream.claimedQuality),
+                servedQuality: SongCacheQuality.tier(
+                    format: source.probe?.format, claim: source.stream.claimedQuality),
                 source: source.stream.upstream)
                 ?? AVPlayerItem(asset: asset)
             url = source.stream.url

@@ -70,6 +70,10 @@ struct AlohaPluginAccountRecord: Codable, Equatable {
     var nickname: String
     var userID: String
     var avatarURL: String?
+    /// Membership the plugin reported (vipType); nil =
+    /// never reported, badge stays hidden. Optional so
+    /// records saved before it still decode.
+    var vipType: Int? = nil
 }
 
 @MainActor
@@ -180,7 +184,8 @@ final class AlohaAccountStore: ObservableObject {
         reload()
         guard let record = accounts[platform.provider] else { return }
         platform.restoreSession(credentials: record.credentials, userID: record.userID,
-                                nickname: record.nickname, avatarURL: record.avatarURL)
+                                nickname: record.nickname, avatarURL: record.avatarURL,
+                                vipType: record.vipType)
         Task { await refreshValidity(source: platform.provider) }
     }
 
@@ -195,6 +200,34 @@ final class AlohaAccountStore: ObservableObject {
         validity[source] = (try? await platform.validity(of: record.credentials, userID: record.userID)) ?? .unknown
     }
 
+    /// Refresh every signed-in platform's profile
+    /// (auth@1.getProfile) and persist nickname/avatar/
+    /// membership, so 音源优选's account header shows
+    /// the real 会员/非会员 badge (Jack 2026-12-21:
+    /// refreshSessionProfile existed but nothing called
+    /// it, so the badge never had data). Platforms that
+    /// report no membership keep vipType nil.
+    func refreshProfiles() async {
+        let sources = accounts.keys.sorted()
+        await withTaskGroup(of: Void.self) { group in
+            for source in sources {
+                group.addTask { @MainActor in
+                    guard let platform = AlohaPluginManager.shared
+                            .platform(forSource: source),
+                          platform.hasSession,
+                          await platform.refreshSessionProfile(),
+                          let profile = platform.signedInProfile,
+                          var record = self.accounts[source] else { return }
+                    if !profile.nickname.isEmpty { record.nickname = profile.nickname }
+                    if let avatar = profile.avatarURL { record.avatarURL = avatar }
+                    if profile.vipKnown { record.vipType = profile.vipType }
+                    self.persist(source, record)
+                    self.accounts[source] = record
+                }
+            }
+        }
+    }
+
     /// Saves a confirmed QR login: identify first (the plugin
     /// reports the profile), then persist and restore.
     func save(source: String, confirmed: AlohaPlatformQRLogin.Confirmed) async throws {
@@ -207,12 +240,14 @@ final class AlohaAccountStore: ObservableObject {
         let record = AlohaPluginAccountRecord(
             credentials: AlohaScriptPlatform.credentials(confirmed.credentials, userID: profile.userID),
             nickname: profile.nickname.isEmpty ? confirmed.nickname : profile.nickname,
-            userID: profile.userID, avatarURL: profile.avatarURL)
+            userID: profile.userID, avatarURL: profile.avatarURL,
+            vipType: profile.vipKnown ? profile.vipType : nil)
         persist(source, record)
         accounts[source] = record
         UserDefaults.standard.set(Array(accounts.keys).sorted(), forKey: Self.indexKey)
         platform.restoreSession(credentials: record.credentials, userID: record.userID,
-                                nickname: record.nickname, avatarURL: record.avatarURL)
+                                nickname: record.nickname, avatarURL: record.avatarURL,
+                                vipType: record.vipType)
         validity[source] = .valid
         AlohaDiagnostics.shared.record("已保存 \(source) 登录", level: "info", tag: "account")
     }
@@ -313,7 +348,8 @@ final class AlohaAccountStore: ObservableObject {
             // MusicAccountsSection.swift:130-133).
             if let platform = AlohaPluginManager.shared.platform(forSource: item.provider) {
                 platform.restoreSession(credentials: record.credentials, userID: record.userID,
-                                        nickname: record.nickname, avatarURL: record.avatarURL)
+                                        nickname: record.nickname, avatarURL: record.avatarURL,
+                                        vipType: record.vipType)
                 Task { await refreshValidity(source: item.provider) }
             }
         }

@@ -152,6 +152,14 @@ final class AlohaCoverFlowChrome: ObservableObject {
     /// the lens slid back to 音乐库 over the 探索 page
     /// (Jack 2026-12-14).
     @Published private(set) var current: AlohaCoverFlowShortcut?
+    /// The section now showing, for the chrome bar's
+    /// leading tab capsule (Jack 2026-12-21: left side is
+    /// the project tab bar — first four editable tabs
+    /// plus …More (Jack 2026-12-21: 音乐库 sits fourth
+    /// in his portrait order and must stay visible
+    /// in landscape, not fold into More)). Plugin side records it like
+    /// `current`; the app passes its selection directly.
+    @Published private(set) var currentTab: AlohaMainTab? = .home
     /// 云盘 with no signed-in cloud platform asks for a
     /// login and opens nothing (Coda `applyShortcut`,
     /// IOSMainWindow.swift:1299-1301; `choose` hands the
@@ -169,6 +177,7 @@ final class AlohaCoverFlowChrome: ObservableObject {
     /// synchronously; `pending` stays as the fallback
     /// for a request made before registration.
     private var handler: (@MainActor (AlohaCoverFlowShortcut) -> Void)?
+    private var tabHandler: (@MainActor (AlohaMainTab) -> Void)?
 
     func registerHandler(_ handler: (@MainActor (AlohaCoverFlowShortcut) -> Void)? = nil) {
         hasHandler = true
@@ -186,6 +195,18 @@ final class AlohaCoverFlowChrome: ObservableObject {
 
     func setCurrent(_ shortcut: AlohaCoverFlowShortcut?) {
         if current != shortcut { current = shortcut }
+    }
+
+    func setCurrentTab(_ tab: AlohaMainTab?) {
+        if currentTab != tab { currentTab = tab }
+    }
+
+    func registerTabHandler(_ handler: @escaping @MainActor (AlohaMainTab) -> Void) {
+        tabHandler = handler
+    }
+
+    func requestTab(_ tab: AlohaMainTab) {
+        tabHandler?(tab)
     }
 
     func requestLogin() { loginToken += 1 }
@@ -262,6 +283,21 @@ final class AlohaLandscapeState: ObservableObject {
     /// Read off the live scene traits, never SwiftUI
     /// @Environment (stale across a fold).
     @Published private(set) var isWideScreen = false
+    /// iPhone Duo OUTER display in landscape (Jack
+    /// 2026-12-21): only there the chrome bar narrows
+    /// its icon spacing. Signature is the outer
+    /// panel's own geometry — 678x466 landscape, phone
+    /// idiom, not the wide inner form. No slab iPhone
+    /// landscape window is this short-and-tall (slabs
+    /// are >=736 wide, <=430 tall; SE 667x375), and the
+    /// inner display is isWideScreen, so inner and
+    /// ordinary phones never narrow.
+    @Published private(set) var isDuoOuterLandscape = false
+    /// Duo inner display in portrait (Jack 2026-12-21):
+    /// regular/regular at inner width (>=600pt), not
+    /// landscape. The minimized tab bar's inline accessory
+    /// has room for prev/next there, unlike a phone.
+    @Published private(set) var isWidePortrait = false
     private var observers: [NSObjectProtocol] = []
     private var refreshToken = 0
 
@@ -304,6 +340,20 @@ final class AlohaLandscapeState: ObservableObject {
             && traits.verticalSizeClass == .regular
             && bounds.width >= 700
         if wide != isWideScreen { isWideScreen = wide }
+        let duoOuter = landscape && !wide
+            && UIDevice.current.userInterfaceIdiom == .phone
+            && (640...710).contains(bounds.width)
+            && (430...500).contains(bounds.height)
+        if duoOuter != isDuoOuterLandscape {
+            isDuoOuterLandscape = duoOuter
+        }
+        let widePortrait = !landscape
+            && traits.horizontalSizeClass == .regular
+            && traits.verticalSizeClass == .regular
+            && bounds.width >= 600
+        if widePortrait != isWidePortrait {
+            isWidePortrait = widePortrait
+        }
         #endif
     }
 
@@ -329,9 +379,13 @@ final class AlohaLandscapeState: ObservableObject {
 /// 464-481 wideFloatingOverlays): on iPad/wide the
 /// Cover Flow switch lives in the top chrome, and
 /// turning it off shows the ordinary page. Phone
-/// landscape has no such toggle (Cover Flow is the
-/// landscape form itself, IOSMainWindow.swift:
-/// 1008-1042), so this only gates the wide form.
+/// landscape has no such toggle in Coda (Cover Flow
+/// is the landscape form itself, IOSMainWindow.swift:
+/// 1008-1042); Jack 2026-12-21 asked for the same
+/// top-trailing switch on the Duo OUTER landscape
+/// too, so this gates the wide form and the Duo
+/// outer form (isDuoOuterLandscape) — ordinary slab
+/// phones keep Coda's always-Cover-Flow landscape.
 final class AlohaWideCoverFlowState: ObservableObject {
     static let shared = AlohaWideCoverFlowState()
     @Published var enabled = true
@@ -621,24 +675,52 @@ final class AlohaTabBarInk: ObservableObject {
 }
 
 /// Coda `TabAccessoryGlassSync` (IOSMainWindow.swift:
-/// 1690-1812): over dark content iOS gives the container
-/// holding both the tab bar and the accessory a dark
-/// style; the bar keeps its titles out of that until its
-/// glass really is dark, the accessory has no such
-/// exception, so its content turned white beside black
-/// titles. This copies the bar's title colour to
-/// `AlohaTabBarInk` and gives the accessory's glass the
-/// matching style. iOS 26 only — before it there is no
-/// accessory. The locate closure is Aloha's probe read
-/// (the smallest tab controller containing the probe),
-/// not Coda's root walk, so the plugin host's controller
-/// is never the one read.
+/// 1690-1812), line for line: over dark content iOS
+/// gives the container holding both the tab bar and
+/// the accessory a dark style. The bar keeps its own
+/// titles out of that until its glass really is dark;
+/// the accessory has no such exception, so its content
+/// turned white beside black titles. This copies the
+/// bar's title color to `AlohaTabBarInk` for the mini
+/// player's content, and gives the accessory's glass
+/// the matching style. iOS 26 only — before it there
+/// is no accessory.
+///
+/// Jack 2026-12-22: 按 Coda 就没有错. The Aloha-only
+/// probes added 2026-12-21/22 (unselected-icon tint,
+/// median of candidates, sidebar-first root) are
+/// removed: an icon's `tintColor` property is not its
+/// rendered color under the glass container's style
+/// exception, so the median read black beside white
+/// icons in dark mode and white beside black icons on
+/// a light page. Coda reads one thing only — a plain
+/// (unselected) tab title's `textColor` — and so does
+/// this, in Coda's order, with Coda's guard, cache,
+/// trait registration, timer and glass override.
+///
+/// Two forms Coda never meets, stated plainly:
+/// (1) Duo portrait sidebar form, where the tab bar
+/// is not the visible form at all (Coda's bar is
+/// always the bottom bar, titles always shown,
+/// IOSMainWindow.swift:1097,1111-1132): there is no
+/// title to copy, so the visible sidebar's own
+/// interface style stands in — its icons already
+/// follow that style in both reported screenshots.
+/// (2) Tab labels switched off in the bottom bar
+/// (Aloha setting; Coda has none): no plain title
+/// exists, so the bar's own interface style stands
+/// in rather than leaving the last page's colour.
+/// Neither form invents a colour from icon tints.
 @available(iOS 26.0, *)
 @MainActor
 private final class AlohaTabAccessoryGlassSync {
     private weak var tabs: UITabBarController?
     private var locate: (() -> UITabBarController?)?
     private weak var label: UILabel?
+    /// The view trait-registered for style flips when
+    /// there is no title label to register (forms
+    /// above); Coda registers the label itself.
+    private weak var registered: UIView?
     private var registration: (any UITraitChangeRegistration)?
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -689,19 +771,41 @@ private final class AlohaTabAccessoryGlassSync {
 
     private func refresh() {
         // Off screen (turned, or under a full-screen
-        // player) the last colour stands.
+        // player) the last color stands — Coda's guard,
+        // with the sidebar form as the one addition:
+        // the bar hidden/not showing but a sidebar
+        // showing is not "off screen", it is the form.
         if tabs == nil { tabs = locate?() }
-        guard let tabs, !tabs.isTabBarHidden, tabs.tabBar.window != nil else { return }
-        if label.map({ !Self.isPlainTitle($0) }) ?? true {
-            guard let found = Self.plainTitle(in: tabs.tabBar) else { return }
-            if let label, let registration { label.unregisterForTraitChanges(registration) }
-            label = found
-            registration = found.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UILabel, _) in
-                self?.refresh()
+        guard let tabs, tabs.view.window != nil else { return }
+        let barShowing = !tabs.isTabBarHidden
+            && tabs.tabBar.window != nil
+            && Self.isOnScreen(tabs.tabBar)
+        if barShowing {
+            if label.map({ !Self.isPlainTitle($0) }) ?? true {
+                label = Self.plainTitle(in: tabs.tabBar)
             }
+            if let label, let white = Self.gray(of: label) {
+                register(on: label)
+                apply(isLight: white > 0.5)
+                return
+            }
+            // Labels off: no title Coda could copy.
+            register(on: tabs.tabBar)
+            apply(isLight: tabs.tabBar.traitCollection
+                .userInterfaceStyle == .dark)
+            return
         }
-        guard let label, let white = Self.gray(of: label) else { return }
-        let isLight = white > 0.5
+        if let sidebar = Self.visibleSidebar(in: tabs.view) {
+            register(on: sidebar)
+            apply(isLight: sidebar.traitCollection
+                .userInterfaceStyle == .dark)
+        }
+        // Neither form showing: last colour stands.
+    }
+
+    /// Coda's publish + glass override, verbatim in
+    /// effect (IOSMainWindow.swift:1757-1772).
+    private func apply(isLight: Bool) {
         let ink = AlohaTabBarInk.shared
         if ink.isLight != isLight {
             withAnimation(.easeInOut(duration: 0.25)) { ink.isLight = isLight }
@@ -712,6 +816,17 @@ private final class AlohaTabAccessoryGlassSync {
                 glass.overrideUserInterfaceStyle = style
             }
         }
+    }
+
+    private func register(on view: UIView) {
+        guard registered !== view else { return }
+        if let registered, let registration {
+            registered.unregisterForTraitChanges(registration)
+        }
+        registration = view.registerForTraitChanges(
+            [UITraitUserInterfaceStyle.self]
+        ) { [weak self] (_: UIView, _) in self?.refresh() }
+        registered = view
     }
 
     /// The accessory's outermost own view, which its glass
@@ -741,13 +856,50 @@ private final class AlohaTabAccessoryGlassSync {
     }
 
     /// How light the title is drawn, or nil for the
-    /// selected one in the accent colour.
+    /// selected one in the accent color.
     private static func gray(of label: UILabel) -> CGFloat? {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         guard let color = label.textColor?.resolvedColor(with: label.traitCollection),
               color.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
               max(red, green, blue) - min(red, green, blue) < 0.12 else { return nil }
         return (red + green + blue) / 3
+    }
+
+    /// Duo sidebar form only (not in Coda): the
+    /// outermost sidebar-named view actually showing.
+    private static func visibleSidebar(in view: UIView) -> UIView? {
+        var found: [UIView] = []
+        func walk(_ view: UIView) {
+            for child in view.subviews where !child.isHidden && child.alpha > 0.01 {
+                if String(describing: type(of: child))
+                    .localizedCaseInsensitiveContains("sidebar"),
+                   isOnScreen(child) {
+                    found.append(child)
+                }
+                walk(child)
+            }
+        }
+        walk(view)
+        return found.max(by: {
+            $0.bounds.width * $0.bounds.height
+                < $1.bounds.width * $1.bounds.height
+        })
+    }
+
+    /// Really showing: in a window, no hidden/faded
+    /// ancestor, frame intersecting the window. The
+    /// replaced tab bar fails the last test even
+    /// though it never leaves the hierarchy.
+    private static func isOnScreen(_ view: UIView) -> Bool {
+        guard let window = view.window, view.bounds.width > 0,
+              view.bounds.height > 0 else { return false }
+        var ancestor: UIView? = view
+        while let current = ancestor {
+            if current.isHidden || current.alpha <= 0.01 { return false }
+            ancestor = current.superview
+        }
+        return view.convert(view.bounds, to: window)
+            .intersects(window.bounds)
     }
 }
 
@@ -1203,6 +1355,7 @@ extension View {
                              player: PlayerViewModel,
                              current: AlohaCoverFlowShortcut?,
                              isDetail: Bool = false,
+                             isSongList: Bool = false,
                              allowsEmpty: Bool = false,
                              hasRow: Bool = true,
                              emptyMessageKey: String? = nil,
@@ -1212,6 +1365,7 @@ extension View {
                                         isLoading: isLoading, settings: settings,
                                         player: player, current: current,
                                         isDetail: isDetail,
+                                        isSongList: isSongList,
                                         allowsEmpty: allowsEmpty,
                                         hasRow: hasRow,
                                         emptyMessageKey: emptyMessageKey,
@@ -1250,6 +1404,19 @@ final class AlohaCoverFlowCenter: ObservableObject {
         /// shortcut (music home) or a different mark
         /// (library albums marked .collections).
         var isDetail: Bool = false
+        /// Coda `CoverFlowOverlay.Page` (PhoneCoverFlow
+        /// .swift:156-176): .songs pages (album/playlist
+        /// detail, daily/liked, recents, downloaded,
+        /// cloud) vs .playlists/.albums grids. This —
+        /// not isDetail — picks the top-trailing toggle
+        /// icon (GlassTabBar.swift:726-728, MainWindow
+        /// .swift:184-187): song lists list.bullet,
+        /// grids square.grid.2x2. isDetail conflated
+        /// the two (Jack 2026-12-21: explore detail
+        /// icon wrong, function right): recents/
+        /// downloaded song lists showed the grid icon,
+        /// playlist/collection grids the list icon.
+        var isSongList: Bool = false
         var allowsEmpty: Bool
         /// Page-specific empty text (PhoneCoverFlow.swift:
         /// 536-547: albums 暂无收藏的专辑); nil keeps the
@@ -1399,6 +1566,16 @@ struct AlohaCoverFlowRootOverlay: View {
     @State private var coverExpired = false
     @State private var coverToken = 0
 
+    /// The display-mode switch gates Cover Flow on
+    /// the wide (inner/iPad) form and, per Jack
+    /// 2026-12-21, on the Duo outer landscape; an
+    /// ordinary phone landscape is never gated.
+    private var coverFlowAllowed: Bool {
+        wideCoverFlow.enabled
+            || !(orientation.isWideScreen
+                 || orientation.isDuoOuterLandscape)
+    }
+
     private var entry: AlohaCoverFlowCenter.Entry? {
         // A detail row is unconditional: empty/loading
         // stays in Cover Flow (PhoneCoverFlow.swift:
@@ -1407,7 +1584,7 @@ struct AlohaCoverFlowRootOverlay: View {
         // so a loading album/playlist never shows its
         // portrait page in landscape first.
         guard miniBarStyle == .coda, orientation.isLandscape,
-              !orientation.isWideScreen || wideCoverFlow.enabled,
+              coverFlowAllowed,
               let top = center.top else { return nil }
         if top.isDetail {
             return top.allowsEmpty || !top.items.isEmpty ? top : nil
@@ -1470,7 +1647,7 @@ struct AlohaCoverFlowRootOverlay: View {
             ZStack {
                 if miniBarStyle == .coda, displayed == nil, leaving == nil,
                    !coverExpired,
-                   orientation.isLandscape,
+                   orientation.isLandscape, coverFlowAllowed,
                    entry != nil || (gated && expectsRow),
                    let settings {
                     // Row expected, publisher not landed:
@@ -1550,6 +1727,7 @@ struct AlohaCoverFlowRootOverlay: View {
         .onChange(of: miniBarStyle) { _, _ in sync(); armCoverTimeout() }
         .onChange(of: wideCoverFlow.enabled) { _, _ in sync(); armCoverTimeout() }
         .onChange(of: orientation.isWideScreen) { _, _ in sync(); armCoverTimeout() }
+        .onChange(of: orientation.isDuoOuterLandscape) { _, _ in sync(); armCoverTimeout() }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
             // Fold / 180° turn: geometry moved while
@@ -1586,14 +1764,14 @@ struct AlohaCoverFlowRootOverlay: View {
     /// one push. A new call supersedes a running turn:
     /// the row then showing becomes the leaving row.
     private func sync() {
-        let key = "\(entry?.owner.uuidString ?? "none")|\(String(describing: expected))|\(orientation.isLandscape)|\(orientation.isWideScreen)|\(wideCoverFlow.enabled)|\(miniBarStyle.rawValue)"
+        let key = "\(entry?.owner.uuidString ?? "none")|\(String(describing: expected))|\(orientation.isLandscape)|\(orientation.isWideScreen)|\(orientation.isDuoOuterLandscape)|\(wideCoverFlow.enabled)|\(miniBarStyle.rawValue)"
         guard key != lastSyncKey else { return }
         lastSyncKey = key
         turn += 1
         let token = turn
         // 经典 (Yingxia) / portrait: cut, no Coda push.
         guard miniBarStyle == .coda, orientation.isLandscape,
-              !orientation.isWideScreen || wideCoverFlow.enabled else {
+              coverFlowAllowed else {
             turningTo = nil
             displayed = nil
             leaving = nil
@@ -1836,6 +2014,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
     let player: PlayerViewModel
     let current: AlohaCoverFlowShortcut?
     var isDetail: Bool = false
+    var isSongList: Bool = false
     let allowsEmpty: Bool
     var hasRow: Bool = true
     var emptyMessageKey: String? = nil
@@ -1851,7 +2030,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             owner: owner, title: title, items: items,
             isLoading: isLoading, settings: settings,
             player: player, current: current,
-            isDetail: isDetail,
+            isDetail: isDetail, isSongList: isSongList,
             allowsEmpty: allowsEmpty,
             emptyMessageKey: emptyMessageKey,
             onPlay: onPlay, onOpen: onOpen,
@@ -1905,6 +2084,7 @@ private struct AlohaCoverFlowModifier: ViewModifier {
             .onChange(of: isLoading) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
             .onChange(of: title) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
             .onChange(of: isDetail) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
+            .onChange(of: isSongList) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
             .onChange(of: current) { _, _ in AlohaCoverFlowCenter.shared.update(entry) }
     }
 }
@@ -1985,6 +2165,9 @@ private struct AlohaCoverFlowScreen: View {
                 } else {
                     AlohaCoverFlowView(items: items, rowID: rowID, bottomInset: bottomInset, floor: floor,
                                        initialFocusID: initialFocusID, onFocus: onFocus,
+                                       playingIDs: player.currentTrack.map {
+                                           [$0.videoId] + ($0.catalogIDs?.values.map { $0 } ?? [])
+                                       } ?? [],
                                        onPlay: onPlay, onOpen: onOpen)
                 }
                 titleBar(sideInset: sideInset)
@@ -2119,6 +2302,26 @@ struct AlohaLandscapeChromeBar: View {
     let accent: Color
     let current: AlohaCoverFlowShortcut?
     let onSelect: (AlohaCoverFlowShortcut) -> Void
+    /// Leading capsule is the project tab bar (Jack
+    /// 2026-12-21): the first four tabs in the editable
+    /// tab order, then …More as the fifth icon
+    /// (Jack 2026-12-21: his 音乐库 is fourth in
+    /// portrait and vanished when only three showed). The
+    /// trailing 云盘/最近/下载/收藏 capsule is untouched.
+    var currentTab: AlohaMainTab? = nil
+    var onSelectTab: (AlohaMainTab) -> Void = { _ in }
+    /// Extra lift above the bottom edge. The Gnoix
+    /// plugin passes the host main navigation bar's
+    /// clearance on the Duo inner landscape so this
+    /// bar never overlaps it (Jack 2026-12-21).
+    var bottomClearance: CGFloat = 0
+    /// Gnoix plugin only: keep clear of the host's
+    /// trailing navigation rail and paint a solid
+    /// backing so page content never shows through
+    /// the glass (Jack 2026-12-21 screenshot).
+    var trailingClearance: CGFloat = 0
+    var solidBacking = false
+    @Environment(\.colorScheme) private var barScheme
 
     /// `LandscapeChromeBar.sideInset`
     /// (GlassTabBar.swift:416-426): 52 with a home
@@ -2135,6 +2338,8 @@ struct AlohaLandscapeChromeBar: View {
 
     /// GlassTabBar.swift:461-470.
     @State private var chosen: AlohaCoverFlowShortcut?
+    @State private var chosenTab: AlohaMainTab?
+    @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
     @StateObject private var leadingEngine = LiquidGlassTabBarEngine()
     @StateObject private var trailingEngine = LiquidGlassTabBarEngine()
     @State private var leadingGlassScheme: ColorScheme?
@@ -2142,7 +2347,45 @@ struct AlohaLandscapeChromeBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var orientation = AlohaLandscapeState.shared
 
-    private var shown: AlohaCoverFlowShortcut? { chosen ?? current }
+    /// Trailing mark only: 推荐/探索/音乐库 marks belonged
+    /// to the old leading capsule, now the tab capsule.
+    private var shown: AlohaCoverFlowShortcut? {
+        if let chosen { return chosen }
+        return current.flatMap {
+            AlohaCoverFlowShortcut.trailing.contains($0) ? $0 : nil
+        }
+    }
+    /// The sections the user put in the tab bar, up to
+    /// four, in the editable order (Jack 2026-12-21:
+    /// set two, show two + …More — a trimmed bar keeps
+    /// its count, `arranged` places rule), re-read
+    /// when `aloha.tabOrder` changes.
+    private var leadingTabs: [AlohaMainTab] {
+        _ = tabOrderRaw
+        return AlohaMainTab.arranged(slots: 4).bar
+    }
+    private var leadingItems: [AlohaChromeItem] {
+        (leadingTabs + [.more]).map { tab in
+            AlohaChromeItem(
+                id: tab.rawValue,
+                icon: tab.symbol,
+                title: tab.title)
+        }
+    }
+    private var trailingItems: [AlohaChromeItem] {
+        AlohaCoverFlowShortcut.trailing.map {
+            AlohaChromeItem(id: "\($0)", icon: $0.icon, title: $0.title)
+        }
+    }
+    /// Tab-bar overflow rule: a showing section outside
+    /// the bar sections marks …More.
+    private var leadingSelection: Int? {
+        guard let tab = chosenTab ?? currentTab else { return nil }
+        return leadingTabs.firstIndex(of: tab) ?? leadingTabs.count
+    }
+    private var trailingSelection: Int? {
+        shown.flatMap { AlohaCoverFlowShortcut.trailing.firstIndex(of: $0) }
+    }
     /// Coda wideBottomBar (MainWindow.swift:491-499):
     /// usesAdaptivePlayer, horizontalInset 20,
     /// maxWidth 1360 (GlassTabBar.swift:48). Phone
@@ -2154,15 +2397,29 @@ struct AlohaLandscapeChromeBar: View {
             let effectiveWidth = usesAdaptivePlayer
                 ? min(proxy.size.width, 1360) : proxy.size.width
             let cell = Self.cellWidth(forBarWidth: effectiveWidth,
-                                      adaptivePlayer: usesAdaptivePlayer)
+                                      adaptivePlayer: usesAdaptivePlayer,
+                                      duoOuter: orientation.isDuoOuterLandscape,
+                                      itemCount: leadingItems.count + trailingItems.count)
+            // Duo outer landscape only (Jack 2026-12-21):
+            // capsule gaps tighten 10 -> 6 with the
+            // narrower cells; inner/ordinary keep
+            // Coda's 10 (inner restored 2026-12-21:
+            // the centre player was long and both side
+            // capsules squeezed, worse than outer).
+            let gap: CGFloat = orientation.isDuoOuterLandscape ? 6 : 10
             ZStack {
+                if solidBacking {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(barScheme == .dark ? Color.black.opacity(0.92) : Color.white.opacity(0.94))
+                }
                 // Layer 1 (:476-497).
-                HStack(spacing: 10) {
-                    AlohaChromeCapsule(items: AlohaCoverFlowShortcut.leading,
-                                       selection: shown, cellWidth: cell,
+                HStack(spacing: gap) {
+                    AlohaChromeCapsule(items: leadingItems,
+                                       selectionIndex: leadingSelection,
+                                       cellWidth: cell,
                                        engine: leadingEngine,
                                        glassScheme: $leadingGlassScheme,
-                                       onSelect: choose)
+                                       onSelectIndex: chooseTab)
                     Group {
                         if usesAdaptivePlayer {
                             AlohaAdaptiveCapsulePlayer(player: player, viewModel: viewModel, accent: accent)
@@ -2172,20 +2429,21 @@ struct AlohaLandscapeChromeBar: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    AlohaChromeCapsule(items: AlohaCoverFlowShortcut.trailing,
-                                       selection: shown, cellWidth: cell,
+                    AlohaChromeCapsule(items: trailingItems,
+                                       selectionIndex: trailingSelection,
+                                       cellWidth: cell,
                                        engine: trailingEngine,
                                        glassScheme: $trailingGlassScheme,
-                                       onSelect: choose)
+                                       onSelectIndex: chooseTrailing)
                 }
                 // Layer 2 (:499-519).
-                HStack(spacing: 10) {
-                    AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.leading,
+                HStack(spacing: gap) {
+                    AlohaChromeMetalOverlay(items: leadingItems,
                                             cellWidth: cell, engine: leadingEngine,
                                             glassScheme: leadingGlassScheme,
                                             accent: accent)
                     Spacer(minLength: 0)
-                    AlohaChromeMetalOverlay(items: AlohaCoverFlowShortcut.trailing,
+                    AlohaChromeMetalOverlay(items: trailingItems,
                                             cellWidth: cell, engine: trailingEngine,
                                             glassScheme: trailingGlassScheme,
                                             accent: accent)
@@ -2208,8 +2466,10 @@ struct AlohaLandscapeChromeBar: View {
         // 2026-12-15). sideInset itself stays for the
         // Cover Flow title/back button (:416-426).
         .padding(.horizontal, usesAdaptivePlayer ? 20 : 16)
-        .padding(.bottom, 12)
+        .padding(.trailing, trailingClearance)
+        .padding(.bottom, 12 + bottomClearance)
         .onChange(of: current) { _ in chosen = nil }
+        .onChange(of: currentTab) { _ in chosenTab = nil }
     }
 
     /// GlassTabBar.swift:429,435-442 verbatim, iPhone
@@ -2218,33 +2478,143 @@ struct AlohaLandscapeChromeBar: View {
     /// never enables it): share 0.58, clamp 46...68.
     /// The centre's extra room comes from the 16pt
     /// side margins above, not from these cells.
+    /// The leading capsule now holds five tab cells
+    /// (Jack 2026-12-21) against the trailing four;
+    /// the divisor stays 7 so neither capsule's cells
+    /// shrink — the centre player absorbs the extra
+    /// cells' width (title truncates on Duo outer).
     private static func cellWidth(forBarWidth width: CGFloat,
-                                  adaptivePlayer: Bool = false) -> CGFloat {
+                                  adaptivePlayer: Bool = false,
+                                  duoOuter: Bool = false,
+                                  itemCount: Int = 9) -> CGFloat {
         let available = width - 10 * 2
         let insets: CGFloat = 4 * 4
         // GlassTabBar.swift:435-442 verbatim: adaptive
         // wide share 0.46 / maxCell 56, phone 0.58 / 68.
+        // Duo outer landscape (Jack 2026-12-21): the
+        // nine tab/trailing icons tighten — cell cap
+        // 44 instead of the formula's ~50 at 678pt, so
+        // both capsules give ~48pt back to the centre
+        // mini player. Icon size follows cellWidth
+        // (AlohaChromeGroup.iconSize), targets stay
+        // the full cell. Inner/ordinary unchanged.
         let share: CGFloat = adaptivePlayer ? 0.46 : 0.58
-        let maxCell: CGFloat = adaptivePlayer ? 56 : 68
+        // Wide inner (Jack 2026-12-21): five leading
+        // tab cells ate the centre below the iPad
+        // player's panel/full thresholds, losing
+        // lyrics/queue/shuffle/repeat. Narrow side
+        // cells only as far as needed to give the
+        // centre its target; wider screens keep
+        // Coda's 56 cap. Target shortened 540 -> 520
+        // and divided by the actual icon count (Jack
+        // 2026-12-21: inner centre player a little
+        // shorter, side buttons less squeezed than
+        // outer — with fewer leading tabs the old
+        // fixed /9 over-squeezed both capsules while
+        // the centre ran ~600pt). 520 still clears
+        // the player's 460 full-transport and 440
+        // panel thresholds, so no iPad function is
+        // lost. 20 = the two 10pt capsule gaps.
+        let wideCap: CGFloat = adaptivePlayer
+            ? min(56, max(40, ((width - 520 - 20) / CGFloat(max(itemCount, 1))).rounded(.down)))
+            : 68
+        let maxCell: CGFloat = duoOuter ? 44 : wideCap
+        let minCell: CGFloat = (duoOuter || adaptivePlayer) ? 40 : 46
         let cell = (available * share - insets) / 7
-        return min(max(cell.rounded(), 46), maxCell)
+        return min(max(cell.rounded(), minCell), maxCell)
     }
 
     /// GlassTabBar.swift:537-545.
-    private func choose(_ item: AlohaCoverFlowShortcut) {
+    private func chooseTrailing(_ index: Int) {
+        let item = AlohaCoverFlowShortcut.trailing[index]
         chosen = item
         DispatchQueue.main.async { onSelect(item) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             if chosen == item { chosen = nil }
         }
     }
+
+    private func chooseTab(_ index: Int) {
+        let tab = (leadingTabs + [.more])[index]
+        chosenTab = tab
+        DispatchQueue.main.async { onSelectTab(tab) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            if chosenTab == tab { chosenTab = nil }
+        }
+    }
 }
 
+
+/// Settings gear in the iOS auxiliary navigation bar
+/// (Jack 2026-12-21 correction): the system toolbar's
+/// secondary action slot, not the immersive bottom
+/// chrome bar and not a floating overlay. Same Coda
+/// conditions as the old wide top chrome gear
+/// (GlassTabBar.swift:715-761): immersive style, wide
+/// landscape only; callers pass `shows: false` on the
+/// settings page itself.
+struct AlohaSettingsGearToolbarModifier: ViewModifier {
+    var shows = true
+    let action: () -> Void
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if shows, miniBarStyle == .coda,
+               orientation.isLandscape, orientation.isWideScreen {
+                ToolbarItem(placement: .secondaryAction) {
+                    Button(action: action) {
+                        Label(L.string("settings.title"),
+                              systemImage: "gearshape")
+                            .labelStyle(.iconOnly)
+                            .glassCircleButton()
+                    }
+                    .accessibilityLabel(L.string("settings.title"))
+                }
+            }
+        }
+    }
+}
+
+#if !ALOHA_APP
+/// Plugin pushed pages get the same iOS auxiliary-bar
+/// gear (Jack 2026-12-21 未做全做）: applied at the
+/// three destination registrations (home routes,
+/// section pages, browse routes) so detail pages carry
+/// it too, not only roots. Settings pages pass
+/// shows: false. Nested value destinations inside a
+/// page still register their own toolbar — those keep
+/// whatever the page itself sets.
+struct AlohaPluginGearModifier: ViewModifier {
+    var shows = true
+    @ObservedObject private var store = AlohaPluginNavPathStore.shared
+    func body(content: Content) -> some View {
+        content.alohaSettingsGearToolbar(
+            shows: shows && !store.showSettings) {
+            store.settingsRoute = nil
+            store.settingsStartsAtMusic = false
+            store.showSettings = true
+        }
+    }
+}
+#endif
+
+extension View {
+    func alohaSettingsGearToolbar(shows: Bool = true,
+                                  action: @escaping () -> Void) -> some View {
+        modifier(AlohaSettingsGearToolbarModifier(shows: shows,
+                                                  action: action))
+    }
+}
 
 /// Coda `WideTopChromeTrailing` (GlassTabBar.swift:
 /// 715-761), mounted by wideFloatingOverlays
 /// (MainWindow.swift:464-481) at the top trailing
-/// corner on wide screens only. Coda's conditions
+/// corner on wide screens; Jack 2026-12-21: the
+/// same switch also on the Duo outer landscape
+/// Cover Flow, top trailing, same button — an
+/// ordinary phone landscape still shows none. Coda's conditions
 /// decide which buttons exist (Jack 2026-12-18
 /// 20:49 HST); on top of that Jack asked for swipe
 /// hide/show the same evening (20:50 HST): finger
@@ -2267,8 +2637,6 @@ struct AlohaLandscapeChromeBar: View {
 /// its settings entry (app sheet / plugin sheet).
 struct AlohaWideTopChrome: View {
     var expected: AlohaCoverFlowShortcut? = nil
-    var showsSettingsButton = true
-    var onOpenSettings: (() -> Void)? = nil
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     @ObservedObject private var wideCoverFlow = AlohaWideCoverFlowState.shared
     @ObservedObject private var center = AlohaCoverFlowCenter.shared
@@ -2299,11 +2667,21 @@ struct AlohaWideTopChrome: View {
     }
 
     /// Coda `standardStyleIcon` (GlassTabBar.swift:
-    /// 723-725): song-list pages switch back to a
-    /// list, playlist/album grids to a grid. Aloha's
-    /// song-list rows are the detail rows.
+    /// 726-728) on `isSongListCoverFlowPage`
+    /// (MainWindow.swift:184-187: the showing page is
+    /// a .songs page, PhoneCoverFlow.swift:156-176):
+    /// song-list pages switch back to a list,
+    /// playlist/album grids to a grid. The showing
+    /// entry is the newest detail row when one is up
+    /// (a stale grid publisher above it must not pick
+    /// the icon), else the expected shortcut's row.
     private var standardStyleIcon: String {
-        center.top?.isDetail == true
+        let showing = center.stack.last { $0.isDetail }
+            ?? expected.flatMap { mark in
+                center.stack.last { !$0.isDetail && $0.current == mark }
+            }
+            ?? center.top
+        return showing?.isSongList == true
             ? "list.bullet" : "square.grid.2x2"
     }
 
@@ -2314,7 +2692,8 @@ struct AlohaWideTopChrome: View {
 
     var body: some View {
         if miniBarStyle == .coda, orientation.isLandscape,
-           orientation.isWideScreen {
+           orientation.isWideScreen
+               || orientation.isDuoOuterLandscape {
             HStack(spacing: 8) {
                 if canToggleCoverFlow {
                     Button {
@@ -2322,7 +2701,9 @@ struct AlohaWideTopChrome: View {
                     } label: {
                         Image(systemName: wideCoverFlow.enabled
                               ? standardStyleIcon : "rectangle.stack")
-                            .font(.system(size: 17, weight: .semibold))
+                            // GlassSurface.swift:409-413
+                            // defaultIconSize 18 (iOS).
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(.primary)
                             .frame(width: 44, height: 44)
                             .glassSurface(.regular.interactive(), in: Circle())
@@ -2331,19 +2712,6 @@ struct AlohaWideTopChrome: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(wideCoverFlow.enabled
                         ? "切换到一般样式" : "切换到封面流")
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
-                if showsSettingsButton, let onOpenSettings {
-                    Button(action: onOpenSettings) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 44, height: 44)
-                            .glassSurface(.regular.interactive(), in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L.string("settings.title"))
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
@@ -2357,9 +2725,11 @@ struct AlohaWideTopChrome: View {
             .allowsHitTesting(!scrollHidden)
             .animation(snappy, value: canToggleCoverFlow)
             .animation(snappy, value: wideCoverFlow.enabled)
-            .animation(snappy, value: showsSettingsButton)
             .animation(snappy, value: scrollHidden)
             .onChange(of: orientation.isWideScreen) { _, _ in
+                scrollHidden = false
+            }
+            .onChange(of: orientation.isDuoOuterLandscape) { _, _ in
                 scrollHidden = false
             }
             .onChange(of: orientation.isLandscape) { _, _ in
@@ -2478,8 +2848,9 @@ private struct AlohaWideChromeSwipeObserver: UIViewRepresentable {
 
 /// Coda `AdaptiveCapsulePlayerBar` (PlayerBar.swift:
 /// 23-95): wide centre player — Apple Music split at
-/// centre width >= 420, full transport (shuffle/
-/// repeat) >= 520, panel buttons >= 480, slim
+/// centre width >= 380, full transport (shuffle/
+/// repeat) >= 460, panel buttons >= 440 (lowered
+/// 2026-12-21 so Duo inner keeps every iPad function), slim
 /// progress scrubber along the capsule bottom
 /// (:143-214). Panel buttons toggle the right-side
 /// lyrics/queue panel in place (PlayerBar.swift:
@@ -2497,6 +2868,11 @@ private struct AlohaAdaptiveCapsulePlayer: View {
     @State private var menuSheet: MoreMenuSheet?
     @State private var queueRows: [WideQueueItem] = []
     @State private var lyricsUserScrolling = false
+    /// Same key the immersive skin's annotation button
+    /// toggles (Coda `settings.showLyricsTranslation`,
+    /// AlohaCodaPlayerSkin.swift): the bottom-bar lyrics
+    /// panel follows it too (Jack 2026-12-21).
+    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
     private enum Panel { case lyrics, queue }
     /// Coda InlineQueueItem (IOSPlaybackQueueView.swift:
     /// 138-141): distinct identity per occurrence so
@@ -2510,15 +2886,15 @@ private struct AlohaAdaptiveCapsulePlayer: View {
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let split = width >= 420
+            let split = width >= 380
             HStack(spacing: split ? 4 : 8) {
                 if split {
-                    leftTransport(full: width >= 520)
+                    leftTransport(full: width >= 460)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.trailing, 8)
                     centerDisplay(more: true)
                         .frame(maxWidth: .infinity)
-                    rightUtility(panels: width >= 480)
+                    rightUtility(panels: width >= 440)
                         .fixedSize(horizontal: true, vertical: false)
                 } else {
                     centerDisplay(more: width >= 310)
@@ -2876,7 +3252,10 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                         LazyVStack(alignment: .leading, spacing: 14) {
                             Color.clear.frame(height: 120)
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                                lyricRow(index: index, line: line)
+                                lyricRow(index: index, line: line,
+                                         synced: lyrics.synced,
+                                         nextLineTime: index + 1 < lyrics.lines.count
+                                             ? lyrics.lines[index + 1].time : nil)
                                     .id(index)
                             }
                             Color.clear.frame(height: 160)
@@ -2948,28 +3327,68 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         }
     }
 
-    private func lyricRow(index: Int, line: LyricLine) -> some View {
+    private func lyricRow(index: Int, line: LyricLine,
+                          synced: Bool, nextLineTime: Double?) -> some View {
         let isActive: Bool = index == activeLyricIndex
         let translation: String = line.translation ?? ""
+        // Jack 2026-12-21: 沉浸底栏播放条的歌词接入我们的
+        // 歌词系统 + 逐字. The panel already read
+        // `player.lyricsStore`, but rendered raw `line.text`
+        // as plain Text — no script conversion, no word
+        // timings, no lyrics look, translation always on.
+        // Rows now go through the same renderer as the
+        // lyrics sheet (`LyricsSheetContent.sheetLine`,
+        // LyricsView.swift): `store.displayText` script
+        // conversion, `AlohaLyricMainText` karaoke wipe
+        // (sung words stay lit, the current word sweeps
+        // inside its glyphs; syllable ends resolved as the
+        // sheet/immersive column), LyricsLook face/scale/
+        // colours, and the shared translation toggle.
+        // Panel geometry stays Coda's (active 16 bold,
+        // inactive 14 medium, translation 13/12 — scaled
+        // by the look, as every other lyric view scales
+        // its own sizes); unsynced lines read fully lit,
+        // as in the sheet.
+        let store = player.lyricsStore
+        let look = LyricsLook.shared
         return Button {
-            player.seek(to: line.time - (player.lyricsStore?.timeOffset ?? 0))
+            player.seek(to: line.time - (store?.timeOffset ?? 0))
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(line.text)
-                    .font(.system(size: isActive ? 16 : 14,
-                                  weight: isActive ? .bold : .medium))
-                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                    .multilineTextAlignment(.leading)
-                if !translation.isEmpty {
-                    Text(translation)
-                        .font(.system(size: isActive ? 13 : 12))
+                AlohaLyricMainText(
+                    text: store?.displayText(line.text.isEmpty ? "♪" : line.text)
+                        ?? (line.text.isEmpty ? "♪" : line.text),
+                    syllables: synced ? line.words.enumerated().map { offset, word in
+                        let end = word.endTime
+                            ?? (offset + 1 < line.words.count
+                                ? line.words[offset + 1].time
+                                : line.endTime ?? nextLineTime ?? word.time)
+                        return AlohaLyricSyllable(
+                            text: store?.displayText(word.text) ?? word.text,
+                            startTime: word.time,
+                            endTime: max(end, word.time))
+                    } : [],
+                    isActive: isActive || !synced,
+                    size: (isActive ? 16 : 14) * look.scale,
+                    weight: isActive ? .bold : .medium,
+                    lit: .primary, dim: .secondary,
+                    lyricTime: player.currentTime + (store?.timeOffset ?? 0),
+                    playing: player.isPlaying, revision: 0)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if showLyricsTranslation, !translation.isEmpty {
+                    Text(store?.displayText(translation) ?? translation)
+                        .font(look.font(size: (isActive ? 13 : 12) * look.scale,
+                                        weight: .regular))
                         .foregroundStyle(isActive ? Color.secondary : Color.secondary.opacity(0.7))
                         .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .opacity(isActive ? 1 : 0.72)
+            .opacity(isActive || !synced ? 1 : 0.72)
         }
         .buttonStyle(.plain)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isActive)
@@ -3201,23 +3620,30 @@ private enum AlohaChromeGroup {
     }
 }
 
+/// One chrome-bar capsule cell: a leading tab
+/// (AlohaMainTab) or a trailing shortcut, drawn the
+/// same either way.
+struct AlohaChromeItem: Hashable {
+    let id: String
+    let icon: String
+    let title: String
+}
+
 /// Coda `LandscapeShortcutCapsule`
 /// (GlassTabBar.swift:563-612): touch surface inside its
 /// own glass capsule; commit rule :593-600 (a plain tap
 /// always commits, a drag only onto another item).
 private struct AlohaChromeCapsule: View {
-    let items: [AlohaCoverFlowShortcut]
-    let selection: AlohaCoverFlowShortcut?
+    let items: [AlohaChromeItem]
+    let selectionIndex: Int?
     let cellWidth: CGFloat
     let engine: LiquidGlassTabBarEngine
     @Binding var glassScheme: ColorScheme?
-    let onSelect: (AlohaCoverFlowShortcut) -> Void
+    let onSelectIndex: (Int) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var selectedIndex: Int? {
-        selection.flatMap { items.firstIndex(of: $0) }
-    }
+    private var selectedIndex: Int? { selectionIndex }
 
     var body: some View {
         let barWidth = cellWidth * CGFloat(items.count)
@@ -3230,9 +3656,8 @@ private struct AlohaChromeCapsule: View {
             cellWidth: cellWidth
         ) { index, didDrag in
             guard items.indices.contains(index) else { return }
-            let item = items[index]
-            if !didDrag || item != selection {
-                onSelect(item)
+            if !didDrag || index != selectionIndex {
+                onSelectIndex(index)
             }
         }
         .frame(width: barWidth, height: 52)
@@ -3240,9 +3665,9 @@ private struct AlohaChromeCapsule: View {
         .glassSurface(.regular, in: Capsule())
         .accessibilityRepresentation {
             HStack(spacing: 0) {
-                ForEach(items, id: \.self) { item in
-                    Button(item.title) { onSelect(item) }
-                        .accessibilityAddTraits(item == selection ? .isSelected : [])
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    Button(item.title) { onSelectIndex(index) }
+                        .accessibilityAddTraits(index == selectionIndex ? .isSelected : [])
                 }
             }
         }
@@ -3253,6 +3678,11 @@ private struct AlohaChromeCapsule: View {
         }
         .onChange(of: selectedIndex) { next in
             engine.syncSelection(next)
+        }
+        .onChange(of: items) { _ in
+            engine.configure(itemCount: items.count,
+                             selectedIndex: selectedIndex,
+                             reduceMotion: reduceMotion)
         }
         .onChange(of: reduceMotion) { next in
             engine.reduceMotion = next
@@ -3280,7 +3710,7 @@ private struct AlohaGlassSchemeReader: View {
 /// and lifted lens in front of the glass, bleeding past
 /// the capsule unclipped.
 private struct AlohaChromeMetalOverlay: View {
-    let items: [AlohaCoverFlowShortcut]
+    let items: [AlohaChromeItem]
     let cellWidth: CGFloat
     let engine: LiquidGlassTabBarEngine
     let glassScheme: ColorScheme?
@@ -3412,9 +3842,26 @@ struct AlohaCoverFlowMiniPlayer: View {
     /// bar titles' colour (`AlohaTabBarInk`); nil follows
     /// the scheme, as the drawn-glass forms do.
     var ink: Color? = nil
+    /// Jack 2026-12-21: Duo inner portrait, tab bar
+    /// minimized — the inline accessory is wide enough
+    /// for prev/next, so they stay (inline metrics kept;
+    /// Coda GlassTabBar.swift:274,285 hides them inline
+    /// on a phone, where there is no room).
+    var showsInlineTransport = false
+    private var showsTransport: Bool {
+        !presentation.isInline || showsInlineTransport
+    }
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    /// Duo outer landscape only (Jack 2026-12-21):
+    /// the three transport buttons' spacing tightens
+    /// 10 -> 4 and the title truncates; button targets
+    /// keep 36pt. Inner/ordinary phones keep Coda's 10.
+    private var narrow: Bool {
+        orientation.isDuoOuterLandscape && !presentation.isInline
+    }
 
     var body: some View {
-        HStack(spacing: presentation.isInline ? 8 : 10) {
+        HStack(spacing: presentation.isInline ? 8 : (narrow ? 4 : 10)) {
             // Coda `showNowPlaying` (GlassTabBar.swift:
             // 358-374): the button is never disabled; idle
             // it simply opens nothing.
@@ -3427,7 +3874,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                     "\($0.title)，\($0.displayArtist ?? "")"
                 } ?? L.string("coda.notPlaying"))
                 .accessibilityHint(L.string("coda.openNowPlayingHint"))
-            if !presentation.isInline {
+            if showsTransport {
                 // Coda disables prev/next only in FM mode
                 // (GlassTabBar.swift:276,287), which Aloha
                 // has no form of; at a queue end they stay
@@ -3453,7 +3900,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                     }
                 }
             }
-            if !presentation.isInline {
+            if showsTransport {
                 transport("forward.fill", label: L.string("player.next")) {
                     player.nextTrack()
                 }
@@ -3500,6 +3947,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(ink ?? .primary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 if !presentation.isInline {
                     // Coda's fallback artist is its own name
                     // (GlassTabBar.swift:319); Aloha's is
@@ -3508,9 +3956,11 @@ struct AlohaCoverFlowMiniPlayer: View {
                         .font(.caption)
                         .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(-1)
         }
         .contentShape(Rectangle())
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3607,10 +4057,16 @@ struct AlohaCoverFlowView: View {
     /// Where this row was left (PhoneCoverFlow.swift:686-697).
     var initialFocusID: String? = nil
     var onFocus: (String) -> Void = { _ in }
+    /// IDs of the track now playing (its videoId plus
+    /// cross-platform catalog IDs). Jack 2026-12-21:
+    /// browsing never yanks the row, but after 5 s with
+    /// no action it returns to the playing song.
+    var playingIDs: [String] = []
     let onPlay: (Int) -> Void
     let onOpen: (Int) -> Void
 
     @State private var position: CGFloat = 0
+    @State private var locateTask: Task<Void, Never>?
     @State private var selectionID: String?
     @State private var isPlaced = false
     @State private var motion = AlohaCoverFlowMotion()
@@ -3651,7 +4107,9 @@ struct AlohaCoverFlowView: View {
             .gesture(drag(geometry))
         }
         .clipped()
-        .onAppear { place() }
+        .onAppear { place(); armLocate() }
+        .onDisappear { locateTask?.cancel(); locateTask = nil }
+        .onChange(of: playingIDs) { _, _ in armLocate() }
         .onChange(of: isTouching) { touching in
             guard !touching, dragOrigin != nil else { return }
             DispatchQueue.main.async {
@@ -3660,16 +4118,18 @@ struct AlohaCoverFlowView: View {
                 settle(velocity: 0)
             }
         }
-        .onChange(of: items) { _ in place() }
+        .onChange(of: items) { _ in place(); armLocate() }
         .onChange(of: rowID) { _, _ in
             dragOrigin = nil
             isPlaced = false
             selectionID = nil
             place()
+            armLocate()
         }
         .accessibilityElement(children: .contain)
         .accessibilityAdjustableAction { direction in
             move(to: motion.target.rounded() + (direction == .increment ? 1 : -1))
+            armLocate()
         }
     }
 
@@ -3700,6 +4160,7 @@ struct AlohaCoverFlowView: View {
     /// this frame opens; any other is moved to.
     private func tap(_ index: Int) {
         guard items.indices.contains(index) else { return }
+        armLocate()
         if abs(motion.presented - CGFloat(index)) < 0.5 { onOpen(index) }
         else { move(to: CGFloat(index)) }
     }
@@ -3709,6 +4170,8 @@ struct AlohaCoverFlowView: View {
         DragGesture(minimumDistance: 6)
             .updating($isTouching) { _, touching, _ in touching = true }
             .onChanged { value in
+                locateTask?.cancel()
+                locateTask = nil
                 let origin = dragOrigin ?? motion.presented
                 if dragOrigin == nil { motion.prepareFeedback() }
                 dragOrigin = origin
@@ -3738,6 +4201,29 @@ struct AlohaCoverFlowView: View {
     /// (CoverFlowView.swift:259-262).
     private func settle(velocity: CGFloat) {
         move(to: (motion.presented + velocity * 0.22).rounded(), velocity: velocity)
+        armLocate()
+    }
+
+    /// Jack 2026-12-21: 5 s with no action returns the
+    /// row to the playing song; any drag cancels and
+    /// re-arms on release, so browsing is never yanked.
+    /// Item IDs carry an index prefix
+    /// ("<index>-<videoId>", plugin rows
+    /// "<index>-<provider>-<songID>"), so match the
+    /// playing ID as the suffix. No match (playing song
+    /// not in this row, or nothing playing): stay put.
+    private func armLocate() {
+        locateTask?.cancel()
+        guard !playingIDs.isEmpty, !items.isEmpty else { return }
+        locateTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, dragOrigin == nil, !isTouching else { return }
+            guard let index = items.firstIndex(where: { item in
+                playingIDs.contains { item.id == $0 || item.id.hasSuffix("-\($0)") }
+            }) else { return }
+            guard abs(motion.target - CGFloat(index)) > 0.5 else { return }
+            move(to: CGFloat(index))
+        }
     }
 
     /// CoverFlowView.swift:264-281: critically damped,

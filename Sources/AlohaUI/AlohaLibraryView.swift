@@ -2751,6 +2751,19 @@ private struct AlohaPlayRankingPage: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    // Coda ranking rows are MusicTrackPanel
+                    // rows (SidebarView.swift:729), so they
+                    // carry the TrackList song menu
+                    // (TrackList.swift:288,545-622); Aloha's
+                    // hand-built rows had none (Jack
+                    // 2026-12-22: 音乐库页面统一菜单).
+                    .contextMenu {
+                        AlohaPluginSongMenu(
+                            song: record.song, songs: records.map(\.song),
+                            index: index,
+                            title: L.string("coda.library.rankingTitle"),
+                            viewModel: viewModel, current: .library)
+                    }
                 }
             }
             .padding(.horizontal, max(0, contentInset - 12))

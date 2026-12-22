@@ -65,6 +65,10 @@ struct AlohaPlatformProfile: Equatable, Sendable {
     var nickname: String
     var avatarURL: String?
     var vipType = 0
+    /// Whether the plugin actually reported membership:
+    /// vipType absent is unknown, not 非会员 (Jack
+    /// 2026-12-21 未做全做）.
+    var vipKnown = false
 }
 
 /// Whether a saved login still works on its platform.
@@ -101,6 +105,11 @@ final class AlohaScriptPlatform: ObservableObject {
     // Session
     private var credentials: [String: String] = [:]
     private var profile: AlohaPlatformProfile?
+    /// Signed-in profile for 音源优选's account header
+    /// (Coda PlaybackSourceAccountHeader :642-707):
+    /// nickname/avatar/membership (vipType) when the
+    /// plugin reported one; nil shows 未登录, no badge.
+    var signedInProfile: AlohaPlatformProfile? { profile }
     /// Session changes the plugin has yet to see; every call waits for them.
     private var sessionUpdate: Task<Void, Never>?
 
@@ -135,6 +144,47 @@ final class AlohaScriptPlatform: ObservableObject {
     }
 
     static func mapped(_ error: AlohaPluginError) -> Error { error }
+
+    /// One call, whole tier table (Coda
+    /// ScriptPlatform+Capabilities.swift:438-445
+    /// `qualityOptions`): the plugin lists every tier
+    /// this song has, master included, instead of the
+    /// host probing tier by tier. No member: the
+    /// registration's declared `qualities`. Restricted
+    /// tiers are dropped so best never picks a locked
+    /// row. Raw Coda quality strings out, with the
+    /// plugin's own row title beside each (Coda
+    /// ScriptAudioSource.options, ScriptAudioSource
+    /// .swift:107-115: title verbatim, e.g. 无损 ·
+    /// FLAC 16-bit / 母带 · 24-bit; discarding it and
+    /// synthesising a spec title was why Aloha's rows
+    /// read differently from Coda's, Jack 2026-12-21).
+    /// A title naming a tier the file does not hold
+    /// (actual below quality) is dropped, never
+    /// relabelled onto the held tier.
+    func qualityOptionLevels(song: AlohaPluginSong)
+        async -> [(quality: String, title: String?)] {
+        func levels(_ items: [AlohaJSONValue])
+            -> [(quality: String, title: String?)] {
+            items.compactMap { item in
+                if item["restriction"]?.string != nil { return nil }
+                guard let quality = item["actual"]?.string
+                    ?? item["quality"]?.string ?? item.string
+                else { return nil }
+                let named = item["quality"]?.string
+                let title = (named == nil || named == quality)
+                    ? item["title"]?.string : nil
+                return (quality, title)
+            }
+        }
+        guard has("playback.audio@1", "qualityOptions") else {
+            return levels(registration.value("playback.audio@1", "qualities")?.array ?? [])
+        }
+        guard let value = try? await call(
+            "playback.audio@1", "qualityOptions", AlohaPluginModels.json(song))
+        else { return [] }
+        return levels(value.array ?? value["items"]?.array ?? value["options"]?.array ?? [])
+    }
 
     // MARK: - Descriptor (ScriptPlatform.swift:121-233, Aloha-shaped)
 
@@ -248,9 +298,11 @@ final class AlohaScriptPlatform: ObservableObject {
         }
     }
 
-    func restoreSession(credentials: [String: String], userID: String, nickname: String, avatarURL: String?) {
+    func restoreSession(credentials: [String: String], userID: String, nickname: String, avatarURL: String?,
+                        vipType: Int? = nil) {
         self.credentials = Self.credentials(credentials, userID: userID)
-        profile = AlohaPlatformProfile(userID: userID, nickname: nickname, avatarURL: avatarURL)
+        profile = AlohaPlatformProfile(userID: userID, nickname: nickname, avatarURL: avatarURL,
+                                       vipType: vipType ?? 0, vipKnown: vipType != nil)
         pushSession("restoreSession", .from(self.credentials))
     }
 
@@ -334,7 +386,8 @@ final class AlohaScriptPlatform: ObservableObject {
             let value = try await call("auth@1", "getProfile", .from(credentials))
             if let profile = Self.profile(value) {
                 return AlohaPlatformProfile(userID: profile.userID, nickname: profile.nickname.isEmpty ? nickname : profile.nickname,
-                                            avatarURL: profile.avatarURL, vipType: profile.vipType)
+                                            avatarURL: profile.avatarURL, vipType: profile.vipType,
+                                            vipKnown: profile.vipKnown)
             }
         }
         let id = credentials.platformUserID
@@ -353,9 +406,27 @@ final class AlohaScriptPlatform: ObservableObject {
     }
 
     nonisolated static func profile(_ value: AlohaJSONValue) -> AlohaPlatformProfile? {
-        guard let id = value["userId"]?.string, !id.isEmpty else { return nil }
-        return AlohaPlatformProfile(userID: id, nickname: value["nickname"]?.string ?? "", avatarURL: value["avatarUrl"]?.string,
-                                    vipType: value["vipType"]?.int ?? 0)
+        guard let id = value["userId"]?.string ?? value["userID"]?.string
+                ?? value["id"]?.string, !id.isEmpty else { return nil }
+        // Membership spellings plugins actually return:
+        // Coda vipType (Models.swift:12-25), plus boolean
+        // isVip/vip and a membership label. Absent stays
+        // unknown — never invent 非会员.
+        var vipType = value["vipType"]?.int
+        if vipType == nil, let flag = value["isVip"]?.bool ?? value["vip"]?.bool {
+            vipType = flag ? 1 : 0
+        }
+        if vipType == nil, let label = value["membership"]?.string?.lowercased() {
+            if label.contains("vip") || label.contains("member")
+                || label.contains("会员") { vipType = 1 }
+            else if label.contains("free") || label.contains("非") { vipType = 0 }
+        }
+        return AlohaPlatformProfile(
+            userID: id,
+            nickname: value["nickname"]?.string ?? value["name"]?.string ?? "",
+            avatarURL: value["avatarUrl"]?.string ?? value["avatarURL"]?.string
+                ?? value["avatar"]?.string,
+            vipType: vipType ?? 0, vipKnown: vipType != nil)
     }
 
     nonisolated static func credentials(_ value: AlohaJSONValue?) -> [String: String] {

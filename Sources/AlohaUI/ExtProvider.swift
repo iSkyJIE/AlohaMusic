@@ -58,7 +58,7 @@ struct ExtStreamProvider: MusicStreamProvider {
         }
         return ResolvedSourceStream(
             url: url,
-            claimedQuality: quality.rawValue,
+            claimedQuality: quality.legacyTier.rawValue,
             upstream: "ext:\(ext.name)")
     }
 }

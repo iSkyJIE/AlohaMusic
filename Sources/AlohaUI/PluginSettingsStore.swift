@@ -197,12 +197,6 @@ final class PluginSettingsStore: ObservableObject {
         settings.autoSyncInterval
     }
 
-    /// Whether the HLS rendition picker should prefer the high
-    /// (LC-AAC) rendition.
-    var preferHighQuality: Bool {
-        settings.preferHighQuality
-    }
-
     /// Whether a channel is switched on (not disabled).
     func isChannelEnabled(_ id: String) -> Bool {
         !settings.disabledChannels.contains(id)

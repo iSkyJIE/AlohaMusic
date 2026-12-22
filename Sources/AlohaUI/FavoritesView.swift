@@ -213,6 +213,11 @@ struct LikedSongsView: View {
                                     playFiltered(from: index)
                                 }
                                 .contextMenu {
+                                    if immersive {
+                                        AlohaHostSongMenu(
+                                            track: track, viewModel: viewModel,
+                                            play: { playFiltered(from: index) })
+                                    } else {
                                     // Yingxia's row menu (`MusicView.swift:522-544`):
                                     // Unlike, Play Next, Add to Up Next,
                                     // Add to Playlist, View Artist,
@@ -257,6 +262,7 @@ struct LikedSongsView: View {
                                         Task { await viewModel.player.download(track: track) }
                                     } label: {
                                         Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
+                                    }
                                     }
                                 }
                             // Yingxia `FavoriteHeartButton`
@@ -318,7 +324,7 @@ struct LikedSongsView: View {
             // home route), never a tab root: detail, so
             // back pops to 我的收藏 instead of jumping
             // to the library root (Jack 2026-12-16).
-            isDetail: true, allowsEmpty: true,
+            isDetail: true, isSongList: true, allowsEmpty: true,
             onPlay: { playFiltered(from: $0) })
         .navigationTitle(L.string("home.likedSongs"))
         .navigationBarTitleDisplayMode(.inline)
@@ -462,6 +468,8 @@ private struct LikedSearchGate: ViewModifier {
 struct LikedCollectionsView: View {
     @ObservedObject var viewModel: AlohaViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
     /// Coda `CardGrid` compact rule (`Cards.swift:146-159`),
     /// same grid as My Playlists (Jack 2026-12-16: 专辑和歌单
     /// 改网格).
@@ -574,10 +582,37 @@ struct LikedCollectionsView: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
+                            if immersive {
+                                // Coda playlistMenu shape
+                                // (AggregateLibrarySections
+                                // .swift:305-329): open /
+                                // Divider / unsubscribe
+                                // (star.slash). No 播放 row:
+                                // a host collection's tracks
+                                // load on its page, unlike a
+                                // library playlist entry
+                                // (Jack 2026-12-22: 音乐库统一).
+                                Button {
+                                    selectedCollection = collection
+                                } label: {
+                                    Label(L.string(collection.kind == .album
+                                                   ? "collection.viewAlbum"
+                                                   : "coda.library.open"),
+                                          menuIcon: collection.kind == .album
+                                          ? "square.stack" : "music.note.list")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    Task { await viewModel.toggleLike(collection: collection) }
+                                } label: {
+                                    Label(L.string("favorites.unlike"), menuIcon: "star.slash")
+                                }
+                            } else {
                             Button(role: .destructive) {
                                 Task { await viewModel.toggleLike(collection: collection) }
                             } label: {
                                 Label(L.string("favorites.unlike"), menuIcon: "heart.slash")
+                            }
                             }
                         }
                     }

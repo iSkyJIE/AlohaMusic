@@ -313,7 +313,7 @@ final class ExtRuntime {
             session.queue.async {
                 guard let session = box.session else { return }
                 session.context.setObject(id, forKeyedSubscript: "__extArg" as NSString)
-                let value = session.evaluate("ext._getUrl(__extArg, '\(quality.rawValue)')")
+                let value = session.evaluate("ext._getUrl(__extArg, '\(quality.legacyTier.rawValue)')")
                 resume(.success(value?.toString()))
             }
         }

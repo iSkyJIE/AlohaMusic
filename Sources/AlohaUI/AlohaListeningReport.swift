@@ -765,6 +765,21 @@ struct AlohaListeningReportView: View {
                             viewModel.player.playLocalTracks(songs.map(\.track), at: index)
                         } label: { songRow(rank: index + 1, song: song, featured: index == 0) }
                             .buttonStyle(.plain)
+                            // Jack 2026-12-22: 音乐库页面统一
+                            // 菜单 — the same Coda song menu
+                            // as every other song row
+                            // (TrackList.swift:545-622).
+                            // Coda's own report rows carry
+                            // no menu; this is his unify
+                            // instruction, stated.
+                            .contextMenu {
+                                AlohaHostSongMenu(
+                                    track: song.track, viewModel: viewModel,
+                                    play: {
+                                        viewModel.player.playLocalTracks(
+                                            songs.map(\.track), at: index)
+                                    })
+                            }
                         if index < songs.count - 1 {
                             Divider().padding(.leading, index == 0 ? 116 : 96)
                         }

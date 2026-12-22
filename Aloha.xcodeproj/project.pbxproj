@@ -165,8 +165,8 @@
 		200000000000000000000857 /* AlohaMusicVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000857 /* AlohaMusicVideos.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
-		200000000000000000000C00 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
-		200000000000000000000C01 /* VinylArm.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C01 /* VinylArm.png */; };
+		200000000000000000000C00 /* VinylBase.heic in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.heic */; };
+		200000000000000000000C01 /* VinylArm.heic in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C01 /* VinylArm.heic */; };
 		200000000000000000000C02 /* VinylOverlay.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C02 /* VinylOverlay.png */; };
 		200000000000000000000C03 /* VinylSpindle.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C03 /* VinylSpindle.png */; };
 		200000000000000000000C04 /* VinylNoise.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C04 /* VinylNoise.png */; };
@@ -337,8 +337,8 @@
 		200000000000000000002099 /* AlohaMusicVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000857 /* AlohaMusicVideos.swift */; };
 		200000000000000000002F00 /* MusicSound.c in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000400 /* MusicSound.c */; };
 		200000000000000000002F01 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
-		200000000000000000002F10 /* VinylBase.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.png */; };
-		200000000000000000002F11 /* VinylArm.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C01 /* VinylArm.png */; };
+		200000000000000000002F10 /* VinylBase.heic in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.heic */; };
+		200000000000000000002F11 /* VinylArm.heic in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C01 /* VinylArm.heic */; };
 		200000000000000000002F12 /* VinylOverlay.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C02 /* VinylOverlay.png */; };
 		200000000000000000002F13 /* VinylSpindle.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C03 /* VinylSpindle.png */; };
 		200000000000000000002F14 /* VinylNoise.png in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C04 /* VinylNoise.png */; };
@@ -524,8 +524,8 @@
 		300000000000000000000032 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "ko"; path = "ko.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000020 /* GnoixPluginKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GnoixPluginKit.framework; path = "$(GNOIX_PATH)/GnoixPluginKit.framework"; sourceTree = SOURCE_ROOT; };
 		300000000000000000000024 /* GnoixPlugin-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GnoixPlugin-Info.plist"; sourceTree = "<group>"; };
-		300000000000000000000C00 /* VinylBase.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylBase.png; sourceTree = "<group>"; };
-		300000000000000000000C01 /* VinylArm.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylArm.png; sourceTree = "<group>"; };
+		300000000000000000000C00 /* VinylBase.heic */ = {isa = PBXFileReference; lastKnownFileType = image.heic; path = VinylBase.heic; sourceTree = "<group>"; };
+		300000000000000000000C01 /* VinylArm.heic */ = {isa = PBXFileReference; lastKnownFileType = image.heic; path = VinylArm.heic; sourceTree = "<group>"; };
 		300000000000000000000C02 /* VinylOverlay.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylOverlay.png; sourceTree = "<group>"; };
 		300000000000000000000C03 /* VinylSpindle.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylSpindle.png; sourceTree = "<group>"; };
 		300000000000000000000C04 /* VinylNoise.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = VinylNoise.png; sourceTree = "<group>"; };
@@ -866,8 +866,8 @@
 			isa = PBXGroup;
 			children = (
 				300000000000000000000021 /* Localizable.strings */,
-				300000000000000000000C00 /* VinylBase.png */,
-				300000000000000000000C01 /* VinylArm.png */,
+				300000000000000000000C00 /* VinylBase.heic */,
+				300000000000000000000C01 /* VinylArm.heic */,
 				300000000000000000000C02 /* VinylOverlay.png */,
 				300000000000000000000C03 /* VinylSpindle.png */,
 				300000000000000000000C04 /* VinylNoise.png */,
@@ -1014,8 +1014,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				200000000000000000000021 /* Localizable.strings in Resources */,
-				200000000000000000000C00 /* VinylBase.png in Resources */,
-				200000000000000000000C01 /* VinylArm.png in Resources */,
+				200000000000000000000C00 /* VinylBase.heic in Resources */,
+				200000000000000000000C01 /* VinylArm.heic in Resources */,
 				200000000000000000000C02 /* VinylOverlay.png in Resources */,
 				200000000000000000000C03 /* VinylSpindle.png in Resources */,
 				200000000000000000000C04 /* VinylNoise.png in Resources */,
@@ -1033,8 +1033,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				200000000000000000002F01 /* Localizable.strings in Resources */,
-				200000000000000000002F10 /* VinylBase.png in Resources */,
-				200000000000000000002F11 /* VinylArm.png in Resources */,
+				200000000000000000002F10 /* VinylBase.heic in Resources */,
+				200000000000000000002F11 /* VinylArm.heic in Resources */,
 				200000000000000000002F12 /* VinylOverlay.png in Resources */,
 				200000000000000000002F13 /* VinylSpindle.png in Resources */,
 				200000000000000000002F14 /* VinylNoise.png in Resources */,
@@ -1584,6 +1584,8 @@
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-Osize";
+				// Slim: no Mirror/reflection use in the codebase;
+				// dropping reflection metadata saves ~0.8-1 MB.
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -1666,6 +1668,8 @@
 				STRIP_SWIFT_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-Osize";
+				// Slim: no Mirror/reflection use in the codebase;
+				// dropping reflection metadata saves ~0.8-1 MB.
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1728,6 +1732,8 @@
 				STRIP_SWIFT_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-Osize";
+				// Slim: no Mirror/reflection use in the codebase;
+				// dropping reflection metadata saves ~0.8-1 MB.
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

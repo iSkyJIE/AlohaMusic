@@ -154,6 +154,10 @@ import Observation
         unreachable = false
         let soundNeedsTap = settings.processes || AlohaAutoMixPreferences.shared.enabled
         if fluidSpectrumWanted, !fluidSpectrumSuspended {
+            // Fresh spectrum per track, like Coda's per-item
+            // store (AudioSpectrum.swift:25-35): calibrated
+            // windows/detectors, no previous song bleeding in.
+            AlohaFluidSpectrum.shared.reset()
             attachFluidSpectrum(to: item, track: track, duration: duration,
                                 url: url, soundNeedsTap: soundNeedsTap)
         }

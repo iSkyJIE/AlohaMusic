@@ -75,6 +75,170 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
+/// The appearance Studio follows, resolved explicitly
+/// (Jack 2026-12-20: light system, Studio still dark).
+/// `preferredColorScheme(nil)` does not undo the `.dark`
+/// the other skins force on this same cover — switching
+/// style inside the cover left the hosting traits dark,
+/// so StudioPalette's dynamic colours all resolved dark.
+/// Resolve the same way the app root does (Custom's
+/// scheme, else the appearance pick, else the system)
+/// and hand Studio the concrete scheme.
+enum StudioAppearance {
+    static func resolved(settings: PluginSettings) -> ColorScheme {
+        if let custom = settings.customScheme { return custom }
+        switch UserDefaults.standard.string(forKey: "aloha.appearance") {
+        case "light": return .light
+        case "dark": return .dark
+        default:
+            return UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        }
+    }
+}
+
+/// Duo corner avoidance (Jack 2026-12-21): the only
+/// place that must stay clear is the camera corner —
+/// portrait top-right, landscape rotated one way
+/// top-left, rotated the other way bottom-right.
+/// Everything else fills. The old landscape-only fill
+/// padded the whole camera-side column full height and
+/// portrait honoured the side safe area, so every skin
+/// left a tall empty band. Now the player root ignores
+/// the horizontal safe area in every Duo morphology
+/// (outer 466x678 either way round, inner wide/tall)
+/// and hands the corner down through the environment;
+/// each skin pads only its top row (top corners) or
+/// bottom row (bottom corner) on the camera side.
+/// Backgrounds and artwork fill under the corner;
+/// buttons and text rows stay clear of it. The corner
+/// comes from ReservedRegion occlusion (iOS 27.1+,
+/// frame includes its margins) when the system reports
+/// one; portrait is always top-right (the status column
+/// sits there whether or not the camera reports), and
+/// pre-27.1 landscape falls back to device orientation
+/// (landscapeLeft puts the portrait top-right camera at
+/// the top-left, landscapeRight at the bottom-right).
+/// Inner landscape with the camera hidden reports no
+/// occlusion and fills edge to edge with no padding.
+struct DuoCornerAvoidance: Equatable {
+    enum Corner: Equatable {
+        case none, topLeading, topTrailing, bottomLeading, bottomTrailing
+    }
+    var corner: Corner = .none
+    /// Extra padding for the corner row, beyond the
+    /// ~16pt every skin already carries.
+    var inset: CGFloat = 0
+    var topLeadingInset: CGFloat { corner == .topLeading ? inset : 0 }
+    var topTrailingInset: CGFloat { corner == .topTrailing ? inset : 0 }
+    var bottomLeadingInset: CGFloat { corner == .bottomLeading ? inset : 0 }
+    var bottomTrailingInset: CGFloat { corner == .bottomTrailing ? inset : 0 }
+}
+
+private struct DuoCornerKey: EnvironmentKey {
+    static let defaultValue = DuoCornerAvoidance()
+}
+
+extension EnvironmentValues {
+    var duoCorner: DuoCornerAvoidance {
+        get { self[DuoCornerKey.self] }
+        set { self[DuoCornerKey.self] = newValue }
+    }
+}
+
+private struct DuoCameraFill<Content: View>: View {
+    @ViewBuilder var content: (DuoCornerAvoidance) -> Content
+
+    var body: some View {
+        GeometryReader { proxy in
+            let corner = cornerAvoidance(size: proxy.size, proxy: proxy)
+            content(corner)
+                .environment(\.duoCorner, corner)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .ignoresSafeArea(.container,
+                         edges: isDuo(windowSize) ? .horizontal : [])
+    }
+
+    private var windowSize: CGSize {
+        UIApplication.shared.appWindowScene?.keyWindow?.bounds.size ?? .zero
+    }
+
+    /// Outer (466x678 either orientation) or inner
+    /// (short side over 520, long side over 680), phone
+    /// idiom only — ordinary phones and iPads keep their
+    /// safe area untouched.
+    private func isDuo(_ size: CGSize) -> Bool {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
+        let short = min(size.width, size.height)
+        let long = max(size.width, size.height)
+        let outer = (430...500).contains(short) && (600...730).contains(long)
+        let inner = short > 520 && long > 680
+        return outer || inner
+    }
+
+    private func cornerAvoidance(size: CGSize,
+                                 proxy: GeometryProxy) -> DuoCornerAvoidance {
+        guard isDuo(size) else { return DuoCornerAvoidance() }
+        let window = UIApplication.shared.appWindowScene?.keyWindow
+        let leftInset = window?.safeAreaInsets.left ?? 0
+        let rightInset = window?.safeAreaInsets.right ?? 0
+        let frames = occlusionFrames(proxy: proxy)
+        func avoidance(_ corner: DuoCornerAvoidance.Corner,
+                       extent: CGFloat) -> DuoCornerAvoidance {
+            let extent = extent > 0 ? extent : 84
+            return DuoCornerAvoidance(
+                corner: corner,
+                inset: max(0, min(extent, 84) - 16))
+        }
+        if size.height >= size.width {
+            // Portrait: camera/status column top-right.
+            var extent = rightInset
+            for frame in frames ?? []
+            where frame.intersects(CGRect(origin: .zero, size: size)) {
+                extent = max(extent, size.width - frame.minX)
+            }
+            return avoidance(.topTrailing, extent: extent)
+        }
+        if let frames {
+            // No occlusion reported: inner camera hidden,
+            // fill everything.
+            guard let frame = frames
+                .filter({ $0.intersects(CGRect(origin: .zero, size: size)) })
+                .max(by: { $0.width * $0.height < $1.width * $1.height })
+            else { return DuoCornerAvoidance() }
+            let leading = frame.midX < size.width / 2
+            let top = frame.midY < size.height / 2
+            let corner: DuoCornerAvoidance.Corner =
+                top ? (leading ? .topLeading : .topTrailing)
+                    : (leading ? .bottomLeading : .bottomTrailing)
+            return avoidance(corner,
+                             extent: leading ? frame.maxX
+                                             : size.width - frame.minX)
+        }
+        // Pre-27.1: orientation names the corner.
+        switch UIDevice.current.orientation {
+        case .landscapeLeft:
+            return avoidance(.topLeading, extent: leftInset)
+        case .landscapeRight:
+            return avoidance(.bottomTrailing, extent: rightInset)
+        default:
+            return leftInset >= rightInset
+                ? avoidance(.topLeading, extent: leftInset)
+                : avoidance(.bottomTrailing, extent: rightInset)
+        }
+    }
+
+    /// nil before iOS 27.1 (no ReservedRegion); an empty
+    /// array means no active occlusion (inner camera
+    /// hidden), which fills fully in landscape.
+    private func occlusionFrames(proxy: GeometryProxy) -> [CGRect]? {
+        if #available(iOS 27.1, *) {
+            return proxy.reservedRegions(kind: .occlusion).map(\.frame)
+        }
+        return nil
+    }
+}
+
 struct NowPlayingView: View {
     let player: PlayerViewModel
     /// The home view model (1.0.114), for the menu's Add to
@@ -104,7 +268,7 @@ struct NowPlayingView: View {
     @State private var menuSheet: MoreMenuSheet?
     @StateObject private var averageColor = CoverAverageColor()
     /// Yingxia's matched-geometry namespace for the cover:
-    /// the empty placeholder (and the 64pt compact slot)
+    /// the empty placeholder (and the 72pt compact slot)
     /// are the source, the page-level artwork overlay is
     /// `isSource: false`.
     @Namespace private var cover
@@ -118,8 +282,15 @@ struct NowPlayingView: View {
     /// still failed on device in every morphology. 1.0.26
     /// copies Yingxia: the environment class, nothing else.
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    // No @Environment(\.duoCorner) here: this view sits outside
+    // DuoCameraFill, so that read was always the default; the
+    // corner is threaded into content(corner:) instead.
 
     private var sideways: Bool { verticalSizeClass == .compact }
+
+    // Duo landscape fill lives in DuoCameraFill below:
+    // the full width is used and only the camera's
+    // occlusion region is kept clear (Jack 2026-12-21).
 
     /// The page is always presented full-screen here, so
     /// Yingxia's `coversScreen` is true.
@@ -146,7 +317,7 @@ struct NowPlayingView: View {
         // The four sheets the "..." menu opens (song info,
         // lyrics editor, lyrics timing, channels) live on
         // this view as `menuSheet`, as on Yingxia's screen.
-        content()
+        DuoCameraFill { corner in content(corner: corner) }
         .sheet(item: $menuSheet) { sheet in
             switch sheet {
             case .songInfo:
@@ -188,7 +359,11 @@ struct NowPlayingView: View {
         // Studio follows the appearance (Yingxia 1.8.52,
         // `MusicNowPlayingScreen.swift:39-42`: the forced
         // `.light` is gone); the other skins stay dark.
-        .preferredColorScheme(player.presentedStyle == .studio ? nil : .dark)
+        // Explicit, not nil: nil left the cover's traits
+        // dark after a style switch (Jack 2026-12-20).
+        .preferredColorScheme(player.presentedStyle == .studio
+            ? StudioAppearance.resolved(settings: viewModel.settingsStore.settings)
+            : .dark)
         .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
         .onAppear {
@@ -220,7 +395,7 @@ struct NowPlayingView: View {
     // MARK: - Skin dispatch
 
     @ViewBuilder
-    private func content() -> some View {
+    private func content(corner: DuoCornerAvoidance) -> some View {
         // 1.0.26: no forcing, no pinning. Yingxia forces the
         // standard layout sideways except turntable
         // (MusicNowPlayingScreen `shown`), but Jack wants the
@@ -234,7 +409,7 @@ struct NowPlayingView: View {
         // from Yingxia and did not control the layout.
         switch player.presentedStyle {
         case .standard:
-            standardPage
+            standardPage(corner: corner)
         case .glass:
             // Yingxia passes the same `moreMenu` in with the skin's own label (17pt in 34pt).
             GlassSkinView(player: player, menu: moreMenu(labelStyle: .glass))
@@ -255,8 +430,10 @@ struct NowPlayingView: View {
     /// Yingxia's `standard(music)`, verbatim in structure
     /// and numbers: the portrait/landscape stack in a Group,
     /// the artwork drawn ONCE in a Group-level overlay BEFORE
-    /// padding, fixed padding (horizontal 28, top 56
-    /// sideways-or-panel / 30, bottom 6), white foreground
+    /// padding, minimal-skin layout padding (portrait
+    /// top 34 / bottom 8, inset solved in
+    /// portraitContent; landscape split geometry solved
+    /// in landscapeContent), white foreground
     /// and tint, the close chevron + grabber in a top overlay
     /// (only when coversScreen — always true here), the
     /// blurred-cover background ignoring the safe area,
@@ -264,12 +441,12 @@ struct NowPlayingView: View {
     /// Yingxia's `.presentationBackground` is sheet-only and
     /// dead in our fullScreenCover; the same gradient is
     /// already the page background (see `standardBackground`).
-    private var standardPage: some View {
+    private func standardPage(corner: DuoCornerAvoidance) -> some View {
         Group {
             if sideways {
-                landscapeContent
+                landscapeContent(corner: corner)
             } else {
-                portraitContent
+                portraitContent(corner: corner)
             }
         }
         .overlay { artworkOverlay }
@@ -278,9 +455,16 @@ struct NowPlayingView: View {
         // beside the title with a panel open, starts at the
         // very top of the content, so both must clear that row:
         // otherwise the button lands on the artwork (#4532).
-        .padding(.horizontal, 28)
-        .padding(.top, coversScreen && (sideways || panel != .none) ? 56 : 30)
-        .padding(.bottom, 6)
+        // Layout follows the minimal skin (Jack
+        // 2026-12-21: the two players are near enough
+        // the same player, so the standard page takes
+        // the minimal layout): portrait inset/top/bottom
+        // are the minimal portrait's (inset solved in
+        // portraitContent, top 34, bottom 8); landscape
+        // solves the minimal split geometry itself in
+        // landscapeContent, so no page padding there.
+        .padding(.top, sideways ? 0 : 34)
+        .padding(.bottom, sideways ? 0 : 8)
         .foregroundStyle(.white)
         .tint(.white)
         .overlay(alignment: .top) {
@@ -293,7 +477,8 @@ struct NowPlayingView: View {
                 // grabber's own row, wide enough for a thumb.
                 Button { player.closeNowPlaying() } label: {
                     grabber
-                        .frame(width: 120, height: 34)
+                        // 44pt tall hit row, capsule unchanged at top.
+                        .frame(width: 120, height: 44, alignment: .top)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -325,18 +510,30 @@ struct NowPlayingView: View {
     /// placeholder between two spacers, then the full header,
     /// then the controls. Panel open — the compact header
     /// first, then the panel in the cover's place.
-    private var portraitContent: some View {
-        VStack(spacing: 0) {
-            if panel != .none {
-                header(compact: true)
-                panelView
-            } else {
-                Spacer(minLength: 12)
-                coverPlaceholder
-                Spacer(minLength: 12)
-                header(compact: false)
+    private func portraitContent(corner: DuoCornerAvoidance) -> some View {
+        // Minimal portrait geometry (AlohaCodaPlayerSkin
+        // portrait(size:)): inset 24 narrow, min(32,
+        // width * 0.04) wide, content capped at 960 and
+        // centred; header, cover, panel and controls all
+        // share that one width.
+        GeometryReader { proxy in
+            let inset: CGFloat = proxy.size.width < 600
+                ? 24 : min(32, proxy.size.width * 0.04)
+            let width = max(0, min(proxy.size.width - inset * 2, 960))
+            VStack(spacing: 0) {
+                if panel != .none {
+                    header(compact: true, corner: corner)
+                    panelView
+                } else {
+                    Spacer(minLength: 12)
+                    coverPlaceholder
+                    Spacer(minLength: 12)
+                    header(compact: false, corner: corner)
+                }
+                controls(corner: corner)
             }
-            controls
+            .frame(width: width, height: proxy.size.height)
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
     }
 
@@ -346,25 +543,86 @@ struct NowPlayingView: View {
     /// the EMPTY square cover placeholder on the left, title
     /// + controls on the right. Panel open — compact header +
     /// controls on the left, the panel on the right.
-    private var landscapeContent: some View {
-        HStack(spacing: 28) {
-            if panel != .none {
+    private func landscapeContent(corner: DuoCornerAvoidance) -> some View {
+        // Minimal split layout (Jack 2026-12-21, standard
+        // follows minimal): cover + title + controls in
+        // the left column, the panel (lyrics, or Up Next
+        // when chosen) in the right column, always — the
+        // old form put the cover alone on the left with
+        // controls on the right, and flipped columns when
+        // a panel opened, which is what squeezed the
+        // title and cut the right edge in the two
+        // rotations. Geometry is the minimal split's
+        // (AlohaSplitGeometry / AlohaSplitColumnPlan):
+        // half = (width - 44 handle) / 2, left leading
+        // margin 24 matching the right trailing margin,
+        // controls span half - 32 (24 margin + 8 to the
+        // divider), panel takes the rest; top 17,
+        // bottom 4 (tightened 2026-12-21 so the cover
+        // is not height-starved). The cover is
+        // height-limited by the fixed header + controls
+        // stack and centred in the controls width, as in
+        // the minimal column; surplus height splits
+        // above/below the block.
+        GeometryReader { proxy in
+            let half = max(0, (proxy.size.width - 44) / 2)
+            let controlsWidth = max(0, half - 32)
+            let panelWidth = max(0, proxy.size.width - half - 24)
+            // Jack 2026-12-21: landscape cover too small.
+            // The fixed header + controls stack left it
+            // height-starved (~143pt on Duo outer), so the
+            // page top/bottom and the gaps around the stack
+            // give their points to the cover; button sizes
+            // and the controls width are untouched.
+            let top: CGFloat = 17
+            let contentHeight = max(0, proxy.size.height - top - 4)
+            // Fixed stack under the cover: header (title3
+            // title + artist + format badge) and the
+            // compact controls (seek 2+40, status 28,
+            // transport 64, bottom bar 2+50).
+            let headerHeight: CGFloat = 72
+            let controlsHeight: CGFloat = 186
+            let artworkGap: CGFloat = 8
+            let coverSide = max(0, min(controlsWidth,
+                contentHeight - headerHeight - controlsHeight - artworkGap))
+            let surplus = max(0, contentHeight - coverSide - artworkGap
+                              - headerHeight - controlsHeight)
+            HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    header(compact: true)
-                    Spacer(minLength: 0)
-                    controls
+                    Color.clear.frame(height: surplus / 2)
+                    coverPlaceholder
+                        .frame(width: coverSide, height: coverSide)
+                        .frame(width: controlsWidth, alignment: .center)
+                        // Duo top-left corner: nudge the
+                        // cover clear of the camera, as the
+                        // minimal column does; the title and
+                        // controls below keep the full width.
+                        .offset(x: corner.topLeadingInset / 2)
+                    Color.clear.frame(height: artworkGap)
+                    header(compact: false, corner: corner)
+                        .frame(width: controlsWidth)
+                    controls(corner: corner, compact: true)
+                        .frame(width: controlsWidth)
+                    Color.clear.frame(height: surplus / 2)
                 }
-                .frame(maxWidth: .infinity)
+                .padding(.leading, 24)
+                .frame(width: half, height: contentHeight,
+                       alignment: .topLeading)
                 panelView
-            } else {
-                coverPlaceholder
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    header(compact: false)
-                    controls
-                }
-                .frame(maxWidth: .infinity)
+                    // Jack 2026-12-21: lyrics sat flush
+                    // against the divider (8pt from the
+                    // controls); a 24pt leading margin
+                    // matches the outer margins.
+                    .padding(.leading, 24)
+                    .frame(width: panelWidth, height: contentHeight)
+                    .padding(.trailing, 24)
             }
+            .frame(width: proxy.size.width, height: contentHeight,
+                   alignment: .top)
+            .padding(.top, top)
+            .padding(.bottom, 4)
+            .frame(width: proxy.size.width, height: proxy.size.height,
+                   alignment: .top)
         }
     }
 
@@ -380,13 +638,19 @@ struct NowPlayingView: View {
     /// white — 0.78 at rest, 1 while dragging (Yingxia
     /// `MusicScrubber`, `MusicPlayerViews.swift:877`; the 1.0.35
     /// theme-accent fill was wrong).
-    private var controls: some View {
+    private func controls(corner: DuoCornerAvoidance,
+                          compact: Bool = false) -> some View {
+        // Compact is the landscape split column: a
+        // tighter rhythm (progress gap 2, transport 64,
+        // utility gap 2) so the cover
+        // keeps usable height on the short Duo outer
+        // landscape; portrait keeps the roomier stack.
         Group {
             SeekBar(player: player)
-                .padding(.top, 16)
+                .padding(.top, compact ? 2 : 16)
             statusRow
-            transportRow
-            bottomBar.padding(.top, 18)
+            transportRow(compact: compact)
+            bottomBar(corner: corner).padding(.top, compact ? 2 : 18)
         }
     }
 
@@ -395,7 +659,11 @@ struct NowPlayingView: View {
     @ViewBuilder
     private var panelView: some View {
         Group {
-            switch panel {
+            // Landscape split: the right column always
+            // carries a panel, as in the minimal split —
+            // lyrics unless Up Next is chosen. Portrait
+            // keeps the cover in the panel's place.
+            switch sideways && panel == .none ? .lyrics : panel {
             case .none:
                 EmptyView()
             case .lyrics:
@@ -420,6 +688,7 @@ struct NowPlayingView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: .horizontal)
         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
     }
 
@@ -476,7 +745,7 @@ struct NowPlayingView: View {
     /// square-to-square, and `scaledToFill` inside it crops
     /// the thumbnail to the square, as `PosterImage` does.
     private var artworkOverlay: some View {
-        let large = panel == .none
+        let large = sideways || panel == .none
         return Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
@@ -580,28 +849,33 @@ struct NowPlayingView: View {
     // MARK: - Title row
 
     /// Yingxia's `header`: title + artist on the left, heart
-    /// + "..." menu on the right. Compact (a panel is open):
-    /// the artwork in an explicit 64x64 frame holds the
-    /// cover's small slot, title `.headline`,
-    /// artist `.subheadline`, heart 22pt, menu glyph 20pt, and
-    /// 14pt bottom padding. Full: title `.title3` bold,
-    /// artist `.title3` secondary, heart 24pt, menu glyph 22pt.
+    /// + "..." menu on the right. Compact (portrait panel
+    /// open): the artwork in an explicit 72x72 frame holds
+    /// the cover's small slot (the minimal header's size),
+    /// heart 22pt, menu glyph 20pt, and 8pt bottom
+    /// padding. Full: heart 24pt, menu glyph 22pt. Title
+    /// `.title3` semibold and artist `.title3` in both,
+    /// as the minimal track-info row.
     /// The "..." button is a 40pt circle (white 0.16) in both.
-    /// 1.0.26: the small slot is an EMPTY 64x64 clear frame
+    /// 1.0.26: the small slot is an EMPTY clear frame
     /// holding the matched-geometry source (Yingxia verbatim)
     /// — the artwork overlay lands here while a panel is open.
-    private func header(compact: Bool) -> some View {
-        HStack(spacing: 14) {
+    private func header(compact: Bool, corner: DuoCornerAvoidance) -> some View {
+        // Spacing 12 (was 14): the menu label is a 44pt hit
+        // frame now (Jack 2026-12-20), circle still 40pt.
+        HStack(spacing: 12) {
             if compact {
-                Color.clear.frame(width: 64, height: 64)
+                // 72pt slot, the minimal header's artwork
+                // size (header(width:artworkSize: 72)).
+                Color.clear.frame(width: 72, height: 72)
                     .matchedGeometryEffect(id: "cover", in: cover)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.currentTrack?.title ?? "")
-                    .font(compact ? .headline : .title3.weight(.bold))
+                    .font(.title3.weight(.semibold))
                     .lineLimit(1)
                 Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
-                    .font(compact ? .subheadline : .title3)
+                    .font(.title3)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 // What the channel is sending (Yingxia 1.8.52,
@@ -645,9 +919,26 @@ struct NowPlayingView: View {
             // tappable (explicit content shape). The 40pt
             // frame below sizes the menu in this header.
             moreMenu(labelStyle: .standard(compact: compact)).equatable()
-                .frame(width: 40, height: 40)
         }
-        .padding(.bottom, compact ? 14 : 0)
+        // Duo corner (Jack 2026-12-21): only the compact
+        // header sits in a top corner (portrait panel top-
+        // right, landscape panel top-left); the full header
+        // is below the cover / in the right column and
+        // fills. Everything else on the page fills too.
+        // The corner is threaded in: this view sits outside
+        // DuoCameraFill's environment, so reading duoCorner
+        // here always gave no avoidance and the portrait
+        // heart/... stayed under the camera/status column.
+        // +8 past the inset, as the minimal skin's header,
+        // so the two icons clear the column, not just touch it.
+        // Landscape needs no corner padding here: the
+        // header is the full row under the left column's
+        // cover (minimal split), not a top-corner row;
+        // the cover itself nudges clear of the top-left
+        // camera in landscapeContent.
+        .padding(.trailing, compact && !sideways && corner.topTrailingInset > 0
+                 ? corner.topTrailingInset + 8 : 0)
+        .padding(.bottom, compact ? 8 : 0)
     }
 
     /// Build the "..." menu for a skin: Yingxia's `moreMenu`
@@ -702,26 +993,26 @@ struct NowPlayingView: View {
     /// On failure the middle becomes retry 36pt; while
     /// resolving and not yet playing it becomes a large
     /// spinner in a 72pt frame.
-    private var transportRow: some View {
+    private func transportRow(compact: Bool = false) -> some View {
         HStack {
             Spacer()
-            transportControl("backward.fill", size: 30, label: L.string("player.previous")) {
+            transportControl("backward.fill", size: 30, frame: compact ? 56 : 72, label: L.string("player.previous")) {
                 player.previousTrack()
             }
             .disabled(player.currentTrack == nil)
             Spacer()
             Group {
                 if player.errorKey != nil {
-                    transportControl("arrow.clockwise", size: 36, label: L.string("player.retry")) {
+                    transportControl("arrow.clockwise", size: 36, frame: compact ? 56 : 72, label: L.string("player.retry")) {
                         player.retryCurrentTrack()
                     }
                 } else if player.isResolving && !player.isPlaying {
                     ProgressView()
                         .controlSize(.large)
                         .tint(.white)
-                        .frame(width: 72, height: 72)
+                        .frame(width: compact ? 56 : 72, height: compact ? 56 : 72)
                 } else {
-                    transportControl(player.isPlaying ? "pause.fill" : "play.fill", size: 44, label: L.string(player.isPlaying ? "player.pause" : "player.play")) {
+                    transportControl(player.isPlaying ? "pause.fill" : "play.fill", size: 44, frame: compact ? 56 : 72, label: L.string(player.isPlaying ? "player.pause" : "player.play")) {
                         player.togglePlayPause()
                     }
                     .playPauseSymbolTransition()
@@ -729,7 +1020,7 @@ struct NowPlayingView: View {
             }
             .disabled(player.currentTrack == nil)
             Spacer()
-            transportControl("forward.fill", size: 30, label: L.string("player.next")) {
+            transportControl("forward.fill", size: 30, frame: compact ? 56 : 72, label: L.string("player.next")) {
                 player.nextTrack()
             }
             // Yingxia disables Next when there is no next song
@@ -740,19 +1031,19 @@ struct NowPlayingView: View {
             .disabled(player.queue?.hasNext != true)
             Spacer()
         }
-        .frame(height: 84)
+        .frame(height: compact ? 64 : 84)
     }
 
     /// Yingxia's `control`: a 72pt frame for even spacing,
     /// but taps land only near the glyph — a full-frame hit
     /// area fired when viewers tapped well away from the
     /// button (#4064).
-    private func transportControl(_ symbol: String, size: CGFloat, label: String, action: @escaping () -> Void) -> some View {
+    private func transportControl(_ symbol: String, size: CGFloat, frame: CGFloat = 72, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size))
                 .foregroundStyle(.white)
-                .frame(width: 72, height: 72)
+                .frame(width: frame, height: frame)
                 .contentShape(Rectangle().inset(by: 14))
         }
         .buttonStyle(.plain)
@@ -769,7 +1060,7 @@ struct NowPlayingView: View {
     /// it is open they step aside, keeping their places.
     /// Yingxia hides both for an audiobook (`offersRepeat`);
     /// Aloha has no audiobook, so the row always has them.
-    private var bottomBar: some View {
+    private func bottomBar(corner: DuoCornerAvoidance) -> some View {
         HStack {
             Spacer()
             shuffleButton.modifier(MusicBarStepAside(hidden: panel == .upNext))
@@ -786,12 +1077,32 @@ struct NowPlayingView: View {
         }
         .animation(.smooth, value: panel)
         .frame(height: 50)
+        // Duo bottom corner: keep the row's end buttons
+        // clear of the camera; the rest fills.
+        .padding(.leading, corner.bottomLeadingInset)
+        // Landscape: this bar sits in the left split
+        // column, so the bottom-right camera corner
+        // (right column) does not pad it.
+        .padding(.trailing, sideways ? 0 : corner.bottomTrailingInset)
     }
 
     private func bottomBarToggle(_ target: Panel, symbol: String, label: String) -> some View {
-        let on = panel == target
+        // Landscape split always shows a panel on the
+        // right (lyrics unless Up Next), so there the
+        // toggles switch panels instead of closing to
+        // the cover; portrait toggles as before.
+        let on = sideways
+            ? (target == .lyrics ? panel != .upNext : panel == .upNext)
+            : panel == target
         return Button {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { panel = on ? .none : target }
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                if sideways {
+                    panel = target == .upNext && panel != .upNext
+                        ? .upNext : .lyrics
+                } else {
+                    panel = on ? .none : target
+                }
+            }
         } label: {
             MusicBarFace(on: on, tint: averageColor.color) { Image(systemName: symbol).font(.body.weight(.semibold)) }
         }
@@ -950,7 +1261,7 @@ struct NowPlayingOpening: View {
                     .ignoresSafeArea()
             }
             if needsWait && phaseStore.phase != .open {
-                NowPlayingWait(player: player, tint: averageColor.color)
+                NowPlayingWait(player: player, tint: averageColor.color, settings: viewModel.settingsStore.settings)
             }
             if !needsWait || phaseStore.phase != .opening {
                 NowPlayingView(player: player, viewModel: viewModel)
@@ -988,11 +1299,12 @@ struct NowPlayingOpening: View {
 private struct NowPlayingWait: View {
     let player: PlayerViewModel
     let tint: Color
+    let settings: PluginSettings
     @Environment(\.colorScheme) private var scheme
 
     /// Studio's ground is light only in the light appearance
     /// (Yingxia 1.8.52, `MusicNowPlayingScreen.swift:789-816`).
-    private var light: Bool { player.presentedStyle == .studio && scheme == .light }
+    private var light: Bool { player.presentedStyle == .studio && StudioAppearance.resolved(settings: settings) == .light }
 
     var body: some View {
         ZStack {
@@ -1008,7 +1320,9 @@ private struct NowPlayingWait: View {
                 BreathingField(pattern: .current).ignoresSafeArea()
             }
         }
-        .preferredColorScheme(player.presentedStyle == .studio ? nil : .dark)
+        .preferredColorScheme(player.presentedStyle == .studio
+            ? StudioAppearance.resolved(settings: settings)
+            : .dark)
         .accessibilityElement()
         .accessibilityLabel(L.string("nowplaying.playingNow"))
     }
@@ -1125,89 +1439,6 @@ private struct PresentationLanded: UIViewControllerRepresentable {
         /// `dismantleUIViewController` can call it.
         func stop() {
             fallback?.cancel()
-        }
-    }
-}
-
-// MARK: - Per-song quality menu (1.0.103)
-
-/// The song's quality in Now Playing (Yingxia `MusicQualityChoice`,
-/// `App/MusicSoundView.swift:441-464`, #4882): what plays now, read
-/// from the audio, and the quality for this song or as the default
-/// (Music Settings › Audio Quality).
-enum MusicQualityChoice: CaseIterable, Identifiable {
-    case lossless, high, standard
-    var id: Self { self }
-    var preference: MusicQualityPreference {
-        switch self {
-        case .lossless: .losslessOnly
-        case .high: .high
-        case .standard: .standard
-        }
-    }
-    var title: String {
-        switch self {
-        case .lossless: L.string("play.quality.lossless")
-        case .high: L.string("play.quality.high")
-        case .standard: L.string("play.quality.standard")
-        }
-    }
-    /// The tier a stream's format belongs to.
-    static func of(_ format: MusicAudioFormat?) -> MusicQualityChoice? {
-        guard let format, format.codec != .unknown else { return nil }
-        if format.isLossless { return .lossless }
-        guard let bitrate = format.bitrate else { return nil }
-        return bitrate >= 250 ? .high : .standard
-    }
-}
-
-/// "Audio Quality" in Now Playing's More menu (Yingxia
-/// `MusicQualityMenu`, `App/MusicSoundView.swift:469-497`): "This
-/// Song" with the three choices (a checkmark on what plays now),
-/// then the "Default Quality" picker for future songs. The label
-/// shows the format read from the audio, or "Quality to be
-/// confirmed" while it is unknown; an hourglass while a switch is
-/// in flight.
-struct MusicQualityMenu: View {
-    let player: PlayerViewModel
-
-    var body: some View {
-        let format = player.currentQualityFormat
-        let current = MusicQualityChoice.of(format)
-        Menu {
-            Section(L.string("play.quality.thisSong")) {
-                ForEach(MusicQualityChoice.allCases) { choice in
-                    Button { player.playQuality(choice.preference) } label: {
-                        if choice == current { Label(choice.title, menuIcon: "checkmark") } else { Text(choice.title) }
-                    }
-                    .disabled(player.changingQuality)
-                }
-            }
-            Picker(selection: Binding(
-                get: { player.defaultAudioQuality },
-                set: { player.defaultAudioQuality = $0 }
-            )) {
-                ForEach(AudioQualityPreference.allCases, id: \.self) { quality in
-                    Text(defaultQualityLabel(quality)).tag(quality)
-                }
-            } label: {
-                Text(L.string("play.quality.default"))
-            }
-            .pickerStyle(.menu)
-        } label: {
-            // A label and a second line, as Skip intro / outro: a menu shows the line under the title.
-            Label(L.string("play.quality.title"), menuIcon: player.changingQuality ? "hourglass" : "waveform")
-            Text(format.map { $0.codec == .unknown ? L.string("play.quality.unconfirmed") : $0.label } ?? L.string("play.quality.unconfirmed"))
-        }
-        .accessibilityIdentifier("music.quality")
-    }
-
-    private func defaultQualityLabel(_ quality: AudioQualityPreference) -> String {
-        switch quality {
-        case .losslessFirst: return L.string("settings.audioQuality.losslessFirst")
-        case .losslessOnly: return L.string("settings.audioQuality.losslessOnly")
-        case .high: return L.string("settings.audioQuality.high")
-        case .standard: return L.string("settings.audioQuality.standard")
         }
     }
 }
@@ -1558,11 +1789,15 @@ struct SeekBar: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                Spacer()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
                 Text(total > 0 ? "-" + formatTime(total - position) : "--:--")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
         .disabled(player.currentTrack == nil || total == 0)
@@ -1593,6 +1828,13 @@ func formatTime(_ seconds: Double) -> String {
 /// from the queue. Empty state: "没有待播歌曲".
 struct UpNextPanelView: View {
     let player: PlayerViewModel
+    // Duo corner (Jack 2026-12-21): in portrait this
+    // panel's shuffle / repeat capsules are the top-right
+    // two buttons and sat under the camera/status column;
+    // the compact header above already avoids it, this row
+    // did not. This view is inside DuoCameraFill, so the
+    // environment value is live here.
+    @Environment(\.duoCorner) private var duoCorner
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1627,6 +1869,8 @@ struct UpNextPanelView: View {
             }
             .padding(.top, 12)
             .padding(.bottom, 6)
+            .padding(.trailing, duoCorner.topTrailingInset > 0
+                     ? duoCorner.topTrailingInset + 8 : 0)
             if player.upNextTracks.isEmpty {
                 // Yingxia `MusicUpNext` (`MusicNowPlayingPanels.swift:86-88`):
                 // no queue is an `EmptyResults` filling the panel.
@@ -2033,11 +2277,8 @@ struct NowPlayingMoreMenu: View, Equatable {
         var lyricsHasLines: Bool
         var showsVideo: Bool
         var isResolving: Bool
-        var offersQuality: Bool
-        var qualityFormat: MusicAudioFormat?
         var changingQuality: Bool
         var qualityLevel: AlohaExpectedQualityLevel?
-        var defaultQuality: AudioQualityPreference
         var soundSummary: String
         var downloadSaved: Bool
         var downloadPending: PendingDownload.Status?
@@ -2094,11 +2335,8 @@ struct NowPlayingMoreMenu: View, Equatable {
                 $0.effectiveSource == .youtube || $0.effectiveSource == .spotify
             } ?? false,
             isResolving: player.isResolving,
-            offersQuality: player.offersQuality,
-            qualityFormat: player.currentQualityFormat,
             changingQuality: player.changingQuality,
             qualityLevel: player.currentQualityLevel,
-            defaultQuality: player.defaultAudioQuality,
             soundSummary: MusicSoundController.shared.summary,
             downloadSaved: saved != nil,
             downloadPending: track.flatMap { player.downloadQueue?.item(id: $0.videoId)?.status },
@@ -2174,19 +2412,31 @@ struct NowPlayingMoreMenu: View, Equatable {
                 .font(.system(size: compact ? 20 : 22, weight: .bold))
                 .frame(width: 40, height: 40)
                 .background(.white.opacity(0.16), in: Circle())
-                // Yingxia makes the whole round button
-                // tappable with an explicit content shape.
-                .contentShape(.rect)
+                // Jack 2026-12-20: every skin's top-row menu
+                // answers over 44pt; the circle stays 40pt.
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         case .glass:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-                .frame(width: 34, height: 34).contentShape(.rect)
+                .frame(width: 34, height: 34)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         case .studio:
+            // 52pt tap area (Jack 2026-12-21: studio's
+            // top-right row was still hard to tap); the
+            // skin's knob stays 36pt.
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
-                .frame(width: 36, height: 36).contentShape(.rect)
+                .frame(width: 36, height: 36)
+                .frame(width: 52, height: 52).contentShape(Rectangle())
         case .turntable:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-                .frame(width: 40, height: 40).contentShape(.rect)
-        case .coda, .codaBar:
+                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        case .coda:
+            Image(systemName: "ellipsis").font(.title3.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        case .codaBar:
             // Primary, not white: the 简约 skin forces a dark
             // environment (primary = white there), the wide
             // bar follows the theme (primary = dark on light).
@@ -2328,22 +2578,16 @@ struct NowPlayingMoreMenu: View, Equatable {
                 Label(L.string("nowplaying.menu.channels"), menuIcon: "antenna.radiowaves.left.and.right")
             }
         }
-        // (1.0.103) Per-song quality, after Channels/Video and
-        // before download (Yingxia
-        // `MusicNowPlayingScreen.swift:341`: `if music.offersQuality
-        // { MusicQualityMenu() }` then Sound, then download).
-        if player.offersQuality {
-            MusicQualityMenu(player: player)
-        }
         // Coda's 音源优选 (PlaybackSourcePicker.swift:12-147),
         // which only the 简约 skin could open, from its quality
         // badge (NowPlayingQualityControl.swift:69-78). Jack
         // 2026-12-17: every skin gets it here in the "…" menu
         // too (简约 keeps its badge as well), so no skin's
-        // layout changes. Shown unconditionally — the sheet
+        // layout changes. Jack 2026-12-21 removed the 音质
+        // menu that sat above it: this is the only quality
+        // item left. Shown unconditionally — the sheet
         // itself handles a missing current track — with the
-        // served tier as the second line like the quality row
-        // above.
+        // served tier as the second line.
         Button {
             menuSheet = .sourcePicker
         } label: {

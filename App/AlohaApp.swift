@@ -417,14 +417,7 @@ private struct AlohaMainNavigation: View {
         // MainWindow.swift:189-191) — the settings tab,
         // settings folded into More, or the gear sheet.
         .overlay {
-            AlohaWideTopChrome(
-                expected: landscapeShortcut,
-                showsSettingsButton: selection != .settings
-                    && !showGearSettings
-                    && !(selection == .more
-                         && moreShortcutTarget == .settings
-                         && (paths[.more]?.count ?? 0) > 0),
-                onOpenSettings: { showGearSettings = true })
+            AlohaWideTopChrome(expected: landscapeShortcut)
         }
         .sheet(isPresented: $showGearSettings,
                onDismiss: { gearSettingsPath = NavigationPath() }) {
@@ -458,7 +451,9 @@ private struct AlohaMainNavigation: View {
                         player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
                         current: landscapeShortcut,
-                        onSelect: applyCoverFlowShortcut)
+                        onSelect: applyCoverFlowShortcut,
+                        currentTab: selection,
+                        onSelectTab: applyChromeTab)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 .ignoresSafeArea()
@@ -766,6 +761,44 @@ private struct AlohaMainNavigation: View {
         }
     }
 
+    /// Leading chrome capsule (Jack 2026-12-21): the
+    /// project tab bar — first three editable tabs plus
+    /// …More. A bar tab switches exactly as a native
+    /// bar tap does (`selectionBinding`: reselect pops
+    /// to root, push by bar order); a section the
+    /// trimmed bar folds into More opens there, as a
+    /// shortcut tap does.
+    private func applyChromeTab(_ tab: MainTab) {
+        guard miniBarStyle == .coda else { return }
+        if tab == .more || barTabs.contains(tab) {
+            selectionBinding.wrappedValue = tab
+            return
+        }
+        // Folded section already showing: no-op, never
+        // a reload (same guard as the shortcut path).
+        if selection == .more, moreShortcutTarget == tab,
+           paths[.more]?.count == 1 { return }
+        let arranged = MainTab.arranged(slots: slots)
+        let order = arranged.bar + arranged.more
+        let forward = (order.firstIndex(of: tab) ?? 0)
+            >= (order.firstIndex(of: selection) ?? 0)
+        AlohaPageSlideDirection.set(forward)
+        chromeShortcut = switch tab {
+        case .recommend: .recommend
+        case .explore: .explore
+        case .library: .library
+        case .history: .recents
+        case .cache: .downloaded
+        case .favorites: .collections
+        default: nil
+        }
+        shortcutAppliedAt = Date()
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { openSection(tab) }
+        if !reduceMotion { AlohaPageSlide.push(forward: forward) }
+    }
+
     private func openSection(_ tab: MainTab, libraryRoute: AlohaLibraryRoute? = nil) {
         if barTabs.contains(tab) {
             // Leaving a folded shortcut page for a bar
@@ -943,7 +976,7 @@ private struct AlohaMainNavigation: View {
         case .library:
             tabStack(path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
         case .settings:
-            tabStack(path: pathBinding(.settings)) { settingsPage(path: pathBinding(.settings)) }
+            tabStack(path: pathBinding(.settings), showsGear: false) { settingsPage(path: pathBinding(.settings)) }
         case .more:
             // `moreStackID` rebuilds this stack when a
             // stale folded top must not resurface
@@ -984,9 +1017,21 @@ private struct AlohaMainNavigation: View {
     /// the add-to-playlist sheet and playlist prompts ride on
     /// every tab, as they do on the home root, so a menu action
     /// on any tab lands on that tab.
-    private func tabStack<Content: View>(path: Binding<NavigationPath>, @ViewBuilder content: () -> Content) -> some View {
+    private func tabStack<Content: View>(path: Binding<NavigationPath>, showsGear: Bool = true, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack(path: path) {
             content()
+                // Settings gear in the iOS auxiliary
+                // navigation bar (Jack 2026-12-21):
+                // system secondary action slot on each
+                // tab root, hidden on the settings tab
+                // and while the gear sheet shows.
+                .alohaSettingsGearToolbar(
+                    shows: showsGear && !showGearSettings
+                        && !(selection == .more
+                             && moreShortcutTarget == .settings
+                             && (paths[.more]?.count ?? 0) > 0)) {
+                    showGearSettings = true
+                }
                 // Any section can be moved into More, so any
                 // can be pushed there (Yingxia RootView.swift:
                 // 444-447) — the launch page folded into More
@@ -1016,7 +1061,20 @@ private struct AlohaMainNavigation: View {
         }
         .musicPlaylistPrompts(viewModel: viewModel)
         .sheet(item: $viewModel.addToPlaylistTrack) { track in
-            AddToPlaylistSheet(track: track, viewModel: viewModel)
+            // Same branch as the home root (AlohaHomeView):
+            // 沉浸 收藏… opens Coda's AddToPlaylistSheet
+            // (TrackList.swift:558-561, 1084-1112), 默认
+            // Yingxia's. This tabStack sheet is the one
+            // 探索/推荐/音乐库 menus actually present from,
+            // so without the branch they opened the Yingxia
+            // sheet in 沉浸 too (Jack 2026-12-22).
+            if miniBarStyle == .coda {
+                AlohaCodaAddToPlaylistSheet(
+                    track: track, viewModel: viewModel,
+                    accent: viewModel.settingsStore.settings.themeAccent)
+            } else {
+                AddToPlaylistSheet(track: track, viewModel: viewModel)
+            }
         }
     }
 }
@@ -1675,9 +1733,11 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
 @available(iOS 26.1, *)
 private struct AlohaClassicAccessoryContent: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     let player: PlayerViewModel
     var body: some View {
-        PlayerBar(player: player, inline: placement == .inline, inAccessory: true)
+        PlayerBar(player: player, inline: placement == .inline, inAccessory: true,
+                  showsInlineTransport: orientation.isWidePortrait)
             .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
     }
 }
@@ -1690,10 +1750,12 @@ private struct AlohaMiniAccessoryContent: View {
     /// placement nil counts as inline
     /// (NowPlayingPresentation.swift:45-51).
     @ObservedObject private var ink = AlohaTabBarInk.shared
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     let player: PlayerViewModel
     var body: some View {
         AlohaCoverFlowMiniPlayer(player: player,
             presentation: (placement.map { $0 == .inline } ?? true) ? .inlineAccessory : .bottomAccessory,
-            ink: ink.color)
+            ink: ink.color,
+            showsInlineTransport: orientation.isWidePortrait)
     }
 }

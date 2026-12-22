@@ -523,6 +523,17 @@ public actor SourceResolver {
         self.timeout = selectionTimeout
     }
 
+    /// Companion lookup for 音源优选's tier table: a
+    /// platform the song has no ID for is searched by
+    /// title + first artist and joined only on a
+    /// same-recording match, so its section can ask
+    /// tiers instead of showing the grey line (Jack
+    /// 2026-12-21 未做全做）. Nil when nothing wider.
+    public func widenedTrack(_ track: PlaylistTrack) async -> PlaylistTrack? {
+        guard let companions else { return nil }
+        return await companions.find(track)
+    }
+
     /// A song that channels turned down only because their
     /// request budgets ran out plays once the budgets free up, a
     /// few seconds to a few minutes later. Skipping it, as before,
@@ -631,9 +642,18 @@ public actor SourceResolver {
         disabledProviders: Set<String> = [],
         preferredProvider: String? = nil,
         hedgeSlowLX: Bool = false,
-        cache: MusicStreamCache = MusicStreamCache()
+        cache: MusicStreamCache = MusicStreamCache(),
+        // 优先全景声 beside the tier, never instead of it
+        // (Coda QualityRace.Goal, AudioSourceResolver.swift
+        // :370-393): a true sky answer wins at once, every
+        // other answer is judged by the slider tier.
+        preferSpatial: Bool = false
     ) async throws -> ResolvedSource {
         let deadline = Date().addingTimeInterval(timeout)
+        // Coda spatialWindow (AudioSourceResolver.swift:315):
+        // with a playable answer in hand, spatial hunting
+        // stops 3 s in instead of draining every channel.
+        let spatialDeadline = Date().addingTimeInterval(3)
         let quality = preference.requested
         // Usable routes, in subscription order: a provider that
         // exists, covers the platform, has an ID for it, and is
@@ -762,8 +782,20 @@ public actor SourceResolver {
         while !queue.isEmpty {
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0.5 else { break }
+            // Coda starts every platform + custom entry at
+            // once (PlaybackSourceResolver.resolveRace
+            // :330-360) and only then applies the spatial
+            // window. Aloha's serial waves let an LX 无损
+            // answer land first and the 3 s spatial break
+            // fired before the Apple plugin holding 母带
+            // was ever asked (Jack 2026-12-21). Tier picks
+            // therefore race the whole queue below, and
+            // neither break may cut off unasked channels.
+            let tierRace = preference == .hires
+                || preference == .master || preference == .highest
+            if preferSpatial, !tierRace, !found.isEmpty, Date() > spatialDeadline { break }
             if Task.isCancelled { throw SourceError.cancelled }
-            if !found.isEmpty, let first = queue.first, cooling.contains(first) { break }
+            if !tierRace, !found.isEmpty, let first = queue.first, cooling.contains(first) { break }
             // Each catalog's primary channel runs alongside the
             // other's; a fallback, or a channel cooling down, only
             // runs alone, after what came before it failed
@@ -775,7 +807,15 @@ public actor SourceResolver {
             // 3-session cap). Only `ext:` routes stay serial
             // fallbacks.
             let wave: [MusicCandidate]
-            if routes.isPrimary(queue[0].route) && !cooling.contains(queue[0]) {
+            if tierRace {
+                // Whole-queue race (Coda QualityRace.run,
+                // AudioSourceResolver.swift:440-470): the
+                // first true 母带/Hi-Res answer wins and
+                // cancels the rest; below-tier answers are
+                // held as fallback while every channel —
+                // official plugins included — is asked.
+                wave = queue
+            } else if routes.isPrimary(queue[0].route) && !cooling.contains(queue[0]) {
                 let together = queue.prefix(Self.parallel).prefix { routes.isPrimary($0.route) && !cooling.contains($0) }
                 wave = Array(together)
             } else if queue[0].provider.hasPrefix("lx:") {
@@ -799,7 +839,7 @@ public actor SourceResolver {
             // song switches and playback stopped (Jack,
             // 2026-12-11). A refused wave is skipped whole — the
             // routes after it (ext, cooling) still get their turn.
-            let lxWave = wave[0].provider.hasPrefix("lx:")
+            let lxWave = wave.contains { $0.provider.hasPrefix("lx:") }
             if lxWave, let limit = budgets["lx"] {
                 if Task.isCancelled { throw SourceError.cancelled }
                 do {
@@ -834,7 +874,21 @@ public actor SourceResolver {
                 for candidate in wave {
                     group.addTask {
                         defer { if parallelCatalog { looked.finishPrimary() } }
-                        return .reply(await self.attempt(candidate, track: askingTrack, quality: quality, timeout: remaining, cache: cache, key: key, budgetPreAdmitted: lxWave))
+                        return .reply(await self.attemptPreferred(candidate, track: askingTrack, quality: quality, timeout: remaining, cache: cache, key: key, budgetPreAdmitted: lxWave, preferSpatial: preferSpatial))
+                    }
+                }
+                if preferSpatial && tierRace {
+                    // Coda spatialWindow (AudioSourceResolver
+                    // .swift:315, QualityRace.run): a tier-met
+                    // answer waits 3 s for the spatial mix,
+                    // then plays — it does not drain every
+                    // slow channel first.
+                    group.addTask {
+                        let left = spatialDeadline.timeIntervalSinceNow
+                        if left > 0 {
+                            try? await Task.sleep(for: .seconds(left))
+                        }
+                        return .spatialWindowEnded
                     }
                 }
                 if parallelCatalog {
@@ -847,7 +901,18 @@ public actor SourceResolver {
                 for await event in group {
                     if case .ready(let pick, let alternateTrack) = event, !Task.isCancelled {
                         startedAlternate = true
-                        group.addTask { await self.parallelAttempt((candidate: pick, track: alternateTrack), alongside: first, deadline: deadline, cache: cache, key: key) }
+                        group.addTask { await self.parallelAttempt((candidate: pick, track: alternateTrack), alongside: first, quality: quality, deadline: deadline, cache: cache, key: key) }
+                    }
+                    if case .spatialWindowEnded = event {
+                        // Only a true 母带 answer ends the hunt
+                        // early; a Hi-Res-only best keeps
+                        // waiting for a master channel.
+                        if let best = found.min(by: { better($0, than: $1, preference: preference, preferSpatial: preferSpatial) }),
+                           (best.stream.claimedQuality ?? "").lowercased().contains("master"),
+                           best.probe.completeness == .complete {
+                            group.cancelAll(); return (best, nil)
+                        }
+                        continue
                     }
                     guard case .reply(let (candidate, result, _), let alternateTrack) = event else { continue }
                     switch result {
@@ -865,10 +930,46 @@ public actor SourceResolver {
                         // Only still takes only lossless.
                         let marked = lossyFirstProviders.contains(candidate.provider)
                             || stream.lossyFirstAccepted
-                        let wanted = preference.wantsLossless
-                            ? probe.format.isLossless
-                                || (preference == .losslessPreferred && marked)
-                            : !probe.format.isLossless
+                        // A tier pick （母带/Hi-Res/最高/全景声）
+                        // is only "wanted" when the answer
+                        // really is that tier: any complete
+                        // lossless stream winning at once is
+                        // how a 母带 ask played 无损 while
+                        // another channel held 母带 (Jack
+                        // 2026-12-21). Below-tier answers stay
+                        // in `found` as the fallback best.
+                        let claim = (stream.claimedQuality ?? "").lowercased()
+                        let isSpatialClaim = Self.isSpatialClaim(claim)
+                        let tierMet: Bool
+                        switch preference {
+                        case .master, .highest:
+                            tierMet = claim.contains("master") || claim.contains("母带")
+                        case .hires:
+                            tierMet = claim.contains("master") || claim.contains("母带")
+                                || claim.contains("hires") || claim.contains("hi-res")
+                                || (probe.format.bitDepth ?? 16) > 16
+                                || (probe.format.sampleRate ?? 44_100) > 48_000
+                        case .spatial:
+                            tierMet = isSpatialClaim
+                        default:
+                            tierMet = true
+                        }
+                        // Coda Goal.meets (AudioSourceResolver
+                        // .swift:391-394): with spatial wanted,
+                        // only sky wins at once; a 母带 answer
+                        // is held as best while the spatial
+                        // window runs, then plays.
+                        let wanted: Bool
+                        if preferSpatial && isSpatialClaim {
+                            wanted = true
+                        } else if preferSpatial && preference != .spatial {
+                            wanted = false
+                        } else {
+                            wanted = preference.wantsLossless
+                                ? tierMet && (probe.format.isLossless
+                                    || (preference == .losslessPreferred && marked))
+                                : !probe.format.isLossless
+                        }
                         if wanted && probe.completeness == .complete { group.cancelAll(); return (item, alternateTrack) }
                     case .failure(let error):
                         askedIDs.insert(candidate.id)
@@ -915,7 +1016,7 @@ public actor SourceResolver {
         }
         if Task.isCancelled { throw SourceError.cancelled }
         let usable = Self.usable(found, for: preference)
-        guard let best = usable.min(by: { better($0, than: $1, preference: preference) }) else {
+        guard let best = usable.min(by: { better($0, than: $1, preference: preference, preferSpatial: preferSpatial) }) else {
             if !found.isEmpty { throw SourceError.notLossless }
             // A channel that only ran out of requests answers again
             // soon: say so, so the player waits rather than
@@ -947,6 +1048,10 @@ public actor SourceResolver {
         else {
             switch quality {
             case .lossless: preference = .losslessPreferred
+            case .hires, .jyeffect: preference = .hires
+            case .jymaster: preference = .master
+            case .sky: preference = .spatial
+            case .higher: preference = .higher
             case .high: preference = .high
             case .standard: preference = .standard
             }
@@ -1018,6 +1123,7 @@ public actor SourceResolver {
         case ready(pick: MusicCandidate, alternateTrack: PlaylistTrack?)
         case reply(Attempt, alternateTrack: PlaylistTrack? = nil)
         case unavailable
+        case spatialWindowEnded
     }
 
     /// What can play: only lossless for lossless-only; for a
@@ -1027,8 +1133,8 @@ public actor SourceResolver {
     private static func usable(_ found: [Found], for preference: MusicQualityPreference) -> [Found] {
         switch preference {
         case .losslessOnly: return found.filter(\.probe.format.isLossless)
-        case .losslessPreferred: return found
-        case .high, .standard:
+        case .losslessPreferred, .hires, .master, .highest, .spatial: return found
+        case .high, .higher, .standard:
             let lossy = found.filter { !$0.probe.format.isLossless }
             return lossy.isEmpty ? found : lossy
         }
@@ -1037,11 +1143,27 @@ public actor SourceResolver {
     /// Complete first, then the kind of audio asked for, then the
     /// best within it, then what answered first (Yingxia
     /// `MusicResolver.better`, `MusicResolution.swift:611-630`).
-    private func better(_ a: Found, than b: Found, preference: MusicQualityPreference) -> Bool {
+    private func better(_ a: Found, than b: Found, preference: MusicQualityPreference, preferSpatial: Bool = false) -> Bool {
         func key(_ found: Found) -> [Int] {
             let format = found.probe.format
             let complete = found.probe.completeness == .complete ? 0 : 1
             switch preference {
+            case .hires, .master, .highest, .spatial:
+                // Coda preference() (PlaybackSourcePicker
+                // .swift:551-569): master/effect/spatial
+                // share the top rank; spatial wins that
+                // rank only when preferred, else master.
+                let claim = (found.stream.claimedQuality ?? "").lowercased()
+                let isSpatial = claim.contains("sky") || claim.contains("spatial")
+                    || claim.contains("atmos") || claim.contains("dolby") || claim.contains("全景")
+                let isMaster = claim.contains("master") || claim.contains("母带")
+                let top: Int
+                if preference == .spatial || preferSpatial { top = isSpatial ? 0 : isMaster ? 1 : 2 }
+                else if preference == .master { top = isMaster ? 0 : isSpatial ? 2 : 1 }
+                else { top = isMaster ? 0 : isSpatial ? 2 : 1 }
+                return [complete, format.isLossless ? 0 : 1, top,
+                        -(format.bitDepth ?? 0), -(format.sampleRate ?? 0),
+                        -(format.bitrate ?? 0), found.order]
             case .losslessPreferred, .losslessOnly:
                 // A marked source's complete lossy stream ranks
                 // with lossless at its play-order place under
@@ -1062,6 +1184,13 @@ public actor SourceResolver {
             case .high:
                 return [complete, format.isLossless ? 1 : 0,
                         -(format.bitrate ?? 0), -(format.sampleRate ?? 0), found.order]
+            case .higher:
+                // Nearest 192k, at-or-below first (Coda
+                // preferredSongURL best at or below tier).
+                let rate = format.bitrate ?? 0
+                return [complete, format.isLossless ? 1 : 0,
+                        rate == 0 ? 2 : rate <= 192 ? 0 : 1,
+                        rate <= 192 ? -rate : rate, found.order]
             case .standard:
                 // The lightest stream wins, and one whose rate the
                 // header stated beats an unknown one.
@@ -1109,6 +1238,69 @@ public actor SourceResolver {
     /// address: a lossless resolution is no stand-in for a 128
     /// kbps request (Yingxia `MusicResolver.attempt`,
     /// `MusicResolution.swift:655-717`).
+    /// A claim naming the spatial mix (Coda served == .sky,
+    /// PlaybackSourceResolver.swift:128).
+    static func isSpatialClaim(_ claim: String) -> Bool {
+        let text = claim.lowercased()
+        return text.contains("sky") || text.contains("spatial")
+            || text.contains("atmos") || text.contains("dolby")
+            || text.contains("全景")
+    }
+
+    /// One candidate asked the Coda way when 优先全景声 is
+    /// on: an official platform plugin is asked for the
+    /// spatial mix alone first and only a true sky answer
+    /// is taken from that ask; anything else falls through
+    /// to the slider tier's own ask on the same candidate
+    /// (Coda official(), PlaybackSourceResolver.swift
+    /// :124-136). Custom routes (LX/ext) are asked the
+    /// slider tier directly, as Coda asks its other
+    /// platforms the wanted tier (:330-338) and lets the
+    /// custom race hunt spatial tokens itself. Without
+    /// this, "sky" was the only ask and a plugin holding
+    /// 母带 answered Hi-Res (Jack 2026-12-21).
+    private func attemptPreferred(
+        _ candidate: MusicCandidate,
+        track: PlaylistTrack?,
+        quality: MusicAudioQuality,
+        timeout: TimeInterval,
+        cache: MusicStreamCache,
+        requireCompleteLossless: Bool = false,
+        key: String,
+        budgetPreAdmitted: Bool = false,
+        preferSpatial: Bool
+    ) async -> Attempt {
+        guard preferSpatial, quality != .sky,
+              candidate.provider.hasPrefix("plugin:") else {
+            return await attempt(candidate, track: track, quality: quality,
+                                 timeout: timeout, cache: cache,
+                                 requireCompleteLossless: requireCompleteLossless,
+                                 key: key, budgetPreAdmitted: budgetPreAdmitted)
+        }
+        let start = Date()
+        let spatial = await attempt(candidate, track: track, quality: .sky,
+                                    timeout: timeout, cache: cache,
+                                    requireCompleteLossless: requireCompleteLossless,
+                                    key: key, budgetPreAdmitted: budgetPreAdmitted)
+        if case .success(let (stream, _)) = spatial.1,
+           Self.isSpatialClaim(stream.claimedQuality ?? "") {
+            return spatial
+        }
+        if Task.isCancelled { return spatial }
+        let left = timeout - Date().timeIntervalSince(start)
+        guard left > 0.5 else { return spatial }
+        let slider = await attempt(candidate, track: track, quality: quality,
+                                   timeout: left, cache: cache,
+                                   requireCompleteLossless: requireCompleteLossless,
+                                   key: key, budgetPreAdmitted: budgetPreAdmitted)
+        // The slider ask decides (Coda :133-136); its failure
+        // still leaves the spatial ask's playable answer.
+        if case .failure = slider.1, case .success = spatial.1 {
+            return spatial
+        }
+        return slider
+    }
+
     private func attempt(
         _ candidate: MusicCandidate,
         track: PlaylistTrack?,
@@ -1161,7 +1353,7 @@ public actor SourceResolver {
             // flat 8 s cap cut it off and title matching won
             // (Jack 2026-12-20). It gets the selection budget.
             let cap = candidate.provider == "plugin:youtube" ? timeout : min(8, timeout)
-            let stream = try await MusicTimeout.withTimeout(cap) {
+            var stream = try await MusicTimeout.withTimeout(cap) {
                 try await provider.resolve(candidate.songID, platform: candidate.platform, track: track, quality: quality, key: key)
             }
             // The channel answered: that is a success for its
@@ -1170,6 +1362,24 @@ public actor SourceResolver {
             // source's, not the channel's.
             try? await health?.recordSuccess(healthKey)
             let probe = try await playable(stream, track: track, requireCompleteLossless: requireCompleteLossless)
+            // Coda labelled (CustomAudioSource.swift:505):
+            // a master request served at high resolution is
+            // the master tier. Plugins answer a "jymaster"
+            // ask with quality "hires" (24 bit) while their
+            // qualityOptions table lists 母带 and no Hi-Res
+            // row, so the claim never named master, tierMet
+            // never fired, and the badge/current row showed
+            // Hi-Res with 母带 only marked 最佳 (Jack
+            // 2026-12-21). Relabel before ranking/badge.
+            if quality == .jymaster, probe.format.isLossless {
+                let claim = (stream.claimedQuality ?? "").lowercased()
+                if claim.contains("hires") || claim.contains("hi-res")
+                    || claim.contains("24bit")
+                    || (probe.format.bitDepth ?? 16) > 16
+                    || (probe.format.sampleRate ?? 44_100) > 48_000 {
+                    stream.claimedQuality = "jymaster"
+                }
+            }
             await cache.put(cacheKey, .init(stream: stream, probe: probe))
             return (candidate, .success((stream, probe)), Date().timeIntervalSince(start))
         } catch let error as SourceError {
@@ -1243,13 +1453,15 @@ public actor SourceResolver {
         candidate: MusicCandidate, track: PlaylistTrack?,
         preference: MusicQualityPreference, key: String,
         cache: MusicStreamCache? = nil,
-        requireCompleteLossless: Bool = false
+        requireCompleteLossless: Bool = false,
+        preferSpatial: Bool = false
     ) async throws -> ResolvedSource {
         let cache = cache ?? MusicStreamCache()
-        let (_, result, _) = await attempt(
+        let (_, result, _) = await attemptPreferred(
             candidate, track: track, quality: preference.requested,
             timeout: Self.selectionTimeout, cache: cache,
-            requireCompleteLossless: requireCompleteLossless, key: key)
+            requireCompleteLossless: requireCompleteLossless, key: key,
+            preferSpatial: preferSpatial)
         switch result {
         case .success(let (stream, probe)):
             recordAttempt(provider: candidate.provider, platform: candidate.platform, songID: candidate.songID,
@@ -1329,13 +1541,14 @@ public actor SourceResolver {
     /// the generic `attempt` branch.)
     private func parallelAttempt(
         _ pick: (candidate: MusicCandidate, track: PlaylistTrack?),
-        alongside first: MusicCandidate, deadline: Date, cache: MusicStreamCache, key: String
+        alongside first: MusicCandidate, quality: MusicAudioQuality,
+        deadline: Date, cache: MusicStreamCache, key: String
     ) async -> WaveEvent {
         let start = Date(), candidate = pick.candidate
         guard deadline.timeIntervalSince(start) > 0.5,
               budgetRemaining(Self.budgetService(for: candidate.provider)) != 0,
               !Task.isCancelled else { return .unavailable }
-        let result = await attempt(candidate, track: pick.track, quality: .lossless, timeout: deadline.timeIntervalSince(start), cache: cache, key: key)
+        let result = await attempt(candidate, track: pick.track, quality: quality, timeout: deadline.timeIntervalSince(start), cache: cache, key: key)
         guard case .success(let (_, probe)) = result.1, probe.format.isLossless, probe.completeness == .complete,
               Date() < deadline else { return .unavailable }
         return .reply(result, alternateTrack: pick.track)

@@ -234,6 +234,21 @@ final class LyricsStore: ObservableObject {
             found.lyrics, for: track, excluding: [found.provider])
     }
 
+    /// Real word timings beat estimated fill: if chosen lyric is plain,
+    /// ask other providers and swap only a time-aligned real-word donor.
+    @MainActor
+    static func upgradingWordTimings(_ chosen: Lyrics, for track: PlaylistTrack) async -> Lyrics {
+        guard chosen.synced, !chosen.hasRealWordTimings, !chosen.isMirrored else { return chosen }
+        guard let found = await pluginLyrics(for: track),
+              found.lyrics.hasRealWordTimings else { return chosen }
+        let donor = found.lyrics
+        let pairs = zip(chosen.lines, donor.lines).filter { !$0.0.text.isEmpty && !$0.1.text.isEmpty }
+        guard pairs.count >= min(chosen.lines.count, donor.lines.count) / 2 else { return chosen }
+        let offsets = pairs.map { abs($0.0.time - $0.1.time) }.sorted()
+        guard let median = offsets.dropFirst(offsets.count / 2).first, median < 1.5 else { return chosen }
+        return chosen.hasTranslation ? donor.mergingTranslation(from: chosen) : donor
+    }
+
     /// `chosen` with a translation merged in from the first
     /// other plugin provider that has one, or `chosen` itself
     /// when it already has a translation or no provider does.
@@ -273,12 +288,14 @@ final class LyricsStore: ObservableObject {
     static func pluginLyrics(
         for track: PlaylistTrack
     ) async -> (lyrics: Lyrics, provider: String)? {
+        var fallback: (lyrics: Lyrics, provider: String)?
         for provider in lyricProviders(for: track) {
             if let lyrics = await pluginLyrics(provider: provider, for: track) {
-                return (lyrics, provider)
+                if lyrics.hasRealWordTimings { return (lyrics, provider) }
+                if fallback == nil { fallback = (lyrics, provider) }
             }
         }
-        return nil
+        return fallback
     }
 
     /// Lyric providers in asking order: the track's own plugin
@@ -404,6 +421,10 @@ final class LyricsStore: ObservableObject {
             } else if let ttml = loader.ttml, let online = await ttml.lyrics(for: track) {
                 lyrics = online
             }
+            if let current = lyrics {
+                let upgraded = await Self.upgradingWordTimings(current, for: track)
+                if isLoaded(track) { lyrics = upgraded }
+            }
             isLoading = false
             return
         }
@@ -415,7 +436,8 @@ final class LyricsStore: ObservableObject {
         // imported / picked / saved lyrics returned above and
         // are never enriched. A track change during the donor
         // search drops the result (`isLoaded`).
-        if let loaded = await loader.load(track: track) {
+        if let loaded0 = await loader.load(track: track) {
+            let loaded = await Self.upgradingWordTimings(loaded0, for: track)
             lyrics = loaded
             if !loaded.isMirrored {
                 let enriched = await Self.enrichingTranslation(loaded, for: track)
@@ -692,8 +714,9 @@ struct AlohaWordPlayhead<Content: View>: View {
 }
 
 /// Scrolling lyric lines for Now Playing. The current line is
-/// bright white and bold; the rest are dimmed to 0.32, all at
-/// the same size. Word-timed lines highlight the current word.
+/// bright white and bold; the rest are dimmed, all at
+/// the same size. Word-timed lines sweep like the 简约 skin:
+/// sung words stay lit, the current word wipes across.
 /// Tapping a line seeks there. Auto-scrolls so the current line
 /// sits at 30% of the panel height. Footer: "歌词来自 %@".
 struct LyricsPanelView: View {
@@ -742,7 +765,9 @@ struct LyricsPanelView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 24 * look.lineSpacing) {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                                lyricLine(line, index: index, currentIndex: current)
+                                lyricLine(line, index: index, currentIndex: current,
+                                          nextLineTime: index + 1 < lyrics.lines.count
+                                              ? lyrics.lines[index + 1].time : nil)
                                     .id(index)
                                     .onTapGesture {
                                         // Unsynced lines have no
@@ -798,17 +823,18 @@ struct LyricsPanelView: View {
         }
     }
 
-    /// One line: plain text, or word-by-word when the lyric
-    /// carries word timings (the current word is bright, the
-    /// rest dimmed). A translation line, when the catalog
+    /// One line: plain text, or the 简约 karaoke wipe when the
+    /// lyric carries word timings. A translation line, when the catalog
     /// supplied one, sits under the line in smaller semibold
     /// text (Yingxia `MusicLyricRow` / `MusicLyricText`,
     /// `MusicWordLyrics.swift:45-78,119-167`).
     @ViewBuilder
-    private func lyricLine(_ line: LyricLine, index: Int, currentIndex: Int?) -> some View {
+    private func lyricLine(_ line: LyricLine, index: Int, currentIndex: Int?,
+                           nextLineTime: Double?) -> some View {
         // Yingxia `MusicLyricText` (`MusicWordLyrics.swift:162-165`): a line is lit when it is the
         // current one OR the lyric is unsynced (`active || !synced`) — unsynced lyrics show every
-        // line at full opacity, none dimmed. Only synced, non-current lines fade to 0.32.
+        // line at full opacity, none dimmed. Only synced, non-current lines fade — to the 简约
+        // column's resting white 0.25 (Jack 2026-12-21: 4套歌词都改成简约那种; was Yingxia 0.32).
         let synced = store.lyrics?.synced ?? true
         let isCurrent = synced && currentIndex == index
         let lit = isCurrent || !synced
@@ -821,8 +847,7 @@ struct LyricsPanelView: View {
         let look = LyricsLook.shared
         let size = scaledFontSize
         let sung = look.sung(.white)
-        let dimmed = look.upcoming(.white.opacity(0.32))
-        let wordLit = look.highlight ?? sung
+        let dimmed = look.upcoming(.white.opacity(0.25))
         VStack(alignment: .leading, spacing: 4) {
             if line.words.isEmpty {
                 Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
@@ -830,29 +855,42 @@ struct LyricsPanelView: View {
                     .foregroundStyle(lit ? sung : dimmed)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            } else if isCurrent {
-                // The current word is the last one whose start is
-                // at or before now - earlier words go dim again.
-                // On the 0.1 s word clock so short words light.
-                AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
-                    let currentWordIndex = line.words.lastIndex(where: { $0.time <= playhead })
-                    HStack(spacing: 0) {
-                        ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
-                            Text(store.displayText(word.text))
-                                .font(look.font(size: size, weight: .bold))
-                                .foregroundStyle(currentWordIndex == wordIndex ? wordLit : dimmed)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
             } else {
-                HStack(spacing: 0) {
-                    ForEach(Array(line.words.enumerated()), id: \.offset) { _, word in
-                        Text(store.displayText(word.text))
-                            .font(look.font(size: size, weight: .bold))
-                            .foregroundStyle(dimmed)
-                    }
-                }
+                // Jack 2026-12-21: 标准+黑胶逐字歌词不是简约
+                // 那种 — the panel lit only the single current
+                // word and earlier words went dim again (跳字).
+                // Word-timed lines now render through the 简约
+                // skin's own karaoke wipe (`AlohaLyricMainText`,
+                // AlohaCodaPlayerSkin.swift): sung words stay
+                // lit as one run and the current word sweeps
+                // progressively inside its glyphs at display
+                // cadence. Every word-timed line uses it, not
+                // just the current one, so a line becoming
+                // current does not swap typesetting or height;
+                // resting lines sit at the wipe's own dim ink.
+                // Syllable ends resolve exactly as the 简约
+                // column's `syllables(for:nextLineTime:)`.
+                // Unsynced lyrics pass no syllables and read
+                // fully lit, as before.
+                AlohaLyricMainText(
+                    text: store.displayText(line.text.isEmpty ? "♪" : line.text),
+                    syllables: synced ? line.words.enumerated().map { offset, word in
+                        let end = word.endTime
+                            ?? (offset + 1 < line.words.count
+                                ? line.words[offset + 1].time
+                                : line.endTime ?? nextLineTime ?? word.time)
+                        return AlohaLyricSyllable(
+                            text: store.displayText(word.text),
+                            startTime: word.time,
+                            endTime: max(end, word.time))
+                    } : [],
+                    isActive: lit,
+                    size: size, weight: .bold,
+                    lyricTime: player.currentTime + store.timeOffset,
+                    playing: player.isPlaying,
+                    revision: 0)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if showsTranslation, let translation = line.translation, !translation.isEmpty {
@@ -1022,28 +1060,21 @@ private struct LyricsSheetContent: View {
         let look = LyricsLook.shared
         let sung = look.sung(.primary)
         let dimmed = look.upcoming(.secondary.opacity(synced ? 0.6 : 1))
-        let wordLit = look.highlight ?? sung
         VStack(alignment: .leading, spacing: 4) {
-            if isCurrent, !line.words.isEmpty {
-                AlohaWordPlayhead(player: player, offset: store.timeOffset) { playhead in
-                    let currentWordIndex = line.words.lastIndex(where: { $0.time <= playhead })
-                    HStack(spacing: 0) {
-                        ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
-                            let isWordCurrent = currentWordIndex == wordIndex
-                            Text(store.displayText(word.text))
-                                .font(look.font(size: size, weight: isWordCurrent ? .bold : .semibold))
-                                .foregroundStyle(isWordCurrent ? wordLit : dimmed)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                Text(store.displayText(line.text.isEmpty ? "♪" : line.text))
-                    .font(look.font(size: size, weight: isCurrent ? .bold : .semibold))
-                    .foregroundStyle(isCurrent ? sung : dimmed)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            AlohaLyricMainText(
+                text: store.displayText(line.text.isEmpty ? "♪" : line.text),
+                syllables: synced ? line.words.enumerated().map { offset, word in
+                    let end = word.endTime ?? (offset + 1 < line.words.count ? line.words[offset + 1].time : line.endTime ?? word.time)
+                    return AlohaLyricSyllable(text: store.displayText(word.text), startTime: word.time, endTime: max(end, word.time))
+                } : [],
+                isActive: isCurrent || !synced,
+                size: size, weight: isCurrent ? .bold : .semibold,
+                lit: sung, dim: dimmed,
+                lyricTime: player.currentTime + store.timeOffset,
+                playing: player.isPlaying, revision: 0)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let translation = line.translation, !translation.isEmpty {
                 Text(store.displayText(translation))
                     .font(look.font(size: translationSize, weight: .regular))

@@ -228,6 +228,8 @@ STRINGS_KO = "300000000000000000000032"
 PLIST_REF = "300000000000000000000024"
 
 # Loose Resources bundled into the framework (1.0.27): the studio
+# (Slim: VinylBase/VinylArm are HEIC q95, ~360 KB smaller than
+# the PNGs; VinylNoise stays PNG — noise HEIC was 5x larger.)
 # turntable's Figma layers and the 3D stage model. They were
 # hand-added to the pbxproj in 1.0.27 and the generator never knew
 # them — regenerating silently dropped them from the framework, so
@@ -238,8 +240,8 @@ PLIST_REF = "300000000000000000000024"
 # 0xC00..0xC06; the core band (0x100..) and plugin band (0x800..)
 # can never reach them.
 RESOURCE_FILES = [
-    ("VinylBase.png", "image.png"),
-    ("VinylArm.png", "image.png"),
+    ("VinylBase.heic", "image.heic"),
+    ("VinylArm.heic", "image.heic"),
     ("VinylOverlay.png", "image.png"),
     ("VinylSpindle.png", "image.png"),
     ("VinylNoise.png", "image.png"),
@@ -1044,8 +1046,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tSTRIP_SWIFT_SYMBOLS = YES;
 \t\t\t\tSUPPORTS_MACCATALYST = NO;
 \t\t\t\tSWIFT_COMPILATION_MODE = wholemodule;
-\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";
-\t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";\n\t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
 \t\t\t};
 \t\t\tname = Release;
 \t\t};
@@ -1126,8 +1127,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tSTRIP_STYLE = all;
 \t\t\t\tSTRIP_SWIFT_SYMBOLS = YES;
 \t\t\t\tSWIFT_COMPILATION_MODE = wholemodule;
-\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";
-\t\t\t\tSWIFT_VERSION = 5.0;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";\n\t\t\t\tSWIFT_VERSION = 5.0;
 \t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
 \t\t\t};
 \t\t\tname = Release;
@@ -1188,8 +1188,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\tSTRIP_STYLE = all;
 \t\t\t\tSTRIP_SWIFT_SYMBOLS = YES;
 \t\t\t\tSWIFT_COMPILATION_MODE = wholemodule;
-\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";
-\t\t\t\tSWIFT_VERSION = 5.0;
+\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = "-Osize";\n\t\t\t\tSWIFT_VERSION = 5.0;
 \t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
 \t\t\t};
 \t\t\tname = Release;

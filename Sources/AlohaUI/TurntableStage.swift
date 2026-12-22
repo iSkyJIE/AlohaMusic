@@ -600,6 +600,17 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
     /// into the old shape. The scene (and its caption) steps out from that first picture and fades back in once the turn
     /// is over, where the stage has meanwhile slid the deck and the shelf.
     private var drawnPortrait: Bool?
+    /// Seconds after a resume in which a renderer viewport
+    /// that disagrees with the synced aspect keeps the
+    /// stage drawing instead of going still on the
+    /// wrong-shape frame (Jack 2026-12-21: back from
+    /// another app the deck stayed displaced/shrunk —
+    /// the drawable lagged the real bounds, the framing
+    /// was computed for the stale aspect, and the stage
+    /// settled before the viewport caught up). Bounded,
+    /// so a container whose bounds never match the sync
+    /// size cannot keep it drawing for good.
+    private var aspectHold: Float = 0
     private var turnHold: Float = 0
     private var turnFade: Float = 1
     /// The viewer's turn as shown: it follows `orbit` closely.
@@ -762,6 +773,28 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         lock.withLock { _ = $0.covers.removeValue(forKey: id) }
     }
 
+    /// Back in the foreground: forget the shape drawn
+    /// before backgrounding (the snapshot viewport can
+    /// be another aspect entirely, which framed the
+    /// deck tiny on return) and wake so the stage
+    /// reframes at the real aspect and redraws even
+    /// when still.
+    func resume() {
+        lastTime = nil
+        drawnAspect = nil
+        settled = nil
+        drawnPortrait = nil
+        turnHold = 0
+        turnFade = 1
+        reshaping = 0.7
+        aspectHold = 2.0
+        lastAspect = 0
+        cameraPosition = nil
+        cameraLook = nil
+        shelfPlace = nil
+        wake()
+    }
+
     /// Something changed: the view draws again (if it had stopped) until everything has settled.
     private func wake() {
         let stopped = lock.withLock { state -> Bool in
@@ -884,10 +917,20 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
             return state
         }
         var inputs = state.inputs
+        // The renderer is drawing a shape the sync does
+        // not agree with (drawable lagging a foreground
+        // return or a turn): keep reshaping and keep
+        // drawing until it catches up, within the hold
+        // window resume() opened — never settle still
+        // on this frame.
+        let aspectMismatch = drawnAspect.map { abs($0 - inputs.aspect) > inputs.aspect * 0.01 } ?? false
+        if aspectMismatch, aspectHold > 0 { reshaping = max(reshaping, 0.7) }
+        aspectHold = max(0, aspectHold - dt)
         if let drawnAspect {
             if abs(drawnAspect - inputs.aspect) <= inputs.aspect * 0.01 {
                 settled = (inputs.aspect, inputs.top, inputs.bottom, inputs.height)
-            } else if let settled, abs(drawnAspect - settled.aspect) <= settled.aspect * 0.01 {
+            } else if let settled, (settled.aspect < 1) == (drawnAspect < 1),
+                      abs(drawnAspect - settled.aspect) <= settled.aspect * 0.01 {
                 (inputs.top, inputs.bottom, inputs.height) = (settled.top, settled.bottom, settled.height)
             }
             inputs.aspect = drawnAspect
@@ -916,7 +959,7 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
             $0.armOut = armOut
         }
         let moving = deckMoves || armMoves || viewMoves || newCovers || state.dragging || state.scroll != state.scrollTarget
-            || turnHold > 0 || turnFade < 1
+            || turnHold > 0 || turnFade < 1 || (aspectMismatch && aspectHold > 0)
         found = moving ? .moving : platterVelocity != 0 ? .spinning : .still
     }
 
@@ -1525,8 +1568,18 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         let y = bottom - top
         // The part of the view the deck fills, from -1 to 1 across and up: right of the shelf (or the lyrics), on a tall view
         // as on a wide one, so the shelf and the deck are always side by side.
-        let low = -1 + 2 * bottom + 0.06, high = 1 - 2 * top - 0.04
-        let across: (Float, Float) = browsing || inputs.aside ? (portrait ? (-0.12, 0.97) : (-0.12, 0.94)) : (-0.9, 0.9)
+        // Duo landscape is barely wide (outer 678x466,
+        // inner ~4:3) where an ordinary phone's is ~2.2:1:
+        // Yingxia's across box, sized for the wide phone,
+        // left the deck shrunk in the right half with the
+        // shelf's column mostly empty (Jack 2026-12-21).
+        // Under 1.75 the deck's box starts just right of
+        // the shelf (its right edge sits near -0.4) and
+        // the vertical margins halve; ordinary landscape
+        // and portrait keep Yingxia's numbers.
+        let barelyWide = !portrait && aspect < 1.75
+        let low = -1 + 2 * bottom + (barelyWide ? 0.02 : 0.06), high = 1 - 2 * top - (barelyWide ? 0.02 : 0.04)
+        let across: (Float, Float) = browsing || inputs.aside ? (portrait ? (-0.12, 0.97) : barelyWide ? (-0.38, 0.97) : (-0.12, 0.94)) : (-0.9, 0.9)
         let up: (Float, Float) = (low, high)
         let position = fit(look: look, across: across, up: up, tanH: tanH, tanV: tanV)
         let distance = simd_length(position - deck.simdWorldPosition)
@@ -2018,6 +2071,8 @@ final class TurntableStageDirector: ObservableObject {
     private var spare: TurntableStage?
     private var building: (deck: TurntableDeck, task: Task<TurntableStage?, Never>)?
     private var standingBy: Task<Void, Never>?
+    /// The delayed foreground reframes (see `resume`).
+    private var resumeTask: Task<Void, Never>?
     /// Has the view that draws the stage get another stage ready to draw
     /// (shaders, meshes, textures), off the main thread: shown cold, a new
     /// deck's first frame held everything up. Set by the scene view.
@@ -2118,6 +2173,41 @@ final class TurntableStageDirector: ObservableObject {
     /// ("records"/"lyrics"/"deck"): records -> shelf out, lyrics -> shelf away with the deck
     /// aside (the lyrics fill the left), deck -> shelf away. `top`/`bottom` are the chrome's
     /// measured heights in points (Yingxia's `sync(size:top:bottom:)`).
+    func resume() {
+        guard stage != nil else { return }
+        // Publish moving ourselves (Jack 2026-12-21,
+        // background return still displaced/shrunk):
+        // stage.wake() only reports when its pace was
+        // not already moving, so a director pace left
+        // at .still never re-ran the view update and
+        // the SCNView stayed paused on the stale,
+        // other-shape frame. Forcing the publish makes
+        // SwiftUI set isPlaying again; the stage
+        // reports .still itself once settled.
+        pace = .moving
+        stage?.resume()
+        // And again once the window, bounds and drawable
+        // have settled (Jack 2026-12-21: back from
+        // another app it still displaced/shrank most
+        // times): at didBecomeActive the geometry can
+        // still be the snapshot's shape, so the first
+        // reframe frames for that and the stage goes
+        // still before the real shape lands. Two short
+        // repeats reframe at the settled shape; when the
+        // framing was already right they snap to the
+        // same place and nothing visibly moves.
+        resumeTask?.cancel()
+        let resumed = stage
+        resumeTask = Task { [weak self] in
+            for delay in [0.4, 0.6] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, self.stage === resumed else { return }
+                self.pace = .moving
+                resumed?.resume()
+            }
+        }
+    }
+
     func sync(_ player: PlayerViewModel, size: CGSize, top: CGFloat, bottom: CGFloat, panel: String) {
         guard let stage, size.width > 0, size.height > 0 else { return }
         browsing = panel == "records"
@@ -2137,11 +2227,21 @@ final class TurntableStageDirector: ObservableObject {
         inputs.progress = (progress * 400).rounded() / 400
         inputs.browsing = browsing
         inputs.aside = aside
+        let turned = (inputs.aspect < 1) != (size.width < size.height)
         inputs.aspect = size.width / size.height
         inputs.height = size.height
         inputs.top = top / size.height
         inputs.bottom = bottom / size.height
         stage.inputs = inputs
+        // A turn of the phone: reframe from scratch NOW,
+        // with the new orientation's inputs already in.
+        // Resuming from the skin's `wide` change fired
+        // before this sync, snapping camera/shelf to the
+        // old orientation's framing; the glide to the new
+        // one then raced a paused stage going still, so
+        // landscape stayed shrunk and portrait came back
+        // shifted down (Jack 2026-12-21).
+        if turned { resume() }
         focused = stage.focused
         loadCovers(around: [focused, player.queue?.currentIndex ?? 0], player: player)
     }
@@ -2347,11 +2447,16 @@ struct TurntableStageView: UIViewRepresentable {
         // Drawing at 60 frames a second while anything moves (the platter turns whenever a song
         // plays); not at all while the stage is still (paused and settled) or the player is
         // closed: the picture on screen stays as it is.
+        view.stageActive = active
         let running = active && pace != .still
-        if view.isPlaying != running {
-            view.isPlaying = running
-            view.rendersContinuously = running
-        }
+        // Enforce, don't diff (Jack 2026-12-21): the
+        // system can pause the SCNView itself in the
+        // background, leaving isPlaying false while
+        // SwiftUI still believes it is running; a
+        // diff-only write then never restarted it and
+        // the stale frame stayed displaced/shrunk.
+        view.isPlaying = running
+        view.rendersContinuously = running
     }
 
     /// Degrees the deck turns for a point of scrolling or dragging.
@@ -2377,6 +2482,10 @@ struct TurntableStageView: UIViewRepresentable {
 /// (Yingxia's iOS `TurntableSCNView` verbatim, except `degreesPerPoint`'s owner, A10.)
 final class TurntableSCNView: SCNView {
     var gestures: TurntableGestures?
+    /// Whether the skin is the one showing (the
+    /// representable's `active`): only then may a
+    /// foreground return restart drawing by itself.
+    var stageActive = false
     private var last: CGPoint = .zero
     private var onShelf = false
 
@@ -2384,6 +2493,37 @@ final class TurntableSCNView: SCNView {
         super.init(frame: frame, options: options)
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+        // Back from the home screen (Jack 2026-12-21:
+        // displaced/shrunk again): don't rely on
+        // SwiftUI re-running the representable update
+        // or on scenePhase reaching the skin — the
+        // view itself wakes the stage and restarts
+        // drawing at the real bounds. The stage
+        // reports .still when settled and the update
+        // path pauses the view again, so this does
+        // not keep it drawing while paused/closed.
+        NotificationCenter.default.addObserver(self, selector: #selector(becameActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func becameActive() { wakeStage() }
+
+    /// Forget the pre-background framing and draw
+    /// again now, if this skin is showing.
+    private func wakeStage() {
+        guard stageActive, window != nil else { return }
+        // Bounds can still be the snapshot's shape at
+        // didBecomeActive; lay out first so the redraw
+        // frames for the real one.
+        superview?.layoutIfNeeded()
+        layoutIfNeeded()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        (delegate as? TurntableStage)?.resume()
+        isPlaying = true
+        rendersContinuously = true
+        setNeedsDisplay()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -2393,9 +2533,30 @@ final class TurntableSCNView: SCNView {
     /// When the phone turns, SceneKit doesn't draw while the screen rotates: its last picture would be stretched (or zoomed)
     /// into the new shape. The scene steps out for the turn, over the backdrop, and fades back in at its new place while the
     /// stage finishes sliding the deck and the shelf there.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // Returning from the home screen: wake and
+        // redraw at the real bounds instead of
+        // keeping the background snapshot stretched
+        // (setNeedsDisplay alone does not restart a
+        // paused SCNView).
+        if window != nil { wakeStage() }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let size = bounds.size
+        if size != shape { setNeedsDisplay() }
+        // A new shape (rotation, fold, foreground
+        // resize) while paused/still: the last frame
+        // was framed for the old aspect and room, so
+        // wake and reframe at this one instead of
+        // leaving it displaced/shrunk on screen.
+        if size.width > 0, size.height > 0,
+           shape.width <= 0 || shape.height <= 0
+            || abs(size.width / size.height - shape.width / shape.height) > (shape.width / shape.height) * 0.01 {
+            wakeStage()
+        }
         defer { shape = size }
         guard shape.width > 0, shape.height > 0, size.width > 0, size.height > 0,
               (shape.width > shape.height) != (size.width > size.height) else { return }
