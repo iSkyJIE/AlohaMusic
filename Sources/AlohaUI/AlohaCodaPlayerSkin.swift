@@ -8756,7 +8756,7 @@ struct AlohaSourcePickerSheet: View {
         // and can be asked again.
         let answer = queriedCustom[row.id]
         let found = answer?.hasPrefix("ok:") == true
-        let isCurrent = playingProvider == row.provider
+        let isCurrent = isPlayingCustomRow(row)
         let querying = queryingCustom.contains(row.id)
         let canAsk = !found && !querying
         return Button {
@@ -8949,7 +8949,7 @@ struct AlohaSourcePickerSheet: View {
                     platformName: section.name + " · "
                         + platformName(row.platform),
                     level: customLevel(row),
-                    isCurrent: playingProvider == row.provider,
+                    isCurrent: isPlayingCustomRow(row),
                     customRowID: row.id, platform: row.platform))
             }
         }
@@ -9211,6 +9211,32 @@ struct AlohaSourcePickerSheet: View {
             }
         }
         return byLevel.values.sorted { rank($0.level!) < rank($1.level!) }
+    }
+
+    /// The one custom row serving playback (Coda
+    /// candidateRow, DownloadSourcePicker.swift:126:
+    /// row.pin == currentPin, the pin naming source +
+    /// platform + asked quality token). Matching the
+    /// provider alone lit every row of the section —
+    /// all rows of one LX source share its provider
+    /// (Jack 2026-12-21: 安妮独家音源 every QQ/网易/
+    /// 酷我 row checked under a QQ 母带 当前行).
+    /// LX rows declare up to flac24bit (Hi-Res); a
+    /// 母带/最高 stream was asked through that top
+    /// row, so it carries the check. Never while a
+    /// local copy plays (Coda currentPin guard,
+    /// PlaybackSourcePicker.swift:455).
+    private func isPlayingCustomRow(
+        _ row: PlayerViewModel.CustomSourceRow) -> Bool {
+        guard !player.isPlayingLocalFile,
+              let attempt = playingAttempt,
+              attempt.provider == row.provider,
+              attempt.platform == row.platform,
+              let level = player.currentQualityLevel
+        else { return false }
+        let asked = (level == .master || level == .highest)
+            ? AlohaExpectedQualityLevel.hires : level
+        return row.level == asked
     }
 
     /// The playing channel before tier dedupe.
