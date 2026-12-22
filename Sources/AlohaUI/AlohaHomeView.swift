@@ -1135,7 +1135,17 @@ struct AlohaRootView: View {
             }
             #endif
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
-                AddToPlaylistSheet(track: track, viewModel: viewModel)
+                // 沉浸 long-press 收藏… opens Coda's
+                // AddToPlaylistSheet (TrackList.swift:558-561,
+                // 1084-1112), not the Yingxia sheet below;
+                // 默认 keeps Yingxia's (Jack 2026-12-22).
+                if miniBarStyle == .coda {
+                    AlohaCodaAddToPlaylistSheet(
+                        track: track, viewModel: viewModel,
+                        accent: viewModel.settingsStore.settings.themeAccent)
+                } else {
+                    AddToPlaylistSheet(track: track, viewModel: viewModel)
+                }
             }
             // In-tab strip is back (1.0.20): 1.0.19 removed it
             // and relied on the host's floating bar — but on

@@ -6778,7 +6778,20 @@ private struct AlohaCodaAddToPlaylistColumn: View {
     @ObservedObject var viewModel: AlohaViewModel
     let accent: Color
     let onClose: () -> Void
+    /// Coda AddToPlaylistContent isPlayerPanel: the player
+    /// panel is white-on-artwork; the long-press sheet
+    /// (TrackList.swift:558-561,1069-1112) is primary on
+    /// barMaterial. Same content, two presentations.
+    var isPlayerPanel = true
     @Environment(\.duoCorner) private var duoCorner
+
+    private var foreground: Color { isPlayerPanel ? .white : .primary }
+    private var secondaryForeground: Color {
+        isPlayerPanel ? secondaryForeground : .secondary
+    }
+    private var separator: Color {
+        isPlayerPanel ? .white.opacity(0.08) : .primary.opacity(0.08)
+    }
     @State private var query = ""
     @State private var newName = ""
     @State private var isCreating = false
@@ -6890,9 +6903,12 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                         .resizable()
                         .scaledToFit()
                         .frame(width: 22, height: 22)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(foreground)
                         .frame(width: 36, height: 36)
-                        .background(.white.opacity(0.08), in: Circle())
+                        .modifier(AlohaPlaylistControlSurface(
+                            isPlayerPanel: isPlayerPanel,
+                            playerFill: .white.opacity(0.08),
+                            shape: Circle(), interactive: true))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -6921,30 +6937,32 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                     .accessibilityLabel(L.string("coda.playlist.clearSearch"))
                 }
             }
-            .foregroundStyle(.white.opacity(0.6))
+            .foregroundStyle(secondaryForeground)
             .padding(12)
-            .background(.black.opacity(0.18), in: Capsule())
+            .modifier(AlohaPlaylistControlSurface(
+                isPlayerPanel: isPlayerPanel,
+                playerFill: .black.opacity(0.18), shape: Capsule()))
 
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if isCreating || createPlatform != nil {
                         creationEditor
-                        Divider().overlay(.white.opacity(0.08))
+                        Divider().overlay(separator)
                     }
                     ForEach(platforms, id: \.provider) { platform in
                         platformSection(platform)
                     }
                     if showsLiked {
                         likedRow
-                        Divider().overlay(.white.opacity(0.08))
+                        Divider().overlay(separator)
                     }
                     ForEach(playlists) { playlist in
                         playlistRow(playlist)
-                        Divider().overlay(.white.opacity(0.08))
+                        Divider().overlay(separator)
                     }
                     if query.isEmpty && playlists.isEmpty && platforms.isEmpty {
                         Text(L.string("coda.playlist.empty"))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(secondaryForeground)
                             .frame(maxWidth: .infinity, minHeight: 100)
                     }
                 }
@@ -6952,9 +6970,14 @@ private struct AlohaCodaAddToPlaylistColumn: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.white)
-        // Flush panel edges: no own padding
-        // (NowPlayingAddToPlaylistColumn.swift:145-152).
+        .foregroundStyle(foreground)
+        // Panel flush edges; sheet contentInset/component/
+        // small (NowPlayingAddToPlaylistColumn.swift:145-152,
+        // Theme.swift:43-60,97-104: phone 20, pad 24).
+        .padding(.horizontal, isPlayerPanel ? 0
+                 : UIDevice.current.userInterfaceIdiom == .phone ? 20 : 24)
+        .padding(.top, isPlayerPanel ? 0 : 16)
+        .padding(.bottom, isPlayerPanel ? 0 : 8)
         .modifier(AlohaPlayerPanelKeyboardInset())
         .disabled(isSaving)
         .overlay { if isSaving { AlohaLoadingMark(size: 36, color: accent) } }
@@ -6975,18 +6998,18 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         }
         if showsLiked {
             platformLikedRow(platform)
-            Divider().overlay(.white.opacity(0.08))
+            Divider().overlay(separator)
         }
         ForEach(lists) { playlist in
             platformPlaylistRow(playlist, on: platform)
-            Divider().overlay(.white.opacity(0.08))
+            Divider().overlay(separator)
         }
         if query.isEmpty && lists.isEmpty
             && platformLoaded.contains(platform.provider)
             && platform.descriptor.supports("playlistTrackAddition")
             && !showsPlatformHeaders {
             Text(L.string("coda.playlist.empty"))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(secondaryForeground)
                 .frame(maxWidth: .infinity, minHeight: 100)
         }
     }
@@ -6995,7 +7018,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         HStack(spacing: 4) {
             Text(platform.descriptor.name)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(foreground)
             if platform.provider != ownProvider {
                 Text(unmatched.contains(platform.provider)
                      ? L.string("coda.playlist.notFoundSong")
@@ -7003,7 +7026,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                      ? L.string("coda.playlist.matching")
                      : L.string("coda.playlist.matched"))
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(secondaryForeground)
             }
         }
         .padding(.top, 16)
@@ -7031,9 +7054,12 @@ private struct AlohaCodaAddToPlaylistColumn: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(foreground)
                 .frame(width: 36, height: 36)
-                .background(.white.opacity(0.08), in: Circle())
+                .modifier(AlohaPlaylistControlSurface(
+                    isPlayerPanel: isPlayerPanel,
+                    playerFill: .white.opacity(0.08),
+                    shape: Circle(), interactive: true))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -7056,11 +7082,11 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                        $0.descriptor.name)
             } ?? L.string("coda.playlist.createTitle"))
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(secondaryForeground)
             HStack(spacing: 16) {
                 TextField(L.string("coda.playlist.name"), text: $newName)
-                    .foregroundStyle(.white)
-                    .tint(.white)
+                    .foregroundStyle(foreground)
+                    .tint(foreground)
                     .font(.body.weight(.semibold))
                     .textFieldStyle(.plain)
                     .focused($isNameFocused)
@@ -7123,7 +7149,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 if let cover = likedList?.coverURL {
                     CachedCoverImage(url: cover) { image in
                         image.resizable().scaledToFill()
-                    } placeholder: { Color.white.opacity(0.08) }
+                    } placeholder: { separator }
                 } else {
                     Image(systemName: "heart.fill")
                         .font(.system(size: 22))
@@ -7152,11 +7178,11 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 if let cover = playlist.coverURL {
                     CachedCoverImage(url: cover) { image in
                         image.resizable().scaledToFill()
-                    } placeholder: { Color.white.opacity(0.08) }
+                    } placeholder: { separator }
                 } else {
                     Image(systemName: "music.note")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color.white.opacity(0.08))
+                        .background(separator)
                 }
             }
         }
@@ -7176,7 +7202,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 if let cover = viewModel.favorites.tracks.first?.coverURL {
                     CachedCoverImage(url: cover) { image in
                         image.resizable().scaledToFill()
-                    } placeholder: { Color.white.opacity(0.08) }
+                    } placeholder: { separator }
                 } else {
                     Image(systemName: "heart.fill")
                         .font(.system(size: 22))
@@ -7206,13 +7232,13 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                     if let cover = playlist.tracks.first?.coverURL {
                         CachedCoverImage(url: cover) { image in
                             image.resizable().scaledToFill()
-                        } placeholder: { Color.white.opacity(0.08) }
+                        } placeholder: { separator }
                         .frame(width: 48, height: 48)
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                     } else {
                         Image(systemName: "music.note")
                             .frame(width: 48, height: 48)
-                            .background(Color.white.opacity(0.08))
+                            .background(separator)
                             .clipShape(RoundedRectangle(cornerRadius: 9))
                     }
                 }
@@ -7232,7 +7258,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 Text(name).font(.body.weight(.semibold))
                 Text(detail + (contains
                                ? " · " + L.string("coda.playlist.contains") : ""))
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                    .font(.subheadline).foregroundStyle(secondaryForeground)
             }
             .lineLimit(1)
             Spacer(minLength: 4)
@@ -7510,6 +7536,49 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 AlohaPluginToastCenter.shared.show(L.string("coda.playlist.createFailed"))
             }
         }
+    }
+}
+
+/// Coda PlaylistControlSurface
+/// (NowPlayingAddToPlaylistColumn.swift:514-527): player
+/// panel flat fill, sheet glass.
+private struct AlohaPlaylistControlSurface<S: Shape>: ViewModifier {
+    let isPlayerPanel: Bool
+    let playerFill: Color
+    let shape: S
+    var interactive = false
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isPlayerPanel {
+            content.background(playerFill, in: shape)
+        } else {
+            content.glassSurface(interactive ? .regular.interactive() : .regular,
+                                 in: shape)
+        }
+    }
+}
+
+/// Coda AddToPlaylistSheet (TrackList.swift:1084-1112):
+/// the long-press 收藏… destination — same content as the
+/// player panel, medium/large detents, drag indicator,
+/// barMaterial (.regular, Theme.swift:11) background.
+struct AlohaCodaAddToPlaylistSheet: View {
+    let track: PlaylistTrack
+    @ObservedObject var viewModel: AlohaViewModel
+    let accent: Color
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        AlohaCodaAddToPlaylistColumn(track: track, viewModel: viewModel,
+                                     accent: accent,
+                                     onClose: { dismiss() },
+                                     isPlayerPanel: false)
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: .top)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(.regularMaterial)
     }
 }
 
