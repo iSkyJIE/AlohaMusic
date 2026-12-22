@@ -379,9 +379,13 @@ final class AlohaLandscapeState: ObservableObject {
 /// 464-481 wideFloatingOverlays): on iPad/wide the
 /// Cover Flow switch lives in the top chrome, and
 /// turning it off shows the ordinary page. Phone
-/// landscape has no such toggle (Cover Flow is the
-/// landscape form itself, IOSMainWindow.swift:
-/// 1008-1042), so this only gates the wide form.
+/// landscape has no such toggle in Coda (Cover Flow
+/// is the landscape form itself, IOSMainWindow.swift:
+/// 1008-1042); Jack 2026-12-21 asked for the same
+/// top-trailing switch on the Duo OUTER landscape
+/// too, so this gates the wide form and the Duo
+/// outer form (isDuoOuterLandscape) — ordinary slab
+/// phones keep Coda's always-Cover-Flow landscape.
 final class AlohaWideCoverFlowState: ObservableObject {
     static let shared = AlohaWideCoverFlowState()
     @Published var enabled = true
@@ -1568,6 +1572,16 @@ struct AlohaCoverFlowRootOverlay: View {
     @State private var coverExpired = false
     @State private var coverToken = 0
 
+    /// The display-mode switch gates Cover Flow on
+    /// the wide (inner/iPad) form and, per Jack
+    /// 2026-12-21, on the Duo outer landscape; an
+    /// ordinary phone landscape is never gated.
+    private var coverFlowAllowed: Bool {
+        wideCoverFlow.enabled
+            || !(orientation.isWideScreen
+                 || orientation.isDuoOuterLandscape)
+    }
+
     private var entry: AlohaCoverFlowCenter.Entry? {
         // A detail row is unconditional: empty/loading
         // stays in Cover Flow (PhoneCoverFlow.swift:
@@ -1576,7 +1590,7 @@ struct AlohaCoverFlowRootOverlay: View {
         // so a loading album/playlist never shows its
         // portrait page in landscape first.
         guard miniBarStyle == .coda, orientation.isLandscape,
-              !orientation.isWideScreen || wideCoverFlow.enabled,
+              coverFlowAllowed,
               let top = center.top else { return nil }
         if top.isDetail {
             return top.allowsEmpty || !top.items.isEmpty ? top : nil
@@ -1639,7 +1653,7 @@ struct AlohaCoverFlowRootOverlay: View {
             ZStack {
                 if miniBarStyle == .coda, displayed == nil, leaving == nil,
                    !coverExpired,
-                   orientation.isLandscape,
+                   orientation.isLandscape, coverFlowAllowed,
                    entry != nil || (gated && expectsRow),
                    let settings {
                     // Row expected, publisher not landed:
@@ -1719,6 +1733,7 @@ struct AlohaCoverFlowRootOverlay: View {
         .onChange(of: miniBarStyle) { _, _ in sync(); armCoverTimeout() }
         .onChange(of: wideCoverFlow.enabled) { _, _ in sync(); armCoverTimeout() }
         .onChange(of: orientation.isWideScreen) { _, _ in sync(); armCoverTimeout() }
+        .onChange(of: orientation.isDuoOuterLandscape) { _, _ in sync(); armCoverTimeout() }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientation.refresh()
             // Fold / 180° turn: geometry moved while
@@ -1755,14 +1770,14 @@ struct AlohaCoverFlowRootOverlay: View {
     /// one push. A new call supersedes a running turn:
     /// the row then showing becomes the leaving row.
     private func sync() {
-        let key = "\(entry?.owner.uuidString ?? "none")|\(String(describing: expected))|\(orientation.isLandscape)|\(orientation.isWideScreen)|\(wideCoverFlow.enabled)|\(miniBarStyle.rawValue)"
+        let key = "\(entry?.owner.uuidString ?? "none")|\(String(describing: expected))|\(orientation.isLandscape)|\(orientation.isWideScreen)|\(orientation.isDuoOuterLandscape)|\(wideCoverFlow.enabled)|\(miniBarStyle.rawValue)"
         guard key != lastSyncKey else { return }
         lastSyncKey = key
         turn += 1
         let token = turn
         // 经典 (Yingxia) / portrait: cut, no Coda push.
         guard miniBarStyle == .coda, orientation.isLandscape,
-              !orientation.isWideScreen || wideCoverFlow.enabled else {
+              coverFlowAllowed else {
             turningTo = nil
             displayed = nil
             leaving = nil
@@ -2602,7 +2617,10 @@ extension View {
 /// Coda `WideTopChromeTrailing` (GlassTabBar.swift:
 /// 715-761), mounted by wideFloatingOverlays
 /// (MainWindow.swift:464-481) at the top trailing
-/// corner on wide screens only. Coda's conditions
+/// corner on wide screens; Jack 2026-12-21: the
+/// same switch also on the Duo outer landscape
+/// Cover Flow, top trailing, same button — an
+/// ordinary phone landscape still shows none. Coda's conditions
 /// decide which buttons exist (Jack 2026-12-18
 /// 20:49 HST); on top of that Jack asked for swipe
 /// hide/show the same evening (20:50 HST): finger
@@ -2680,7 +2698,8 @@ struct AlohaWideTopChrome: View {
 
     var body: some View {
         if miniBarStyle == .coda, orientation.isLandscape,
-           orientation.isWideScreen {
+           orientation.isWideScreen
+               || orientation.isDuoOuterLandscape {
             HStack(spacing: 8) {
                 if canToggleCoverFlow {
                     Button {
@@ -2714,6 +2733,9 @@ struct AlohaWideTopChrome: View {
             .animation(snappy, value: wideCoverFlow.enabled)
             .animation(snappy, value: scrollHidden)
             .onChange(of: orientation.isWideScreen) { _, _ in
+                scrollHidden = false
+            }
+            .onChange(of: orientation.isDuoOuterLandscape) { _, _ in
                 scrollHidden = false
             }
             .onChange(of: orientation.isLandscape) { _, _ in
