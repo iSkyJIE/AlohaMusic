@@ -264,7 +264,7 @@
 "nowplaying.channels.playable" = "可播放";
 "nowplaying.channels.notTried" = "尚未嘗試";
 "settings.playerStyle.studio" = "出品公司";
-"settings.playerStyle.coda" = "簡約";
+"settings.playerStyle.coda" = "沉浸";
 "settings.playerStyle.turntable" = "黑膠唱機";
 "ext.title" = "音樂擴充";
 "ext.footer" = "擴充是安.ext安腳字檔案：搜尋歌曲、解析喇片網址。擴充即外案內執列，僅即無法時請求喇片。";
