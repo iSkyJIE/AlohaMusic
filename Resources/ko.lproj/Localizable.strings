@@ -2111,3 +2111,4 @@
 "coda.sourcePicker.playingQuery" = "재생 중 · 이번 조회: %@";
 "coda.sourcePicker.seconds" = "%.1f초";
 "coda.sourcePicker.approx" = "약 ";
+"files.downloadsFolder" = "다운로드";

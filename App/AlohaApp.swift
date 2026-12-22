@@ -27,6 +27,34 @@ import UIKit
 @main
 struct AlohaApp: App {
     @StateObject private var model = AppModel()
+
+    init() {
+        Self.makeFilesDownloadsFolder()
+    }
+
+    /// File sharing (Coda `Info.plist` UIFileSharingEnabled +
+    /// LSSupportsOpeningDocumentsInPlace, both already true in
+    /// App/Info.plist; CodaPaths.swift:44-59 publicDownloads):
+    /// the Files app only shows On My iPhone/iPad > Aloha once
+    /// Documents holds something, so the downloads folder is
+    /// created at launch, reusing a folder made under another
+    /// interface language. App target only — the plugin form
+    /// never touches the host's Documents.
+    private static func makeFilesDownloadsFolder() {
+        guard let documents = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask).first
+        else { return }
+        for name in ["下载", "Downloads", "下載", "ダウンロード", "다운로드"] {
+            if FileManager.default.fileExists(
+                atPath: documents.appendingPathComponent(name).path) {
+                return
+            }
+        }
+        try? FileManager.default.createDirectory(
+            at: documents.appendingPathComponent(
+                L.string("files.downloadsFolder"), isDirectory: true),
+            withIntermediateDirectories: true)
+    }
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {

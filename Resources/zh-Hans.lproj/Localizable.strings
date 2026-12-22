@@ -2138,3 +2138,4 @@
 "coda.sourcePicker.playingQuery" = "正在播放 · 本次查询：%@";
 "coda.sourcePicker.seconds" = "%.1f 秒";
 "coda.sourcePicker.approx" = "约";
+"files.downloadsFolder" = "下载";

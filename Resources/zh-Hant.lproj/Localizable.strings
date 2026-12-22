@@ -2111,3 +2111,4 @@
 "coda.sourcePicker.playingQuery" = "正在播放 · 本次查詢：%@";
 "coda.sourcePicker.seconds" = "%.1f 秒";
 "coda.sourcePicker.approx" = "約";
+"files.downloadsFolder" = "下載";

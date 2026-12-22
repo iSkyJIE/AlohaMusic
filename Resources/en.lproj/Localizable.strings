@@ -2138,3 +2138,4 @@
 "coda.sourcePicker.playingQuery" = "Playing · this query: %@";
 "coda.sourcePicker.seconds" = "%.1f s";
 "coda.sourcePicker.approx" = "approx. ";
+"files.downloadsFolder" = "Downloads";
