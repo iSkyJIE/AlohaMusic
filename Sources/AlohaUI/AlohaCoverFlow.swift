@@ -2156,6 +2156,9 @@ private struct AlohaCoverFlowScreen: View {
                 } else {
                     AlohaCoverFlowView(items: items, rowID: rowID, bottomInset: bottomInset, floor: floor,
                                        initialFocusID: initialFocusID, onFocus: onFocus,
+                                       playingIDs: player.currentTrack.map {
+                                           [$0.videoId] + ($0.catalogIDs?.values.map { $0 } ?? [])
+                                       } ?? [],
                                        onPlay: onPlay, onOpen: onOpen)
                 }
                 titleBar(sideInset: sideInset)
@@ -3990,10 +3993,16 @@ struct AlohaCoverFlowView: View {
     /// Where this row was left (PhoneCoverFlow.swift:686-697).
     var initialFocusID: String? = nil
     var onFocus: (String) -> Void = { _ in }
+    /// IDs of the track now playing (its videoId plus
+    /// cross-platform catalog IDs). Jack 2026-12-21:
+    /// browsing never yanks the row, but after 5 s with
+    /// no action it returns to the playing song.
+    var playingIDs: [String] = []
     let onPlay: (Int) -> Void
     let onOpen: (Int) -> Void
 
     @State private var position: CGFloat = 0
+    @State private var locateTask: Task<Void, Never>?
     @State private var selectionID: String?
     @State private var isPlaced = false
     @State private var motion = AlohaCoverFlowMotion()
@@ -4034,7 +4043,9 @@ struct AlohaCoverFlowView: View {
             .gesture(drag(geometry))
         }
         .clipped()
-        .onAppear { place() }
+        .onAppear { place(); armLocate() }
+        .onDisappear { locateTask?.cancel(); locateTask = nil }
+        .onChange(of: playingIDs) { _, _ in armLocate() }
         .onChange(of: isTouching) { touching in
             guard !touching, dragOrigin != nil else { return }
             DispatchQueue.main.async {
@@ -4043,16 +4054,18 @@ struct AlohaCoverFlowView: View {
                 settle(velocity: 0)
             }
         }
-        .onChange(of: items) { _ in place() }
+        .onChange(of: items) { _ in place(); armLocate() }
         .onChange(of: rowID) { _, _ in
             dragOrigin = nil
             isPlaced = false
             selectionID = nil
             place()
+            armLocate()
         }
         .accessibilityElement(children: .contain)
         .accessibilityAdjustableAction { direction in
             move(to: motion.target.rounded() + (direction == .increment ? 1 : -1))
+            armLocate()
         }
     }
 
@@ -4083,6 +4096,7 @@ struct AlohaCoverFlowView: View {
     /// this frame opens; any other is moved to.
     private func tap(_ index: Int) {
         guard items.indices.contains(index) else { return }
+        armLocate()
         if abs(motion.presented - CGFloat(index)) < 0.5 { onOpen(index) }
         else { move(to: CGFloat(index)) }
     }
@@ -4092,6 +4106,8 @@ struct AlohaCoverFlowView: View {
         DragGesture(minimumDistance: 6)
             .updating($isTouching) { _, touching, _ in touching = true }
             .onChanged { value in
+                locateTask?.cancel()
+                locateTask = nil
                 let origin = dragOrigin ?? motion.presented
                 if dragOrigin == nil { motion.prepareFeedback() }
                 dragOrigin = origin
@@ -4121,6 +4137,29 @@ struct AlohaCoverFlowView: View {
     /// (CoverFlowView.swift:259-262).
     private func settle(velocity: CGFloat) {
         move(to: (motion.presented + velocity * 0.22).rounded(), velocity: velocity)
+        armLocate()
+    }
+
+    /// Jack 2026-12-21: 5 s with no action returns the
+    /// row to the playing song; any drag cancels and
+    /// re-arms on release, so browsing is never yanked.
+    /// Item IDs carry an index prefix
+    /// ("<index>-<videoId>", plugin rows
+    /// "<index>-<provider>-<songID>"), so match the
+    /// playing ID as the suffix. No match (playing song
+    /// not in this row, or nothing playing): stay put.
+    private func armLocate() {
+        locateTask?.cancel()
+        guard !playingIDs.isEmpty, !items.isEmpty else { return }
+        locateTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, dragOrigin == nil, !isTouching else { return }
+            guard let index = items.firstIndex(where: { item in
+                playingIDs.contains { item.id == $0 || item.id.hasSuffix("-\($0)") }
+            }) else { return }
+            guard abs(motion.target - CGFloat(index)) > 0.5 else { return }
+            move(to: CGFloat(index))
+        }
     }
 
     /// CoverFlowView.swift:264-281: critically damped,
