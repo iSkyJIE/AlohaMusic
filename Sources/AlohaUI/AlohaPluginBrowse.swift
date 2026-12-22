@@ -8691,10 +8691,11 @@ private struct AlohaPluginSongListPage: View {
     /// applies to this download only — see
     /// cacheAll(quality:).
     private func qualityTitle(_ level: AlohaExpectedQualityLevel) -> String {
+        // Coda DownloadQuality.displayName: name alone.
         level == viewModel.player.downloadQualityLevel
             ? String(format: L.string("coda.menu.qualityWithDefault"),
-                     level.rowTitle)
-            : level.rowTitle
+                     level.title)
+            : level.title
     }
 
     /// The primary item's tap (activate,

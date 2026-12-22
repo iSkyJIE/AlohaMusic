@@ -8579,8 +8579,10 @@ struct AlohaSourcePickerSheet: View {
                                     if satisfied.contains(key) { continue }
                                     queryingCustom.insert(row.id)
                                     do {
-                                        let claim = try await player.queryCustomRow(row)
-                                        queriedCustom[row.id] = "ok:" + (claim ?? "")
+                                        let answer = try await player.queryCustomRow(row)
+                                        queriedCustom[row.id] = "ok:" + (answer.claim ?? "")
+                                            + "\u{1}" + answer.detail
+                                            + "\u{1}" + answer.heldTitle
                                         satisfied.insert(key)
                                     } catch {
                                         queriedCustom[row.id] = "err:" + error.localizedDescription
@@ -8689,7 +8691,7 @@ struct AlohaSourcePickerSheet: View {
                     let current = player.isPlayingLocal(copy)
                     Button { if !current { player.chooseLocal(copy) } } label: {
                         AlohaSourceOptionLabel(
-                            title: copy.level?.rowTitle ?? L.string("coda.sourcePicker.local"),
+                            title: localTitle(copy),
                             // Coda localRow (:165-172):
                             // 已下载 · FORMAT / 已缓存 · 来源，
                             // then 正在播放； the playing copy
@@ -8768,8 +8770,10 @@ struct AlohaSourcePickerSheet: View {
                 queryingCustom.insert(row.id)
                 Task {
                     do {
-                        let claim = try await player.queryCustomRow(row)
-                        queriedCustom[row.id] = "ok:" + (claim ?? "")
+                        let answer = try await player.queryCustomRow(row)
+                        queriedCustom[row.id] = "ok:" + (answer.claim ?? "")
+                            + "\u{1}" + answer.detail
+                            + "\u{1}" + answer.heldTitle
                     } catch {
                         queriedCustom[row.id] = "err:" + error.localizedDescription
                     }
@@ -8778,7 +8782,7 @@ struct AlohaSourcePickerSheet: View {
             }
         } label: {
             AlohaSourceOptionLabel(
-                title: "\(platformName(row.platform)) · \(row.level.title)",
+                title: "\(platformName(row.platform)) · \(customTokenTitle(row))",
                 detail: customDetail(row, answer: answer,
                                      isCurrent: isCurrent, querying: querying),
                 warning: customWarning(row, answer: answer),
@@ -8797,7 +8801,8 @@ struct AlohaSourcePickerSheet: View {
         -> AlohaExpectedQualityLevel {
         if let answer = queriedCustom[row.id], answer.hasPrefix("ok:"),
            let level = AlohaExpectedQualityLevel.claimed(
-               String(answer.dropFirst(3))) {
+               String(answer.dropFirst(3)
+                   .split(separator: "\u{1}").first ?? "")) {
             return level
         }
         return row.level
@@ -8813,27 +8818,69 @@ struct AlohaSourcePickerSheet: View {
         if answer.hasPrefix("err:") {
             let reason = String(answer.dropFirst(4))
             // The playing row stays visible as such even
-            // when its own check failed (Coda :118-124).
+            // when its own check failed (Coda :118-124:
+            // 正在播放 · 本次查询：reason).
             return isCurrent
-                ? L.string("coda.sourcePicker.playing") + " · " + reason
+                ? String(format: L.string(
+                    "coda.sourcePicker.playingQuery"), reason)
                 : reason
         }
-        var parts = [customLevel(row).rowTitle]
-        if isCurrent {
-            parts.append(L.string("coda.sourcePicker.playing"))
+        // Coda detail (:146-167), formatted where the
+        // probe data is (queryCustomRow): 档名 · 约kbps
+        // · 格式 · 大小 · 秒数. The check alone marks
+        // the playing row; no 正在播放 suffix.
+        let fields = answer.dropFirst(3)
+            .split(separator: "\u{1}", omittingEmptySubsequences: false)
+        return fields.count > 1 ? String(fields[1])
+            : customLevel(row).title
+    }
+
+    /// Coda tokenTitle (LXQualityToken.swift:38, :47-49):
+    /// the tier name, branded where the token names a
+    /// distinct product — flac24bit reads Hi-Res（24bit）.
+    private func customTokenTitle(
+        _ row: PlayerViewModel.CustomSourceRow) -> String {
+        row.quality == .flac24bit
+            ? row.level.title + "（24bit）" : row.level.title
+    }
+
+    /// Coda localRow title (unifiedLocal, Models.swift
+    /// :826-830): the tier name with its measured
+    /// bitrate, estimated from size over duration.
+    private func localTitle(_ copy: PlayerViewModel.LocalCopy) -> String {
+        guard let level = copy.level else {
+            return L.string("coda.sourcePicker.local")
         }
-        return parts.joined(separator: " · ")
+        var title = level.title
+        let duration = player.currentTrack?.durationSeconds ?? 0
+        if duration > 0,
+           let size = (try? FileManager.default.attributesOfItem(
+               atPath: copy.url.path)[.size]) as? NSNumber,
+           size.doubleValue > 0 {
+            let kbps = size.doubleValue * 8 / duration / 1000
+            let rounded = String(format: "%.1f", kbps)
+            let text = rounded.hasSuffix(".0")
+                ? String(rounded.dropLast(2)) : rounded
+            title += " · " + L.string("coda.sourcePicker.approx")
+                + text + " kbps"
+        }
+        return title
     }
 
     /// Red line when the found file holds less than the
     /// tier asked for (Coda warning, :161-167).
     private func customWarning(_ row: PlayerViewModel.CustomSourceRow,
                                answer: String?) -> String? {
-        guard answer?.hasPrefix("ok:") == true else { return nil }
+        guard let answer, answer.hasPrefix("ok:") else { return nil }
         let held = customLevel(row)
         guard rank(held) < rank(row.level) else { return nil }
+        // Coda warning (Models.swift:767-773):
+        // 标称音质与实际不符：实际为<held title>.
+        let fields = answer.dropFirst(3)
+            .split(separator: "\u{1}", omittingEmptySubsequences: false)
+        let heldTitle = fields.count > 2 ? String(fields[2]) : held.title
         return String(format: L.string("coda.sourcePicker.belowTier"),
-                      held.rowTitle, row.level.title)
+                      heldTitle)
     }
 
     // MARK: - 期望音质 (PlaybackPreferenceSections.swift:40-151)
@@ -8974,7 +9021,10 @@ struct AlohaSourcePickerSheet: View {
                 ? L.string("coda.sourcePicker.bestComparing")
                 : L.string("coda.sourcePicker.bestNone")
         }
-        return "\(best.platformName) · \(best.level.rowTitle)"
+        // Coda bestDescription (:567-589): platform ·
+        // unifiedTitle, the name alone (Apple Music ·
+        // 母带, never 母带 · 24 bit).
+        return "\(best.platformName) · \(best.level.title)"
     }
 
     private var bestSection: some View {
@@ -9019,6 +9069,9 @@ struct AlohaSourcePickerSheet: View {
         /// Set for a row from tier-by-tier probing: the
         /// tier that channel really answered.
         var tierLevel: AlohaExpectedQualityLevel? = nil
+        /// The plugin's own row title (Coda option.title),
+        /// when the tier table carried one.
+        var title: String? = nil
         var songID: String? = nil
         var id: String { "\(platform.rawValue)|\(provider)|\(level?.rawValue ?? "")" }
         var level: AlohaExpectedQualityLevel? {
@@ -9084,7 +9137,8 @@ struct AlohaSourcePickerSheet: View {
             add(sectionKey(provider: answer.provider, platform: answer.platform),
                 ChannelRow(provider: answer.provider,
                            platform: answer.platform, attempt: nil,
-                           tierLevel: answer.level, songID: answer.songID))
+                           tierLevel: answer.level, songID: answer.songID,
+                           title: answer.title))
         }
         for attempt in player.channelAttempts where !attempt.provider.hasPrefix("lx:") {
             // The playing attempt stays as a fallback row
@@ -9202,8 +9256,12 @@ struct AlohaSourcePickerSheet: View {
         for row in rows {
             guard let level = row.level else { continue }
             if let kept = byLevel[level] {
-                // The playing channel keeps its tier row.
-                if kept.provider != playingProvider, row.provider == playingProvider {
+                // The playing channel keeps its tier row;
+                // otherwise the plugin-titled row wins
+                // over a probed spec title.
+                if kept.provider != playingProvider,
+                   row.provider == playingProvider
+                       || (kept.title == nil && row.title != nil) {
                     byLevel[level] = row
                 }
             } else {
@@ -9353,7 +9411,10 @@ struct AlohaSourcePickerSheet: View {
                                  platform: row.platform, songID: row.songID)
         } label: {
             AlohaSourceOptionLabel(
-                title: row.level?.rowTitle ?? "",
+                // Coda option.title verbatim where the
+                // plugin named it; a probed row keeps the
+                // short spec title.
+                title: row.title ?? row.level?.rowTitle ?? "",
                 detail: rowDetail(row, in: section, isCurrent: isCurrent),
                 warning: isCurrent ? currentWarning : nil,
                 isAvailable: row.isPlayable || isCurrent,
@@ -9491,10 +9552,18 @@ struct AlohaSourcePickerSheet: View {
     /// 当前：平台 · 音质 — the song's platform and the tier
     /// actually playing.
     private var currentWarning: String? {
-        guard let level = player.currentQualityWarningLevel,
+        guard player.currentQualityWarningLevel != nil,
               let kbps = player.currentMeasuredBitrateKbps else { return nil }
-        return String(format: L.string("coda.sourcePicker.currentWarning"),
-                      level.title, kbps)
+        // Coda currentWarning (Models.swift:767-773,
+        // checked): 标称音质与实际不符：实际为<actual
+        // tier · 约kbps>, the actual tier read off the
+        // measured bitrate.
+        let actual: AlohaExpectedQualityLevel =
+            kbps >= 250 ? .exhigh : kbps >= 160 ? .higher : .standard
+        return String(format: L.string("coda.sourcePicker.belowTier"),
+                      actual.title + " · "
+                          + L.string("coda.sourcePicker.approx")
+                          + "\(kbps) kbps")
     }
     /// Coda currentDescription (:520-534): 当前：来源 ·
     /// 音质 · 实测码率， local and custom sources named
@@ -9505,11 +9574,11 @@ struct AlohaSourcePickerSheet: View {
         // measured kbps follows it (母带 · 837 kbps).
         // Unmeasured, Aloha's spec title stands.
         let kbps = measuredKbps ?? player.currentMeasuredBitrateKbps
-        var tier = kbps != nil
-            ? (player.currentQualityLevel?.title
-                ?? L.string("coda.sourcePicker.unknownQuality"))
-            : (player.currentQualityLevel?.rowTitle
-                ?? L.string("coda.sourcePicker.unknownQuality"))
+        // Coda currentDescription (:488-502): the unified
+        // name alone, measured kbps after it — no spec
+        // suffix whether measured or not.
+        var tier = player.currentQualityLevel?.title
+            ?? L.string("coda.sourcePicker.unknownQuality")
         if let kbps {
             tier += " · \(kbps) kbps"
         }

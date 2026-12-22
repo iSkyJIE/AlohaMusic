@@ -2107,4 +2107,7 @@
 "coda.sourcePicker.queryRestHelp" = "아직 결과가 없는 사용자 지정 음원을 조회합니다. 플랫폼마다 사용 가능한 음질을 찾으면 멈춥니다";
 "coda.sourcePicker.officialNoQuality" = "공식 음원에서 재생 가능한 음질이 없습니다";
 "coda.sourcePicker.unknownQuality" = "알 수 없는 음질";
-"coda.sourcePicker.belowTier" = "실제로는 %@로, 표시된 %@ 음질보다 낮습니다.";
+"coda.sourcePicker.belowTier" = "표시된 음질과 실제가 다릅니다: 실제로는 %@";
+"coda.sourcePicker.playingQuery" = "재생 중 · 이번 조회: %@";
+"coda.sourcePicker.seconds" = "%.1f초";
+"coda.sourcePicker.approx" = "약 ";

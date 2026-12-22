@@ -2107,4 +2107,7 @@
 "coda.sourcePicker.queryRestHelp" = "結果のないカスタム音源を検索します。各プラットフォームで再生可能な音質が見つかれば停止します";
 "coda.sourcePicker.officialNoQuality" = "公式音源で再生可能な音質がありません";
 "coda.sourcePicker.unknownQuality" = "不明な音質";
-"coda.sourcePicker.belowTier" = "実際は%@で、表示の%@音質を下回ります。";
+"coda.sourcePicker.belowTier" = "表示の音質と実際が異なります：実際は%@";
+"coda.sourcePicker.playingQuery" = "再生中 · 今回の照会：%@";
+"coda.sourcePicker.seconds" = "%.1f 秒";
+"coda.sourcePicker.approx" = "約";

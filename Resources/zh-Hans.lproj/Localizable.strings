@@ -2134,4 +2134,7 @@
 "coda.sourcePicker.queryRestHelp" = "查询还没有结果的自定义音源，每个平台查到可用音质即停";
 "coda.sourcePicker.officialNoQuality" = "官方音源暂无可播放音质";
 "coda.sourcePicker.unknownQuality" = "未知音质";
-"coda.sourcePicker.belowTier" = "实际为%@，低于标称的%@音质。";
+"coda.sourcePicker.belowTier" = "标称音质与实际不符：实际为%@";
+"coda.sourcePicker.playingQuery" = "正在播放 · 本次查询：%@";
+"coda.sourcePicker.seconds" = "%.1f 秒";
+"coda.sourcePicker.approx" = "约";

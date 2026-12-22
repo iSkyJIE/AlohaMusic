@@ -258,7 +258,10 @@ enum AlohaDownloadQuality: String, CaseIterable, Identifiable {
         }
     }
     var title: String {
-        fixedLevel?.rowTitle ?? L.string("storage.downloadQuality.followPlayback")
+        // Coda DownloadQuality.displayName
+        // (SettingsManager.swift:70-72): the unified
+        // name alone, no spec suffix.
+        fixedLevel?.title ?? L.string("storage.downloadQuality.followPlayback")
     }
     /// The submenu tiers (Coda fixedChoices, :74).
     static var fixedChoices: [AlohaDownloadQuality] {
@@ -838,6 +841,9 @@ public final class PlayerViewModel {
         let platform: MusicPlatform
         let songID: String
         let level: AlohaExpectedQualityLevel
+        /// The plugin's own row title (Coda option.title),
+        /// nil for a probed answer.
+        var title: String? = nil
         var id: String { "\(platform.rawValue)|\(provider)|\(level.rawValue)" }
     }
     private(set) var platformTierAnswers: [PlatformTierAnswer] = []
@@ -4083,7 +4089,14 @@ public final class PlayerViewModel {
     /// (DownloadSourcePicker candidateRow: tap asks,
     /// one request). Returns the claimed tier title or
     /// throws the source error.
-    func queryCustomRow(_ row: CustomSourceRow) async throws -> String? {
+    /// Ask one custom row; returns its claim plus the
+    /// detail line and held-tier title in Coda's words
+    /// (DownloadSourcePicker.detail, :146-167: 档名 ·
+    /// 约kbps · 格式 · 大小 · 秒数， the title dropped
+    /// when the file holds less than asked, that case
+    /// told in the red warning instead).
+    func queryCustomRow(_ row: CustomSourceRow) async throws
+        -> (claim: String?, detail: String, heldTitle: String) {
         guard let track = currentTrack,
               let songID = track.allSongIDs[row.platform] else {
             throw SourceError.noResource
@@ -4092,11 +4105,50 @@ public final class PlayerViewModel {
         guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
         let candidate = MusicCandidate(
             route: MusicRoutes.Route(row.platform, row.provider), songID: songID)
+        let started = Date()
         let found = try await resolver.refresh(
             candidate: candidate, track: track, preference: row.preference,
             key: settings.key(for: "hyw"))
+        let elapsed = Date().timeIntervalSince(started)
         await refreshChannelAttempts()
-        return found.stream.claimedQuality
+        let claimed = AlohaExpectedQualityLevel
+            .claimed(found.stream.claimedQuality)
+        let held = claimed == .master ? .master
+            : AlohaExpectedQualityLevel.actual(format: found.probe?.format)
+            ?? claimed ?? row.level
+        let duration = found.probe?.duration ?? track.durationSeconds
+        var kbps: Double?
+        if let bytes = found.probe?.byteLength, bytes > 0, duration > 0 {
+            kbps = Double(bytes) * 8 / duration / 1000
+        } else if let rate = found.probe?.format.bitrate {
+            kbps = Double(rate)
+        }
+        var heldTitle = held.title
+        if let kbps, kbps > 0 {
+            let rounded = String(format: "%.1f", kbps)
+            let text = rounded.hasSuffix(".0")
+                ? String(rounded.dropLast(2)) : rounded
+            heldTitle += " · " + L.string("coda.sourcePicker.approx")
+                + text + " kbps"
+        }
+        var parts = [heldTitle]
+        if let codec = found.probe?.format.codec, codec != .unknown {
+            parts.append(codec.rawValue.uppercased())
+        }
+        if let bytes = found.probe?.byteLength, bytes > 0 {
+            parts.append(ByteCountFormatter.string(
+                fromByteCount: Int64(bytes), countStyle: .file))
+        }
+        if elapsed > 0 {
+            parts.append(String(
+                format: L.string("coda.sourcePicker.seconds"), elapsed))
+        }
+        let rank = { (level: AlohaExpectedQualityLevel) in
+            AlohaExpectedQualityLevel.allCases.firstIndex(of: level) ?? 0
+        }
+        if rank(held) < rank(row.level) { parts.removeFirst() }
+        return (found.stream.claimedQuality,
+                parts.joined(separator: " · "), heldTitle)
     }
 
     /// 查询其余 (PlaybackSourcePicker.swift:119-127):
@@ -4226,7 +4278,9 @@ public final class PlayerViewModel {
         var tableDone: Set<String> = []
         let tableGroups = groups
         await withTaskGroup(
-            of: (Int, String, [AlohaExpectedQualityLevel]).self
+            of: (Int, String,
+                 [(level: AlohaExpectedQualityLevel,
+                   title: String?)]).self
         ) { group in
             for (index, entry) in tableGroups.enumerated() {
                 for provider in entry.providers where provider.hasPrefix("plugin:") {
@@ -4248,7 +4302,10 @@ public final class PlayerViewModel {
                                 duration: track.durationSeconds ?? 0,
                                 fee: 0, data: [:], provider: sourceID)
                         let levels = await platform.qualityOptionLevels(song: song)
-                            .compactMap { AlohaExpectedQualityLevel.claimed($0) }
+                            .compactMap { option in
+                                AlohaExpectedQualityLevel.claimed(option.quality)
+                                    .map { (level: $0, title: option.title) }
+                            }
                         return (index, provider, levels)
                     }
                 }
@@ -4263,10 +4320,11 @@ public final class PlayerViewModel {
                 guard platformTierTrackID == track.videoId else { continue }
                 let entry = tableGroups[index]
                 tableDone.insert("\(entry.platform.rawValue)|\(entry.songID)")
-                for level in levels {
+                for option in levels {
                     let answer = PlatformTierAnswer(
                         provider: provider, platform: entry.platform,
-                        songID: entry.songID, level: level)
+                        songID: entry.songID, level: option.level,
+                        title: option.title)
                     if !platformTierAnswers.contains(where: { $0.id == answer.id }) {
                         platformTierAnswers.append(answer)
                     }

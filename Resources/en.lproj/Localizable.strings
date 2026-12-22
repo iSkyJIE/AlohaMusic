@@ -2134,4 +2134,7 @@
 "coda.sourcePicker.queryRestHelp" = "Query custom sources with no result yet; each platform stops at the first usable quality";
 "coda.sourcePicker.officialNoQuality" = "No playable quality from the official source";
 "coda.sourcePicker.unknownQuality" = "Unknown quality";
-"coda.sourcePicker.belowTier" = "Actually %@, below the named %@ quality.";
+"coda.sourcePicker.belowTier" = "The named quality does not match the file: actually %@";
+"coda.sourcePicker.playingQuery" = "Playing · this query: %@";
+"coda.sourcePicker.seconds" = "%.1f s";
+"coda.sourcePicker.approx" = "approx. ";

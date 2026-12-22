@@ -152,12 +152,29 @@ final class AlohaScriptPlatform: ObservableObject {
     /// host probing tier by tier. No member: the
     /// registration's declared `qualities`. Restricted
     /// tiers are dropped so best never picks a locked
-    /// row. Raw Coda quality strings out.
-    func qualityOptionLevels(song: AlohaPluginSong) async -> [String] {
-        func levels(_ items: [AlohaJSONValue]) -> [String] {
+    /// row. Raw Coda quality strings out, with the
+    /// plugin's own row title beside each (Coda
+    /// ScriptAudioSource.options, ScriptAudioSource
+    /// .swift:107-115: title verbatim, e.g. 无损 ·
+    /// FLAC 16-bit / 母带 · 24-bit; discarding it and
+    /// synthesising a spec title was why Aloha's rows
+    /// read differently from Coda's, Jack 2026-12-21).
+    /// A title naming a tier the file does not hold
+    /// (actual below quality) is dropped, never
+    /// relabelled onto the held tier.
+    func qualityOptionLevels(song: AlohaPluginSong)
+        async -> [(quality: String, title: String?)] {
+        func levels(_ items: [AlohaJSONValue])
+            -> [(quality: String, title: String?)] {
             items.compactMap { item in
                 if item["restriction"]?.string != nil { return nil }
-                return item["actual"]?.string ?? item["quality"]?.string ?? item.string
+                guard let quality = item["actual"]?.string
+                    ?? item["quality"]?.string ?? item.string
+                else { return nil }
+                let named = item["quality"]?.string
+                let title = (named == nil || named == quality)
+                    ? item["title"]?.string : nil
+                return (quality, title)
             }
         }
         guard has("playback.audio@1", "qualityOptions") else {

@@ -2107,4 +2107,7 @@
 "coda.sourcePicker.queryRestHelp" = "查詢還沒有結果的自訂音源，每個平台查到可用音質即停";
 "coda.sourcePicker.officialNoQuality" = "官方音源暫無可播放音質";
 "coda.sourcePicker.unknownQuality" = "未知音質";
-"coda.sourcePicker.belowTier" = "實際為%@，低於標稱的%@音質。";
+"coda.sourcePicker.belowTier" = "標稱音質與實際不符：實際為%@";
+"coda.sourcePicker.playingQuery" = "正在播放 · 本次查詢：%@";
+"coda.sourcePicker.seconds" = "%.1f 秒";
+"coda.sourcePicker.approx" = "約";
