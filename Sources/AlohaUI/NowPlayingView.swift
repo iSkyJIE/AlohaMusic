@@ -854,8 +854,14 @@ struct NowPlayingView: View {
         // heart/... stayed under the camera/status column.
         // +8 past the inset, as the minimal skin's header,
         // so the two icons clear the column, not just touch it.
-        .padding(.leading, compact && sideways && corner.topLeadingInset > 0
-                 ? corner.topLeadingInset + 8 : 0)
+        // Landscape takes NO leading padding (Jack
+        // 2026-12-21, right rotation): padding the whole
+        // row pushed the 64pt cover right and squeezed the
+        // title to "..." in the 260pt control column. The
+        // cover is artwork and fills under the corner; the
+        // title starts after it (28 page + 64 cover + 12
+        // spacing = 104, past the 84pt occlusion cap), so
+        // the text stays clear with the cover moved left.
         .padding(.trailing, compact && !sideways && corner.topTrailingInset > 0
                  ? corner.topTrailingInset + 8 : 0)
         .padding(.bottom, compact ? 14 : 0)
