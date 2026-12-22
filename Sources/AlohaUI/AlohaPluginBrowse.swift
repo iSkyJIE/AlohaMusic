@@ -2060,7 +2060,14 @@ struct AlohaPluginSongRow: View {
 /// HomeView.swift:564, 探索 search songs SearchView.swift:
 /// 723,750-756). Order: 播放 / 下载 / 下一首播放 / Divider /
 /// 收藏… / Divider / 查看专辑 / 查看歌手：… (≤3) / Divider /
-/// 复制链接 / 分享. Aloha wording: 下载 is 缓存 (Jack).
+/// 复制链接 / 分享. Plain text, no icons, as Coda's
+/// Button("播放") rows and TrackDownloadActions
+/// showsIcons=false (DownloadedMusicView.swift:393-437);
+/// Jack 2026-12-22: Aloha's icon menu differed too much.
+/// Aloha wording: 下载 is 缓存 (Jack), and it caches
+/// directly — Coda's 下载… opens its download source
+/// picker (MeteredDownloadCenter.chooseSource), which
+/// Aloha has no per-track equivalent of (stated gap).
 /// Gaps stated: Coda's QQ-only 歌曲相关内容 (:553-555) has
 /// no Aloha page; 从云盘/歌单中删除 (:565-580) only exist
 /// on those pages, not 推荐/探索; 减少推荐 is macOS-only
@@ -2097,19 +2104,19 @@ struct AlohaPluginSongMenu: View {
     private var shareURL: URL? { NowPlayingMoreMenu.shareURL(for: song.playlistTrack) }
 
     var body: some View {
-        Button(L.string("player.play"), menuIcon: "play.fill") {
+        Button(L.string("player.play")) {
             alohaPlayPluginSongs(songs, at: index, title: title, viewModel: viewModel)
         }
-        Button(L.string("collection.download"), menuIcon: "arrow.down.to.line") {
+        Button(L.string("collection.download")) {
             AlohaPluginSongRegistry.shared.remember([song])
             Task { await viewModel.player.download(track: song.playlistTrack) }
         }
-        Button(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward") {
+        Button(L.string("search.playNext")) {
             AlohaPluginSongRegistry.shared.remember([song])
             viewModel.player.enqueue(tracks: [song.playlistTrack])
         }
         Divider()
-        Button(L.string("coda.songMenu.collect"), menuIcon: "text.badge.plus") {
+        Button(L.string("coda.songMenu.collect")) {
             AlohaPluginSongRegistry.shared.remember([song])
             viewModel.addToPlaylistTrack = song.playlistTrack
         }
@@ -2118,24 +2125,24 @@ struct AlohaPluginSongMenu: View {
             if let album {
                 NavigationLink(value: AlohaBrowseRoute.album(
                     album, provider: song.provider, current: current)) {
-                    Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
+                    Text(L.string("collection.viewAlbum"))
                 }
             }
             ForEach(artists) { artist in
                 NavigationLink(value: AlohaBrowseRoute.artist(
                     artist, provider: song.provider)) {
-                    Label(String(format: L.string("coda.songMenu.viewArtist"),
-                                AlohaContentText.display(artist.name)), menuIcon: "music.mic")
+                    Text(String(format: L.string("coda.songMenu.viewArtist"),
+                                AlohaContentText.display(artist.name)))
                 }
             }
         }
         if let shareURL {
             Divider()
-            Button(L.string("coda.songMenu.copyLink"), menuIcon: "link") {
+            Button(L.string("coda.songMenu.copyLink")) {
                 UIPasteboard.general.string = shareURL.absoluteString
                 AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
             }
-            ShareLink(item: shareURL) { Label(L.string("coda.share"), menuIcon: "square.and.arrow.up") }
+            ShareLink(item: shareURL) { Text(L.string("coda.share")) }
         }
     }
 }
@@ -4422,10 +4429,10 @@ struct AlohaExploreSongMenu: View {
 
     var body: some View {
         if hit.queueTrack != nil {
-            Button(L.string("player.play"), menuIcon: "play.fill") {
+            Button(L.string("player.play")) {
                 alohaPlayExploreSongs(hits, at: index, title: title, viewModel: viewModel)
             }
-            Button(L.string("collection.download"), menuIcon: "arrow.down.to.line") {
+            Button(L.string("collection.download")) {
                 if let song = pluginSong {
                     AlohaPluginSongRegistry.shared.remember([song])
                 }
@@ -4433,7 +4440,7 @@ struct AlohaExploreSongMenu: View {
                     Task { await viewModel.player.download(track: track) }
                 }
             }
-            Button(L.string("search.playNext"), menuIcon: "text.line.first.and.arrowtriangle.forward") {
+            Button(L.string("search.playNext")) {
                 if let song = pluginSong {
                     AlohaPluginSongRegistry.shared.remember([song])
                 }
@@ -4442,7 +4449,7 @@ struct AlohaExploreSongMenu: View {
                 }
             }
             Divider()
-            Button(L.string("coda.songMenu.collect"), menuIcon: "text.badge.plus") {
+            Button(L.string("coda.songMenu.collect")) {
                 if let song = pluginSong {
                     AlohaPluginSongRegistry.shared.remember([song])
                 }
@@ -4454,29 +4461,29 @@ struct AlohaExploreSongMenu: View {
             if let album, let song = pluginSong {
                 NavigationLink(value: AlohaBrowseRoute.album(
                     album, provider: song.provider, current: current)) {
-                    Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
+                    Text(L.string("collection.viewAlbum"))
                 }
             }
             if let appleAlbum = hit.appleAlbum {
                 NavigationLink(value: AlohaBrowseRoute.appleAlbum(appleAlbum)) {
-                    Label(L.string("collection.viewAlbum"), menuIcon: "square.stack")
+                    Text(L.string("collection.viewAlbum"))
                 }
             }
             ForEach(artists) { artist in
                 NavigationLink(value: AlohaBrowseRoute.artist(
                     artist, provider: pluginSong?.provider ?? artist.provider)) {
-                    Label(String(format: L.string("coda.songMenu.viewArtist"),
-                                 AlohaContentText.display(artist.name)), menuIcon: "music.mic")
+                    Text(String(format: L.string("coda.songMenu.viewArtist"),
+                                 AlohaContentText.display(artist.name)))
                 }
             }
         }
         if let shareURL {
             Divider()
-            Button(L.string("coda.songMenu.copyLink"), menuIcon: "link") {
+            Button(L.string("coda.songMenu.copyLink")) {
                 UIPasteboard.general.string = shareURL.absoluteString
                 AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
             }
-            ShareLink(item: shareURL) { Label(L.string("coda.share"), menuIcon: "square.and.arrow.up") }
+            ShareLink(item: shareURL) { Text(L.string("coda.share")) }
         }
     }
 }
