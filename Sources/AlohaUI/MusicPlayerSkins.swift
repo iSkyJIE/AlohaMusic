@@ -2219,11 +2219,20 @@ struct TurntableSkinView: View {
             // the sync/caption/measure all speak reader
             // points; ordinary phones keep Yingxia's
             // full-screen stage.
+            // Judge Duo on the whole screen, never the
+            // reader: the reader loses the vertical safe
+            // area, so outer landscape's short side fell
+            // under 430 and `duo` flipped off on rotation
+            // — stage, sync and caption jumped between
+            // reader points and full-screen points, the
+            // deck shrank in landscape and slid down back
+            // in portrait (Jack 2026-12-21). Screen dims
+            // are the same either way round.
             let duo = UIDevice.current.userInterfaceIdiom == .phone
-                && ((430...500).contains(min(size.width, size.height))
-                    && (600...730).contains(max(size.width, size.height))
-                    || min(size.width, size.height) > 520
-                    && max(size.width, size.height) > 680)
+                && ((430...500).contains(min(screen.width, screen.height))
+                    && (600...730).contains(max(screen.width, screen.height))
+                    || min(screen.width, screen.height) > 520
+                    && max(screen.width, screen.height) > 680)
             let captionInsets = wide
                 ? EdgeInsets(top: insets.top, leading: 0, bottom: insets.bottom, trailing: 0)
                 : insets
@@ -2276,15 +2285,16 @@ struct TurntableSkinView: View {
                     Spacer(minLength: 0)
                     if wide {
                         phoneBar
-                            // Corner padding sits inside
-                            // phoneBar, so the bar's own
-                            // width gives it back or the
-                            // left-rotated bar runs off
-                            // the right edge (Jack
-                            // 2026-12-21).
-                            .frame(width: max(0, size.width - 24
-                                              - duoCorner.bottomLeadingInset
-                                              - duoCorner.bottomTrailingInset))
+                            // Footprint is size-24 INCLUDING
+                            // the corner padding inside
+                            // phoneBar. Subtracting the
+                            // insets here as well double-
+                            // counted them: glass came out
+                            // 2x inset narrower than the
+                            // content's minimum width and
+                            // the bar overflowed off screen
+                            // (Jack 2026-12-21).
+                            .frame(width: max(0, size.width - 24))
                             .padding(.bottom, 6)
                             .measure($bottomInset, extra: 6, includesSafeArea: !duo)
                     } else {
@@ -2320,16 +2330,27 @@ struct TurntableSkinView: View {
             // and the Record Player menu with it.
             .background { backdrop }
             .background {
-                // Wide chrome heights are fixed (header
-                // 44+2, bar 68+6): measured state can lag
-                // a rotation and feed the stage the
-                // portrait panel's bottom fraction,
-                // compressing the deck (Jack 2026-12-21).
+                // Chrome room must never lag a rotation:
+                // wide heights are fixed (header 44+2, bar
+                // 68+6) and portrait floors at the panel's
+                // own height (title row 46 + seek 40 +
+                // transport 72 + bottom row 36 + spacing
+                // 42 + padding 30 = 266; header 44 + top
+                // pad). Measured state still holding the
+                // other orientation's chrome (bar 74 back
+                // in portrait) framed the deck/shelf down
+                // into the panel (Jack 2026-12-21); the
+                // measured value takes over once it lands.
+                // No resume() on `wide` here: it fired
+                // before this sync, snapping the camera to
+                // the OLD orientation's framing and leaving
+                // a glide that a paused stage never
+                // finished. The director resumes inside
+                // sync, after the new inputs land.
                 TurntableStageSync(player: player, director: director, size: duo ? size : screen,
-                                   top: wide ? 46 : topInset,
-                                   bottom: wide ? 74 : bottomInset, panel: panelState)
+                                   top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                                   bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
             }
-            .onChange(of: wide) { _, _ in director.resume() }
         }
         .foregroundStyle(.white)
         .tint(.white)
@@ -2689,12 +2710,18 @@ struct TurntableSkinView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .frame(minWidth: 90, maxWidth: 150, alignment: .leading)
+            // Minimums sized so the whole bar fits Duo
+            // outer landscape with a bottom-corner inset:
+            // glass 678-24-68=586, content minimum ~559.
+            // The old 90/160 minimums summed past the
+            // glass and pushed the bar off screen (Jack
+            // 2026-12-21); both still expand to fill.
+            .frame(minWidth: 60, maxWidth: 150, alignment: .leading)
             .layoutPriority(-1)
             transport(size: 17, play: 44)
                 .fixedSize()
             SeekBar(player: player)
-                .frame(minWidth: 160, maxWidth: .infinity)
+                .frame(minWidth: 110, maxWidth: .infinity)
                 .layoutPriority(1)
                 .padding(.top, 14)
             LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55))

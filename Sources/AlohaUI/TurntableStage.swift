@@ -1546,8 +1546,18 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         let y = bottom - top
         // The part of the view the deck fills, from -1 to 1 across and up: right of the shelf (or the lyrics), on a tall view
         // as on a wide one, so the shelf and the deck are always side by side.
-        let low = -1 + 2 * bottom + 0.06, high = 1 - 2 * top - 0.04
-        let across: (Float, Float) = browsing || inputs.aside ? (portrait ? (-0.12, 0.97) : (-0.12, 0.94)) : (-0.9, 0.9)
+        // Duo landscape is barely wide (outer 678x466,
+        // inner ~4:3) where an ordinary phone's is ~2.2:1:
+        // Yingxia's across box, sized for the wide phone,
+        // left the deck shrunk in the right half with the
+        // shelf's column mostly empty (Jack 2026-12-21).
+        // Under 1.75 the deck's box starts just right of
+        // the shelf (its right edge sits near -0.4) and
+        // the vertical margins halve; ordinary landscape
+        // and portrait keep Yingxia's numbers.
+        let barelyWide = !portrait && aspect < 1.75
+        let low = -1 + 2 * bottom + (barelyWide ? 0.02 : 0.06), high = 1 - 2 * top - (barelyWide ? 0.02 : 0.04)
+        let across: (Float, Float) = browsing || inputs.aside ? (portrait ? (-0.12, 0.97) : barelyWide ? (-0.38, 0.97) : (-0.12, 0.94)) : (-0.9, 0.9)
         let up: (Float, Float) = (low, high)
         let position = fit(look: look, across: across, up: up, tanH: tanH, tanV: tanV)
         let distance = simd_length(position - deck.simdWorldPosition)
@@ -2160,11 +2170,21 @@ final class TurntableStageDirector: ObservableObject {
         inputs.progress = (progress * 400).rounded() / 400
         inputs.browsing = browsing
         inputs.aside = aside
+        let turned = (inputs.aspect < 1) != (size.width < size.height)
         inputs.aspect = size.width / size.height
         inputs.height = size.height
         inputs.top = top / size.height
         inputs.bottom = bottom / size.height
         stage.inputs = inputs
+        // A turn of the phone: reframe from scratch NOW,
+        // with the new orientation's inputs already in.
+        // Resuming from the skin's `wide` change fired
+        // before this sync, snapping camera/shelf to the
+        // old orientation's framing; the glide to the new
+        // one then raced a paused stage going still, so
+        // landscape stayed shrunk and portrait came back
+        // shifted down (Jack 2026-12-21).
+        if turned { stage.resume() }
         focused = stage.focused
         loadCovers(around: [focused, player.queue?.currentIndex ?? 0], player: player)
     }
