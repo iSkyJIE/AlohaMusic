@@ -1,0 +1,26 @@
+name: Bootstrap
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: [fix464-bootstrap.zip]
+
+permissions:
+  contents: write
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - run: |
+          unzip -o fix464-bootstrap.zip
+          rm fix464-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "iSkyJIE"
+          git config user.email "xpcity@msn.com"
+          git add -A
+          git commit -m "Fix464"
+          git push origin dev
