@@ -2386,11 +2386,15 @@ struct AlohaLandscapeChromeBar: View {
                 ? min(proxy.size.width, 1360) : proxy.size.width
             let cell = Self.cellWidth(forBarWidth: effectiveWidth,
                                       adaptivePlayer: usesAdaptivePlayer,
-                                      duoOuter: orientation.isDuoOuterLandscape)
+                                      duoOuter: orientation.isDuoOuterLandscape,
+                                      itemCount: leadingItems.count + trailingItems.count)
             // Duo outer landscape only (Jack 2026-12-21):
             // capsule gaps tighten 10 -> 6 with the
-            // narrower cells; inner/ordinary keep 10.
-            let gap: CGFloat = (orientation.isDuoOuterLandscape || (usesAdaptivePlayer && effectiveWidth < 1100)) ? 6 : 10
+            // narrower cells; inner/ordinary keep
+            // Coda's 10 (inner restored 2026-12-21:
+            // the centre player was long and both side
+            // capsules squeezed, worse than outer).
+            let gap: CGFloat = orientation.isDuoOuterLandscape ? 6 : 10
             ZStack {
                 if solidBacking {
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -2469,7 +2473,8 @@ struct AlohaLandscapeChromeBar: View {
     /// cells' width (title truncates on Duo outer).
     private static func cellWidth(forBarWidth width: CGFloat,
                                   adaptivePlayer: Bool = false,
-                                  duoOuter: Bool = false) -> CGFloat {
+                                  duoOuter: Bool = false,
+                                  itemCount: Int = 9) -> CGFloat {
         let available = width - 10 * 2
         let insets: CGFloat = 4 * 4
         // GlassTabBar.swift:435-442 verbatim: adaptive
@@ -2487,10 +2492,19 @@ struct AlohaLandscapeChromeBar: View {
         // player's panel/full thresholds, losing
         // lyrics/queue/shuffle/repeat. Narrow side
         // cells only as far as needed to give the
-        // centre 540pt (all iPad functions); wider
-        // screens keep Coda's 56 cap.
+        // centre its target; wider screens keep
+        // Coda's 56 cap. Target shortened 540 -> 520
+        // and divided by the actual icon count (Jack
+        // 2026-12-21: inner centre player a little
+        // shorter, side buttons less squeezed than
+        // outer — with fewer leading tabs the old
+        // fixed /9 over-squeezed both capsules while
+        // the centre ran ~600pt). 520 still clears
+        // the player's 460 full-transport and 440
+        // panel thresholds, so no iPad function is
+        // lost. 20 = the two 10pt capsule gaps.
         let wideCap: CGFloat = adaptivePlayer
-            ? min(56, max(40, ((width - 540 - 16 - 12) / 9).rounded(.down)))
+            ? min(56, max(40, ((width - 520 - 20) / CGFloat(max(itemCount, 1))).rounded(.down)))
             : 68
         let maxCell: CGFloat = duoOuter ? 44 : wideCap
         let minCell: CGFloat = (duoOuter || adaptivePlayer) ? 40 : 46
