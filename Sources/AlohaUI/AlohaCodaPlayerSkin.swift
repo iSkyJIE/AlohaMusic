@@ -8502,6 +8502,9 @@ struct AlohaSourcePickerSheet: View {
     /// Coda localLoaded (:31, :145-147): best compares
     /// only once the local copies are in.
     @State private var localLoaded = false
+    /// Coda currentBitrate (:25, measureBitrate
+    /// :474-487): measured on open, shown in 当前行.
+    @State private var measuredKbps: Int?
     /// The song the sheet opened for (Coda track, :13);
     /// playback moving on dismisses it (:150-152).
     private let openedTrackID: String?
@@ -8614,6 +8617,9 @@ struct AlohaSourcePickerSheet: View {
                 Task { await accounts.refreshProfiles() }
                 await player.loadOfficialChannels()
                 await player.loadPlatformCatalogue()
+            }
+            .task {
+                measuredKbps = await player.measureCurrentBitrateKbps()
             }
             .task {
                 await player.refreshLocalCopies()
@@ -9402,9 +9408,16 @@ struct AlohaSourcePickerSheet: View {
     /// as themselves.
     private var currentDescription: String {
         guard player.currentTrack != nil else { return "" }
-        var tier = player.currentQualityLevel?.rowTitle
-            ?? L.string("coda.sourcePicker.unknownQuality")
-        if let kbps = player.currentMeasuredBitrateKbps {
+        // Coda unifiedTitle is the name alone; the
+        // measured kbps follows it (母带 · 837 kbps).
+        // Unmeasured, Aloha's spec title stands.
+        let kbps = measuredKbps ?? player.currentMeasuredBitrateKbps
+        var tier = kbps != nil
+            ? (player.currentQualityLevel?.title
+                ?? L.string("coda.sourcePicker.unknownQuality"))
+            : (player.currentQualityLevel?.rowTitle
+                ?? L.string("coda.sourcePicker.unknownQuality"))
+        if let kbps {
             tier += " · \(kbps) kbps"
         }
         let source: String

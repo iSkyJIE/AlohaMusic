@@ -4412,6 +4412,43 @@ public final class PlayerViewModel {
         else { return nil }
         return Int((size.doubleValue * 8 / duration / 1000).rounded())
     }
+    /// Coda PlaybackBitrate.average/byteCount
+    /// (PlaybackBitrate.swift:17-38), measured by the
+    /// 音源优选 page on open (measureBitrate,
+    /// PlaybackSourcePicker.swift:474-487): a remote
+    /// stream's size from a one-byte range, over the
+    /// duration. The probe alone never carried it for
+    /// Apple Music, so 当前行 showed 母带 · 24 bit where
+    /// Coda shows 母带 · 837 kbps (Jack 2026-12-21).
+    func measureCurrentBitrateKbps() async -> Int? {
+        if let rate = currentMeasuredBitrateKbps { return rate }
+        guard duration > 0, let url = currentPlaybackURL,
+              !url.isFileURL else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        for (field, value) in currentPlaybackHeaders {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 6
+        let session = URLSession(configuration: config)
+        guard let (bytes, response) = try? await session.bytes(for: request)
+        else { return nil }
+        bytes.task.cancel()
+        guard let http = response as? HTTPURLResponse else { return nil }
+        let total: Int64?
+        if http.statusCode == 206 {
+            total = http.value(forHTTPHeaderField: "Content-Range")?
+                .split(separator: "/").last.flatMap { Int64($0) }
+        } else {
+            total = http.statusCode == 200 && http.expectedContentLength > 0
+                ? http.expectedContentLength : nil
+        }
+        guard let total, total > 0 else { return nil }
+        return Int((Double(total) * 8 / duration / 1000).rounded())
+    }
     /// Red warning when the playing file holds less
     /// than its named tier (Coda currentWarning).
     var currentQualityWarningLevel: AlohaExpectedQualityLevel? {
