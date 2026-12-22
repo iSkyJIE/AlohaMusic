@@ -877,6 +877,20 @@ public actor SourceResolver {
                         return .reply(await self.attemptPreferred(candidate, track: askingTrack, quality: quality, timeout: remaining, cache: cache, key: key, budgetPreAdmitted: lxWave, preferSpatial: preferSpatial))
                     }
                 }
+                if preferSpatial && tierRace {
+                    // Coda spatialWindow (AudioSourceResolver
+                    // .swift:315, QualityRace.run): a tier-met
+                    // answer waits 3 s for the spatial mix,
+                    // then plays — it does not drain every
+                    // slow channel first.
+                    group.addTask {
+                        let left = spatialDeadline.timeIntervalSinceNow
+                        if left > 0 {
+                            try? await Task.sleep(for: .seconds(left))
+                        }
+                        return .spatialWindowEnded
+                    }
+                }
                 if parallelCatalog {
                     group.addTask {
                         guard let pick = await self.parallelPick(askingIDs, track: askingTrack, first: first, excluding: checked, deadline: deadline, lookup: lookup, gate: looked, wakeEarly: preference == .losslessOnly && mayFindAlternate, disabledProviders: disabledProviders) else { return .unavailable }
@@ -888,6 +902,17 @@ public actor SourceResolver {
                     if case .ready(let pick, let alternateTrack) = event, !Task.isCancelled {
                         startedAlternate = true
                         group.addTask { await self.parallelAttempt((candidate: pick, track: alternateTrack), alongside: first, quality: quality, deadline: deadline, cache: cache, key: key) }
+                    }
+                    if case .spatialWindowEnded = event {
+                        // Only a true 母带 answer ends the hunt
+                        // early; a Hi-Res-only best keeps
+                        // waiting for a master channel.
+                        if let best = found.min(by: { better($0, than: $1, preference: preference, preferSpatial: preferSpatial) }),
+                           (best.stream.claimedQuality ?? "").lowercased().contains("master"),
+                           best.probe.completeness == .complete {
+                            group.cancelAll(); return (best, nil)
+                        }
+                        continue
                     }
                     guard case .reply(let (candidate, result, _), let alternateTrack) = event else { continue }
                     switch result {
@@ -1098,6 +1123,7 @@ public actor SourceResolver {
         case ready(pick: MusicCandidate, alternateTrack: PlaylistTrack?)
         case reply(Attempt, alternateTrack: PlaylistTrack? = nil)
         case unavailable
+        case spatialWindowEnded
     }
 
     /// What can play: only lossless for lossless-only; for a
@@ -1336,6 +1362,25 @@ public actor SourceResolver {
             // source's, not the channel's.
             try? await health?.recordSuccess(healthKey)
             let probe = try await playable(stream, track: track, requireCompleteLossless: requireCompleteLossless)
+            // Coda labelled (CustomAudioSource.swift:505):
+            // a master request served at high resolution is
+            // the master tier. Plugins answer a "jymaster"
+            // ask with quality "hires" (24 bit) while their
+            // qualityOptions table lists 母带 and no Hi-Res
+            // row, so the claim never named master, tierMet
+            // never fired, and the badge/current row showed
+            // Hi-Res with 母带 only marked 最佳 (Jack
+            // 2026-12-21). Relabel before ranking/badge.
+            var stream = stream
+            if quality == .jymaster, probe.format.isLossless {
+                let claim = (stream.claimedQuality ?? "").lowercased()
+                if claim.contains("hires") || claim.contains("hi-res")
+                    || claim.contains("24bit")
+                    || (probe.format.bitDepth ?? 16) > 16
+                    || (probe.format.sampleRate ?? 44_100) > 48_000 {
+                    stream.claimedQuality = "jymaster"
+                }
+            }
             await cache.put(cacheKey, .init(stream: stream, probe: probe))
             return (candidate, .success((stream, probe)), Date().timeIntervalSince(start))
         } catch let error as SourceError {

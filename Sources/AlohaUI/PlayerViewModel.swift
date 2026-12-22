@@ -4438,7 +4438,16 @@ public final class PlayerViewModel {
     /// static 音质, and follows quality/source switches
     /// because every switch replaces the probe/stream.
     var currentQualityLevel: AlohaExpectedQualityLevel? {
-        AlohaExpectedQualityLevel.actual(format: currentQualityFormat)
+        // A 母带 claim outranks the probed format: the file
+        // itself only ever probes as Hi-Res (24 bit), so
+        // actual-first capped the badge and the 音源优选
+        // current row/check at Hi-Res while 母带 was
+        // playing (Coda badge reads the served level,
+        // PlayerService.swift:2484; Jack 2026-12-21).
+        if AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality) == .master {
+            return .master
+        }
+        return AlohaExpectedQualityLevel.actual(format: currentQualityFormat)
             ?? AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality)
             ?? activeExpectedQuality
     }
