@@ -8564,33 +8564,7 @@ struct AlohaSourcePickerSheet: View {
                 if player.hasEnabledCustomSources {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
-                            isQueryingRest = true
-                            queryRestTask = Task {
-                                let rows = player.customSourceSections.flatMap(\.rows)
-                                    .filter { queriedCustom[$0.id] == nil }
-                                // Per-row answers land in the
-                                // rows (Coda search.start());
-                                // a platform stops once one
-                                // tier answers.
-                                var satisfied: Set<String> = []
-                                for row in rows {
-                                    if Task.isCancelled { break }
-                                    let key = "\(row.provider)|\(row.platform.rawValue)"
-                                    if satisfied.contains(key) { continue }
-                                    queryingCustom.insert(row.id)
-                                    do {
-                                        let answer = try await player.queryCustomRow(row)
-                                        queriedCustom[row.id] = "ok:" + (answer.claim ?? "")
-                                            + "\u{1}" + answer.detail
-                                            + "\u{1}" + answer.heldTitle
-                                        satisfied.insert(key)
-                                    } catch {
-                                        queriedCustom[row.id] = "err:" + error.localizedDescription
-                                    }
-                                    queryingCustom.remove(row.id)
-                                }
-                                isQueryingRest = false
-                            }
+                            startQueryingCustom()
                         } label: {
                             Label(L.string("coda.sourcePicker.queryRest"),
                                   systemImage: "magnifyingglass")
@@ -8622,6 +8596,19 @@ struct AlohaSourcePickerSheet: View {
             }
             .task {
                 measuredKbps = await player.measureCurrentBitrateKbps()
+            }
+            // Custom rows ask themselves on open (Jack
+            // 2026-12-21: no row sits at unqueried waiting
+            // for a tap). Coda's own page seeds rows from
+            // playback's recorded answers and asks the
+            // rest only on query-rest
+            // (PlaybackSourcePicker.swift:3-9,
+            // DownloadSourceSearch.refresh/start); Aloha
+            // keeps no such record, so opening asks, in
+            // Coda's asking shape (askRemaining: one task
+            // per platform, tiers highest first).
+            .task {
+                startQueryingCustom()
             }
             .task {
                 await player.refreshLocalCopies()
@@ -8679,6 +8666,65 @@ struct AlohaSourcePickerSheet: View {
     private var hasUnaskedCustom: Bool {
         player.customSourceSections.flatMap(\.rows)
             .contains { queriedCustom[$0.id] == nil }
+    }
+
+    /// Ask every custom row not yet answered: on open
+    /// automatically, and from query-rest for any row a
+    /// cancelled pass left behind. Coda's asking shape
+    /// (DownloadSourceSearch.askRemaining): one task per
+    /// source+platform, its tiers highest first, so the
+    /// best data (and the playing row's) lands first;
+    /// unlike Coda's first-found stop, every tier is
+    /// asked, so no row is left showing unqueried.
+    /// Answers land in their rows as they arrive;
+    /// leaving the page cancels the pass (onDisappear).
+    private func startQueryingCustom() {
+        guard !isQueryingRest, player.hasEnabledCustomSources,
+              player.currentTrack != nil else { return }
+        var groups: [String: [PlayerViewModel.CustomSourceRow]] = [:]
+        var order: [String] = []
+        for row in player.customSourceSections.flatMap(\.rows)
+        where queriedCustom[row.id] == nil
+            && !queryingCustom.contains(row.id) {
+            let key = "\(row.provider)|\(row.platform.rawValue)"
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(row)
+        }
+        guard !order.isEmpty else { return }
+        isQueryingRest = true
+        queryRestTask = Task { @MainActor in
+            await withTaskGroup(of: Void.self) { group in
+                for key in order {
+                    let rows = (groups[key] ?? []).sorted {
+                        rank($0.level) > rank($1.level)
+                    }
+                    group.addTask { @MainActor in
+                        for row in rows {
+                            if Task.isCancelled { break }
+                            await askCustomRow(row)
+                        }
+                    }
+                }
+            }
+            isQueryingRest = false
+        }
+    }
+
+    /// Ask one custom row and land its answer in the row
+    /// (Coda search.query/ask): found shows its detail,
+    /// failed shows its reason and can be asked again.
+    @MainActor
+    private func askCustomRow(_ row: PlayerViewModel.CustomSourceRow) async {
+        queryingCustom.insert(row.id)
+        do {
+            let answer = try await player.queryCustomRow(row)
+            queriedCustom[row.id] = "ok:" + (answer.claim ?? "")
+                + "\u{1}" + answer.detail
+                + "\u{1}" + answer.heldTitle
+        } catch {
+            queriedCustom[row.id] = "err:" + error.localizedDescription
+        }
+        queryingCustom.remove(row.id)
     }
 
     // MARK: - 本地 (PlaybackSourcePicker.swift:148-172)
@@ -8767,18 +8813,7 @@ struct AlohaSourcePickerSheet: View {
                                      level: customLevel(row),
                                      platform: row.platform)
             } else if canAsk {
-                queryingCustom.insert(row.id)
-                Task {
-                    do {
-                        let answer = try await player.queryCustomRow(row)
-                        queriedCustom[row.id] = "ok:" + (answer.claim ?? "")
-                            + "\u{1}" + answer.detail
-                            + "\u{1}" + answer.heldTitle
-                    } catch {
-                        queriedCustom[row.id] = "err:" + error.localizedDescription
-                    }
-                    queryingCustom.remove(row.id)
-                }
+                Task { @MainActor in await askCustomRow(row) }
             }
         } label: {
             AlohaSourceOptionLabel(
