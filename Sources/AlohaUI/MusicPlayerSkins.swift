@@ -2285,16 +2285,19 @@ struct TurntableSkinView: View {
                     Spacer(minLength: 0)
                     if wide {
                         phoneBar
-                            // Footprint is size-24 INCLUDING
+                            // Footprint is size-40 INCLUDING
                             // the corner padding inside
-                            // phoneBar. Subtracting the
+                            // phoneBar (20pt clear of each
+                            // screen edge — size-24 left it
+                            // hugging the edges, Jack
+                            // 2026-12-21). Subtracting the
                             // insets here as well double-
                             // counted them: glass came out
                             // 2x inset narrower than the
                             // content's minimum width and
                             // the bar overflowed off screen
                             // (Jack 2026-12-21).
-                            .frame(width: max(0, size.width - 24))
+                            .frame(width: max(0, size.width - 40))
                             .padding(.bottom, 6)
                             .measure($bottomInset, extra: 6, includesSafeArea: !duo)
                     } else {
@@ -2722,7 +2725,7 @@ struct TurntableSkinView: View {
             }
             // Minimums sized so the whole bar fits Duo
             // outer landscape with a bottom-corner inset:
-            // glass 678-24-68=586, content minimum ~559.
+            // glass 678-40-68=570, content minimum ~559.
             // The old 90/160 minimums summed past the
             // glass and pushed the bar off screen (Jack
             // 2026-12-21); both still expand to fill.
