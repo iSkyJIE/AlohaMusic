@@ -907,7 +907,8 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         if let drawnAspect {
             if abs(drawnAspect - inputs.aspect) <= inputs.aspect * 0.01 {
                 settled = (inputs.aspect, inputs.top, inputs.bottom, inputs.height)
-            } else if let settled, abs(drawnAspect - settled.aspect) <= settled.aspect * 0.01 {
+            } else if let settled, (settled.aspect < 1) == (drawnAspect < 1),
+                      abs(drawnAspect - settled.aspect) <= settled.aspect * 0.01 {
                 (inputs.top, inputs.bottom, inputs.height) = (settled.top, settled.bottom, settled.height)
             }
             inputs.aspect = drawnAspect

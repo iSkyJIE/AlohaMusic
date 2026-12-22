@@ -2227,8 +2227,13 @@ struct TurntableSkinView: View {
             let captionInsets = wide
                 ? EdgeInsets(top: insets.top, leading: 0, bottom: insets.bottom, trailing: 0)
                 : insets
-            ZStack {
-                backdrop
+            // Alignment topLeading + backdrop as background
+            // (Yingxia MusicTurntableSkin.swift:269,293):
+            // backdrop in the stack ignored the safe area,
+            // grew the stack past the reader and centred
+            // the stage in that bigger box — landscape
+            // deck shrank/misplaced (Jack 2026-12-21).
+            ZStack(alignment: .topLeading) {
                 // Yingxia's 3D stage, full-screen under the
                 // chrome (1.0.27): its aspect/height come from
                 // its own bounds and the deck framing assumes
@@ -2313,10 +2318,18 @@ struct TurntableSkinView: View {
             // in this body, the song's position made the whole
             // skin draw again on every tick, its top buttons
             // and the Record Player menu with it.
+            .background { backdrop }
             .background {
+                // Wide chrome heights are fixed (header
+                // 44+2, bar 68+6): measured state can lag
+                // a rotation and feed the stage the
+                // portrait panel's bottom fraction,
+                // compressing the deck (Jack 2026-12-21).
                 TurntableStageSync(player: player, director: director, size: duo ? size : screen,
-                                   top: topInset, bottom: bottomInset, panel: panelState)
+                                   top: wide ? 46 : topInset,
+                                   bottom: wide ? 74 : bottomInset, panel: panelState)
             }
+            .onChange(of: wide) { _, _ in director.resume() }
         }
         .foregroundStyle(.white)
         .tint(.white)
