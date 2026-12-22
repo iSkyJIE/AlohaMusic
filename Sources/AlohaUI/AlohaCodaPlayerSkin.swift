@@ -6778,6 +6778,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
     @ObservedObject var viewModel: AlohaViewModel
     let accent: Color
     let onClose: () -> Void
+    @Environment(\.duoCorner) private var duoCorner
     @State private var query = ""
     @State private var newName = ""
     @State private var isCreating = false
@@ -6899,6 +6900,14 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 .accessibilityLabel(L.string("coda.playlist.close"))
                 .disabled(isSaving)
             }
+            // Duo portrait top-right corner: only this title
+            // row moves left, so the plus / close buttons
+            // clear the camera/status column like the header
+            // star / more buttons above (Jack 2026-12-21);
+            // the search field and list below still fill the
+            // full width.
+            .padding(.trailing, duoCorner.topTrailingInset > 0
+                     ? duoCorner.topTrailingInset + 8 : 0)
 
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass")
