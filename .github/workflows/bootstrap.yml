@@ -1,0 +1,27 @@
+name: Bootstrap
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: [coverlocate-bootstrap.zip]
+
+permissions:
+  contents: write
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - name: Unzip and commit
+        run: |
+          unzip -o coverlocate-bootstrap.zip
+          rm coverlocate-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "iSkyJIE"
+          git config user.email "xpcity@msn.com"
+          git add -A
+          git commit -m "CoverLocate"
+          git push origin dev
