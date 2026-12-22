@@ -4113,9 +4113,9 @@ public final class PlayerViewModel {
         await refreshChannelAttempts()
         let claimed = AlohaExpectedQualityLevel
             .claimed(found.stream.claimedQuality)
-        let held = claimed == .master ? .master
-            : AlohaExpectedQualityLevel.actual(format: found.probe?.format)
-            ?? claimed ?? row.level
+        let held: AlohaExpectedQualityLevel = claimed == .master ? .master
+            : (AlohaExpectedQualityLevel.actual(format: found.probe?.format)
+            ?? claimed ?? row.level)
         let duration = found.probe?.duration ?? track.durationSeconds
         var kbps: Double?
         if let bytes = found.probe?.byteLength, bytes > 0, duration > 0 {

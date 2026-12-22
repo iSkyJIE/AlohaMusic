@@ -9137,8 +9137,8 @@ struct AlohaSourcePickerSheet: View {
             add(sectionKey(provider: answer.provider, platform: answer.platform),
                 ChannelRow(provider: answer.provider,
                            platform: answer.platform, attempt: nil,
-                           tierLevel: answer.level, songID: answer.songID,
-                           title: answer.title))
+                           tierLevel: answer.level,
+                           title: answer.title, songID: answer.songID))
         }
         for attempt in player.channelAttempts where !attempt.provider.hasPrefix("lx:") {
             // The playing attempt stays as a fallback row
