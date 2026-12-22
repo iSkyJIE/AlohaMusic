@@ -2852,6 +2852,11 @@ private struct AlohaAdaptiveCapsulePlayer: View {
     @State private var menuSheet: MoreMenuSheet?
     @State private var queueRows: [WideQueueItem] = []
     @State private var lyricsUserScrolling = false
+    /// Same key the immersive skin's annotation button
+    /// toggles (Coda `settings.showLyricsTranslation`,
+    /// AlohaCodaPlayerSkin.swift): the bottom-bar lyrics
+    /// panel follows it too (Jack 2026-12-21).
+    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
     private enum Panel { case lyrics, queue }
     /// Coda InlineQueueItem (IOSPlaybackQueueView.swift:
     /// 138-141): distinct identity per occurrence so
@@ -3231,7 +3236,10 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                         LazyVStack(alignment: .leading, spacing: 14) {
                             Color.clear.frame(height: 120)
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
-                                lyricRow(index: index, line: line)
+                                lyricRow(index: index, line: line,
+                                         synced: lyrics.synced,
+                                         nextLineTime: index + 1 < lyrics.lines.count
+                                             ? lyrics.lines[index + 1].time : nil)
                                     .id(index)
                             }
                             Color.clear.frame(height: 160)
@@ -3303,28 +3311,68 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         }
     }
 
-    private func lyricRow(index: Int, line: LyricLine) -> some View {
+    private func lyricRow(index: Int, line: LyricLine,
+                          synced: Bool, nextLineTime: Double?) -> some View {
         let isActive: Bool = index == activeLyricIndex
         let translation: String = line.translation ?? ""
+        // Jack 2026-12-21: 沉浸底栏播放条的歌词接入我们的
+        // 歌词系统 + 逐字. The panel already read
+        // `player.lyricsStore`, but rendered raw `line.text`
+        // as plain Text — no script conversion, no word
+        // timings, no lyrics look, translation always on.
+        // Rows now go through the same renderer as the
+        // lyrics sheet (`LyricsSheetContent.sheetLine`,
+        // LyricsView.swift): `store.displayText` script
+        // conversion, `AlohaLyricMainText` karaoke wipe
+        // (sung words stay lit, the current word sweeps
+        // inside its glyphs; syllable ends resolved as the
+        // sheet/immersive column), LyricsLook face/scale/
+        // colours, and the shared translation toggle.
+        // Panel geometry stays Coda's (active 16 bold,
+        // inactive 14 medium, translation 13/12 — scaled
+        // by the look, as every other lyric view scales
+        // its own sizes); unsynced lines read fully lit,
+        // as in the sheet.
+        let store = player.lyricsStore
+        let look = LyricsLook.shared
         return Button {
-            player.seek(to: line.time - (player.lyricsStore?.timeOffset ?? 0))
+            player.seek(to: line.time - (store?.timeOffset ?? 0))
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(line.text)
-                    .font(.system(size: isActive ? 16 : 14,
-                                  weight: isActive ? .bold : .medium))
-                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                    .multilineTextAlignment(.leading)
-                if !translation.isEmpty {
-                    Text(translation)
-                        .font(.system(size: isActive ? 13 : 12))
+                AlohaLyricMainText(
+                    text: store?.displayText(line.text.isEmpty ? "♪" : line.text)
+                        ?? (line.text.isEmpty ? "♪" : line.text),
+                    syllables: synced ? line.words.enumerated().map { offset, word in
+                        let end = word.endTime
+                            ?? (offset + 1 < line.words.count
+                                ? line.words[offset + 1].time
+                                : line.endTime ?? nextLineTime ?? word.time)
+                        return AlohaLyricSyllable(
+                            text: store?.displayText(word.text) ?? word.text,
+                            startTime: word.time,
+                            endTime: max(end, word.time))
+                    } : [],
+                    isActive: isActive || !synced,
+                    size: (isActive ? 16 : 14) * look.scale,
+                    weight: isActive ? .bold : .medium,
+                    lit: .primary, dim: .secondary,
+                    lyricTime: player.currentTime + (store?.timeOffset ?? 0),
+                    playing: player.isPlaying, revision: 0)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if showLyricsTranslation, !translation.isEmpty {
+                    Text(store?.displayText(translation) ?? translation)
+                        .font(look.font(size: (isActive ? 13 : 12) * look.scale,
+                                        weight: .regular))
                         .foregroundStyle(isActive ? Color.secondary : Color.secondary.opacity(0.7))
                         .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .opacity(isActive ? 1 : 0.72)
+            .opacity(isActive || !synced ? 1 : 0.72)
         }
         .buttonStyle(.plain)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isActive)
