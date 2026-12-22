@@ -2149,7 +2149,20 @@ final class TurntableStageDirector: ObservableObject {
     /// ("records"/"lyrics"/"deck"): records -> shelf out, lyrics -> shelf away with the deck
     /// aside (the lyrics fill the left), deck -> shelf away. `top`/`bottom` are the chrome's
     /// measured heights in points (Yingxia's `sync(size:top:bottom:)`).
-    func resume() { stage?.resume() }
+    func resume() {
+        guard stage != nil else { return }
+        // Publish moving ourselves (Jack 2026-12-21,
+        // background return still displaced/shrunk):
+        // stage.wake() only reports when its pace was
+        // not already moving, so a director pace left
+        // at .still never re-ran the view update and
+        // the SCNView stayed paused on the stale,
+        // other-shape frame. Forcing the publish makes
+        // SwiftUI set isPlaying again; the stage
+        // reports .still itself once settled.
+        pace = .moving
+        stage?.resume()
+    }
 
     func sync(_ player: PlayerViewModel, size: CGSize, top: CGFloat, bottom: CGFloat, panel: String) {
         guard let stage, size.width > 0, size.height > 0 else { return }
@@ -2184,7 +2197,7 @@ final class TurntableStageDirector: ObservableObject {
         // one then raced a paused stage going still, so
         // landscape stayed shrunk and portrait came back
         // shifted down (Jack 2026-12-21).
-        if turned { stage.resume() }
+        if turned { resume() }
         focused = stage.focused
         loadCovers(around: [focused, player.queue?.currentIndex ?? 0], player: player)
     }
@@ -2390,11 +2403,16 @@ struct TurntableStageView: UIViewRepresentable {
         // Drawing at 60 frames a second while anything moves (the platter turns whenever a song
         // plays); not at all while the stage is still (paused and settled) or the player is
         // closed: the picture on screen stays as it is.
+        view.stageActive = active
         let running = active && pace != .still
-        if view.isPlaying != running {
-            view.isPlaying = running
-            view.rendersContinuously = running
-        }
+        // Enforce, don't diff (Jack 2026-12-21): the
+        // system can pause the SCNView itself in the
+        // background, leaving isPlaying false while
+        // SwiftUI still believes it is running; a
+        // diff-only write then never restarted it and
+        // the stale frame stayed displaced/shrunk.
+        view.isPlaying = running
+        view.rendersContinuously = running
     }
 
     /// Degrees the deck turns for a point of scrolling or dragging.
@@ -2420,6 +2438,10 @@ struct TurntableStageView: UIViewRepresentable {
 /// (Yingxia's iOS `TurntableSCNView` verbatim, except `degreesPerPoint`'s owner, A10.)
 final class TurntableSCNView: SCNView {
     var gestures: TurntableGestures?
+    /// Whether the skin is the one showing (the
+    /// representable's `active`): only then may a
+    /// foreground return restart drawing by itself.
+    var stageActive = false
     private var last: CGPoint = .zero
     private var onShelf = false
 
@@ -2427,6 +2449,31 @@ final class TurntableSCNView: SCNView {
         super.init(frame: frame, options: options)
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+        // Back from the home screen (Jack 2026-12-21:
+        // displaced/shrunk again): don't rely on
+        // SwiftUI re-running the representable update
+        // or on scenePhase reaching the skin — the
+        // view itself wakes the stage and restarts
+        // drawing at the real bounds. The stage
+        // reports .still when settled and the update
+        // path pauses the view again, so this does
+        // not keep it drawing while paused/closed.
+        NotificationCenter.default.addObserver(self, selector: #selector(becameActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func becameActive() { wakeStage() }
+
+    /// Forget the pre-background framing and draw
+    /// again now, if this skin is showing.
+    private func wakeStage() {
+        guard stageActive, window != nil, bounds.width > 0, bounds.height > 0 else { return }
+        (delegate as? TurntableStage)?.resume()
+        isPlaying = true
+        rendersContinuously = true
+        setNeedsDisplay()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -2438,16 +2485,28 @@ final class TurntableSCNView: SCNView {
     /// stage finishes sliding the deck and the shelf there.
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        // Returning from the home screen: force one
-        // fresh frame at the real bounds instead of
-        // keeping the background snapshot stretched.
-        if window != nil { setNeedsDisplay() }
+        // Returning from the home screen: wake and
+        // redraw at the real bounds instead of
+        // keeping the background snapshot stretched
+        // (setNeedsDisplay alone does not restart a
+        // paused SCNView).
+        if window != nil { wakeStage() }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let size = bounds.size
         if size != shape { setNeedsDisplay() }
+        // A new shape (rotation, fold, foreground
+        // resize) while paused/still: the last frame
+        // was framed for the old aspect and room, so
+        // wake and reframe at this one instead of
+        // leaving it displaced/shrunk on screen.
+        if size.width > 0, size.height > 0,
+           shape.width <= 0 || shape.height <= 0
+            || abs(size.width / size.height - shape.width / shape.height) > (shape.width / shape.height) * 0.01 {
+            wakeStage()
+        }
         defer { shape = size }
         guard shape.width > 0, shape.height > 0, size.width > 0, size.height > 0,
               (shape.width > shape.height) != (size.width > size.height) else { return }

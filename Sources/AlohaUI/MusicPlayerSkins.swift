@@ -2376,6 +2376,16 @@ struct TurntableSkinView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { director.resume() }
         }
+        // Belt to scenePhase (Jack 2026-12-21: back from
+        // the home screen the deck/shelf were still
+        // displaced and shrunk): in a host/plugin window
+        // the environment phase may not turn over, and a
+        // still stage never redraws on its own. The
+        // notification always fires; resume is a no-op
+        // visually when the framing was already right.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            director.resume()
+        }
     }
 
     // MARK: Backdrop
