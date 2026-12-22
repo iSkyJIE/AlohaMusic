@@ -784,11 +784,18 @@ private final class AlohaTabAccessoryGlassSync {
         // first found: a white glass/badge element in
         // the bar must not outvote the unselected
         // titles/icons themselves.
-        let white: CGFloat?
-        if label != nil { white = Self.medianGray(Self.plainTitles(in: root).compactMap { Self.gray(of: $0) }) }
-        else if icon != nil { white = Self.medianGray(Self.plainIcons(in: root).compactMap { Self.gray(of: $0) }) }
-        else { white = nil }
-        guard let white else { return }
+        // Jack 2026-12-22 (dark mode, mini black): when
+        // the probe found no plain candidate at all
+        // (titles off, icons not templated symbol
+        // views), refresh returned early and the ink
+        // stayed black from the last light page while
+        // the glass followed the system into dark.
+        // Fall through titles -> icons -> the probed
+        // form's own interface style, so the ink can
+        // never stick at the previous page's colour.
+        let white = Self.medianGray(Self.plainTitles(in: root).compactMap { Self.gray(of: $0) })
+            ?? Self.medianGray(Self.plainIcons(in: root).compactMap { Self.gray(of: $0) })
+            ?? (root.traitCollection.userInterfaceStyle == .dark ? 1 : 0)
         let isLight = white > 0.5
         let ink = AlohaTabBarInk.shared
         if ink.isLight != isLight {
@@ -830,7 +837,11 @@ private final class AlohaTabAccessoryGlassSync {
         let sidebars = sidebars(in: tabs.view).filter { isOnScreen($0) }
         if let sidebar = sidebars
             .filter({ !plainTitles(in: $0).isEmpty || !plainIcons(in: $0).isEmpty })
-            .min(by: { $0.bounds.width * $0.bounds.height
+            // The outermost (largest) sidebar, so the
+            // median reads every tab icon; the smallest
+            // sidebar-named subview can be one cell
+            // whose lone candidate outvotes the rest.
+            .max(by: { $0.bounds.width * $0.bounds.height
                         < $1.bounds.width * $1.bounds.height }) {
             return sidebar
         }
