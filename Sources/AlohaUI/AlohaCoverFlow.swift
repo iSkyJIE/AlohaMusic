@@ -675,33 +675,51 @@ final class AlohaTabBarInk: ObservableObject {
 }
 
 /// Coda `TabAccessoryGlassSync` (IOSMainWindow.swift:
-/// 1690-1812): over dark content iOS gives the container
-/// holding both the tab bar and the accessory a dark
-/// style; the bar keeps its titles out of that until its
-/// glass really is dark, the accessory has no such
-/// exception, so its content turned white beside black
-/// titles. This copies the bar's title colour to
-/// `AlohaTabBarInk` and gives the accessory's glass the
-/// matching style. iOS 26 only — before it there is no
-/// accessory. The locate closure is Aloha's probe read
-/// (the smallest tab controller containing the probe),
-/// not Coda's root walk, so the plugin host's controller
-/// is never the one read.
+/// 1690-1812), line for line: over dark content iOS
+/// gives the container holding both the tab bar and
+/// the accessory a dark style. The bar keeps its own
+/// titles out of that until its glass really is dark;
+/// the accessory has no such exception, so its content
+/// turned white beside black titles. This copies the
+/// bar's title color to `AlohaTabBarInk` for the mini
+/// player's content, and gives the accessory's glass
+/// the matching style. iOS 26 only — before it there
+/// is no accessory.
+///
+/// Jack 2026-12-22: 按 Coda 就没有错. The Aloha-only
+/// probes added 2026-12-21/22 (unselected-icon tint,
+/// median of candidates, sidebar-first root) are
+/// removed: an icon's `tintColor` property is not its
+/// rendered color under the glass container's style
+/// exception, so the median read black beside white
+/// icons in dark mode and white beside black icons on
+/// a light page. Coda reads one thing only — a plain
+/// (unselected) tab title's `textColor` — and so does
+/// this, in Coda's order, with Coda's guard, cache,
+/// trait registration, timer and glass override.
+///
+/// Two forms Coda never meets, stated plainly:
+/// (1) Duo portrait sidebar form, where the tab bar
+/// is not the visible form at all (Coda's bar is
+/// always the bottom bar, titles always shown,
+/// IOSMainWindow.swift:1097,1111-1132): there is no
+/// title to copy, so the visible sidebar's own
+/// interface style stands in — its icons already
+/// follow that style in both reported screenshots.
+/// (2) Tab labels switched off in the bottom bar
+/// (Aloha setting; Coda has none): no plain title
+/// exists, so the bar's own interface style stands
+/// in rather than leaving the last page's colour.
+/// Neither form invents a colour from icon tints.
 @available(iOS 26.0, *)
 @MainActor
 private final class AlohaTabAccessoryGlassSync {
     private weak var tabs: UITabBarController?
     private var locate: (() -> UITabBarController?)?
     private weak var label: UILabel?
-    /// Jack 2026-12-21: with tab labels off (or the bar
-    /// minimized to icons) there is no title label to
-    /// read, refresh returned early and the ink stayed
-    /// at its last colour — white from a dark page,
-    /// stuck on the light glass of the next. Coda
-    /// always shows titles, so it never meets this;
-    /// Aloha falls back to an unselected icon's tint,
-    /// which switches with the titles.
-    private weak var icon: UIImageView?
+    /// The view trait-registered for style flips when
+    /// there is no title label to register (forms
+    /// above); Coda registers the label itself.
     private weak var registered: UIView?
     private var registration: (any UITraitChangeRegistration)?
     private var timer: Timer?
@@ -752,51 +770,42 @@ private final class AlohaTabAccessoryGlassSync {
     }
 
     private func refresh() {
-        // Jack 2026-12-21 (still white): in the Duo
-        // portrait sidebar form the tab bar itself is
-        // hidden/replaced by the sidebar, so probing
-        // only `tabs.tabBar` (and bailing on
-        // `isTabBarHidden`) never read the black sidebar
-        // icons and the ink stayed white from a dark
-        // page. Probe the sidebar when the bar is not
-        // the visible form; Coda never meets this (its
-        // bar is always the bottom bar with titles).
+        // Off screen (turned, or under a full-screen
+        // player) the last color stands — Coda's guard,
+        // with the sidebar form as the one addition:
+        // the bar hidden/not showing but a sidebar
+        // showing is not "off screen", it is the form.
         if tabs == nil { tabs = locate?() }
         guard let tabs, tabs.view.window != nil else { return }
-        let root = Self.probeRoot(of: tabs)
-        if label.map({ !Self.isPlainTitle($0) || !$0.isDescendant(of: root) }) ?? true {
-            label = Self.plainTitle(in: root)
-        }
-        if label == nil, icon.map({ !Self.isPlainIcon($0) || !$0.isDescendant(of: root) }) ?? true {
-            icon = Self.plainIcon(in: root)
-        }
-        let probe: UIView? = label ?? icon
-        if probe !== registered {
-            if let registered, let registration {
-                registered.unregisterForTraitChanges(registration)
+        let barShowing = !tabs.isTabBarHidden
+            && tabs.tabBar.window != nil
+            && Self.isOnScreen(tabs.tabBar)
+        if barShowing {
+            if label.map({ !Self.isPlainTitle($0) }) ?? true {
+                label = Self.plainTitle(in: tabs.tabBar)
             }
-            registration = probe?.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIView, _) in
-                self?.refresh()
+            if let label, let white = Self.gray(of: label) {
+                register(on: label)
+                apply(isLight: white > 0.5)
+                return
             }
-            registered = probe
+            // Labels off: no title Coda could copy.
+            register(on: tabs.tabBar)
+            apply(isLight: tabs.tabBar.traitCollection
+                .userInterfaceStyle == .dark)
+            return
         }
-        // Median of every plain candidate, not the
-        // first found: a white glass/badge element in
-        // the bar must not outvote the unselected
-        // titles/icons themselves.
-        // Jack 2026-12-22 (dark mode, mini black): when
-        // the probe found no plain candidate at all
-        // (titles off, icons not templated symbol
-        // views), refresh returned early and the ink
-        // stayed black from the last light page while
-        // the glass followed the system into dark.
-        // Fall through titles -> icons -> the probed
-        // form's own interface style, so the ink can
-        // never stick at the previous page's colour.
-        let white = Self.medianGray(Self.plainTitles(in: root).compactMap { Self.gray(of: $0) })
-            ?? Self.medianGray(Self.plainIcons(in: root).compactMap { Self.gray(of: $0) })
-            ?? (root.traitCollection.userInterfaceStyle == .dark ? 1 : 0)
-        let isLight = white > 0.5
+        if let sidebar = Self.visibleSidebar(in: tabs.view) {
+            register(on: sidebar)
+            apply(isLight: sidebar.traitCollection
+                .userInterfaceStyle == .dark)
+        }
+        // Neither form showing: last colour stands.
+    }
+
+    /// Coda's publish + glass override, verbatim in
+    /// effect (IOSMainWindow.swift:1757-1772).
+    private func apply(isLight: Bool) {
         let ink = AlohaTabBarInk.shared
         if ink.isLight != isLight {
             withAnimation(.easeInOut(duration: 0.25)) { ink.isLight = isLight }
@@ -807,6 +816,17 @@ private final class AlohaTabAccessoryGlassSync {
                 glass.overrideUserInterfaceStyle = style
             }
         }
+    }
+
+    private func register(on view: UIView) {
+        guard registered !== view else { return }
+        if let registered, let registration {
+            registered.unregisterForTraitChanges(registration)
+        }
+        registration = view.registerForTraitChanges(
+            [UITraitUserInterfaceStyle.self]
+        ) { [weak self] (_: UIView, _) in self?.refresh() }
+        registered = view
     }
 
     /// The accessory's outermost own view, which its glass
@@ -823,51 +843,53 @@ private final class AlohaTabAccessoryGlassSync {
         return view is UIWindow ? nil : view
     }
 
-    /// The visible tab form to probe. Jack 2026-12-21
-    /// (still white on a light page, sidebar icons
-    /// black): in sidebar form `isTabBarHidden` stays
-    /// false and the tab bar view stays in the window,
-    /// so the old "tab bar first" order probed the
-    /// off-screen bar — whose titles/icons keep the
-    /// dark-container white — and never reached the
-    /// sidebar. Probe whichever form is actually on
-    /// screen, sidebar first; a form counts only when
-    /// it holds plain candidates to read.
-    private static func probeRoot(of tabs: UITabBarController) -> UIView {
-        let sidebars = sidebars(in: tabs.view).filter { isOnScreen($0) }
-        if let sidebar = sidebars
-            .filter({ !plainTitles(in: $0).isEmpty || !plainIcons(in: $0).isEmpty })
-            // The outermost (largest) sidebar, so the
-            // median reads every tab icon; the smallest
-            // sidebar-named subview can be one cell
-            // whose lone candidate outvotes the rest.
-            .max(by: { $0.bounds.width * $0.bounds.height
-                        < $1.bounds.width * $1.bounds.height }) {
-            return sidebar
+    private static func plainTitle(in view: UIView) -> UILabel? {
+        for child in view.subviews where !child.isHidden {
+            if let label = child as? UILabel, isPlainTitle(label) { return label }
+            if let label = plainTitle(in: child) { return label }
         }
-        if !tabs.isTabBarHidden, isOnScreen(tabs.tabBar) { return tabs.tabBar }
-        if let sidebar = sidebars.first { return sidebar }
-        return tabs.tabBar
+        return nil
     }
 
-    /// Sidebar-form views (private class, matched by
-    /// name) anywhere under the tab controller.
-    private static func sidebars(in view: UIView) -> [UIView] {
+    private static func isPlainTitle(_ label: UILabel) -> Bool {
+        label.window != nil && !label.isHidden && label.text?.isEmpty == false && gray(of: label) != nil
+    }
+
+    /// How light the title is drawn, or nil for the
+    /// selected one in the accent color.
+    private static func gray(of label: UILabel) -> CGFloat? {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard let color = label.textColor?.resolvedColor(with: label.traitCollection),
+              color.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
+              max(red, green, blue) - min(red, green, blue) < 0.12 else { return nil }
+        return (red + green + blue) / 3
+    }
+
+    /// Duo sidebar form only (not in Coda): the
+    /// outermost sidebar-named view actually showing.
+    private static func visibleSidebar(in view: UIView) -> UIView? {
         var found: [UIView] = []
-        for child in view.subviews where !child.isHidden && child.alpha > 0.01 {
-            if String(describing: type(of: child)).localizedCaseInsensitiveContains("sidebar"),
-               child.bounds.width > 0, child.bounds.height > 0 {
-                found.append(child)
+        func walk(_ view: UIView) {
+            for child in view.subviews where !child.isHidden && child.alpha > 0.01 {
+                if String(describing: type(of: child))
+                    .localizedCaseInsensitiveContains("sidebar"),
+                   isOnScreen(child) {
+                    found.append(child)
+                }
+                walk(child)
             }
-            found += sidebars(in: child)
         }
-        return found
+        walk(view)
+        return found.max(by: {
+            $0.bounds.width * $0.bounds.height
+                < $1.bounds.width * $1.bounds.height
+        })
     }
 
     /// Really showing: in a window, no hidden/faded
-    /// ancestor, and its frame intersects the window.
-    /// The replaced tab bar/sidebar fails the last
-    /// test even though it never leaves the hierarchy.
+    /// ancestor, frame intersecting the window. The
+    /// replaced tab bar fails the last test even
+    /// though it never leaves the hierarchy.
     private static func isOnScreen(_ view: UIView) -> Bool {
         guard let window = view.window, view.bounds.width > 0,
               view.bounds.height > 0 else { return false }
@@ -878,77 +900,6 @@ private final class AlohaTabAccessoryGlassSync {
         }
         return view.convert(view.bounds, to: window)
             .intersects(window.bounds)
-    }
-
-    private static func medianGray(_ grays: [CGFloat]) -> CGFloat? {
-        guard !grays.isEmpty else { return nil }
-        let sorted = grays.sorted()
-        return sorted[sorted.count / 2]
-    }
-
-    private static func plainTitle(in view: UIView) -> UILabel? {
-        plainTitles(in: view).first
-    }
-
-    private static func plainTitles(in view: UIView) -> [UILabel] {
-        var found: [UILabel] = []
-        for child in view.subviews where !child.isHidden {
-            if let label = child as? UILabel, isPlainTitle(label) { found.append(label) }
-            found += plainTitles(in: child)
-        }
-        return found
-    }
-
-    private static func isPlainTitle(_ label: UILabel) -> Bool {
-        isOnScreen(label) && label.text?.isEmpty == false && gray(of: label) != nil
-    }
-
-    /// An unselected tab icon: a small templated image
-    /// whose tint is a plain gray (the selected icon
-    /// carries the accent and is skipped, as the
-    /// selected title is).
-    private static func plainIcon(in view: UIView) -> UIImageView? {
-        plainIcons(in: view).first
-    }
-
-    private static func plainIcons(in view: UIView) -> [UIImageView] {
-        var found: [UIImageView] = []
-        for child in view.subviews where !child.isHidden {
-            if let image = child as? UIImageView, isPlainIcon(image) { found.append(image) }
-            found += plainIcons(in: child)
-        }
-        return found
-    }
-
-    private static func isPlainIcon(_ image: UIImageView) -> Bool {
-        // A real tab icon: symbol/template image at
-        // icon size — not a glass highlight or badge
-        // backdrop that happens to be small and gray.
-        guard let picture = image.image else { return false }
-        return isOnScreen(image)
-            && (picture.isSymbolImage || picture.renderingMode == .alwaysTemplate)
-            && image.bounds.width >= 12 && image.bounds.width <= 40
-            && image.bounds.height >= 12 && image.bounds.height <= 40
-            && gray(of: image) != nil
-    }
-
-    /// How light the title is drawn, or nil for the
-    /// selected one in the accent colour.
-    private static func gray(of label: UILabel) -> CGFloat? {
-        gray(of: label.textColor, in: label)
-    }
-
-    private static func gray(of icon: UIImageView) -> CGFloat? {
-        gray(of: icon.tintColor, in: icon, minAlpha: 0.5)
-    }
-
-    private static func gray(of color: UIColor?, in view: UIView, minAlpha: CGFloat = 0) -> CGFloat? {
-        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        guard let color = color?.resolvedColor(with: view.traitCollection),
-              color.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
-              alpha > minAlpha,
-              max(red, green, blue) - min(red, green, blue) < 0.12 else { return nil }
-        return (red + green + blue) / 3
     }
 }
 
