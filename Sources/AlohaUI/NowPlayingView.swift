@@ -523,24 +523,42 @@ struct NowPlayingView: View {
     /// + controls on the right. Panel open — compact header +
     /// controls on the left, the panel on the right.
     private func landscapeContent(corner: DuoCornerAvoidance) -> some View {
-        HStack(spacing: 28) {
-            if panel != .none {
-                VStack(spacing: 0) {
-                    header(compact: true, corner: corner)
-                    Spacer(minLength: 0)
-                    controls(corner: corner)
+        // Explicit column widths (Jack 2026-12-21, left
+        // rotation): with no widths the cover placeholder
+        // took the full height as its side and the control
+        // column's minimum width pushed the right edge off
+        // screen; with a panel the control column likewise
+        // took more than its share. The cover now leaves at
+        // least 300pt for title+controls, and the panel form
+        // caps the control column at 42% (half on wide
+        // screens, as before).
+        GeometryReader { proxy in
+            let spacing: CGFloat = 28
+            let contentW = max(0, proxy.size.width - spacing)
+            HStack(spacing: spacing) {
+                if panel != .none {
+                    let leftW = min(contentW / 2, max(260, contentW * 0.42))
+                    VStack(spacing: 0) {
+                        header(compact: true, corner: corner)
+                        Spacer(minLength: 0)
+                        controls(corner: corner)
+                    }
+                    .frame(width: leftW, height: proxy.size.height)
+                    panelView
+                        .frame(width: contentW - leftW, height: proxy.size.height)
+                } else {
+                    let coverSide = min(proxy.size.height, max(0, contentW - 300))
+                    coverPlaceholder
+                        .frame(width: coverSide, height: coverSide)
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        header(compact: false, corner: corner)
+                        controls(corner: corner)
+                    }
+                    .frame(width: contentW - coverSide, height: proxy.size.height)
                 }
-                .frame(maxWidth: .infinity)
-                panelView
-            } else {
-                coverPlaceholder
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    header(compact: false, corner: corner)
-                    controls(corner: corner)
-                }
-                .frame(maxWidth: .infinity)
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
     }
 
