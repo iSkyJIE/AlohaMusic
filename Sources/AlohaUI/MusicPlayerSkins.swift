@@ -2354,6 +2354,23 @@ struct TurntableSkinView: View {
                                    top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
                                    bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
             }
+            // Foreground return (Jack 2026-12-21: opening
+            // another app and coming back displaced the
+            // portrait deck down and shrank the landscape
+            // one, most times): the sync above only fires
+            // when its value CHANGES, and a size that went
+            // away and came back while backgrounded nets
+            // to no change, so the stage could keep inputs
+            // framed for the other shape. Force a sync
+            // with the geometry as it stands now, then
+            // reframe; the director repeats the reframe
+            // shortly after, once bounds/drawable settle.
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                director.sync(player, size: duo ? size : screen,
+                              top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                              bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
+                director.resume()
+            }
         }
         .foregroundStyle(.white)
         .tint(.white)
@@ -2551,14 +2568,14 @@ struct TurntableSkinView: View {
             .accessibilityLabel(L.string("player.close"))
             // Duo right-rotated landscape (Jack 2026-12-21):
             // the camera-corner inset pushes the close
-            // button right onto the sleeve stack, whose top
-            // record reaches the top edge. Keep the button
-            // at the left edge (clear of the sleeves, as in
-            // left rotation) and drop it below the camera
-            // corner instead; the right group keeps its
-            // corner padding, layout unchanged.
-            .offset(x: wide && duoCorner.topLeadingInset > 0 ? -duoCorner.topLeadingInset : 0,
-                    y: wide && duoCorner.topLeadingInset > 0 ? 44 : 0)
+            // button right onto the sleeve stack. The
+            // button belongs in the top-left corner
+            // (Jack 2026-12-21, correcting the drop below
+            // the corner): cancel the inset so it sits at
+            // the left edge, top row, as in left rotation;
+            // the right group keeps its corner padding,
+            // layout unchanged.
+            .offset(x: wide && duoCorner.topLeadingInset > 0 ? -duoCorner.topLeadingInset : 0)
             Spacer()
             headerToggleButton(symbol: panelState == "lyrics" ? "quote.bubble.fill" : "quote.bubble", label: L.string("lyrics.title"), isSelected: panelState == "lyrics") {
                 withAnimation { panelState = panelState == "lyrics" ? "deck" : "lyrics" }

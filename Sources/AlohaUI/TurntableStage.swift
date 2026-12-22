@@ -600,6 +600,17 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
     /// into the old shape. The scene (and its caption) steps out from that first picture and fades back in once the turn
     /// is over, where the stage has meanwhile slid the deck and the shelf.
     private var drawnPortrait: Bool?
+    /// Seconds after a resume in which a renderer viewport
+    /// that disagrees with the synced aspect keeps the
+    /// stage drawing instead of going still on the
+    /// wrong-shape frame (Jack 2026-12-21: back from
+    /// another app the deck stayed displaced/shrunk —
+    /// the drawable lagged the real bounds, the framing
+    /// was computed for the stale aspect, and the stage
+    /// settled before the viewport caught up). Bounded,
+    /// so a container whose bounds never match the sync
+    /// size cannot keep it drawing for good.
+    private var aspectHold: Float = 0
     private var turnHold: Float = 0
     private var turnFade: Float = 1
     /// The viewer's turn as shown: it follows `orbit` closely.
@@ -776,6 +787,8 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
         turnHold = 0
         turnFade = 1
         reshaping = 0.7
+        aspectHold = 2.0
+        lastAspect = 0
         cameraPosition = nil
         cameraLook = nil
         shelfPlace = nil
@@ -904,6 +917,15 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
             return state
         }
         var inputs = state.inputs
+        // The renderer is drawing a shape the sync does
+        // not agree with (drawable lagging a foreground
+        // return or a turn): keep reshaping and keep
+        // drawing until it catches up, within the hold
+        // window resume() opened — never settle still
+        // on this frame.
+        let aspectMismatch = drawnAspect.map { abs($0 - inputs.aspect) > inputs.aspect * 0.01 } ?? false
+        if aspectMismatch, aspectHold > 0 { reshaping = max(reshaping, 0.7) }
+        aspectHold = max(0, aspectHold - dt)
         if let drawnAspect {
             if abs(drawnAspect - inputs.aspect) <= inputs.aspect * 0.01 {
                 settled = (inputs.aspect, inputs.top, inputs.bottom, inputs.height)
@@ -937,7 +959,7 @@ final class TurntableStage: NSObject, SCNSceneRendererDelegate, @unchecked Senda
             $0.armOut = armOut
         }
         let moving = deckMoves || armMoves || viewMoves || newCovers || state.dragging || state.scroll != state.scrollTarget
-            || turnHold > 0 || turnFade < 1
+            || turnHold > 0 || turnFade < 1 || (aspectMismatch && aspectHold > 0)
         found = moving ? .moving : platterVelocity != 0 ? .spinning : .still
     }
 
@@ -2049,6 +2071,8 @@ final class TurntableStageDirector: ObservableObject {
     private var spare: TurntableStage?
     private var building: (deck: TurntableDeck, task: Task<TurntableStage?, Never>)?
     private var standingBy: Task<Void, Never>?
+    /// The delayed foreground reframes (see `resume`).
+    private var resumeTask: Task<Void, Never>?
     /// Has the view that draws the stage get another stage ready to draw
     /// (shaders, meshes, textures), off the main thread: shown cold, a new
     /// deck's first frame held everything up. Set by the scene view.
@@ -2162,6 +2186,26 @@ final class TurntableStageDirector: ObservableObject {
         // reports .still itself once settled.
         pace = .moving
         stage?.resume()
+        // And again once the window, bounds and drawable
+        // have settled (Jack 2026-12-21: back from
+        // another app it still displaced/shrank most
+        // times): at didBecomeActive the geometry can
+        // still be the snapshot's shape, so the first
+        // reframe frames for that and the stage goes
+        // still before the real shape lands. Two short
+        // repeats reframe at the settled shape; when the
+        // framing was already right they snap to the
+        // same place and nothing visibly moves.
+        resumeTask?.cancel()
+        let resumed = stage
+        resumeTask = Task { [weak self] in
+            for delay in [0.4, 0.6] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, self.stage === resumed else { return }
+                self.pace = .moving
+                resumed?.resume()
+            }
+        }
     }
 
     func sync(_ player: PlayerViewModel, size: CGSize, top: CGFloat, bottom: CGFloat, panel: String) {
@@ -2469,7 +2513,13 @@ final class TurntableSCNView: SCNView {
     /// Forget the pre-background framing and draw
     /// again now, if this skin is showing.
     private func wakeStage() {
-        guard stageActive, window != nil, bounds.width > 0, bounds.height > 0 else { return }
+        guard stageActive, window != nil else { return }
+        // Bounds can still be the snapshot's shape at
+        // didBecomeActive; lay out first so the redraw
+        // frames for the real one.
+        superview?.layoutIfNeeded()
+        layoutIfNeeded()
+        guard bounds.width > 0, bounds.height > 0 else { return }
         (delegate as? TurntableStage)?.resume()
         isPlaying = true
         rendersContinuously = true
