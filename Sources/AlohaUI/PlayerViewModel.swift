@@ -3432,8 +3432,24 @@ public final class PlayerViewModel {
         // checked before any channel lookup. The queue stays the
         // whole table, so the next song takes the same branch.
         if let selection = localSelection(for: track) {
-            startLocalFile(selection: selection, track: track, resumePosition: resumePosition, run: run)
-            return
+            // Coda downloadFilter (PlayerService.swift
+            // :2694-2705): online a downloaded copy plays
+            // first only when it meets the 音源优选 tier;
+            // below it the sources are asked (a 母带 slider
+            // over a Hi-Res download never resolved at all
+            // before). Offline any copy plays. A failed
+            // resolve falls back to the file in the catches
+            // below.
+            let settings = settingsStore?.settings ?? PluginSettings()
+            let wanted = SongCacheQuality.tier(
+                forRequested: effectiveQualityPreference(settings).requested)
+            let served = SongCacheQuality.tier(
+                forFormat: selection.probe.probeResult()?.format)
+            if !MusicNetworkPath.shared.connected
+                || SongCacheQuality.serves(served, wanted) {
+                startLocalFile(selection: selection, track: track, resumePosition: resumePosition, run: run)
+                return
+            }
         }
         // Song cache (Coda cache-first): a complete cached
         // copy at a serving quality plays locally, no resolve.
@@ -3634,6 +3650,10 @@ public final class PlayerViewModel {
             // counting/advance itself lives in `notePlayFailure`
             // (1.0.85), shared with `handleItemFailed`.
             guard playGeneration == run else { return }
+            if let selection = localSelection(for: track) {
+                startLocalFile(selection: selection, track: track, resumePosition: resumePosition, run: run)
+                return
+            }
             errorKey = error.localizationKey
             log("Play failed: \(error)")
             await notePlayFailure(run: run)
@@ -3660,6 +3680,10 @@ public final class PlayerViewModel {
                 guard playGeneration == run, !Task.isCancelled else { return }
                 notice = nil
                 await playCurrent(resumePosition: resumePosition, budgetRetriesUsed: budgetRetriesUsed + 1)
+                return
+            }
+            if let selection = localSelection(for: track) {
+                startLocalFile(selection: selection, track: track, resumePosition: resumePosition, run: run)
                 return
             }
             // A detail-carrying error shows its detail (HTTP
@@ -3745,8 +3769,8 @@ public final class PlayerViewModel {
             url: stream.url, headers: stream.headers, track: track,
             requestedQuality: SongCacheQuality.tier(
                 forRequested: effectiveQualityPreference(settings).requested),
-            servedQuality: SongCacheQuality.tier(forFormat: resolved.probe?.format)
-                ?? SongCacheQuality.tier(forClaim: stream.claimedQuality),
+            servedQuality: SongCacheQuality.tier(
+                format: resolved.probe?.format, claim: stream.claimedQuality),
             source: stream.upstream)
             ?? AVPlayerItem(asset: asset)
         // (1.0.86) Watch this item's status and arm the
@@ -3875,7 +3899,12 @@ public final class PlayerViewModel {
     /// network that has no stored stop yet (migration only;
     /// nothing reads the removed setting afterwards).
     var migratedExpectedQualityLevel: AlohaExpectedQualityLevel {
-        .level(for: settingsStore?.settings.audioQuality ?? .losslessFirst)
+        // The removed 音质 tier no longer seeds anything
+        // (Jack 2026-12-21: 音源优选是否被之前的音质写死).
+        // A network with no stored stop shows/asks 无损
+        // until its slider is moved; after that the stored
+        // slider alone decides.
+        .lossless
     }
 
     /// Write one network's slider stop only; the other
@@ -3931,6 +3960,12 @@ public final class PlayerViewModel {
     func setExpectedQuality(_ level: AlohaExpectedQualityLevel, metered: Bool) {
         materializeOtherExpectedQualitySlider(thanMetered: metered)
         writeExpectedQualitySlider(level, metered: metered)
+        // Anything already resolved for the next song was
+        // asked at the old stop; keeping it would play the
+        // old tier under the new slider (Jack 2026-12-21:
+        // 音源优选没有用到).
+        dropPrepared()
+        dropIncoming()
     }
 
     /// 下载音质 (Coda SettingsManager.swift:359-368):
@@ -4416,20 +4451,13 @@ public final class PlayerViewModel {
         // same plugin/song, played 母带 (Jack 2026-12-21).
         // Callers pass preferSpatialAudio to the resolver
         // beside this preference.
-        if let active = activeExpectedQuality { return active.preference }
-        let migrated = AlohaExpectedQualityLevel.level(for: settings.audioQuality)
-        if settingsStore != nil {
-            // Seed both networks once, as Coda's init does;
-            // a transient default settings value (no store)
-            // must not pin the sliders.
-            if expectedQuality(metered: false) == nil {
-                writeExpectedQualitySlider(migrated, metered: false)
-            }
-            if expectedQuality(metered: true) == nil {
-                writeExpectedQualitySlider(migrated, metered: true)
-            }
-        }
-        return migrated.preference
+        _ = settings
+        // 音源优选 only: the removed 音质 tier
+        // (settings.audioQuality) is never read here, not
+        // even to seed a network with no stored stop
+        // (Jack 2026-12-21). Unstored = 无损, the stop
+        // both sliders show until moved.
+        return (activeExpectedQuality ?? .lossless).preference
     }
 
     /// The playing stream's actual tier for the quality badge:
@@ -4485,6 +4513,26 @@ public final class PlayerViewModel {
             // switch owns it now (Yingxia's guard order).
             guard !Task.isCancelled, self.currentTrack?.videoId == trackID, self.playGeneration == run else { return }
             self.changingQuality = false
+            // Same file, higher claim: Apple serves 母带 and
+            // Hi-Res from one URL, so the switch found the
+            // playing address again and the old guard kept
+            // the Hi-Res claim/badge/check forever. Take the
+            // new claim; the stream itself need not restart.
+            if let found, found.stream.url == playingStream.url,
+               SongCacheQuality.rank(SongCacheQuality.tier(forClaim: found.stream.claimedQuality))
+                   > SongCacheQuality.rank(SongCacheQuality.tier(forClaim: playingStream.claimedQuality)) {
+                var stream = playingStream
+                stream.claimedQuality = found.stream.claimedQuality
+                currentResolvedStream = stream
+                if let resolved = currentResolved {
+                    currentResolved = ResolvedSource(
+                        stream: stream, candidate: resolved.candidate,
+                        probe: resolved.probe, untried: resolved.untried,
+                        degraded: resolved.degraded)
+                }
+                updateNowPlaying()
+                return
+            }
             guard let found, found.stream.url != playingStream.url,
                   !(preference.wantsLossless && !(found.probe?.format.isLossless ?? false)) else {
                 self.flash(found == nil || preference.wantsLossless
@@ -4523,8 +4571,8 @@ public final class PlayerViewModel {
             url: stream.url, headers: stream.headers, track: track,
             requestedQuality: SongCacheQuality.tier(
                 forRequested: effectiveQualityPreference(settings).requested),
-            servedQuality: SongCacheQuality.tier(forFormat: resolved.probe?.format)
-                ?? SongCacheQuality.tier(forClaim: stream.claimedQuality),
+            servedQuality: SongCacheQuality.tier(
+                format: resolved.probe?.format, claim: stream.claimedQuality),
             source: stream.upstream)
             ?? AVPlayerItem(asset: asset)
         observeItemStatus(item, run: run)
@@ -4952,8 +5000,8 @@ public final class PlayerViewModel {
                 track: next,
                 requestedQuality: SongCacheQuality.tier(
                     forRequested: effectiveQualityPreference(settings).requested),
-                servedQuality: SongCacheQuality.tier(forFormat: source.probe?.format)
-                    ?? SongCacheQuality.tier(forClaim: source.stream.claimedQuality),
+                servedQuality: SongCacheQuality.tier(
+                    format: source.probe?.format, claim: source.stream.claimedQuality),
                 source: source.stream.upstream)
                 ?? AVPlayerItem(asset: asset)
             url = source.stream.url

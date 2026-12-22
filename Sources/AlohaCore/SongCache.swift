@@ -158,6 +158,16 @@ public enum SongCacheQuality {
     /// over the claim wherever both exist: the codec and bitrate
     /// come from the file itself, never from what a provider
     /// claimed (MusicProbe.swift).
+    /// The tier a served stream records: a 母带 claim wins
+    /// over the probed format, which only ever reads
+    /// Hi-Res (24 bit) for a master file — recording
+    /// "hires" meant the cache never served a 母带 ask
+    /// and the local row capped at Hi-Res.
+    public static func tier(format: MusicAudioFormat?, claim: String?) -> String? {
+        if tier(forClaim: claim) == "jymaster" { return "jymaster" }
+        return tier(forFormat: format) ?? tier(forClaim: claim)
+    }
+
     public static func tier(forFormat format: MusicAudioFormat?) -> String? {
         guard let format, format.codec != .unknown else { return nil }
         if format.isLossless {

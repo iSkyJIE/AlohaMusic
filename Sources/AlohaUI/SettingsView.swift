@@ -1299,8 +1299,7 @@ struct SettingsView: View {
         if let level = sourcePickerPlayer?.activeExpectedQuality {
             return level.title
         }
-        return AlohaExpectedQualityLevel
-            .level(for: settingsStore.settings.audioQuality).title
+        return AlohaExpectedQualityLevel.lossless.title
     }
 
     /// "Sound" (1.0.106, Yingxia `MusicSettingsView` sound row,
