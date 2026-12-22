@@ -1353,7 +1353,7 @@ public actor SourceResolver {
             // flat 8 s cap cut it off and title matching won
             // (Jack 2026-12-20). It gets the selection budget.
             let cap = candidate.provider == "plugin:youtube" ? timeout : min(8, timeout)
-            let stream = try await MusicTimeout.withTimeout(cap) {
+            var stream = try await MusicTimeout.withTimeout(cap) {
                 try await provider.resolve(candidate.songID, platform: candidate.platform, track: track, quality: quality, key: key)
             }
             // The channel answered: that is a success for its
@@ -1371,7 +1371,6 @@ public actor SourceResolver {
             // never fired, and the badge/current row showed
             // Hi-Res with 母带 only marked 最佳 (Jack
             // 2026-12-21). Relabel before ranking/badge.
-            var stream = stream
             if quality == .jymaster, probe.format.isLossless {
                 let claim = (stream.claimedQuality ?? "").lowercased()
                 if claim.contains("hires") || claim.contains("hi-res")
