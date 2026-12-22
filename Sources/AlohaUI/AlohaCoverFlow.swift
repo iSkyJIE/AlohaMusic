@@ -816,25 +816,57 @@ private final class AlohaTabAccessoryGlassSync {
         return view is UIWindow ? nil : view
     }
 
-    /// The visible tab form to probe: the tab bar
-    /// when it is showing, else the sidebar that
-    /// replaced it (private class, matched by name),
-    /// else the tab bar anyway.
+    /// The visible tab form to probe. Jack 2026-12-21
+    /// (still white on a light page, sidebar icons
+    /// black): in sidebar form `isTabBarHidden` stays
+    /// false and the tab bar view stays in the window,
+    /// so the old "tab bar first" order probed the
+    /// off-screen bar — whose titles/icons keep the
+    /// dark-container white — and never reached the
+    /// sidebar. Probe whichever form is actually on
+    /// screen, sidebar first; a form counts only when
+    /// it holds plain candidates to read.
     private static func probeRoot(of tabs: UITabBarController) -> UIView {
-        if !tabs.isTabBarHidden, tabs.tabBar.window != nil { return tabs.tabBar }
-        if let sidebar = sidebar(in: tabs.view) { return sidebar }
+        let sidebars = sidebars(in: tabs.view).filter { isOnScreen($0) }
+        if let sidebar = sidebars
+            .filter({ !plainTitles(in: $0).isEmpty || !plainIcons(in: $0).isEmpty })
+            .min(by: { $0.bounds.width * $0.bounds.height
+                        < $1.bounds.width * $1.bounds.height }) {
+            return sidebar
+        }
+        if !tabs.isTabBarHidden, isOnScreen(tabs.tabBar) { return tabs.tabBar }
+        if let sidebar = sidebars.first { return sidebar }
         return tabs.tabBar
     }
 
-    private static func sidebar(in view: UIView) -> UIView? {
+    /// Sidebar-form views (private class, matched by
+    /// name) anywhere under the tab controller.
+    private static func sidebars(in view: UIView) -> [UIView] {
+        var found: [UIView] = []
         for child in view.subviews where !child.isHidden && child.alpha > 0.01 {
             if String(describing: type(of: child)).localizedCaseInsensitiveContains("sidebar"),
-               child.window != nil, child.bounds.width > 0, child.bounds.height > 0 {
-                return child
+               child.bounds.width > 0, child.bounds.height > 0 {
+                found.append(child)
             }
-            if let found = sidebar(in: child) { return found }
+            found += sidebars(in: child)
         }
-        return nil
+        return found
+    }
+
+    /// Really showing: in a window, no hidden/faded
+    /// ancestor, and its frame intersects the window.
+    /// The replaced tab bar/sidebar fails the last
+    /// test even though it never leaves the hierarchy.
+    private static func isOnScreen(_ view: UIView) -> Bool {
+        guard let window = view.window, view.bounds.width > 0,
+              view.bounds.height > 0 else { return false }
+        var ancestor: UIView? = view
+        while let current = ancestor {
+            if current.isHidden || current.alpha <= 0.01 { return false }
+            ancestor = current.superview
+        }
+        return view.convert(view.bounds, to: window)
+            .intersects(window.bounds)
     }
 
     private static func medianGray(_ grays: [CGFloat]) -> CGFloat? {
@@ -857,7 +889,7 @@ private final class AlohaTabAccessoryGlassSync {
     }
 
     private static func isPlainTitle(_ label: UILabel) -> Bool {
-        label.window != nil && !label.isHidden && label.text?.isEmpty == false && gray(of: label) != nil
+        isOnScreen(label) && label.text?.isEmpty == false && gray(of: label) != nil
     }
 
     /// An unselected tab icon: a small templated image
@@ -882,7 +914,7 @@ private final class AlohaTabAccessoryGlassSync {
         // icon size — not a glass highlight or badge
         // backdrop that happens to be small and gray.
         guard let picture = image.image else { return false }
-        return image.window != nil && !image.isHidden
+        return isOnScreen(image)
             && (picture.isSymbolImage || picture.renderingMode == .alwaysTemplate)
             && image.bounds.width >= 12 && image.bounds.width <= 40
             && image.bounds.height >= 12 && image.bounds.height <= 40
