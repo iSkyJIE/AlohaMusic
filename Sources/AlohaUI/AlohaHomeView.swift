@@ -174,6 +174,15 @@ final class AlohaViewModel: ObservableObject {
     /// An artist name pushed from "View Artist": the artist page
     /// looks the artist up itself.
     @Published var artistDestination: String?
+    /// A browse route pushed from a song menu's 查看专辑/
+    /// 查看歌手 row: Coda's menu rows are Buttons calling
+    /// `openDestination` (TrackList.swift:600-608), because
+    /// a NavigationLink inside a contextMenu is not a menu
+    /// item and SwiftUI drops it — the rows never appeared
+    /// on 探索 charts (Jack 2026-12-22: 完全没修改过).
+    /// Same shape as `albumDestination` above: the stack
+    /// roots own the destination, any page can set it.
+    @Published var browseDestination: AlohaBrowseRoute?
     /// A track pushed from Now Playing's "more" menu
     /// ("Add to Playlist"): the root view presents the
     /// add-to-playlist sheet for it.
@@ -2095,7 +2104,15 @@ struct AlohaHomeView: View {
             // DestinationsModifier, Navigation.swift:195-203):
             // the plugin reaches them through this stack, and
             // rotation must restore the subpage, not the home.
+            // App home tab is not a tabStack, so it needs the
+            // browse registration itself — value links and
+            // menu-pushed browseDestination alike; the plugin
+            // form avoids a second registration in its stack.
+            #if ALOHA_APP
+            .alohaBrowseDestinations(viewModel: viewModel)
+            #else
             .alohaBrowseDestinationsInPlugin(viewModel: viewModel)
+            #endif
             .alohaHomeDestinations(viewModel: viewModel, path: pathBinding)
             #if !ALOHA_APP
             // Section destinations at the stack root, as

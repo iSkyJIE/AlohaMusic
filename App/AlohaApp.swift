@@ -1061,7 +1061,20 @@ private struct AlohaMainNavigation: View {
         }
         .musicPlaylistPrompts(viewModel: viewModel)
         .sheet(item: $viewModel.addToPlaylistTrack) { track in
-            AddToPlaylistSheet(track: track, viewModel: viewModel)
+            // Same branch as the home root (AlohaHomeView):
+            // 沉浸 收藏… opens Coda's AddToPlaylistSheet
+            // (TrackList.swift:558-561, 1084-1112), 默认
+            // Yingxia's. This tabStack sheet is the one
+            // 探索/推荐/音乐库 menus actually present from,
+            // so without the branch they opened the Yingxia
+            // sheet in 沉浸 too (Jack 2026-12-22).
+            if miniBarStyle == .coda {
+                AlohaCodaAddToPlaylistSheet(
+                    track: track, viewModel: viewModel,
+                    accent: viewModel.settingsStore.settings.themeAccent)
+            } else {
+                AddToPlaylistSheet(track: track, viewModel: viewModel)
+            }
         }
     }
 }

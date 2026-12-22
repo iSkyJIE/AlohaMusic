@@ -2053,6 +2053,44 @@ struct AlohaPluginSongRow: View {
     }
 }
 
+/// Coda `musicShareURL` (Track.swift:199-207) for a plugin
+/// song, by provider: QQ mid, NetEase/Kuwo id, Kugou hash,
+/// Qishui track id, Bodian's Kuwo-catalog music id. The
+/// host-track builder only knew qq/netease/kuwo catalog
+/// ids, so 分享 never appeared for kugou/qishui/bodian
+/// chart songs (Jack 2026-12-22).
+func alohaPluginShareURL(_ song: AlohaPluginSong) -> URL? {
+    func encoded(_ id: String?) -> String? {
+        guard let id else { return nil }
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return trimmed.addingPercentEncoding(
+            withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_")))
+    }
+    switch song.provider {
+    case "qq", "aloha-qq":
+        guard let id = encoded(song.data["qqMid"]?.string ?? song.id) else { return nil }
+        return URL(string: "https://y.qq.com/n/ryqq/songDetail/\(id)")
+    case "netease", "aloha-netease":
+        guard let id = encoded(song.id) else { return nil }
+        return URL(string: "https://music.163.com/#/song?id=\(id)")
+    case "kuwo", "aloha-kuwo", "bodian":
+        guard let id = encoded(song.id) else { return nil }
+        return URL(string: "https://www.kuwo.cn/play_detail/\(id)")
+    case "kugou":
+        guard let id = encoded(song.data["kugouHash"]?.string ?? song.id) else { return nil }
+        return URL(string: "https://www.kugou.com/song/#hash=\(id)")
+    case "qishui":
+        guard let id = encoded(song.data["qishui"]?["trackID"]?.string ?? song.id) else { return nil }
+        return URL(string: "https://music.douyin.com/qishui/share/track?track_id=\(id)")
+    case "youtube":
+        guard let id = encoded(song.id) else { return nil }
+        return URL(string: "https://www.youtube.com/watch?v=\(id)")
+    default:
+        return NowPlayingMoreMenu.shareURL(for: song.playlistTrack)
+    }
+}
+
 /// Song long-press menu, whole-page port of Coda TrackRow
 /// `contextMenuItems` (TrackList.swift:545-622, attached at
 /// :288 on every MusicTrackPanel row — 推荐 songs
@@ -2101,7 +2139,7 @@ struct AlohaPluginSongMenu: View {
 
     /// Coda `musicShareURL` (Track.swift:199-207) via Aloha's
     /// own share-URL builder (NowPlayingView.swift:2499, NowPlayingMoreMenu).
-    private var shareURL: URL? { NowPlayingMoreMenu.shareURL(for: song.playlistTrack) }
+    private var shareURL: URL? { alohaPluginShareURL(song) }
 
     var body: some View {
         Button(L.string("player.play")) {
@@ -2129,17 +2167,41 @@ struct AlohaPluginSongMenu: View {
         // to Coda's literal NetEase link when no public page
         // is known for the provider.
         Divider()
+        // Buttons, not NavigationLinks: a NavigationLink
+        // inside a contextMenu is dropped by SwiftUI, so
+        // 查看专辑/查看歌手 never appeared however complete
+        // the credits were (Jack 2026-12-22). Coda's rows
+        // are Buttons calling openDestination
+        // (TrackList.swift:600-608); here they set
+        // `browseDestination`, as albumDestination works.
+        // A song whose plugin gave names but no credit ids
+        // still gets the rows, opening the host album/
+        // artist lookup by name (AlohaHostSongMenu's way).
         if let album {
-            NavigationLink(value: AlohaBrowseRoute.album(
-                album, provider: song.provider, current: current)) {
-                Text(L.string("collection.viewAlbum"))
+            Button(L.string("collection.viewAlbum")) {
+                viewModel.browseDestination = .album(
+                    album, provider: song.provider, current: current)
+            }
+        } else if !song.album.isEmpty {
+            Button(L.string("collection.viewAlbum")) {
+                Task { await viewModel.openAlbum(for: song.playlistTrack) }
             }
         }
-        ForEach(artists) { artist in
-            NavigationLink(value: AlohaBrowseRoute.artist(
-                artist, provider: song.provider)) {
-                Text(String(format: L.string("coda.songMenu.viewArtist"),
-                            AlohaContentText.display(artist.name)))
+        if artists.isEmpty {
+            ForEach(song.artists.components(separatedBy: " / ")
+                        .filter { !$0.isEmpty }.prefix(3), id: \.self) { name in
+                Button(String(format: L.string("coda.songMenu.viewArtist"),
+                              AlohaContentText.display(name))) {
+                    viewModel.artistDestination = name
+                }
+            }
+        } else {
+            ForEach(artists) { artist in
+                Button(String(format: L.string("coda.songMenu.viewArtist"),
+                              AlohaContentText.display(artist.name))) {
+                    viewModel.browseDestination = .artist(
+                        artist, provider: song.provider)
+                }
             }
         }
         Divider()
@@ -2544,6 +2606,18 @@ extension View {
     func alohaBrowseDestinations(viewModel: AlohaViewModel) -> some View {
         navigationDestination(for: AlohaBrowseRoute.self) { route in
             AlohaBrowseDestination(route: route, viewModel: viewModel)
+        }
+        // Menu-pushed routes (查看专辑/查看歌手 Buttons set
+        // `browseDestination`), the albumDestination shape:
+        // mounted on every stack root, the showing stack
+        // pushes it.
+        .navigationDestination(isPresented: Binding(
+            get: { viewModel.browseDestination != nil },
+            set: { if !$0 { viewModel.browseDestination = nil } }
+        )) {
+            if let route = viewModel.browseDestination {
+                AlohaBrowseDestination(route: route, viewModel: viewModel)
+            }
         }
     }
 
@@ -4515,7 +4589,8 @@ struct AlohaExploreSongMenu: View {
         }.prefix(3).map { $0 }
     }
     private var shareURL: URL? {
-        hit.queueTrack.flatMap { NowPlayingMoreMenu.shareURL(for: $0) }
+        if let song = pluginSong { return alohaPluginShareURL(song) }
+        return hit.queueTrack.flatMap { NowPlayingMoreMenu.shareURL(for: $0) }
     }
 
     var body: some View {
@@ -4552,22 +4627,39 @@ struct AlohaExploreSongMenu: View {
             // (TrackList.swift:601-622), as in
             // AlohaPluginSongMenu above.
             Divider()
+            // Buttons setting browseDestination, as in
+            // AlohaPluginSongMenu above: NavigationLink
+            // rows are dropped inside a contextMenu.
             if let album, let song = pluginSong {
-                NavigationLink(value: AlohaBrowseRoute.album(
-                    album, provider: song.provider, current: current)) {
-                    Text(L.string("collection.viewAlbum"))
+                Button(L.string("collection.viewAlbum")) {
+                    viewModel.browseDestination = .album(
+                        album, provider: song.provider, current: current)
+                }
+            } else if let song = pluginSong, !song.album.isEmpty {
+                Button(L.string("collection.viewAlbum")) {
+                    Task { await viewModel.openAlbum(for: song.playlistTrack) }
                 }
             }
             if let appleAlbum = hit.appleAlbum {
-                NavigationLink(value: AlohaBrowseRoute.appleAlbum(appleAlbum)) {
-                    Text(L.string("collection.viewAlbum"))
+                Button(L.string("collection.viewAlbum")) {
+                    viewModel.browseDestination = .appleAlbum(appleAlbum)
                 }
             }
-            ForEach(artists) { artist in
-                NavigationLink(value: AlohaBrowseRoute.artist(
-                    artist, provider: pluginSong?.provider ?? artist.provider)) {
-                    Text(String(format: L.string("coda.songMenu.viewArtist"),
-                                 AlohaContentText.display(artist.name)))
+            if artists.isEmpty, let song = pluginSong {
+                ForEach(song.artists.components(separatedBy: " / ")
+                            .filter { !$0.isEmpty }.prefix(3), id: \.self) { name in
+                    Button(String(format: L.string("coda.songMenu.viewArtist"),
+                                  AlohaContentText.display(name))) {
+                        viewModel.artistDestination = name
+                    }
+                }
+            } else {
+                ForEach(artists) { artist in
+                    Button(String(format: L.string("coda.songMenu.viewArtist"),
+                                  AlohaContentText.display(artist.name))) {
+                        viewModel.browseDestination = .artist(
+                            artist, provider: pluginSong?.provider ?? artist.provider)
+                    }
                 }
             }
         }
