@@ -689,6 +689,16 @@ private final class AlohaTabAccessoryGlassSync {
     private weak var tabs: UITabBarController?
     private var locate: (() -> UITabBarController?)?
     private weak var label: UILabel?
+    /// Jack 2026-12-21: with tab labels off (or the bar
+    /// minimized to icons) there is no title label to
+    /// read, refresh returned early and the ink stayed
+    /// at its last colour — white from a dark page,
+    /// stuck on the light glass of the next. Coda
+    /// always shows titles, so it never meets this;
+    /// Aloha falls back to an unselected icon's tint,
+    /// which switches with the titles.
+    private weak var icon: UIImageView?
+    private weak var registered: UIView?
     private var registration: (any UITraitChangeRegistration)?
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -743,14 +753,26 @@ private final class AlohaTabAccessoryGlassSync {
         if tabs == nil { tabs = locate?() }
         guard let tabs, !tabs.isTabBarHidden, tabs.tabBar.window != nil else { return }
         if label.map({ !Self.isPlainTitle($0) }) ?? true {
-            guard let found = Self.plainTitle(in: tabs.tabBar) else { return }
-            if let label, let registration { label.unregisterForTraitChanges(registration) }
-            label = found
-            registration = found.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UILabel, _) in
+            label = Self.plainTitle(in: tabs.tabBar)
+        }
+        if label == nil, icon.map({ !Self.isPlainIcon($0) }) ?? true {
+            icon = Self.plainIcon(in: tabs.tabBar)
+        }
+        let probe: UIView? = label ?? icon
+        if probe !== registered {
+            if let registered, let registration {
+                registered.unregisterForTraitChanges(registration)
+            }
+            registration = probe?.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIView, _) in
                 self?.refresh()
             }
+            registered = probe
         }
-        guard let label, let white = Self.gray(of: label) else { return }
+        let white: CGFloat?
+        if let label { white = Self.gray(of: label) }
+        else if let icon { white = Self.gray(of: icon) }
+        else { white = nil }
+        guard let white else { return }
         let isLight = white > 0.5
         let ink = AlohaTabBarInk.shared
         if ink.isLight != isLight {
@@ -790,12 +812,39 @@ private final class AlohaTabAccessoryGlassSync {
         label.window != nil && !label.isHidden && label.text?.isEmpty == false && gray(of: label) != nil
     }
 
+    /// An unselected tab icon: a small templated image
+    /// whose tint is a plain gray (the selected icon
+    /// carries the accent and is skipped, as the
+    /// selected title is).
+    private static func plainIcon(in view: UIView) -> UIImageView? {
+        for child in view.subviews where !child.isHidden {
+            if let image = child as? UIImageView, isPlainIcon(image) { return image }
+            if let found = plainIcon(in: child) { return found }
+        }
+        return nil
+    }
+
+    private static func isPlainIcon(_ image: UIImageView) -> Bool {
+        image.window != nil && !image.isHidden && image.image != nil
+            && image.bounds.width <= 40 && image.bounds.height <= 40
+            && gray(of: image) != nil
+    }
+
     /// How light the title is drawn, or nil for the
     /// selected one in the accent colour.
     private static func gray(of label: UILabel) -> CGFloat? {
+        gray(of: label.textColor, in: label)
+    }
+
+    private static func gray(of icon: UIImageView) -> CGFloat? {
+        gray(of: icon.tintColor, in: icon, minAlpha: 0.5)
+    }
+
+    private static func gray(of color: UIColor?, in view: UIView, minAlpha: CGFloat = 0) -> CGFloat? {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        guard let color = label.textColor?.resolvedColor(with: label.traitCollection),
+        guard let color = color?.resolvedColor(with: view.traitCollection),
               color.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
+              alpha > minAlpha,
               max(red, green, blue) - min(red, green, blue) < 0.12 else { return nil }
         return (red + green + blue) / 3
     }
