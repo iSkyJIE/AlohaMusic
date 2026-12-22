@@ -523,15 +523,22 @@ struct MusicCollectionView: View {
                         // (`App/MusicView.swift:636-645`, as the
                         // search page does).
                         MusicTrackRow(track: track, viewModel: viewModel, index: index, picker: picker, pickable: displayedTracks,
-                                      menuContent: AnyView(MusicDownloadTrackMenu(
-                                          track: track,
-                                          viewModel: viewModel,
-                                          player: player,
-                                          downloadsStore: downloadsStore,
-                                          play: { playTracks(from: index, in: displayedTracks) },
-                                          remove: { removeDownload(track) },
-                                          share: { share(track) }
-                                      )),
+                                      // 沉浸 专辑/歌单 detail rows take
+                                      // the Coda song menu; 默认 keeps
+                                      // Yingxia's (Jack 2026-12-22).
+                                      menuContent: immersive
+                                          ? AnyView(AlohaHostSongMenu(
+                                              track: track, viewModel: viewModel,
+                                              play: { playTracks(from: index, in: displayedTracks) }))
+                                          : AnyView(MusicDownloadTrackMenu(
+                                              track: track,
+                                              viewModel: viewModel,
+                                              player: player,
+                                              downloadsStore: downloadsStore,
+                                              play: { playTracks(from: index, in: displayedTracks) },
+                                              remove: { removeDownload(track) },
+                                              share: { share(track) }
+                                          )),
                                       codaDetail: immersive,
                                       codaDivider: index + 1 < displayedTracks.count) {
                             playTracks(from: index, in: displayedTracks)

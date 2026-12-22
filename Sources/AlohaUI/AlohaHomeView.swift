@@ -4457,8 +4457,24 @@ private struct TrackRowMenu: View {
     let play: () -> Void
     var removeFromHistory: (() -> Void)?
     var removeFromPlaylist: (() -> Void)?
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
 
     var body: some View {
+        // 沉浸: the Coda song menu, removes in Coda's
+        // position; 默认: Yingxia's menu below, untouched
+        // (Jack 2026-12-22).
+        if miniBarStyle == .coda {
+            AlohaHostSongMenu(track: track, viewModel: viewModel,
+                              play: play,
+                              removeFromHistory: removeFromHistory,
+                              removeFromPlaylist: removeFromPlaylist)
+        } else {
+            yingxiaMenu
+        }
+    }
+
+    @ViewBuilder
+    private var yingxiaMenu: some View {
         Button {
             Task { await viewModel.toggleLike(track: track) }
         } label: {

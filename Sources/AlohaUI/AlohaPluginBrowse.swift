@@ -2113,35 +2113,109 @@ struct AlohaPluginSongMenu: View {
         }
         Button(L.string("search.playNext")) {
             AlohaPluginSongRegistry.shared.remember([song])
-            viewModel.player.enqueue(tracks: [song.playlistTrack])
+            viewModel.player.playNext(track: song.playlistTrack)
         }
         Divider()
         Button(L.string("coda.songMenu.collect")) {
             AlohaPluginSongRegistry.shared.remember([song])
             viewModel.addToPlaylistTrack = song.playlistTrack
         }
-        if album != nil || !artists.isEmpty {
-            Divider()
-            if let album {
-                NavigationLink(value: AlohaBrowseRoute.album(
-                    album, provider: song.provider, current: current)) {
-                    Text(L.string("collection.viewAlbum"))
-                }
-            }
-            ForEach(artists) { artist in
-                NavigationLink(value: AlohaBrowseRoute.artist(
-                    artist, provider: song.provider)) {
-                    Text(String(format: L.string("coda.songMenu.viewArtist"),
-                                AlohaContentText.display(artist.name)))
-                }
+        // Coda's two Dividers and 复制链接 are unconditional
+        // (TrackList.swift:601-622): the album/artist section
+        // may be empty and 分享 needs a share URL, but the
+        // separators and copy row always show — gating them
+        // on credits/shareURL shrank the menu to four rows
+        // on 探索 charts (Jack 2026-12-22). Copy falls back
+        // to Coda's literal NetEase link when no public page
+        // is known for the provider.
+        Divider()
+        if let album {
+            NavigationLink(value: AlohaBrowseRoute.album(
+                album, provider: song.provider, current: current)) {
+                Text(L.string("collection.viewAlbum"))
             }
         }
-        if let shareURL {
-            Divider()
-            Button(L.string("coda.songMenu.copyLink")) {
-                UIPasteboard.general.string = shareURL.absoluteString
-                AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
+        ForEach(artists) { artist in
+            NavigationLink(value: AlohaBrowseRoute.artist(
+                artist, provider: song.provider)) {
+                Text(String(format: L.string("coda.songMenu.viewArtist"),
+                            AlohaContentText.display(artist.name)))
             }
+        }
+        Divider()
+        Button(L.string("coda.songMenu.copyLink")) {
+            UIPasteboard.general.string = shareURL?.absoluteString
+                ?? "https://music.163.com/#/song?id=\(song.id)"
+            AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
+        }
+        if let shareURL {
+            ShareLink(item: shareURL) { Text(L.string("coda.share")) }
+        }
+    }
+}
+
+/// The same Coda song menu (TrackList.swift:545-622) over a
+/// host `PlaylistTrack` — 专辑/歌单 detail, 收藏, 最近播放,
+/// 歌手 and 我的歌单 rows in 沉浸 style, which kept the
+/// Yingxia icon menu (like / enqueue / MV / download-last)
+/// while the page around them was Coda (Jack 2026-12-22:
+/// 探索页还有音乐页、专辑页歌单页一起对齐). Plain text,
+/// Coda order: 播放 / 缓存 / 下一首播放 / Divider / 收藏… /
+/// destructive removes (Coda 从云盘/歌单中删除 position) /
+/// Divider / 查看专辑 / 查看歌手：… / Divider / 复制链接 /
+/// 分享. 默认 style keeps the Yingxia menus untouched.
+/// Gaps stated: 查看歌手 opens Aloha's host artist page by
+/// name (host tracks carry no artist id); 查看专辑 shows
+/// when the track names an album, as Coda shows it when
+/// `track.album.id != 0`.
+struct AlohaHostSongMenu: View {
+    let track: PlaylistTrack
+    @ObservedObject var viewModel: AlohaViewModel
+    let play: () -> Void
+    var removeFromHistory: (() -> Void)? = nil
+    var removeFromPlaylist: (() -> Void)? = nil
+
+    private var shareURL: URL? { NowPlayingMoreMenu.shareURL(for: track) }
+
+    var body: some View {
+        Button(L.string("player.play")) { play() }
+        Button(L.string("collection.download")) {
+            Task { await viewModel.player.download(track: track) }
+        }
+        Button(L.string("search.playNext")) {
+            viewModel.player.playNext(track: track)
+        }
+        Divider()
+        Button(L.string("coda.songMenu.collect")) {
+            viewModel.addToPlaylistTrack = track
+        }
+        if let removeFromHistory {
+            Button(L.string("history.removeFromHistory"),
+                   role: .destructive, action: removeFromHistory)
+        }
+        if let removeFromPlaylist {
+            Button(L.string("tracklist.removeFromPlaylist"),
+                   role: .destructive, action: removeFromPlaylist)
+        }
+        Divider()
+        if MusicAlbumLookup.canLook(track) || !(track.album ?? "").isEmpty {
+            Button(L.string("collection.viewAlbum")) {
+                Task { await viewModel.openAlbum(for: track) }
+            }
+        }
+        if let artist = track.displayArtist {
+            Button(String(format: L.string("coda.songMenu.viewArtist"),
+                          AlohaContentText.display(artist))) {
+                viewModel.artistDestination = artist
+            }
+        }
+        Divider()
+        Button(L.string("coda.songMenu.copyLink")) {
+            UIPasteboard.general.string = shareURL?.absoluteString
+                ?? "https://music.163.com/#/song?id=\(track.videoId)"
+            AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
+        }
+        if let shareURL {
             ShareLink(item: shareURL) { Text(L.string("coda.share")) }
         }
     }
@@ -4445,7 +4519,7 @@ struct AlohaExploreSongMenu: View {
                     AlohaPluginSongRegistry.shared.remember([song])
                 }
                 if let track = hit.queueTrack {
-                    viewModel.player.enqueue(tracks: [track])
+                    viewModel.player.playNext(track: track)
                 }
             }
             Divider()
@@ -4456,8 +4530,11 @@ struct AlohaExploreSongMenu: View {
                 viewModel.addToPlaylistTrack = hit.queueTrack
             }
         }
-        if album != nil || !artists.isEmpty || hit.appleAlbum != nil {
-            if hit.queueTrack != nil { Divider() }
+        if hit.queueTrack != nil {
+            // Coda's separators/copy row are unconditional
+            // (TrackList.swift:601-622), as in
+            // AlohaPluginSongMenu above.
+            Divider()
             if let album, let song = pluginSong {
                 NavigationLink(value: AlohaBrowseRoute.album(
                     album, provider: song.provider, current: current)) {
@@ -4477,13 +4554,16 @@ struct AlohaExploreSongMenu: View {
                 }
             }
         }
-        if let shareURL {
+        if hit.queueTrack != nil {
             Divider()
             Button(L.string("coda.songMenu.copyLink")) {
-                UIPasteboard.general.string = shareURL.absoluteString
+                UIPasteboard.general.string = shareURL?.absoluteString
+                    ?? "https://music.163.com/#/song?id=\(hit.queueTrack?.videoId ?? "")"
                 AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
             }
-            ShareLink(item: shareURL) { Text(L.string("coda.share")) }
+            if let shareURL {
+                ShareLink(item: shareURL) { Text(L.string("coda.share")) }
+            }
         }
     }
 }
@@ -9382,6 +9462,16 @@ struct AlohaPluginHomeShelves: View {
                                 alohaPlayPluginSongs(songs, at: index, title: block.title, viewModel: viewModel)
                             } label: { AlohaPluginSongRow(song: song, rank: index + 1, accent: viewModel.settingsStore.settings.themeAccent, isCurrent: viewModel.player.currentTrack?.videoId == song.playlistTrack.videoId, isPlaying: viewModel.player.isPlaying) }
                             .buttonStyle(.plain)
+                            // 音乐 page plugin shelves had no
+                            // long-press menu at all (Jack
+                            // 2026-12-22); same Coda menu as
+                            // 推荐/探索 rows.
+                            .contextMenu {
+                                AlohaPluginSongMenu(song: song, songs: songs,
+                                                    index: index, title: block.title,
+                                                    viewModel: viewModel,
+                                                    current: .recommend)
+                            }
                         }
                     }
                 }
