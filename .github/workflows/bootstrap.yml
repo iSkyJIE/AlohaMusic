@@ -1,0 +1,23 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: [miniwhite3-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - run: |
+          unzip -o miniwhite3-bootstrap.zip
+          rm -f miniwhite3-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m MiniWhite3
+          git push origin dev
