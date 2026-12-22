@@ -557,8 +557,9 @@ struct NowPlayingView: View {
         // half = (width - 44 handle) / 2, left leading
         // margin 24 matching the right trailing margin,
         // controls span half - 32 (24 margin + 8 to the
-        // divider), panel takes the rest; top 29
-        // (8 + 5 handle + 16), bottom 8. The cover is
+        // divider), panel takes the rest; top 17,
+        // bottom 4 (tightened 2026-12-21 so the cover
+        // is not height-starved). The cover is
         // height-limited by the fixed header + controls
         // stack and centred in the controls width, as in
         // the minimal column; surplus height splits
@@ -567,15 +568,21 @@ struct NowPlayingView: View {
             let half = max(0, (proxy.size.width - 44) / 2)
             let controlsWidth = max(0, half - 32)
             let panelWidth = max(0, proxy.size.width - half - 24)
-            let top: CGFloat = 29
-            let contentHeight = max(0, proxy.size.height - top - 8)
+            // Jack 2026-12-21: landscape cover too small.
+            // The fixed header + controls stack left it
+            // height-starved (~143pt on Duo outer), so the
+            // page top/bottom and the gaps around the stack
+            // give their points to the cover; button sizes
+            // and the controls width are untouched.
+            let top: CGFloat = 17
+            let contentHeight = max(0, proxy.size.height - top - 4)
             // Fixed stack under the cover: header (title3
             // title + artist + format badge) and the
-            // compact controls (seek 8+40, status 28,
-            // transport 64, bottom bar 8+50).
+            // compact controls (seek 2+40, status 28,
+            // transport 64, bottom bar 2+50).
             let headerHeight: CGFloat = 72
-            let controlsHeight: CGFloat = 198
-            let artworkGap: CGFloat = 16
+            let controlsHeight: CGFloat = 186
+            let artworkGap: CGFloat = 8
             let coverSide = max(0, min(controlsWidth,
                 contentHeight - headerHeight - controlsHeight - artworkGap))
             let surplus = max(0, contentHeight - coverSide - artworkGap
@@ -602,13 +609,18 @@ struct NowPlayingView: View {
                 .frame(width: half, height: contentHeight,
                        alignment: .topLeading)
                 panelView
+                    // Jack 2026-12-21: lyrics sat flush
+                    // against the divider (8pt from the
+                    // controls); a 24pt leading margin
+                    // matches the outer margins.
+                    .padding(.leading, 24)
                     .frame(width: panelWidth, height: contentHeight)
                     .padding(.trailing, 24)
             }
             .frame(width: proxy.size.width, height: contentHeight,
                    alignment: .top)
             .padding(.top, top)
-            .padding(.bottom, 8)
+            .padding(.bottom, 4)
             .frame(width: proxy.size.width, height: proxy.size.height,
                    alignment: .top)
         }
@@ -628,17 +640,17 @@ struct NowPlayingView: View {
     /// theme-accent fill was wrong).
     private func controls(corner: DuoCornerAvoidance,
                           compact: Bool = false) -> some View {
-        // Compact is the landscape split column: the
-        // minimal column's tighter rhythm (progress gap
-        // 8, transport 64, utility gap 8) so the cover
+        // Compact is the landscape split column: a
+        // tighter rhythm (progress gap 2, transport 64,
+        // utility gap 2) so the cover
         // keeps usable height on the short Duo outer
         // landscape; portrait keeps the roomier stack.
         Group {
             SeekBar(player: player)
-                .padding(.top, compact ? 8 : 16)
+                .padding(.top, compact ? 2 : 16)
             statusRow
             transportRow(compact: compact)
-            bottomBar(corner: corner).padding(.top, compact ? 8 : 18)
+            bottomBar(corner: corner).padding(.top, compact ? 2 : 18)
         }
     }
 
@@ -1816,6 +1828,13 @@ func formatTime(_ seconds: Double) -> String {
 /// from the queue. Empty state: "没有待播歌曲".
 struct UpNextPanelView: View {
     let player: PlayerViewModel
+    // Duo corner (Jack 2026-12-21): in portrait this
+    // panel's shuffle / repeat capsules are the top-right
+    // two buttons and sat under the camera/status column;
+    // the compact header above already avoids it, this row
+    // did not. This view is inside DuoCameraFill, so the
+    // environment value is live here.
+    @Environment(\.duoCorner) private var duoCorner
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1850,6 +1869,8 @@ struct UpNextPanelView: View {
             }
             .padding(.top, 12)
             .padding(.bottom, 6)
+            .padding(.trailing, duoCorner.topTrailingInset > 0
+                     ? duoCorner.topTrailingInset + 8 : 0)
             if player.upNextTracks.isEmpty {
                 // Yingxia `MusicUpNext` (`MusicNowPlayingPanels.swift:86-88`):
                 // no queue is an `EmptyResults` filling the panel.
