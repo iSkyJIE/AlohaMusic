@@ -782,9 +782,20 @@ public actor SourceResolver {
         while !queue.isEmpty {
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0.5 else { break }
-            if preferSpatial, !found.isEmpty, Date() > spatialDeadline { break }
+            // Coda starts every platform + custom entry at
+            // once (PlaybackSourceResolver.resolveRace
+            // :330-360) and only then applies the spatial
+            // window. Aloha's serial waves let an LX 无损
+            // answer land first and the 3 s spatial break
+            // fired before the Apple plugin holding 母带
+            // was ever asked (Jack 2026-12-21). Tier picks
+            // therefore race the whole queue below, and
+            // neither break may cut off unasked channels.
+            let tierRace = preference == .hires
+                || preference == .master || preference == .highest
+            if preferSpatial, !tierRace, !found.isEmpty, Date() > spatialDeadline { break }
             if Task.isCancelled { throw SourceError.cancelled }
-            if !found.isEmpty, let first = queue.first, cooling.contains(first) { break }
+            if !tierRace, !found.isEmpty, let first = queue.first, cooling.contains(first) { break }
             // Each catalog's primary channel runs alongside the
             // other's; a fallback, or a channel cooling down, only
             // runs alone, after what came before it failed
@@ -796,7 +807,15 @@ public actor SourceResolver {
             // 3-session cap). Only `ext:` routes stay serial
             // fallbacks.
             let wave: [MusicCandidate]
-            if routes.isPrimary(queue[0].route) && !cooling.contains(queue[0]) {
+            if tierRace {
+                // Whole-queue race (Coda QualityRace.run,
+                // AudioSourceResolver.swift:440-470): the
+                // first true 母带/Hi-Res answer wins and
+                // cancels the rest; below-tier answers are
+                // held as fallback while every channel —
+                // official plugins included — is asked.
+                wave = queue
+            } else if routes.isPrimary(queue[0].route) && !cooling.contains(queue[0]) {
                 let together = queue.prefix(Self.parallel).prefix { routes.isPrimary($0.route) && !cooling.contains($0) }
                 wave = Array(together)
             } else if queue[0].provider.hasPrefix("lx:") {
@@ -820,7 +839,7 @@ public actor SourceResolver {
             // song switches and playback stopped (Jack,
             // 2026-12-11). A refused wave is skipped whole — the
             // routes after it (ext, cooling) still get their turn.
-            let lxWave = wave[0].provider.hasPrefix("lx:")
+            let lxWave = wave.contains { $0.provider.hasPrefix("lx:") }
             if lxWave, let limit = budgets["lx"] {
                 if Task.isCancelled { throw SourceError.cancelled }
                 do {
