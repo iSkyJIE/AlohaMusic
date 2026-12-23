@@ -1,0 +1,24 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: ['lyricssync-bootstrap.zip']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: dev }
+      - name: Apply bootstrap archive
+        run: |
+          set -e
+          unzip -o lyricssync-bootstrap.zip
+          rm -f lyricssync-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "LyricsSync"
+          git push origin HEAD:dev
