@@ -6862,7 +6862,10 @@ private struct AlohaCodaAddToPlaylistColumn: View {
     }
 
     private var showsPlatformHeaders: Bool {
+        // Local section above (Jack 2026-12-22) means the
+        // platform header always shows, to tell the two apart.
         platforms.count > 1 || platforms.first?.provider != ownProvider
+            || showsLiked || !playlists.isEmpty
     }
 
     /// Signed-in platforms that can create a playlist and add
@@ -6966,8 +6969,20 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                         creationEditor
                         Divider().overlay(separator)
                     }
-                    ForEach(platforms, id: \.provider) { platform in
-                        platformSection(platform)
+                    // Jack 2026-12-22: local first with its
+                    // own header, so 「我喜欢」/我的歌单 are
+                    // visible above the platform sections
+                    // instead of below a long platform list;
+                    // both toggle collect/cancel in place.
+                    if showsLiked || !playlists.isEmpty {
+                        HStack(spacing: 4) {
+                            Text(L.string("coda.sourcePicker.local"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(foreground)
+                        }
+                        .padding(.top, 16)
+                        .padding(.bottom, 4)
+                        .accessibilityAddTraits(.isHeader)
                     }
                     if showsLiked {
                         likedRow
@@ -6976,6 +6991,9 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                     ForEach(playlists) { playlist in
                         playlistRow(playlist)
                         Divider().overlay(separator)
+                    }
+                    ForEach(platforms, id: \.provider) { platform in
+                        platformSection(platform)
                     }
                     if query.isEmpty && playlists.isEmpty && platforms.isEmpty {
                         Text(L.string("coda.playlist.empty"))

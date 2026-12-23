@@ -2811,10 +2811,38 @@ struct AddToPlaylistSheet: View {
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
+                // Jack 2026-12-22: local 「我喜欢」 here too,
+                // toggling in place like the immersive sheet.
+                Button {
+                    Task { await viewModel.toggleLike(track: track) }
+                } label: {
+                    HStack {
+                        Label(L.string("coda.playlist.likedName"),
+                              systemImage: viewModel.isLikedSync(track: track)
+                              ? "heart.fill" : "heart")
+                            .lineLimit(1)
+                        Spacer()
+                        Text(String(format: L.string("home.tracksCount"),
+                                    viewModel.favorites.tracks.count))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if viewModel.isLikedSync(track: track) {
+                            Image(systemName: "checkmark.circle.fill")
+                        }
+                    }
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 ForEach(viewModel.playlists) { playlist in
+                    let included = playlist.tracks.contains {
+                        $0.videoId == track.videoId
+                            && $0.effectiveSource == track.effectiveSource
+                    }
                     Button {
                         Task {
-                            if await viewModel.addTrack(track, to: playlist) {
+                            if included {
+                                await viewModel.removeTrack(track, from: playlist)
+                            } else if await viewModel.addTrack(track, to: playlist) {
                                 dismiss()
                             } else {
                                 messageKey = "search.saveFailed"
@@ -2828,6 +2856,9 @@ struct AddToPlaylistSheet: View {
                             Text(String(format: L.string("home.tracksCount"), playlist.tracks.count))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            if included {
+                                Image(systemName: "checkmark.circle.fill")
+                            }
                         }
                     }
                 }
