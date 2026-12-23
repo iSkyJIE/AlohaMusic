@@ -6787,7 +6787,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
 
     private var foreground: Color { isPlayerPanel ? .white : .primary }
     private var secondaryForeground: Color {
-        isPlayerPanel ? secondaryForeground : .secondary
+        isPlayerPanel ? .white.opacity(0.6) : .secondary
     }
     private var separator: Color {
         isPlayerPanel ? .white.opacity(0.08) : .primary.opacity(0.08)
