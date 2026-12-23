@@ -1,0 +1,29 @@
+name: bootstrap-batchW
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Apply batchW payload
+        run: |
+          set -euo pipefail
+          test -f batchW-bootstrap.zip
+          rm -rf /tmp/batchW && mkdir -p /tmp/batchW
+          unzip -o batchW-bootstrap.zip -d /tmp/batchW
+          if [ -f /tmp/batchW/apply.sh ]; then bash /tmp/batchW/apply.sh; else cp -a /tmp/batchW/. ./; fi
+          rm -f batchW-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Apply batchW payload (bootstrap)"
+          git push origin HEAD:dev
