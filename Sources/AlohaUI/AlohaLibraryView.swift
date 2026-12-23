@@ -2073,7 +2073,7 @@ private struct AlohaCollectionsPage: View {
     /// "itemID|provider" of the version to open, held by
     /// the page so rotation never pops the subpage.
     private enum OpenTarget: Hashable {
-        case album(String), artist(String), likedSongs, likedCollections, myPlaylists
+        case album(String), artist(String), likedSongs, likedCollections, myPlaylists, likedArtists
     }
     @State private var openTarget: OpenTarget?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -2163,6 +2163,8 @@ private struct AlohaCollectionsPage: View {
                 LikedCollectionsView(viewModel: viewModel)
             case .myPlaylists:
                 MyPlaylistsView(viewModel: viewModel)
+            case .likedArtists:
+                MusicLikedArtistsView(viewModel: viewModel)
             }
         }
     }
@@ -2180,7 +2182,7 @@ private struct AlohaCollectionsPage: View {
         DispatchQueue.main.async { scroll.scrollTo(id, anchor: .center) }
     }
 
-    /// The three liked cards lead the immersive row
+    /// The four liked cards lead the immersive row
     /// (Jack 2026-12-16: 沉浸 Cover Flow 我的收藏里也能
     /// 显示这两个卡片， plus 我的歌单卡进收藏）: the
     /// ordinary page's cards as the row's first covers,
@@ -2207,6 +2209,12 @@ private struct AlohaCollectionsPage: View {
                 title: L.string("home.myPlaylists"),
                 subtitle: String(format: L.string("home.playlistsCount"),
                                  viewModel.playlists.count)),
+            AlohaCoverFlowItem(
+                id: "aloha-liked-artists",
+                coverURL: viewModel.favorites.artists.first?.artwork,
+                title: L.string("home.likedArtists"),
+                subtitle: String(format: L.string("home.likedArtistsCount"),
+                                 viewModel.favorites.artists.count)),
         ] + albums.map { item in
             let version = albumVersion(item)
             let count = (version.album.trackCount ?? 0) > 0
@@ -2224,13 +2232,14 @@ private struct AlohaCollectionsPage: View {
     }
 
     /// A card cover opens its page; an album cover
-    /// opens the album (the three cards lead the row).
+    /// opens the album (the four cards lead the row).
     private func openCoverFlow(at index: Int) {
         switch index {
         case 0: openTarget = .likedSongs
         case 1: openTarget = .likedCollections
         case 2: openTarget = .myPlaylists
-        default: openAlbum(at: index - 3)
+        case 3: openTarget = .likedArtists
+        default: openAlbum(at: index - 4)
         }
     }
 
@@ -2263,7 +2272,13 @@ private struct AlohaCollectionsPage: View {
     }
 
     /// Jack 2026-12-16: the 收藏 page also carries
-    /// 我喜欢的歌曲， 专辑和歌单 and 我的歌单 cards
+    /// 我喜欢的歌曲， 专辑和歌单 and 我的歌单 cards;
+    /// Jack 2026-12-22: 喜欢的艺人 card too (it was
+    /// missing here — only on the music page). Glyph
+    /// and count are Yingxia's liked-artists link
+    /// (MusicLikedArtistsView.swift:31-51: music.mic,
+    /// title, artist count); the page it opens is the
+    /// same MusicLikedArtistsView.
     /// above the Coda collections wall.
     /// Titles, counts and glyphs are the music page's own
     /// (AlohaHomeView likedSongs/likedCollections rows);
@@ -2290,6 +2305,12 @@ private struct AlohaCollectionsPage: View {
                       subtitle: String(format: L.string("home.playlistsCount"),
                                        viewModel.playlists.count)) {
                 openTarget = .myPlaylists
+            }
+            likedCard(icon: "music.mic",
+                      title: L.string("home.likedArtists"),
+                      subtitle: String(format: L.string("home.likedArtistsCount"),
+                                       viewModel.favorites.artists.count)) {
+                openTarget = .likedArtists
             }
         }
         .padding(.horizontal, contentInset)
