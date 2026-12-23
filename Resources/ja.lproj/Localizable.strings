@@ -1199,7 +1199,7 @@
 "plugin.hosts.none" = "アクセス可能なウェブサイトが宣言されていません";
 "plugin.install.failedTitle" = "プラグインをインストールできません";
 "plugin.install.fromURLTitle" = "URL からプラグインをインストール";
-"plugin.install.linkHint" = ".codaplugin または .alohaPlugin ファイルの https アドレスを入力してください";
+"plugin.install.linkHint" = ".codaplugin ファイルの https アドレスを入力してください";
 "plugin.legacy.granted" = "旧プラットフォームのログインを引き継ぎ済み：%@";
 "plugin.legacy.title" = "旧プラットフォームの引き継ぎ";
 "plugin.legacy.toggle" = "保存済みの %@ ログインを渡す";

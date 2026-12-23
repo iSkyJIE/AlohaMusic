@@ -1,8 +1,8 @@
 // Ported from Coda 0.1.6 (575e364)
 // `Sources/Coda/Core/Plugins/PluginArchive.swift:1-216`,
 // verbatim apart from names and localized errors (zh-Hans
-// strings are Coda's). `.codaplugin` and the `.alohaPlugin`
-// alias are the same zip format; `coda.sig.json` keeps its
+// strings are Coda's). `.codaplugin` is the one package
+// extension; `coda.sig.json` keeps its
 // name because signed packages carry it.
 import CryptoKit
 import Foundation

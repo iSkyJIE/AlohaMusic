@@ -1199,7 +1199,7 @@
 "plugin.hosts.none" = "未宣告可存取的網站";
 "plugin.install.failedTitle" = "無法安裝插件";
 "plugin.install.fromURLTitle" = "從網址安裝插件";
-"plugin.install.linkHint" = "輸入 .codaplugin 或 .alohaPlugin 檔案的 https 位址";
+"plugin.install.linkHint" = "輸入 .codaplugin 檔案的 https 位址";
 "plugin.legacy.granted" = "已承接舊平台登入：%@";
 "plugin.legacy.title" = "承接舊平台";
 "plugin.legacy.toggle" = "交給它 %@ 已儲存的登入";

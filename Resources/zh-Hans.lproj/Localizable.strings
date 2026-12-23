@@ -1226,7 +1226,7 @@
 "plugin.hosts.none" = "未声明可访问的网站";
 "plugin.install.failedTitle" = "无法安装插件";
 "plugin.install.fromURLTitle" = "从网址安装插件";
-"plugin.install.linkHint" = "输入 .codaplugin 或 .alohaPlugin 文件的 https 地址";
+"plugin.install.linkHint" = "输入 .codaplugin 文件的 https 地址";
 "plugin.legacy.granted" = "已承接旧平台登录：%@";
 "plugin.legacy.title" = "承接旧平台";
 "plugin.legacy.toggle" = "交给它 %@ 已保存的登录";

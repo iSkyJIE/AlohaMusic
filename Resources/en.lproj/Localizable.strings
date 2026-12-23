@@ -1226,7 +1226,7 @@
 "plugin.hosts.none" = "No accessible websites declared";
 "plugin.install.failedTitle" = "Could not install plugin";
 "plugin.install.fromURLTitle" = "Install plugin from URL";
-"plugin.install.linkHint" = "Enter the https address of a .codaplugin or .alohaPlugin file";
+"plugin.install.linkHint" = "Enter the https address of a .codaplugin file";
 "plugin.legacy.granted" = "Legacy platform sign-in handed over: %@";
 "plugin.legacy.title" = "Take over legacy platform";
 "plugin.legacy.toggle" = "Hand it the saved %@ sign-in";

@@ -1199,7 +1199,7 @@
 "plugin.hosts.none" = "접근 가능한 웹사이트가 선언되지 않았습니다";
 "plugin.install.failedTitle" = "플러그인을 설치할 수 없습니다";
 "plugin.install.fromURLTitle" = "URL에서 플러그인 설치";
-"plugin.install.linkHint" = ".codaplugin 또는 .alohaPlugin 파일의 https 주소를 입력하세요";
+"plugin.install.linkHint" = ".codaplugin 파일의 https 주소를 입력하세요";
 "plugin.legacy.granted" = "이전 플랫폼 로그인 승계됨: %@";
 "plugin.legacy.title" = "이전 플랫폼 승계";
 "plugin.legacy.toggle" = "저장된 %@ 로그인 전달";

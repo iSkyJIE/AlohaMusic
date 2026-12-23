@@ -7,9 +7,8 @@
 //   `pageFormStyle`/`Theme` (no Coda red);
 // - every string through `L.string` (zh-Hans is Coda's text,
 //   Coda→Aloha where it names the app);
-// - `.alohaPlugin` accepted as an alias extension for the
-//   same package (see `UTType.alohaPlugin`); the link prompt
-//   names both extensions;
+// - package extension unified on Coda's `.codaplugin`
+//   (Jack 2026-12-22); no `.alohaPlugin` alias.
 // - Coda's Settings row (:770-792 `PluginsSettingsLink`) is
 //   not ported: Aloha's entry is the 来源与账号 aux button.
 import SwiftUI
@@ -26,11 +25,6 @@ extension UTType {
         UTType(filenameExtension: "codaplugin") ?? .zip
     }
 
-    /// The `.alohaPlugin` alias: the same package format under
-    /// Aloha's name. Same zip, same `plugin.json`, no second format.
-    static var alohaPlugin: UTType {
-        UTType(filenameExtension: "alohaPlugin") ?? .zip
-    }
 }
 
 /// Installs from file, link or plugin index, and holds the confirmation sheet.
@@ -50,7 +44,7 @@ final class AlohaPluginInstallFlow: ObservableObject {
 
     /// Every file stays pickable (`.item`): packages arrive with any extension
     /// or type the providing app gave them, and `AlohaPluginArchive` checks the content.
-    static let packageContentTypes: [UTType] = [.item, .data, .codaPlugin, .alohaPlugin, .zip]
+    static let packageContentTypes: [UTType] = [.item, .data, .codaPlugin, .zip]
 
     func stage(_ operation: @escaping @MainActor () async throws -> AlohaStagedPlugin) {
         guard !isWorking else { return }

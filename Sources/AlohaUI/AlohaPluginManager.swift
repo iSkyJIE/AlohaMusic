@@ -325,6 +325,29 @@ final class AlohaPluginManager: ObservableObject {
             indexes = registry.indexes
         }
         cleanupLegacySeededIndexIfNeeded()
+        migrateAlohaPluginsIndexIfNeeded()
+    }
+
+    /// The Aloha-plugins repo unified on Coda's extension and a
+    /// single index (Jack 2026-12-22): an added `index.json`
+    /// address for that repo becomes `coda-index.json`, and its
+    /// cached entry URLs swap `.alohaPlugin` for `.codaplugin`
+    /// so installs work before the next refresh. If both
+    /// addresses were added, the duplicate goes.
+    private func migrateAlohaPluginsIndexIfNeeded() {
+        let oldURL = "https://raw.githubusercontent.com/TheSkyAloha/Aloha-plugins/main/index.json"
+        let newURL = "https://raw.githubusercontent.com/TheSkyAloha/Aloha-plugins/main/coda-index.json"
+        guard indexes.contains(where: { $0.url == oldURL }) else { return }
+        if indexes.contains(where: { $0.url == newURL }) {
+            indexes.removeAll { $0.url == oldURL }
+        } else if let position = indexes.firstIndex(where: { $0.url == oldURL }) {
+            indexes[position].url = newURL
+            for entry in indexes[position].entries.indices {
+                indexes[position].entries[entry].url = indexes[position].entries[entry].url
+                    .replacingOccurrences(of: ".alohaPlugin?", with: ".codaplugin?")
+            }
+        }
+        save()
     }
 
     /// Removes the formerly seeded index once. It was inserted by
@@ -673,8 +696,7 @@ final class AlohaPluginManager: ObservableObject {
 
     // MARK: - Installing (PluginManager.swift:487-614)
 
-    /// Unpacks and checks a `.codaplugin` (or `.alohaPlugin`, same
-    /// format) without installing it.
+    /// Unpacks and checks a `.codaplugin` without installing it.
     nonisolated func stage(_ data: Data, origin: AlohaInstalledPlugin.Origin, expectedSHA256: String? = nil) async throws -> AlohaStagedPlugin {
         if let expectedSHA256, !expectedSHA256.isEmpty {
             guard Data(CryptoKit.SHA256.hash(data: data)).hexString == expectedSHA256.lowercased() else { throw InstallError.digestMismatch }
