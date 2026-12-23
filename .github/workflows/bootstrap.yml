@@ -1,0 +1,24 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: ['sourcefix-bootstrap.zip']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: dev }
+      - name: Apply bootstrap archive
+        run: |
+          set -e
+          unzip -o sourcefix-bootstrap.zip
+          rm -f sourcefix-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "SourceFix：来源修复队列"
+          git push origin HEAD:dev
