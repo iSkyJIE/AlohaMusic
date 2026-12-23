@@ -94,6 +94,7 @@ CORE_FILES = [
     "AlohaAutoMixEngine.swift",
     "SongCache.swift",
     "AlohaPodcastCore.swift",
+    "TabIconChoices.swift",
 ]
 PLUGIN_FILES = [
     "AlohaPluginEntry.swift",
@@ -1071,7 +1072,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t);
-\t\t\t\tMARKETING_VERSION = 1.0.144;
+\t\t\t\tMARKETING_VERSION = 1.26.1222;
 \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.aloha.music;
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSDKROOT = iphoneos;
@@ -1114,7 +1115,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t);
-\t\t\t\tMARKETING_VERSION = 1.0.144;
+\t\t\t\tMARKETING_VERSION = 1.26.1222;
 \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.aloha.music;
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSDKROOT = iphoneos;
@@ -1149,7 +1150,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t\t"@executable_path/../../Frameworks",
 \t\t\t\t);
-\t\t\t\tMARKETING_VERSION = 1.0.144;
+\t\t\t\tMARKETING_VERSION = 1.26.1222;
 \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.aloha.music.widgets;
 \t\t\t\tPRODUCT_NAME = AlohaWidgets;
 \t\t\t\tSDKROOT = iphoneos;
@@ -1179,7 +1180,7 @@ pbxproj = """// !$*UTF8*$!
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t\t"@executable_path/../../Frameworks",
 \t\t\t\t);
-\t\t\t\tMARKETING_VERSION = 1.0.144;
+\t\t\t\tMARKETING_VERSION = 1.26.1222;
 \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.aloha.music.widgets;
 \t\t\t\tPRODUCT_NAME = AlohaWidgets;
 \t\t\t\tSDKROOT = iphoneos;

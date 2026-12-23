@@ -2340,6 +2340,11 @@ struct AlohaLandscapeChromeBar: View {
     @State private var chosen: AlohaCoverFlowShortcut?
     @State private var chosenTab: AlohaMainTab?
     @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
+    /// Picked section icons (Edit Tab Bar > Icons, #5525):
+    /// this bar draws symbols, so a Kubai pick shows the
+    /// symbol it stands for, as the tab bar does (Yingxia
+    /// RootView.swift:645-653).
+    @AppStorage(TabIconChoices.key) private var storedTabIcons = ""
     @StateObject private var leadingEngine = LiquidGlassTabBarEngine()
     @StateObject private var trailingEngine = LiquidGlassTabBarEngine()
     @State private var leadingGlassScheme: ColorScheme?
@@ -2368,7 +2373,7 @@ struct AlohaLandscapeChromeBar: View {
         (leadingTabs + [.more]).map { tab in
             AlohaChromeItem(
                 id: tab.rawValue,
-                icon: tab.symbol,
+                icon: tab.symbol(in: TabIconChoices(stored: storedTabIcons)),
                 title: tab.title)
         }
     }

@@ -59,7 +59,7 @@ enum IconStyle: String, CaseIterable, Identifiable {
         "globe": "globe", "grid": "square.grid.2x2.fill", "hard-drive": "externaldrive.fill",
         "heart": "heart.fill", "history": "clock.arrow.circlepath", "home": "house.fill", "images": "photo.on.rectangle",
         "info": "info.circle.fill",
-        "link": "link", "list": "list.bullet", "minimize": "arrow.down.right.and.arrow.up.left", "moon": "circle.lefthalf.filled",
+        "library": "books.vertical.fill", "link": "link", "list": "list.bullet", "minimize": "arrow.down.right.and.arrow.up.left", "moon": "circle.lefthalf.filled",
         "hash": "number", "network": "network", "package": "shippingbox.fill", "power": "power",
         "music": "music.note", "paintbrush": "paintbrush.fill", "palette": "paintpalette.fill",
         "panel-bottom": "dock.rectangle", "playlist": "music.note.list", "playlist-plus": "text.badge.plus",

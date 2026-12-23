@@ -4519,6 +4519,33 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
         case .settings, .more: "k-settings-gray"
         }
     }
+    /// Yingxia `AppSection.symbol(in:)` (App/MoreView.swift:
+    /// 154-164, #5525): the SF Symbol the tab bar, the sidebar
+    /// and the System Symbols tiles draw — the one picked in
+    /// Edit Tab Bar > Icons, the symbol a picked Kubai artwork
+    /// stands for, or the section's own. A name this system
+    /// doesn't have (a pick saved on a newer one) falls back
+    /// to the section's own.
+    func symbol(in icons: TabIconChoices) -> String {
+        switch icons.glyph(for: rawValue) {
+        case .system(let name)?: TabIconPalette.hasSymbol(name) ? name : symbol
+        case .kubai(let name)?: IconStyle.symbol(for: name).flatMap { TabIconPalette.hasSymbol($0) ? $0 : nil } ?? symbol
+        case nil: symbol
+        }
+    }
+    /// Yingxia `AppSection.tileGlyph(in:)` (App/MoreView.swift:
+    /// 166-174): what More's Kubai tiles and rows hand
+    /// `GlyphTile` — the picked artwork, the picked symbol
+    /// (drawn in the section's colour), or the section's own
+    /// artwork. An artwork missing from this build falls back
+    /// to the section's own.
+    func tileGlyph(in icons: TabIconChoices) -> String {
+        switch icons.glyph(for: rawValue) {
+        case .kubai(let name)?: TabIconPalette.hasArtwork(name) ? name : kubai
+        case .system(let name)?: TabIconPalette.hasSymbol(name) ? name : kubai
+        case nil: kubai
+        }
+    }
     /// Yingxia `AppSection.glyphTint` (MoreView.swift:92-113):
     /// each section's own tile colour — home is Yingxia's
     /// music section (pink), discover violet, search blue,
@@ -4584,6 +4611,53 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
     }
     static func moreTabs(slots: Int) -> [AlohaMainTab] {
         arranged(slots: slots).more
+    }
+}
+
+/// The icons Edit Tab Bar > Icons offers each section
+/// (Yingxia `TabIconPalette`, App/MoreView.swift:176-212,
+/// #5525). Kubai artworks are stills `IconStyle` maps to a
+/// symbol, so a Kubai pick still has a symbol for the tab bar
+/// and for Icon Style > System Symbols; every section's own
+/// artwork is among them. Aloha adaptation, stated: Yingxia
+/// offers 46 artworks, Aloha ships 21 of them in
+/// Resources/Kubai.xcassets, and only those 21 are offered
+/// here, in Yingxia's order — the other 25 (k-play-red,
+/// k-play-green, k-tv-cyan, k-tv-pink, k-film-blue,
+/// k-film-teal, k-clapperboard-indigo, k-compass-blue,
+/// k-star-amber, k-sparkles-purple, k-music-slate,
+/// k-book-open-orange, k-book-green, k-rss-orange,
+/// k-grid-violet, k-layers-indigo, k-hard-drive-indigo,
+/// k-heart-pink, k-pin-amber, k-inbox-blue,
+/// k-user-round-blue, k-megaphone-orange, k-eye-off-violet,
+/// k-gift-red, k-zap-yellow) are not drawn or substituted.
+/// k-calendar-clock-purple is appended: it is Aloha's report
+/// section's own artwork (no Yingxia section), and Yingxia's
+/// rule is that every section's own artwork is offered.
+/// `hasArtwork` reads the owning bundle (`IconStyle.bundle`)
+/// so the plugin framework finds its artwork too, where
+/// Yingxia reads `UIImage(named:)` in its one app bundle.
+enum TabIconPalette {
+    static let kubai: [String] = [
+        "k-play-cyan", "k-compass-violet", "k-radio-tower-coral", "k-radio-tower-red", "k-globe-mint",
+        "k-music-pink", "k-playlist-indigo", "k-audio-lines-pink", "k-library-orange", "k-scroll-blue",
+        "k-search-blue", "k-grid-indigo", "k-folder-blue", "k-cloud-blue", "k-image-blue",
+        "k-history-amber", "k-heart-rose", "k-download-teal", "k-home-green", "k-sliders-indigo",
+        "k-settings-gray", "k-calendar-clock-purple",
+    ]
+    static let symbols: [String] = [
+        "play.rectangle.fill", "play.circle.fill", "tv.fill", "film.fill", "film.stack.fill", "popcorn.fill",
+        "safari.fill", "star.fill", "sparkles", "flame.fill", "dot.radiowaves.left.and.right",
+        "antenna.radiowaves.left.and.right", "globe", "music.note", "music.note.list", "headphones", "waveform",
+        "book.fill", "books.vertical.fill", "text.book.closed.fill", "magazine.fill", "list.bullet.rectangle",
+        "magnifyingglass", "square.grid.2x2.fill", "square.stack.fill", "folder.fill", "icloud.fill",
+        "externaldrive.fill", "photo.fill", "clock.arrow.circlepath", "heart.fill", "bookmark.fill",
+        "arrow.down.circle.fill", "tray.full.fill", "house.fill", "person.fill", "megaphone.fill", "eye.slash.fill",
+        "gift.fill", "bolt.fill", "slider.horizontal.3", "gearshape.fill",
+    ]
+    static func hasSymbol(_ name: String) -> Bool { UIImage(systemName: name) != nil }
+    static func hasArtwork(_ name: String) -> Bool {
+        UIImage(named: name, in: IconStyle.bundle, compatibleWith: nil) != nil
     }
 }
 
@@ -4956,6 +5030,10 @@ struct AlohaTabBarEditorPage: View {
     @State private var bar: [AlohaMainTab] = []
     @State private var more: [AlohaMainTab] = []
     @State private var done = false
+    /// Edit Tab Bar > Icons (#5525), over the editor so
+    /// leaving it doesn't end the editor's own Done or
+    /// Cancel (Yingxia App/MoreView.swift:546-548).
+    @State private var showsIcons = false
 
     private var slots: Int {
         AlohaMainTab.barSlots(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
@@ -4990,8 +5068,7 @@ struct AlohaTabBarEditorPage: View {
                     Section {
                         ForEach(bar + more) { tab in
                             HStack(spacing: 12) {
-                                SectionGlyph(icon: tab.symbol,
-                                             tint: tab.glyphTint(settingsStore.settings), size: 30)
+                                AlohaTabEditorRowGlyph(tab: tab, settings: settingsStore.settings)
                                 Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
                             }
                             .padding(.vertical, 3)
@@ -5063,6 +5140,10 @@ struct AlohaTabBarEditorPage: View {
                     .fontWeight(.semibold)
             }
             ToolbarItem(placement: .bottomBar) {
+                Button(L.string("Icons")) { showsIcons = true }
+                    .accessibilityIdentifier("editTabBar.icons")
+            }
+            ToolbarItem(placement: .bottomBar) {
                 Button(L.string("settings.appearance.reset")) {
                     withAnimation(.smooth) {
                         bar = Array(standard.prefix(slots))
@@ -5071,6 +5152,9 @@ struct AlohaTabBarEditorPage: View {
                 }
                 .disabled(bar + more == standard && bar.count == min(slots, standard.count))
             }
+        }
+        .sheet(isPresented: $showsIcons) {
+            AlohaTabIconsSheet(sections: bar + more, settingsStore: settingsStore)
         }
     }
 
@@ -5089,15 +5173,195 @@ struct AlohaTabBarEditorPage: View {
     }
 }
 
+/// The editor rows' glyph: Yingxia's rows draw `SectionGlyph`,
+/// which reads the picked icon itself (App/MoreView.swift:
+/// 205-216); Aloha's `SectionGlyph` takes a plain symbol, so
+/// the pick is read here and the row redraws when it changes
+/// under the Icons sheet.
+private struct AlohaTabEditorRowGlyph: View {
+    let tab: AlohaMainTab
+    let settings: PluginSettings
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
+    var body: some View {
+        SectionGlyph(icon: tab.symbol(in: TabIconChoices(stored: storedIcons)),
+                     tint: tab.glyphTint(settings), size: 30)
+    }
+}
+
+/// Edit Tab Bar > Icons (Yingxia `TabIconsSheet`,
+/// App/MoreView.swift:650-700, #5525): every section the
+/// editor lists, each opening its own icon picker. A pick is
+/// saved as it is made, like a setting, and applies to the
+/// tab bar, the sidebar and More at once; Done only closes
+/// the sheet. Aloha's settings frame stands in for Yingxia's
+/// `Surface` row / `Backdrop` (glass row on the theme canvas
+/// + glow, as the editor's own sidebar list draws).
+private struct AlohaTabIconsSheet: View {
+    let sections: [AlohaMainTab]
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
+    @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
+
+    var body: some View {
+        let icons = TabIconChoices(stored: storedIcons)
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(sections) { section in
+                        NavigationLink {
+                            AlohaTabIconPicker(section: section, settingsStore: settingsStore)
+                        } label: {
+                            HStack(spacing: 12) {
+                                if iconStyle == .kubai {
+                                    GlyphTile(symbol: section.tileGlyph(in: icons),
+                                              tint: section.glyphTint(settingsStore.settings), size: 30)
+                                } else {
+                                    SectionGlyph(icon: section.symbol(in: icons),
+                                                 tint: section.glyphTint(settingsStore.settings), size: 26)
+                                        .frame(width: 30, height: 30)
+                                }
+                                Text(section.title).font(.body.weight(.medium)).lineLimit(1)
+                                Spacer(minLength: 8)
+                                if icons.glyph(for: section.rawValue) != nil {
+                                    Text(L.string("Custom")).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 3)
+                        }
+                        .listRowBackground(SettingsGlassRowView(onGlow: true)
+                            .clipShape(.rect(cornerRadius: 16, style: .continuous)))
+                    }
+                } footer: {
+                    Text(L.string("Pick an icon for each section. The tab bar draws symbols, so a Kubai icon shows there as the symbol it stands for."))
+                }
+                Section {
+                    Button(L.string("Reset All Icons"), role: .destructive) { storedIcons = "" }
+                        .disabled(icons.isEmpty)
+                }
+            }
+            .listRowSpacing(8)
+            .scrollContentBackground(.hidden)
+            .background {
+                ThemeCanvas(palette: settingsStore.settings.themePalette,
+                            dark: colorScheme == .dark).ignoresSafeArea()
+                SettingsGlowView(settings: settingsStore.settings)
+            }
+            .navigationTitle(L.string("Tab Icons"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.string("settings.done")) { dismiss() }.fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}
+
+/// One section's icons (Yingxia `TabIconPicker`,
+/// App/MoreView.swift:702-772): its own (Default), the Kubai
+/// artworks and the system symbols of `TabIconPalette`. The
+/// Kubai ones are drawn as More draws them, so with Icon
+/// Style > System Symbols they show the symbol they stand
+/// for. The selected cell's ring is the colour theme's
+/// accent, where Yingxia strokes `Brand.accent` (Jack's
+/// whole-app theme rule: theme colour only on
+/// selected/highlight).
+private struct AlohaTabIconPicker: View {
+    let section: AlohaMainTab
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
+    private let columns = [GridItem(.adaptive(minimum: 56, maximum: 72), spacing: 10)]
+
+    var body: some View {
+        let picked = TabIconChoices(stored: storedIcons).glyph(for: section.rawValue)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                group(L.string("Default")) {
+                    cell(nil, picked: picked, label: L.string("Default")) {
+                        SectionGlyph(icon: section.symbol,
+                                     tint: section.glyphTint(settingsStore.settings), size: 40)
+                    }
+                }
+                group("Kubai") {
+                    ForEach(Array(TabIconPalette.kubai.enumerated()), id: \.element) { index, name in
+                        cell(.kubai(name), picked: picked,
+                             label: String(format: L.string("Icon %@"), "\(index + 1)")) {
+                            GlyphTile(symbol: name, tint: section.glyphTint(settingsStore.settings), size: 40)
+                        }
+                    }
+                }
+                group(L.string("settings.appearance.iconStyleSystem")) {
+                    let symbols = TabIconPalette.symbols.filter(TabIconPalette.hasSymbol)
+                    ForEach(Array(symbols.enumerated()), id: \.element) { index, name in
+                        cell(.system(name), picked: picked,
+                             label: String(format: L.string("Icon %@"),
+                                           "\(TabIconPalette.kubai.count + index + 1)")) {
+                            Image(systemName: name).font(.system(size: 21, weight: .semibold))
+                                .foregroundStyle(section.glyphTint(settingsStore.settings))
+                                .frame(width: 40, height: 40)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 16)
+        }
+        .background {
+            ThemeCanvas(palette: settingsStore.settings.themePalette,
+                        dark: colorScheme == .dark).ignoresSafeArea()
+            SettingsGlowView(settings: settingsStore.settings)
+        }
+        .navigationTitle(section.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 10) { content() }
+        }
+    }
+
+    private func cell<Content: View>(_ glyph: TabGlyph?, picked: TabGlyph?, label: String,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        let selected = glyph == picked
+        return Button { pick(glyph) } label: {
+            content()
+                .frame(width: 56, height: 56)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.primary.opacity(selected ? 0.12 : 0.05)))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(selected ? AnyShapeStyle(settingsStore.settings.themeAccent)
+                                               : AnyShapeStyle(Color.clear), lineWidth: 2)
+                }
+                .contentShape(.rect(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func pick(_ glyph: TabGlyph?) {
+        var icons = TabIconChoices(stored: storedIcons)
+        icons.set(glyph, for: section.rawValue)
+        storedIcons = icons.stored
+    }
+}
+
 #if ALOHA_APP
 /// Yingxia `TabBarPreview` (MoreView.swift:153-174).
 private struct AlohaTabBarPreview: View {
     let bar: [AlohaMainTab]
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
     var body: some View {
+        let icons = TabIconChoices(stored: storedIcons)
         HStack(spacing: 0) {
             ForEach(bar + [.more]) { item in
                 VStack(spacing: 3) {
-                    Image(systemName: item.symbol)
+                    Image(systemName: item.symbol(in: icons))
                         .font(.system(size: 17, weight: .medium)).frame(height: 22)
                     Text(item.title)
                         .font(.system(size: 10, weight: .medium))
@@ -5223,7 +5487,7 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
             let tabReg = UICollectionView.CellRegistration<UICollectionViewListCell, AlohaMainTab> { cell, _, tab in
                 cell.contentConfiguration = UIHostingConfiguration {
                     HStack(spacing: 12) {
-                        SectionGlyph(icon: tab.symbol, tint: tab.glyphTint(settings), size: 30)
+                        AlohaTabEditorRowGlyph(tab: tab, settings: settings)
                         Text(tab.title).font(.body.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 0)
                     }

@@ -2151,3 +2151,9 @@
 "ext.import.noOrigin" = "This extension has no download URL, so it cannot be updated.";
 "coda.sourcePicker.switchFailed" = "This source can't play right now.";
 "charts.new" = "NEW";
+"Icons" = "Icons";
+"Tab Icons" = "Tab Icons";
+"Reset All Icons" = "Reset All Icons";
+"Icon %@" = "Icon %@";
+"Pick an icon for each section. The tab bar draws symbols, so a Kubai icon shows there as the symbol it stands for." = "Pick an icon for each section. The tab bar draws symbols, so a Kubai icon shows there as the symbol it stands for.";
+"Default" = "Default";

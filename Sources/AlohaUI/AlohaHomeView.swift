@@ -1396,6 +1396,7 @@ private struct AlohaPluginNavigationPage: View {
     @AppStorage("aloha.moreLayout") private var layout = "tiles"
     @AppStorage("aloha.tabOrder") private var tabOrderRaw = ""
     @AppStorage(IconStyle.key) private var iconStyle = IconStyle.kubai
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
     @State private var historyCount: Int?
     @State private var showsTabBarEditor = false
 
@@ -1584,10 +1585,13 @@ private struct AlohaPluginNavigationPage: View {
     private func glyph(_ tab: AlohaMainTab, size: CGFloat, symbolSize: CGFloat,
                        alignment: Alignment = .center) -> some View {
         let tint = tab.glyphTint(viewModel.settingsStore.settings)
+        // The glyph picked in Edit Tab Bar > Icons
+        // (Yingxia MoreView.swift:352-355,444-447, #5525),
+        // as the app More page draws it.
         if iconStyle == .kubai {
-            GlyphTile(symbol: tab.kubai, tint: tint, size: size)
+            GlyphTile(symbol: tab.tileGlyph(in: TabIconChoices(stored: storedIcons)), tint: tint, size: size)
         } else {
-            SectionGlyph(icon: tab.symbol, tint: tint, size: symbolSize)
+            SectionGlyph(icon: tab.symbol(in: TabIconChoices(stored: storedIcons)), tint: tint, size: symbolSize)
                 .frame(width: size, height: size, alignment: alignment)
         }
     }

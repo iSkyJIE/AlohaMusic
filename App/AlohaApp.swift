@@ -117,6 +117,10 @@ private struct AlohaMainNavigation: View {
     /// the size classes say which sections the bar holds.
     @State private var openedLaunchPage = false
     @AppStorage("aloha.tabOrder") private var tabOrder = ""
+    /// The icon picked for each section in Edit Tab Bar >
+    /// Icons (Yingxia RootView.swift:120, #5525); empty
+    /// when none.
+    @AppStorage(TabIconChoices.key) private var storedTabIcons = ""
     @AppStorage("aloha.tabLabels") private var showsTabLabels = true
     @AppStorage("aloha.tabBarCollapses") private var collapsesTabBar = true
     @AppStorage("aloha.appearance") private var appearance = "system"
@@ -349,8 +353,14 @@ private struct AlohaMainNavigation: View {
             ForEach(barTabs) { tab in
                 tabContent(tab)
                     .tabItem {
+                        // The icon is the one picked in Edit
+                        // Tab Bar > Icons, if any (Yingxia
+                        // RootView.swift:645-653): the bar
+                        // draws symbols, so a Kubai pick shows
+                        // its symbol here. The sidebar form
+                        // draws the same Label.
                         Label(showsTabLabels ? tab.title : "",
-                              systemImage: tab.symbol)
+                              systemImage: tab.symbol(in: TabIconChoices(stored: storedTabIcons)))
                     }
                     .tag(tab)
             }
@@ -1169,6 +1179,7 @@ private struct AppMorePage: View {
         self.model = model
     }
     @AppStorage("aloha.moreLayout") private var layout = MoreLayout.tiles
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
     @State private var showsTabBarEditor = false
 
     private var settings: PluginSettings { viewModel.settingsStore.settings }
@@ -1243,7 +1254,13 @@ private struct AppMorePage: View {
     }
 
     private func tile(_ entry: MainTab, wide: Bool = false) -> some View {
-        MoreTile(title: entry.title, icon: entry.symbol, kubai: entry.kubai, tint: tint(entry),
+        // Picked icon (Yingxia MoreView.swift:444-447):
+        // Kubai tiles draw the picked artwork (or symbol),
+        // System Symbols tiles the picked symbol.
+        MoreTile(title: entry.title,
+                 icon: entry.symbol(in: TabIconChoices(stored: storedIcons)),
+                 kubai: entry.tileGlyph(in: TabIconChoices(stored: storedIcons)),
+                 tint: tint(entry),
                  count: count(entry),
                  version: entry == .settings && wide
                      ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
@@ -1358,13 +1375,16 @@ private struct MoreRowGlyph: View {
     let entry: MainTab
     let tint: Color
     @AppStorage(IconStyle.key) private var style = IconStyle.kubai
+    @AppStorage(TabIconChoices.key) private var storedIcons = ""
     var body: some View {
         // Yingxia MoreRow :270-274: kubai GlyphTile 30 /
-        // system SectionGlyph 26 in 30 frame.
+        // system SectionGlyph 26 in 30 frame; the glyph is
+        // the one picked in Edit Tab Bar > Icons
+        // (MoreView.swift:352-355, #5525).
         if style == .kubai {
-            GlyphTile(symbol: entry.kubai, tint: tint, size: 30)
+            GlyphTile(symbol: entry.tileGlyph(in: TabIconChoices(stored: storedIcons)), tint: tint, size: 30)
         } else {
-            SectionGlyph(icon: entry.symbol, tint: tint, size: 26)
+            SectionGlyph(icon: entry.symbol(in: TabIconChoices(stored: storedIcons)), tint: tint, size: 26)
                 .frame(width: 30, height: 30)
         }
     }

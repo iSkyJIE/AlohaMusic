@@ -2151,3 +2151,9 @@
 "ext.import.noOrigin" = "这个扩展没有下载地址，不能更新。";
 "coda.sourcePicker.switchFailed" = "该音源暂时无法播放。";
 "charts.new" = "新上榜";
+"Icons" = "图标";
+"Tab Icons" = "标签图标";
+"Reset All Icons" = "全部恢复默认图标";
+"Icon %@" = "图标 %@";
+"Pick an icon for each section. The tab bar draws symbols, so a Kubai icon shows there as the symbol it stands for." = "为每个栏目选一个图标。标签栏只显示系统图标，所以选了 Kubai 图标的栏目在标签栏上显示它对应的系统图标。";
+"Default" = "默认";

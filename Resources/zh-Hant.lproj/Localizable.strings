@@ -2124,3 +2124,9 @@
 "ext.import.noOrigin" = "這個擴充沒有下載網址，不能更新。";
 "coda.sourcePicker.switchFailed" = "該音源暫時無法播放。";
 "charts.new" = "新上榜";
+"Icons" = "圖示";
+"Tab Icons" = "標籤圖示";
+"Reset All Icons" = "全部恢復預設圖示";
+"Icon %@" = "圖示 %@";
+"Pick an icon for each section. The tab bar draws symbols, so a Kubai icon shows there as the symbol it stands for." = "為每個欄目選一個圖示。標籤列只顯示系統圖示，所以選了 Kubai 圖示的欄目在標籤列上顯示它對應的系統圖示。";
+"Default" = "預設";
