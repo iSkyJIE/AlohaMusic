@@ -89,7 +89,7 @@ extension AlohaScriptPlatform {
     /// The liked-songs list among the account's playlists
     /// (Coda `isLikedSongsList`, Models.swift:112; the
     /// plugin flag rides in data, PluginModels.swift:61).
-    static func isLikedPlaylist(_ playlist: AlohaPluginPlaylist) -> Bool {
+    nonisolated static func isLikedPlaylist(_ playlist: AlohaPluginPlaylist) -> Bool {
         playlist.title.contains("喜欢")
             || playlist.data[AlohaPluginModels.likedKey]?.bool == true
     }
@@ -519,10 +519,12 @@ enum AlohaPlatformFavoritesLoader {
         var albumsBy: [String: [(AlohaPluginAlbum, AlohaScriptPlatform)]] = [:]
         await withTaskGroup(of: (String, AlohaPlatformFavorites, String?).self) { group in
             for platform in platforms {
+                let hasPlaylists = platform.has("library@1", "getUserPlaylists")
+                let hasAlbums = platform.has("library@1", "getUserAlbums")
                 group.addTask {
                     var one = AlohaPlatformFavorites()
                     var failure: Error?
-                    if platform.has("library@1", "getUserPlaylists") {
+                    if hasPlaylists {
                         do {
                             let lists = try await platform.userPlaylists()
                             one.ownPlaylists = lists.compactMap { playlist in
@@ -541,7 +543,7 @@ enum AlohaPlatformFavoritesLoader {
                                 .map { ($0, platform) }
                         } catch { failure = error }
                     }
-                    if platform.has("library@1", "getUserAlbums") {
+                    if hasAlbums {
                         do {
                             let albums = try await platform.userAlbums()
                             one.albums = albums.map {
