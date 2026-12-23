@@ -1411,15 +1411,22 @@ struct NowPlayingOpening: View {
             // all five player skins, A/文 icon as in his
             // screenshot; selected state is the filled
             // glass circle, unselected the plain one.
-            ToolbarItem(placement: .secondaryAction) {
+            // .secondaryAction lives in the overflow
+            // menu by default (Jack 2026-12-23: it showed
+            // as a useless …); .primaryAction renders
+            // directly in the auxiliary bar. Label with
+            // the system translate (A/文) symbol, like
+            // the settings gear, so the system draws the
+            // glass circle itself.
+            ToolbarItem(placement: .primaryAction) {
                 Button {
                     showLyricsTranslation.toggle()
                 } label: {
-                    IconStyle.image("LyricsLanguages")
-                        .renderingMode(.template)
+                    Label(L.string("coda.player.lyricsTranslation"),
+                          systemImage: "translate")
+                        .labelStyle(.iconOnly)
                         .foregroundStyle(showLyricsTranslation
                             ? Color.primary : Color.secondary)
-                        .glassCircleButton()
                         .opacity(showLyricsTranslation ? 1 : 0.55)
                 }
                 .accessibilityLabel(L.string("coda.player.lyricsTranslation"))
