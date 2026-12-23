@@ -1,0 +1,27 @@
+name: Bootstrap
+on:
+  push:
+    branches: [dev]
+    paths: ['batchF-bootstrap.zip']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Apply payload
+        run: |
+          set -euo pipefail
+          test -f batchF-bootstrap.zip
+          unzip -o batchF-bootstrap.zip -d .
+          rm -f batchF-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "BatchF bootstrap"
+          git push origin HEAD:dev
