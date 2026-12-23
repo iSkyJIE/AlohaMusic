@@ -2112,3 +2112,10 @@
 "coda.sourcePicker.seconds" = "%.1f초";
 "coda.sourcePicker.approx" = "약 ";
 "files.downloadsFolder" = "다운로드";
+"ext.import.invalidURL" = "그 URL은 유효하지 않습니다. .js 스크립트의 http(s) 주소를 붙여넣으세요.";
+"ext.import.downloadFailed" = "다운로드에 실패했습니다. 네트워크나 URL을 확인하고 다시 시도하세요.";
+"ext.import.notText" = "이 파일은 확장 스크립트가 아닙니다.";
+"ext.import.tooLarge" = "스크립트가 너무 큽니다(9 MB 초과).";
+"ext.import.noOrigin" = "이 확장에는 다운로드 URL이 없어 업데이트할 수 없습니다.";
+"coda.sourcePicker.switchFailed" = "이 음원은 지금 재생할 수 없습니다.";
+"charts.new" = "신규";

@@ -2112,3 +2112,10 @@
 "coda.sourcePicker.seconds" = "%.1f 秒";
 "coda.sourcePicker.approx" = "約";
 "files.downloadsFolder" = "下載";
+"ext.import.invalidURL" = "網址不對：請貼上 http(s) 的 .js 腳本網址。";
+"ext.import.downloadFailed" = "下載失敗，請檢查網路或網址後再試。";
+"ext.import.notText" = "這不是擴充腳本。";
+"ext.import.tooLarge" = "腳本太大了（超過 9 MB）。";
+"ext.import.noOrigin" = "這個擴充沒有下載網址，不能更新。";
+"coda.sourcePicker.switchFailed" = "該音源暫時無法播放。";
+"charts.new" = "新上榜";

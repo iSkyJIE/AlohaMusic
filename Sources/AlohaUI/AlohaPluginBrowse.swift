@@ -2028,7 +2028,7 @@ struct AlohaPluginSongRow: View {
             .foregroundStyle(ratio > 0 ? accent : ratio < 0 ? Color.green : Color.secondary)
         } else if let previousChartRank {
             if previousChartRank <= 0 {
-                Text("NEW").font(.system(size: 9, weight: .semibold))
+                Text(L.string("charts.new")).font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(accent)
             } else {
                 let change = previousChartRank - rank

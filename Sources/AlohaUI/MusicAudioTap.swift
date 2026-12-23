@@ -200,7 +200,7 @@ public final class MusicAudioTap: @unchecked Sendable {
         guard readable, frames > 0 else { return }
         let taken = shared.withLockIfAvailable { ($0.listener, $0.measures) }
         if let listener = taken?.0 { listener.add(list, frames: frames, start: start) }
-        if taken?.1 ?? true, let meter { meter.add(UnsafePointer(list), frames: frames) }
+        if taken?.1 ?? false, let meter { meter.add(UnsafePointer(list), frames: frames) }
         processor.process(list, frames: frames, start: start.isFinite ? start : .nan)
     }
 
@@ -618,10 +618,13 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
             levels[i] += (target - levels[i]) * coefficient
         }
         for bin in 0..<Self.binCount { previous[bin] = compressed[bin] }
-        let background = Array(levels[4..<10])
         let bass = pendingBass, melody = pendingMelody
         let publishedNow = published.withLockIfAvailable { state -> Bool in
-            state.levels = background
+            // No allocation on the audio thread.
+            if state.levels.count != 6 {
+                state.levels = [Float](repeating: 0, count: 6)
+            }
+            for i in 0..<6 { state.levels[i] = levels[4 + i] }
             if bass > 0 || melody > 0 {
                 let now = Self.uptime()
                 if now - state.onsetStamp > 0.15 {

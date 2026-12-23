@@ -1130,6 +1130,7 @@ final class AlohaAutoMixFadeRamp {
     }
     private var outgoingEQ: EQSide?
     private var incomingEQ: EQSide?
+    private weak var incomingPlayer: AVPlayer?
 
     var isRunning: Bool { task != nil }
 
@@ -1140,6 +1141,7 @@ final class AlohaAutoMixFadeRamp {
                baseVolume: Float = 1,
                onFinish: (@MainActor () -> Void)? = nil) {
         cancel()
+        incomingPlayer = incoming
         let started = ContinuousClock.now
         let duration = max(plan.duration, 0.1)
         incoming.volume = 0
@@ -1177,6 +1179,10 @@ final class AlohaAutoMixFadeRamp {
             guard !Task.isCancelled else { return }
             incoming.volume = baseVolume
             if incoming.rate != 0 { incoming.rate = 1 }
+            // Spectral time-pitch is for the tempo match
+            // only; left on, it phase-vocodes the whole
+            // song (watery hiss). Back to default.
+            incoming.currentItem?.audioTimePitchAlgorithm = .timeDomain
             outgoing.volume = 0
             self?.restoreEqualizers()
             self?.task = nil
@@ -1193,6 +1199,7 @@ final class AlohaAutoMixFadeRamp {
     func cancel() {
         task?.cancel()
         task = nil
+        incomingPlayer?.currentItem?.audioTimePitchAlgorithm = .timeDomain
         restoreEqualizers()
     }
 

@@ -2112,3 +2112,10 @@
 "coda.sourcePicker.seconds" = "%.1f 秒";
 "coda.sourcePicker.approx" = "約";
 "files.downloadsFolder" = "ダウンロード";
+"ext.import.invalidURL" = "その URL は無効です。.js スクリプトの http(s) アドレスを貼り付けてください。";
+"ext.import.downloadFailed" = "ダウンロードに失敗しました。ネットワークまたは URL を確認して、もう一度お試しください。";
+"ext.import.notText" = "このファイルは拡張スクリプトではありません。";
+"ext.import.tooLarge" = "スクリプトが大きすぎます（9 MB 超）。";
+"ext.import.noOrigin" = "この拡張にはダウンロード URL がないため、更新できません。";
+"coda.sourcePicker.switchFailed" = "この音源は現在再生できません。";
+"charts.new" = "新着";

@@ -4688,11 +4688,17 @@ struct AlohaAppearancePage: View {
                     .onChange(of: language) { _, code in
                         // Yingxia AppLanguage.choose (S:5009-5011):
                         // AppleLanguages, effective next launch.
+                        // App only: in the plugin form this is
+                        // the host's defaults, not ours.
+                        #if ALOHA_APP
                         if code.isEmpty {
                             UserDefaults.standard.removeObject(forKey: "AppleLanguages")
                         } else {
                             UserDefaults.standard.set([code], forKey: "AppleLanguages")
                         }
+                        #endif
+                        AlohaPluginManager.shared
+                            .restartRunningForLanguageChange()
                     }
                     // Yingxia `ContentText.offered` (:3079): the
                     // setting means something only in Chinese.
@@ -7811,7 +7817,7 @@ enum AlohaAboutInfo {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         #else
         // Keep in sync with AlohaModule's manifest version.
-        "1.0.144"
+        "1.26.1222"
         #endif
     }
     static var build: String {

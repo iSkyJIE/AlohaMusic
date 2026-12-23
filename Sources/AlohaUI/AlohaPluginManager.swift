@@ -600,6 +600,17 @@ final class AlohaPluginManager: ObservableObject {
         start(id)
     }
 
+    /// Interface language changed: setup.language is
+    /// baked into each runtime at start
+    /// (AlohaPluginRuntime.swift setupObject), so
+    /// running plugins restart to re-register their
+    /// titles/content in the new language; source
+    /// names republish at once.
+    func restartRunningForLanguageChange() {
+        publishSourceNames()
+        for id in Array(runtimes.keys) { restart(id) }
+    }
+
     private func registered(_ source: String, _ registration: AlohaPluginSourceRegistration, plugin id: String) {
         guard let runtime = runtimes[id], let manifestSource = runtime.manifest.sources.first(where: { $0.id == source }) else { return }
         let foreign = registration.value("playback.audio@1", "foreignSongs")?.bool == true

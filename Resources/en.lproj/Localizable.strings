@@ -2139,3 +2139,10 @@
 "coda.sourcePicker.seconds" = "%.1f s";
 "coda.sourcePicker.approx" = "approx. ";
 "files.downloadsFolder" = "Downloads";
+"ext.import.invalidURL" = "That URL is not valid — paste an http(s) address of a .js script.";
+"ext.import.downloadFailed" = "Download failed — check the network or the URL and try again.";
+"ext.import.notText" = "This file is not an extension script.";
+"ext.import.tooLarge" = "The script is too large (over 9 MB).";
+"ext.import.noOrigin" = "This extension has no download URL, so it cannot be updated.";
+"coda.sourcePicker.switchFailed" = "This source can't play right now.";
+"charts.new" = "NEW";

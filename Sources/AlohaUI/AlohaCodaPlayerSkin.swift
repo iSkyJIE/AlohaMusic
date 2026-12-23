@@ -8660,8 +8660,11 @@ struct AlohaSourcePickerSheet: View {
             // answers.
             .task {
                 Task { await accounts.refreshProfiles() }
-                await player.loadOfficialChannels()
-                await player.loadPlatformCatalogue()
+                // Coda reloadOfficial spawns both loads
+                // in parallel (:605-608), neither waits.
+                async let official: Void = player.loadOfficialChannels()
+                async let catalogue: Void = player.loadPlatformCatalogue()
+                _ = await (official, catalogue)
             }
             .task {
                 measuredKbps = await player.measureCurrentBitrateKbps()
@@ -9638,6 +9641,14 @@ struct AlohaSourcePickerSheet: View {
     // MARK: - Current (currentDescription :520-534)
 
     private var currentPlatformName: String {
+        // Serving platform, same source as the check
+        // (Coda currentDescription :489-502): a QQ song
+        // matched and played by Apple names Apple here,
+        // not QQ.
+        if let key = playingSectionKey,
+           let section = platformSections.first(where: { $0.key == key }) {
+            return section.title
+        }
         guard let track = player.currentTrack else { return "" }
         let provider: String
         if let ext = track.catalogIDs?[.ext],

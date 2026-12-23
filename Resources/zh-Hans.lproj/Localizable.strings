@@ -2139,3 +2139,10 @@
 "coda.sourcePicker.seconds" = "%.1f 秒";
 "coda.sourcePicker.approx" = "约";
 "files.downloadsFolder" = "下载";
+"ext.import.invalidURL" = "地址不对：请粘贴 http(s) 的 .js 脚本地址。";
+"ext.import.downloadFailed" = "下载失败，请检查网络或地址后重试。";
+"ext.import.notText" = "这不是扩展脚本。";
+"ext.import.tooLarge" = "脚本太大了（超过 9 MB）。";
+"ext.import.noOrigin" = "这个扩展没有下载地址，不能更新。";
+"coda.sourcePicker.switchFailed" = "该音源暂时无法播放。";
+"charts.new" = "新上榜";

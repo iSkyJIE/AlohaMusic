@@ -3681,7 +3681,7 @@ public final class PlayerViewModel {
             if case .rateLimited(let until) = error,
                let wait = SourceResolver.budgetWait(after: until, retries: budgetRetriesUsed) {
                 errorKey = nil
-                notice = String(format: String(localized: "play.budgetWait"), Int(wait.rounded(.up)))
+                notice = String(format: L.string("play.budgetWait"), Int(wait.rounded(.up)))
                 try? await Task.sleep(for: .seconds(wait))
                 guard playGeneration == run, !Task.isCancelled else { return }
                 notice = nil
@@ -3833,13 +3833,18 @@ public final class PlayerViewModel {
                               level: AlohaExpectedQualityLevel? = nil,
                               platform: MusicPlatform? = nil,
                               songID: String? = nil) {
-        guard let track = queue?.currentTrack else { return }
+        // Coda switchStream guard + page disable
+        // (PlayerService.swift:922, PlaybackSourcePicker
+        // .swift:131-139): one switch at a time.
+        guard let track = queue?.currentTrack, !changingQuality else { return }
         dropPrepared()
         dropIncoming()
-        guard let resolved = currentResolved, let previous = currentProbe,
+        guard let resolved = currentResolved, currentProbe != nil,
               let platform = platform ?? resolved.candidate.platform else {
-            preferredProviderForNextResolve = provider
-            launchLoad()
+            // Coda switch failure keeps the playing stream
+            // (PlayerService.swift:835-843,961): never
+            // restart the song for a failed pick.
+            flash(L.string("coda.sourcePicker.switchFailed"))
             return
         }
         let settings = settingsStore?.settings ?? PluginSettings()
@@ -3850,6 +3855,7 @@ public final class PlayerViewModel {
             songID: songID ?? track.allSongIDs[platform] ?? resolved.candidate.songID)
         let at = currentTime
         let run = playGeneration
+        changingQuality = true
         Task {
             do {
                 var chosen = try await resolver.refresh(
@@ -3859,25 +3865,46 @@ public final class PlayerViewModel {
                     // exactly; spatial only rides the slider.
                     preferSpatial: level == nil && preferSpatialAudio)
                 guard self.playGeneration == run else { return }
+                self.changingQuality = false
+                // Exact tier row (Coda PlayerService
+                // .swift:978,1002-1003): a preference ask
+                // landing on another tier is a failed
+                // pick, not a silent different row. A
+                // master claim satisfies hires/master.
+                if let level, level != .highest {
+                    let served = AlohaExpectedQualityLevel
+                        .claimed(chosen.stream.claimedQuality) == .master
+                        ? .master
+                        : AlohaExpectedQualityLevel.actual(format: chosen.probe?.format)
+                        ?? AlohaExpectedQualityLevel.claimed(chosen.stream.claimedQuality)
+                    let order = AlohaExpectedQualityLevel.allCases
+                    let exact = served.map {
+                        level == .master ? $0 == .master
+                            : (order.firstIndex(of: $0) ?? 0)
+                                >= (order.firstIndex(of: level) ?? 0)
+                                && (level == .lossless || level == .hires
+                                    || $0 == level)
+                    } ?? false
+                    guard exact else {
+                        self.flash(L.string("coda.sourcePicker.switchFailed"))
+                        return
+                    }
+                }
                 chosen = ResolvedSource(
                     stream: chosen.stream, candidate: chosen.candidate, probe: chosen.probe,
                     untried: resolved.untried.filter { $0 != candidate }, degraded: chosen.degraded)
-                let resumeAt: Double?
-                if let nextProbe = chosen.probe, MusicRecovery.canResume(from: previous, to: nextProbe) {
-                    resumeAt = at
-                } else {
-                    resumeAt = nil
-                }
+                // Coda resumeAt: position, unconditional
+                // (PlayerService.swift:1045,1085).
+                let resumeAt: Double? = at > 1 ? at : nil
                 self.switchStream(to: chosen, at: resumeAt, run: run)
                 await self.refreshChannelAttempts()
             } catch {
-                // The pick did not resolve: fall back to a full
-                // load asking that provider first, so the failure
-                // surfaces through the normal path instead of
-                // leaving the old channel playing with no answer.
+                guard self.playGeneration == run else { return }
+                self.changingQuality = false
+                // Coda: toast, old stream keeps playing
+                // (PlayerService.swift:961,978,1035).
                 self.log("Choose channel failed: \(error)")
-                self.preferredProviderForNextResolve = provider
-                self.launchLoad()
+                self.flash(L.string("coda.sourcePicker.switchFailed"))
             }
         }
     }
@@ -4178,7 +4205,11 @@ public final class PlayerViewModel {
     func loadPlatformCatalogue() async {
         guard let current = currentTrack else { return }
         var track = current
-        if platformTierTrackID == track.videoId, platformTierLoadDone { return }
+        // Coda reloads on every open
+        // (PlaybackSourcePicker.swift:145-147,605-608):
+        // a cached table never refreshes after login
+        // changes, and a cancelled half-table must not
+        // pin itself as done.
         if platformTierTrackID != track.videoId {
             platformTierTrackID = track.videoId
             platformTierAnswers = []
@@ -4190,7 +4221,9 @@ public final class PlayerViewModel {
         isLoadingPlatformTiers = true
         defer {
             isLoadingPlatformTiers = false
-            if platformTierTrackID == track.videoId { platformTierLoadDone = true }
+            if platformTierTrackID == track.videoId, !Task.isCancelled {
+                platformTierLoadDone = true
+            }
         }
         let attemptsSnapshot = channelAttempts
         // No-ID platforms: companion-match the song into
@@ -4345,9 +4378,14 @@ public final class PlayerViewModel {
         // answer lists as its own row; a 320k answer to
         // the higher ask records at 极高 and the hunt
         // continues, never relabelled.
+        // Hires/master asked too: channels answering
+        // master only when asked jymaster otherwise
+        // never list a master row (Coda one-call table
+        // ScriptAudioSource.swift:52-66).
         let tiers: [(AlohaExpectedQualityLevel, MusicQualityPreference)] = [
             (.standard, .standard), (.higher, .higher),
             (.exhigh, .high), (.lossless, .losslessPreferred),
+            (.hires, .hires), (.master, .master),
         ]
         for group in groups where !tableDone.contains("\(group.platform.rawValue)|\(group.songID)") {
             let providers = group.providers.sorted {
@@ -4390,7 +4428,9 @@ public final class PlayerViewModel {
                     // answer satisfies the 无损 ask); an
                     // answer at another tier is recorded
                     // above and the next channel is asked.
-                    if level == asked || (asked == .lossless && (level == .hires || level == .master)) {
+                    if level == asked
+                        || (asked == .lossless && (level == .hires || level == .master))
+                        || (asked == .hires && level == .master) {
                         break
                     }
                 }
@@ -4453,7 +4493,9 @@ public final class PlayerViewModel {
     /// Switch playback to a local copy at the current
     /// position (Coda choose(.downloaded/.cached)).
     func chooseLocal(_ copy: LocalCopy) {
-        guard let track = currentTrack, !isPlayingLocal(copy) else { return }
+        guard let track = currentTrack, !isPlayingLocal(copy),
+              !changingQuality else { return }
+        changingQuality = true
         let at = currentTime
         if copy.isCached, let store = songCache() {
             // storedEntry/retain are actor-isolated on
@@ -4465,19 +4507,25 @@ public final class PlayerViewModel {
                 let lease = await store.retain(entry)
                 guard currentTrack?.videoId == track.videoId,
                       !isPlayingLocal(copy) else {
+                    changingQuality = false
                     try? await store.release(lease)
                     return
                 }
                 dropPrepared(); dropIncoming()
+                changingQuality = false
                 startCachedFile(url: entry.fileURL, lease: lease,
-                                track: track, resumePosition: nil, run: playGeneration)
-                if at > 1 { seek(to: at) }
+                                track: track,
+                                resumePosition: at > 1 ? at : nil,
+                                run: playGeneration)
             }
         } else if let selection = localSelection(for: track) {
             dropPrepared(); dropIncoming()
+            changingQuality = false
             startLocalFile(selection: selection, track: track,
-                           resumePosition: nil, run: playGeneration)
-            if at > 1 { seek(to: at) }
+                           resumePosition: at > 1 ? at : nil,
+                           run: playGeneration)
+        } else {
+            changingQuality = false
         }
     }
 
@@ -4592,9 +4640,11 @@ public final class PlayerViewModel {
         if AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality) == .master {
             return .master
         }
+        // Unknown stays unknown (Coda servedQuality nil
+        // -> 未知音质, PlaybackSourcePicker.swift:491);
+        // the slider stop must not pose as served.
         return AlohaExpectedQualityLevel.actual(format: currentQualityFormat)
             ?? AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality)
-            ?? activeExpectedQuality
     }
 
     /// Play the current song at another quality, from the same
@@ -4653,8 +4703,8 @@ public final class PlayerViewModel {
             guard let found, found.stream.url != playingStream.url,
                   !(preference.wantsLossless && !(found.probe?.format.isLossless ?? false)) else {
                 self.flash(found == nil || preference.wantsLossless
-                    ? String(localized: "play.quality.unavailable")
-                    : String(localized: "play.quality.same"))
+                    ? L.string("play.quality.unavailable")
+                    : L.string("play.quality.same"))
                 return
             }
             let at = self.currentTime

@@ -77,9 +77,13 @@ public enum L {
             let value = bundle.localizedString(forKey: key, value: nil, table: nil)
             if value != key { return value }
         }
-        // Fallback: English, then Simplified Chinese, then the
-        // key itself.
-        for fallbackLanguage in ["en", "zh-Hans"] where fallbackLanguage != language {
+        // Fallback: same-script variant, Simplified
+        // Chinese, then English, then the key itself.
+        // English first leaked English into a Chinese
+        // interface for keys only zh-Hans carried.
+        let fallbacks = language.hasPrefix("zh")
+            ? ["zh-Hans", "zh-Hant", "en"] : ["zh-Hans", "en"]
+        for fallbackLanguage in fallbacks where fallbackLanguage != language {
             if let bundle = AlohaBundle.localizedBundle(for: fallbackLanguage) {
                 let value = bundle.localizedString(forKey: key, value: nil, table: nil)
                 if value != key { return value }
