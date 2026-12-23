@@ -2912,6 +2912,8 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             .frame(width: width, height: 52)
         }
         .frame(height: 52)
+        .modifier(AlohaMiniSwipe(player: player, height: 52,
+                                 coverSize: 40))
         .overlay(alignment: .bottomTrailing) {
             if let panel {
                 panelView(panel)
@@ -3832,6 +3834,153 @@ private struct AlohaMiniTouchBarrier: UIViewRepresentable {
 }
 #endif
 
+/// Jack 2026-12-22: swipe the mini bar left/right to
+/// shrink it to a small capsule parked at that edge;
+/// tap the capsule to bring the full bar back. Shared
+/// across every mini-bar instance (portrait capsule,
+/// landscape chrome centre, tab accessory, classic
+/// strip) so the collapsed side survives page/style
+/// switches. Neither Coda (GlassTabBar.swift:342-374,
+/// swipe-up only) nor Yingxia (MusicMiniPlayer.swift:
+/// 96-115, swipe changes song) has this form — it is
+/// Jack's own interaction on top of their bars; the
+/// bars' own metrics/surfaces stay theirs, and the
+/// classic song-swipe gives way to it.
+final class AlohaMiniSwipeState: ObservableObject {
+    static let shared = AlohaMiniSwipeState()
+    /// -1 parked leading, +1 parked trailing, nil full.
+    @Published var collapsedSide: Int?
+    @Published var dragOffset: CGFloat = 0
+    private init() {}
+}
+
+struct AlohaMiniSwipe: ViewModifier {
+    let player: PlayerViewModel
+    let height: CGFloat
+    let coverSize: CGFloat
+    @ObservedObject private var state = AlohaMiniSwipeState.shared
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
+    /// Full container width, learned while expanded;
+    /// the drag shrink interpolates from it.
+    @State private var containerWidth: CGFloat = 0
+
+    private var collapsed: Bool { state.collapsedSide != nil }
+    private var alignment: Alignment {
+        if let side = state.collapsedSide {
+            return side < 0 ? .leading : .trailing
+        }
+        return state.dragOffset < 0 ? .leading : .trailing
+    }
+    private var parkedWidth: CGFloat { coverSize + 20 }
+    private var barWidth: CGFloat? {
+        guard containerWidth > 0 else { return nil }
+        if collapsed { return parkedWidth }
+        if state.dragOffset != 0 {
+            return max(parkedWidth, containerWidth - abs(state.dragOffset) * 0.9)
+        }
+        return containerWidth
+    }
+    /// Duo outer, rotated so the camera corner is
+    /// bottom-right (NowPlayingView DuoCornerAvoidance:
+    /// landscapeRight): a capsule parked trailing sits
+    /// in that corner, so it shifts clear of it; every
+    /// other morphology fills to the edge (Jack
+    /// 2026-12-21 corner-only avoidance).
+    private var cameraShift: CGFloat {
+        #if os(iOS)
+        guard orientation.isDuoOuterLandscape,
+              state.collapsedSide == 1,
+              UIDevice.current.orientation == .landscapeRight
+        else { return 0 }
+        return 68
+        #else
+        return 0
+        #endif
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(collapsed ? 0 : 1)
+            .allowsHitTesting(!collapsed)
+            .frame(width: barWidth)
+            .offset(x: collapsed ? 0 : state.dragOffset * 0.35)
+            .frame(maxWidth: .infinity, alignment: alignment)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if !collapsed, state.dragOffset == 0, width > parkedWidth {
+                    containerWidth = width
+                }
+            }
+            .overlay(alignment: alignment) {
+                if collapsed {
+                    parkedCapsule
+                        .padding(.trailing, cameraShift)
+                        .transition(.opacity)
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 14)
+                    .onChanged { value in
+                        guard !collapsed,
+                              abs(value.translation.width)
+                                > abs(value.translation.height) * 1.2
+                        else { return }
+                        state.dragOffset = value.translation.width
+                    }
+                    .onEnded { value in
+                        guard !collapsed else { return }
+                        let width = value.translation.width
+                        let predicted = value.predictedEndTranslation.width
+                        withAnimation(.spring(response: 0.38,
+                                              dampingFraction: 0.86)) {
+                            if abs(width) > 60 || abs(predicted) > 140,
+                               abs(width) > abs(value.translation.height) {
+                                state.collapsedSide = width < 0 ? -1 : 1
+                            }
+                            state.dragOffset = 0
+                        }
+                    })
+    }
+
+    /// Parked form: cover only (Jack 2026-12-22);
+    /// the whole capsule is the tap target that
+    /// restores the bar, with no play/pause glyph.
+    private var parkedCapsule: some View {
+        Button {
+            withAnimation(.spring(response: 0.38,
+                                  dampingFraction: 0.86)) {
+                state.collapsedSide = nil
+            }
+        } label: {
+            Group {
+                    if let cover = player.currentTrack?.coverURL {
+                        CachedCoverImage(url: cover) {
+                            $0.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.primary.opacity(0.14)
+                        }
+                    } else {
+                        ZStack {
+                            Color.primary.opacity(0.14)
+                            Image(systemName: "music.note")
+                                .foregroundStyle(Color.primary.opacity(0.25))
+                        }
+                    }
+                }
+                .frame(width: coverSize, height: coverSize)
+                .clipShape(RoundedRectangle(cornerRadius: 6,
+                                            style: .continuous))
+            .padding(.horizontal, 10)
+            .frame(width: parkedWidth, height: height)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .modifier(AlohaMiniGlass(draws: true))
+        .accessibilityLabel(player.currentTrack.map {
+            "\($0.title)，\($0.displayArtist ?? "")"
+        } ?? L.string("coda.notPlaying"))
+    }
+}
+
 struct AlohaCoverFlowMiniPlayer: View {
     /// Coda IOSMiniPlayerBar.Presentation (GlassTabBar.swift:227-237):
     /// legacyOverlay draws own glass; bottom/inline accessory are
@@ -3921,6 +4070,9 @@ struct AlohaCoverFlowMiniPlayer: View {
         // chrome centre, tab accessory — is the source the
         // full player zooms back into on pull-down.
         .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
+        .modifier(AlohaMiniSwipe(player: player,
+                                 height: presentation.isInline ? 36 : 52,
+                                 coverSize: presentation.isInline ? 30 : 40))
         .simultaneousGesture(
             DragGesture(minimumDistance: 8).onEnded { value in
                 guard value.translation.height < -24

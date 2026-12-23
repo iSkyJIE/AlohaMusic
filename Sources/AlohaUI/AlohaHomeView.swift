@@ -6188,20 +6188,6 @@ struct PlayerBar: View {
     /// Aloha's `hasNext` is that same predicate over play
     /// order (PlaybackQueue.swift:103-105).
     private var canAdvance: Bool { player.queue?.hasNext == true }
-    /// Yingxia swipe-previous gate (App/MusicMiniPlayer.swift:102,109):
-    /// `queue.hasPrevious` is plain `index > 0`
-    /// (Sources/TVCore/MusicQueue.swift:30) — no Repeat-All
-    /// wrap. Aloha's play-order position is that index.
-    private var swipePreviousIndex: Int? {
-        guard let queue = player.queue else { return nil }
-        let position = queue.queuePosition.index - 1
-        guard position > 0 else { return nil }
-        return queue.order[position - 1]
-    }
-    /// How far the cover and title follow a sideways swipe, which
-    /// changes the song.
-    @State private var swipe: CGFloat = 0
-
     var body: some View {
         // Yingxia App/MusicMiniPlayer.swift:53-54: spacing
         // 10 inline, 12 floating, both rows.
@@ -6258,8 +6244,6 @@ struct PlayerBar: View {
             // Swipe: the cover and title follow the finger and
             // fade; past the ends of the queue it only gives a
             // little (resistance), as in Yingxia.
-            .offset(x: swipe)
-            .opacity(1 - min(Double(abs(swipe)) / 120, 0.7))
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
             .animation(.easeInOut(duration: 0.35), value: player.currentCoverURL)
@@ -6352,34 +6336,14 @@ struct PlayerBar: View {
         // strip — the buttons on it still take their own taps).
         .contentShape(.rect)
         .onTapGesture { player.openNowPlaying() }
-        // A swipe across the strip changes the song: left for the
-        // next, right for the one before.
-        .simultaneousGesture(DragGesture(minimumDistance: 16)
-            .onChanged { drag in
-                let width = drag.translation.width
-                guard abs(width) > abs(drag.translation.height) else { return }
-                // Past the last song (or before the first) it only
-                // gives a little (App/MusicMiniPlayer.swift:101-103):
-                // left gates on `canAdvance`, right on plain
-                // `index > 0` — no Repeat-All wrap for previous.
-                let canMove = width < 0 ? canAdvance : swipePreviousIndex != nil
-                swipe = canMove ? width : width / 4
-            }
-            .onEnded { drag in
-                let width = drag.translation.width
-                if abs(width) > 60, abs(width) > abs(drag.translation.height) * 2 {
-                    if width < 0, canAdvance {
-                        player.nextTrack()
-                    } else if width > 0, let previous = swipePreviousIndex {
-                        // Yingxia jumps straight to index-1
-                        // (App/MusicMiniPlayer.swift:109): no
-                        // wrap, and no restart-if-played-a-while
-                        // (`previousTrack` does both).
-                        player.playTrack(at: previous)
-                    }
-                }
-                withAnimation(.spring(duration: 0.3)) { swipe = 0 }
-            })
+        // Jack 2026-12-22: sideways swipe shrinks the
+        // strip to the parked capsule (AlohaMiniSwipe),
+        // replacing Yingxia's swipe-changes-song
+        // (App/MusicMiniPlayer.swift:96-115); tap still
+        // opens Now Playing, buttons keep their taps.
+        .modifier(AlohaMiniSwipe(player: player,
+                                 height: inline ? 48 : 56,
+                                 coverSize: coverSize))
         .contextMenu {
             Button(role: .destructive) { player.stop() } label: {
                 Label(L.string("player.stop"), menuIcon: "xmark")
