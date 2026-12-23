@@ -149,7 +149,11 @@ final class TabIconChoicesTests: XCTestCase {
         let settings = try source("Sources/AlohaUI/SettingsView.swift")
         let kubai = strings(in: try block(after: "static let kubai: [String] = [", in: settings))
         let symbols = strings(in: try block(after: "static let symbols: [String] = [", in: settings))
-        XCTAssertGreaterThanOrEqual(kubai.count, 20)
+        // 45 of Yingxia's 46 palette artworks (k-gift-red has no
+        // artwork in Yingxia 1.8.46, stated gap) + Aloha's own
+        // k-calendar-clock-purple.
+        XCTAssertEqual(kubai.count, 46)
+        XCTAssertFalse(kubai.contains("k-gift-red"))
         XCTAssertGreaterThanOrEqual(symbols.count, 30)
         XCTAssertEqual(Set(kubai).count, kubai.count, "the palette lists an icon twice")
         XCTAssertEqual(Set(symbols).count, symbols.count, "the palette lists an icon twice")
@@ -172,6 +176,20 @@ final class TabIconChoicesTests: XCTestCase {
             if let last = parts.last, colours.contains(last), parts.count > 1 { parts.removeLast() }
             XCTAssertTrue(plain.contains(parts.joined(separator: "-")),
                           "\(name) has no symbol in IconStyle for the tab bar to draw")
+        }
+        // Every motionArtwork entry ships its strip, and the ten
+        // palette additions Yingxia 1.8.46 ships strips for are in it.
+        let motion = Set(strings(in: try block(after: "static let motionArtwork: Set<String> = [", in: icons, end: "\n    ]")))
+        for name in motion {
+            XCTAssertTrue(FileManager.default.fileExists(
+                atPath: catalog.appendingPathComponent("\(name)-motion.imageset").path),
+                "\(name) is in motionArtwork but its strip is missing")
+        }
+        for name in ["k-tv-pink", "k-clapperboard-indigo", "k-music-slate", "k-book-open-orange",
+                     "k-book-green", "k-rss-orange", "k-grid-violet", "k-pin-amber",
+                     "k-megaphone-orange", "k-eye-off-violet"] {
+            XCTAssertTrue(kubai.contains(name) && motion.contains(name),
+                          "\(name) should be offered and move on tap")
         }
         for name in symbols {
             XCTAssertTrue(TabGlyph.isSymbolName(name), "\(name) isn't a name a pick can save")

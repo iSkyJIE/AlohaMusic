@@ -74,6 +74,16 @@ enum IconStyle: String, CaseIterable, Identifiable {
         "eye-off": "eye.slash.fill", "image": "photo.fill", "key-round": "key.fill",
         "play": "play.fill", "plus-square": "plus.square.fill", "smartphone": "iphone",
         "toggle": "switch.2",
+        // Edit Tab Bar palette glyphs (Yingxia 1.8.46
+        // SourcesLibraryView.swift:1733,1736,1740-1741,
+        // 1744-1745,1748,1753,1757,1760-1761,1763,1767
+        // plainSymbols): a Kubai pick's tab-bar symbol.
+        "book": "text.book.closed.fill", "book-open": "book.fill",
+        "clapperboard": "film.stack.fill", "film": "film", "gift": "gift.fill",
+        "inbox": "tray.fill", "layers": "square.3.layers.3d",
+        "megaphone": "megaphone.fill", "pin": "pin.fill",
+        "rss": "list.bullet.rectangle", "sparkles": "sparkles",
+        "star": "star.fill", "tv": "tv.fill", "zap": "bolt.fill",
     ]
 
     /// Motion strips shipped in Kubai.xcassets: every Kubai
@@ -162,6 +172,18 @@ enum IconStyle: String, CaseIterable, Identifiable {
         "k-paintbrush-purple", "k-panel-bottom-gray", "k-panel-bottom-mint", "k-playlist-indigo",
         "k-playlist-plus-teal", "k-power-green", "k-repeat-gray", "k-scroll-blue",
         "k-share-blue", "k-type-indigo", "k-user-gray", "k-wand-purple",
+        // Edit Tab Bar palette artwork added 2026-12-22
+        // from Yingxia 1.8.46 App/Assets.xcassets/Kubai:
+        // the ten of the 24 Yingxia ships a `-motion`
+        // strip for, downscaled to 4278x138 palette
+        // strips like the rest. The other 14 palette
+        // additions are static-only in that Yingxia and
+        // stay static; k-gift-red has no artwork there
+        // at all (stated gap, TabIconPalette).
+        "k-tv-pink", "k-clapperboard-indigo", "k-music-slate",
+        "k-book-open-orange", "k-book-green", "k-rss-orange",
+        "k-grid-violet", "k-pin-amber", "k-megaphone-orange",
+        "k-eye-off-violet",
     ]
 
     static var bundle: Bundle {
