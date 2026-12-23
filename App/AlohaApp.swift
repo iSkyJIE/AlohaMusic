@@ -1759,6 +1759,7 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
     /// bottom edge on the parked side. Tap restores
     /// the bar (and the slot with it).
     @ObservedObject private var miniSwipe = AlohaMiniSwipeState.shared
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     private var collapsed: Bool { miniSwipe.collapsedSide != nil }
     private var slotEnabled: Bool {
         enabled && player.currentTrack != nil && !collapsed
@@ -1788,7 +1789,11 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
                 AlohaMiniParkedButton(player: player,
                                       coverSize: immersive ? 40 : 34)
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
+                    // Jack 2026-12-23: inner portrait, the
+                    // parked capsule overlapped the tab
+                    // bar's minimized navigation icon;
+                    // park above it there.
+                    .padding(.bottom, orientation.isWidePortrait ? 76 : 12)
                     .transition(.opacity)
             }
         }
