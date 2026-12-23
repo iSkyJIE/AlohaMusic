@@ -1,0 +1,25 @@
+name: bootstrap
+on:
+  push:
+    branches: [dev]
+    paths: [codaplugin-bootstrap.zip]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - name: Unpack and commit
+        run: |
+          set -e
+          unzip -o codaplugin-bootstrap.zip
+          rm -f codaplugin-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add -A
+          git diff --cached --quiet || git commit -m "CodaPluginExt"
+          git push origin HEAD:dev
