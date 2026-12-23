@@ -258,6 +258,7 @@ struct NowPlayingView: View {
     /// Music Settings › Auto-Hide Controls in Lyrics (#8165, Yingxia
     /// `MusicNowPlayingScreen.swift:19-20`): off unless switched on.
     @AppStorage("aloha.musicLyricsAutoHide") private var lyricsAutoHide = false
+    @AppStorage("aloha.musicLyricsAutoHideSeconds") private var lyricsAutoHideSeconds = 3
     /// Full-height lyrics: the title's and controls' measured heights, and the safe area the lines run into
     /// (Yingxia :21-23).
     @State private var lyricsHeader: CGFloat = 0
@@ -334,7 +335,7 @@ struct NowPlayingView: View {
               player.lyricsStore?.lyrics?.lines.isEmpty == false, !showsTiming,
               !UIAccessibility.isVoiceOverRunning else { return }
         lyricsIdle = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(min(60, max(1, lyricsAutoHideSeconds))))
             guard !Task.isCancelled, lyricsAutoHide, effectivePanel == .lyrics, player.isPlaying,
                   player.lyricsStore?.lyrics?.lines.isEmpty == false, !showsTiming else { return }
             withAnimation(.smooth(duration: 0.6)) { lyricsAlone = true }
@@ -511,6 +512,7 @@ struct NowPlayingView: View {
         .onChange(of: showsTiming) { _, _ in wakeLyrics() }
         .onChange(of: player.lyricsStore?.lyrics?.lines.count) { _, _ in wakeLyrics() }
         .onChange(of: lyricsAutoHide) { _, _ in wakeLyrics() }
+        .onChange(of: lyricsAutoHideSeconds) { _, _ in wakeLyrics() }
         .onDisappear { lyricsIdle?.cancel() }
         // The full-screen close button sits in the top overlay
         // (8pt + 40pt). A sideways cover, or the small cover

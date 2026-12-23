@@ -239,6 +239,12 @@ struct CodaPlayerSkinView: View {
     /// Coda's translation switch (SettingsManager
     /// `settings.showLyricsTranslation`, default true).
     @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
+    /// Jack 2026-12-22: immersive controls follow the shared
+    /// lyrics auto-hide switch + selectable seconds (default 3s,
+    /// Coda NowPlayingView.swift:394-429); tap blank space still
+    /// toggles (:696-708).
+    @AppStorage("aloha.musicLyricsAutoHide") private var lyricsAutoHide = false
+    @AppStorage("aloha.musicLyricsAutoHideSeconds") private var lyricsAutoHideSeconds = 3
     @State private var panel: Panel = .lyrics
     /// Panel to return to when the collect panel closes
     /// (Coda keeps `iPadPanel` under `playlistTrack`).
@@ -414,7 +420,7 @@ struct CodaPlayerSkinView: View {
                 .animation(.spring(duration: 0.35), value: toasts.current)
                 .animation(.spring(duration: 0.35), value: player.errorKey),
                 showsArtwork: portraitLayout && showsArtwork,
-                autoHide: !splitLayout)
+                autoHide: !splitLayout && lyricsAutoHide)
             // Coda: system zoom presentation owns pull-down
             // dismiss (IOSMainWindow.swift:925-938 zoom,
             // NowPlayingPresentation.swift:117-122). No custom
@@ -619,11 +625,13 @@ struct CodaPlayerSkinView: View {
             .onChange(of: voiceOver) { _ in
                 if autoHide { registerActivity() }
             }
+            .onChange(of: lyricsAutoHide) { _ in registerActivity() }
+            .onChange(of: lyricsAutoHideSeconds) { _ in registerActivity() }
             .task(id: controlsGeneration) {
                 guard autoHide, !showsArtwork, player.isPlaying, lyricsInterface,
                       !controlsCollapsed, !voiceOver,
                       !controlsInteractionActive else { return }
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                do { try await Task.sleep(for: .seconds(min(60, max(1, lyricsAutoHideSeconds)))) } catch { return }
                 guard !Task.isCancelled, autoHide, lyricsInterface, player.isPlaying,
                       !controlsCollapsed, !voiceOver,
                       !controlsInteractionActive else { return }
@@ -2511,12 +2519,21 @@ private struct AlohaCodaLyricsColumn: View {
         let isActive = synced && isActive
         let distance = index - (activeIndex ?? 0)
         let browsing = isBrowsing || !synced
+        // Lyrics appearance fully applies here (Jack 2026-12-22):
+        // blur strength multiplies Coda's distance blur (1 = Coda
+        // original, 0 = off; Yingxia MusicLyricsAppearance.swift:
+        // 56-71,118-130), and Show Next Line keeps the next line
+        // sharp/full-ink (Yingxia MusicLyricsSettings.swift:196-235
+        // one/two-line rule adapted to the full column).
+        let showsNext = LyricsLook.shared.showsNextLine && distance == 1 && !browsing
         let opacity: Double = isActive || seekTarget == index ? 1
+            : showsNext ? 0.85
             : (browsing || contrast == .increased ? 0.72
                : distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055))
-        let blur: CGFloat = !isActive && seekTarget != index && !browsing
+        let blur: CGFloat = !isActive && seekTarget != index && !browsing && !showsNext
             && contrast != .increased && !blurGate.suppressed
-            ? min(3.5, CGFloat(abs(distance)) * 0.65) : 0
+            ? min(3.5, CGFloat(abs(distance)) * 0.65)
+                * CGFloat(LyricsLook.shared.appearance.blurStrength) : 0
         // Karaoke glyphs carry their own glow; the row shadow
         // is only for active lines without word timings (:841-844).
         let glows = isActive && line.words.isEmpty

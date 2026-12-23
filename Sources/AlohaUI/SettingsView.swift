@@ -1377,13 +1377,33 @@ struct SettingsView: View {
     /// while a song plays. Off unless switched on; same storage
     /// key the standard player reads.
     @AppStorage("aloha.musicLyricsAutoHide") private var lyricsAutoHide = false
+    /// Jack 2026-12-22: selectable/custom seconds (default the
+    /// existing 3s, Yingxia MusicPlayerViews.swift:1194-1200 /
+    /// Coda NowPlayingView.swift:394-429), shared by the standard
+    /// and immersive (Coda) players.
+    @AppStorage("aloha.musicLyricsAutoHideSeconds") private var lyricsAutoHideSeconds = 3
     private var lyricsAutoHideSection: some View {
         Section {
             Toggle(L.string("settings.lyricsAutoHide"), isOn: $lyricsAutoHide)
                 .accessibilityIdentifier("music.lyricsAutoHide")
+            if lyricsAutoHide {
+                Picker(L.string("settings.lyricsAutoHideSeconds"), selection: $lyricsAutoHideSeconds) {
+                    ForEach(Self.autoHideChoices(current: lyricsAutoHideSeconds), id: \.self) { seconds in
+                        Text(String(format: L.string("settings.lyricsAutoHideSecondsValue"), seconds)).tag(seconds)
+                    }
+                }
+                .accessibilityIdentifier("music.lyricsAutoHide.seconds")
+                Stepper(String(format: L.string("settings.lyricsAutoHideCustom"), lyricsAutoHideSeconds),
+                        value: $lyricsAutoHideSeconds, in: 1...60)
+                    .accessibilityIdentifier("music.lyricsAutoHide.custom")
+            }
         } footer: {
             Text(L.string("settings.lyricsAutoHideNote"))
         }
+    }
+    private static func autoHideChoices(current: Int) -> [Int] {
+        let base = [2, 3, 5, 8, 10, 15, 30]
+        return base.contains(current) ? base : (base + [current]).sorted()
     }
 
     private var lyricsInNowPlayingSection: some View {

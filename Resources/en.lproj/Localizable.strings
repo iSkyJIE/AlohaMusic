@@ -279,7 +279,10 @@
 "lyrics.choose.importFailedNote" = "Choose a UTF-8 TTML file smaller than 1 MB while the same song is playing.";
 "nowplaying.playMV" = "Play Music Video";
 "settings.lyricsAutoHide" = "Auto-Hide Controls in Lyrics";
-"settings.lyricsAutoHideNote" = "With the lyrics open while a song plays, the title, progress bar and buttons fade after 3 seconds. Tap to bring them back.";
+"settings.lyricsAutoHideSeconds" = "Auto-Hide Delay";
+"settings.lyricsAutoHideSecondsValue" = "%d sec";
+"settings.lyricsAutoHideCustom" = "Custom: %d sec";
+"settings.lyricsAutoHideNote" = "With the lyrics open while a song plays, the title, progress bar and buttons fade after the chosen delay, in both the standard and immersive players. Tap to bring them back.";
 "settings.lyricsInNowPlaying" = "Lyrics in Now Playing";
 "settings.lyricsInNowPlayingNote" = "Shows the line being sung as the title in CarPlay and on the Lock Screen, with the song and artist under it.";
 "nowplaying.menu.channels" = "Channels";

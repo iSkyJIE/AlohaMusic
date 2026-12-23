@@ -261,7 +261,10 @@
 "lyrics.choose.importFailedNote" = "同じ曲の再生中に、1 MB未満のUTF-8 TTMLファイルを選んでください。";
 "nowplaying.playMV" = "MV を再生";
 "settings.lyricsAutoHide" = "歌詞表示中にコントロールを自動で隠す";
-"settings.lyricsAutoHideNote" = "再生中に歌詞を開いていると、3 秒操作しないとタイトル、再生バー、ボタンがフェードアウトします。タップすると戻ります。";
+"settings.lyricsAutoHideSeconds" = "自動で隠すまでの時間";
+"settings.lyricsAutoHideSecondsValue" = "%d 秒";
+"settings.lyricsAutoHideCustom" = "カスタム：%d 秒";
+"settings.lyricsAutoHideNote" = "再生中に歌詞を開いていると、選択した時間の後にタイトル、再生バー、ボタンがフェードアウトします。標準と没入プレーヤーの両方に適用されます。タップすると戻ります。";
 "settings.lyricsInNowPlaying" = "「再生中」に歌詞を表示";
 "settings.lyricsInNowPlayingNote" = "CarPlay とロック画面で、歌っている行をタイトルとして表示し、その下に曲名とアーティストを表示します。";
 "nowplaying.menu.channels" = "再生チャンネル";
