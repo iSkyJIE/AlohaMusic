@@ -94,6 +94,24 @@ public struct DownloadSourceRef: Codable, Hashable, Sendable {
     }
 }
 
+/// One custom source + platform + tier the user pinned for a
+/// download — Coda `CustomSourcePin` (the picker row's
+/// identity, DownloadSourcePicker.swift:88-145). `provider`
+/// is the resolver route provider (`lx:<source id>`),
+/// `platform` the catalog the row asked, `quality` the tier
+/// token the source declared.
+public struct DownloadPin: Codable, Hashable, Sendable {
+    public var provider: String
+    public var platform: String
+    public var quality: String
+
+    public init(provider: String, platform: String, quality: String) {
+        self.provider = provider
+        self.platform = platform
+        self.quality = quality
+    }
+}
+
 /// One song on its way to the cache — Yingxia `MusicDownload`
 /// (`Sources/TVCore/MusicDownloads.swift:11-62`), pending half only:
 /// no `completed` status, no saved file, no lyrics or cover (those
@@ -142,6 +160,19 @@ public struct PendingDownload: Identifiable, Codable, Hashable, Sendable {
     /// completeness without probing again. Nil until a run
     /// resolves; a renewal replaces it.
     public var probe: MusicProbeResult? = nil
+    /// The custom source the user picked for this download in
+    /// the download source picker (Coda `CustomSourcePin`,
+    /// DownloadSourcePicker.swift:75-82: enqueue carries the
+    /// pin), nil for an automatic download. Kept on the item
+    /// so a pause or relaunch resolves from the same source
+    /// and tier instead of silently going automatic.
+    public var pin: DownloadPin? = nil
+    /// The tier the user picked for this download alone (Coda
+    /// `DownloadQualityMenu`, DownloadSourcePicker.swift:44:
+    /// 按指定音质自动选择）, as the UI layer's level raw value;
+    /// nil follows the 下载音质 setting. Core stores the raw
+    /// string only — the level type lives in the UI layer.
+    public var qualityRaw: String? = nil
 
     public init(track: PlaylistTrack, created: Date) {
         self.track = track
@@ -282,14 +313,28 @@ private final class DownloadMeter {
     /// ones are tried again — Yingxia `MusicDownloadLibrary.download`
     /// (`MusicDownloads.swift:199-227`, minus the collection
     /// bookkeeping, which is audit item 4).
-    public func enqueue(_ track: PlaylistTrack) {
+    public func enqueue(_ track: PlaylistTrack,
+                        pin: DownloadPin? = nil,
+                        qualityRaw: String? = nil) {
         if let existing = item(id: track.id) {
             if existing.status == .failed || existing.status == .paused {
-                update(existing.id) { $0.status = .queued; $0.failure = nil }
+                // A fresh pick replaces the old pin/tier and the
+                // address the old run resolved, so the retry
+                // really comes from the picked source.
+                update(existing.id) {
+                    $0.status = .queued; $0.failure = nil
+                    if pin != nil || qualityRaw != nil {
+                        $0.pin = pin; $0.qualityRaw = qualityRaw
+                        $0.source = nil; $0.candidate = nil; $0.probe = nil
+                    }
+                }
             }
             // Already queued, downloading or finishing: on its way.
         } else {
-            pending.append(PendingDownload(track: track, created: Date()))
+            var item = PendingDownload(track: track, created: Date())
+            item.pin = pin
+            item.qualityRaw = qualityRaw
+            pending.append(item)
         }
         save(); schedule(); notifyChange()
     }

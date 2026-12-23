@@ -187,6 +187,11 @@ final class AlohaViewModel: ObservableObject {
     /// ("Add to Playlist"): the root view presents the
     /// add-to-playlist sheet for it.
     @Published var addToPlaylistTrack: PlaylistTrack?
+    /// A track whose download source is being picked (Coda
+    /// `DownloadSourceRequest`, DownloadSourcePicker.swift:
+    /// 3-7): the root presents the 选择下载音源 sheet for it,
+    /// whichever page's song menu asked (沉浸 缓存…).
+    @Published var downloadSourceTrack: PlaylistTrack?
     let settingsStore: PluginSettingsStore
     let subscription: CloudMusicSubscription
     let lxSources: LXSourceLibraryStore
@@ -280,7 +285,15 @@ final class AlohaViewModel: ObservableObject {
         self.lyricsStore = lyricsStore
         self.store = PlaylistStore(directory: context.dataDirectory)
         self.favoritesStore = FavoritesStore(directory: context.dataDirectory)
-        self.downloadsStore = DownloadsStore(directory: context.dataDirectory.appendingPathComponent("Downloads"))
+        // Downloads live in `context.downloadsDirectory`
+        // (Documents in the app, the data directory in the
+        // plugin); the old Application Support folder is the
+        // legacy side the store migrates from, once. In the
+        // plugin both are the same folder and the store's
+        // migration is a no-op.
+        self.downloadsStore = DownloadsStore(
+            directory: context.downloadsDirectory,
+            legacyDirectory: context.dataDirectory.appendingPathComponent("Downloads", isDirectory: true))
         // Typed intermediate: the nine-argument init plus a
         // trailing closure in one expression is the same shape
         // that made the compiler give up on `homeSections`
@@ -1143,6 +1156,9 @@ struct AlohaRootView: View {
                 if MusicOwnQA.page != nil { qaOwnPage = true }
             }
             #endif
+            .sheet(item: $viewModel.downloadSourceTrack) { track in
+                AlohaDownloadSourcePicker(track: track, viewModel: viewModel)
+            }
             .sheet(item: $viewModel.addToPlaylistTrack) { track in
                 // 沉浸 long-press 收藏… opens Coda's
                 // AddToPlaylistSheet (TrackList.swift:558-561,

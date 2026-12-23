@@ -342,11 +342,171 @@ public final class DownloadsStore {
 
     /// Create the directory (and the index, when missing) and read
     /// whatever is already there.
-    public init(directory: URL) {
+    ///
+    /// `legacyDirectory` is where downloads lived before they moved
+    /// into Documents (Coda `CodaPaths.publicDownloads`,
+    /// Core/Storage/CodaPaths.swift:44-59: iOS downloads live in a
+    /// Documents folder the Files app shows; the private store
+    /// keeps the rest). The standalone app passes its old
+    /// Application Support `Downloads` folder here; everything in
+    /// it — audio files, HLS folders, lyrics sidecars, `Artwork`,
+    /// the index/collections/pending JSON and `.part` files — is
+    /// moved into `directory` once, merging the index and
+    /// collections when both sides already have songs, so play,
+    /// delete and export keep working on the moved files through
+    /// the one `directory` every caller already reads. The plugin
+    /// form passes nil: it never touches the host's Documents.
+    public init(directory: URL, legacyDirectory: URL? = nil) {
         self.directory = directory
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if let legacyDirectory {
+            Self.migrateLegacyDownloads(from: legacyDirectory, to: directory)
+        }
         collections = loadCollections()
         refresh()
+    }
+
+    /// Move the pre-Documents downloads folder into `directory`.
+    /// A name already in `directory` wins and its legacy twin is
+    /// dropped only when the index merge below proves the song is
+    /// already recorded there; anything that cannot move stays in
+    /// the legacy folder and is retried on the next launch (the
+    /// legacy index is removed only once every entry it named is
+    /// recorded in the new index).
+    private static func migrateLegacyDownloads(from legacy: URL, to directory: URL) {
+        let fm = FileManager.default
+        guard legacy.standardizedFileURL != directory.standardizedFileURL,
+              fm.fileExists(atPath: legacy.path) else { return }
+        let legacyIndexURL = legacy.appendingPathComponent(indexFileName)
+        let legacyCollectionsURL = legacy.appendingPathComponent(collectionsFileName)
+        func decodeIndex(_ url: URL) -> DownloadsIndex {
+            guard let data = try? Data(contentsOf: url) else { return DownloadsIndex() }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return (try? decoder.decode(DownloadsIndex.self, from: data)) ?? DownloadsIndex()
+        }
+        func decodeCollections(_ url: URL) -> [DownloadedCollection] {
+            guard let data = try? Data(contentsOf: url) else { return [] }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return (try? decoder.decode([DownloadedCollection].self, from: data)) ?? []
+        }
+        let legacyIndex = decodeIndex(legacyIndexURL)
+        let newIndexURL = directory.appendingPathComponent(indexFileName)
+        var merged = decodeIndex(newIndexURL)
+        let recordedIDs = Set(merged.tracks.map(\.id))
+        let recordedNames = Set(merged.tracks.map(\.fileName))
+        // Move every legacy item that is not already in place.
+        // Index/collections JSON merge below instead of moving, so
+        // neither side's records are overwritten.
+        let items = (try? fm.contentsOfDirectory(at: legacy, includingPropertiesForKeys: nil)) ?? []
+        for item in items {
+            let name = item.lastPathComponent
+            if name == indexFileName || name == collectionsFileName
+                || name == "downloads-pending.json" { continue }
+            let target = directory.appendingPathComponent(name)
+            if fm.fileExists(atPath: target.path) {
+                // Artwork is a shared folder: merge its covers.
+                if name == artworkDirectoryName {
+                    let covers = (try? fm.contentsOfDirectory(at: item, includingPropertiesForKeys: nil)) ?? []
+                    for cover in covers {
+                        let coverTarget = target.appendingPathComponent(cover.lastPathComponent)
+                        if !fm.fileExists(atPath: coverTarget.path) {
+                            try? fm.moveItem(at: cover, to: coverTarget)
+                        } else {
+                            try? fm.removeItem(at: cover)
+                        }
+                    }
+                    try? fm.removeItem(at: item)
+                } else if recordedNames.contains(name)
+                            || legacyIndex.tracks.contains(where: { $0.fileName == name && recordedIDs.contains($0.id) }) {
+                    // The same song is already recorded in the new
+                    // folder; the legacy copy is a duplicate.
+                    try? fm.removeItem(at: item)
+                }
+                // Otherwise keep the legacy item: a same-named
+                // unrecorded file in Documents is the user's, and
+                // the legacy song stays for the next launch.
+                continue
+            }
+            do {
+                try fm.moveItem(at: item, to: target)
+            } catch {
+                // Cross-volume or busy file: copy, then drop the
+                // original only once the copy is whole.
+                if (try? fm.copyItem(at: item, to: target)) != nil {
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
+        // Merge index entries whose file now sits in `directory`.
+        var indexChanged = false
+        for entry in legacyIndex.tracks
+        where !recordedIDs.contains(entry.id)
+            && fm.fileExists(atPath: directory.appendingPathComponent(entry.fileName).path) {
+            merged.tracks.append(entry)
+            indexChanged = true
+        }
+        if indexChanged {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? encoder.encode(merged) {
+                try? data.write(to: newIndexURL, options: .atomic)
+            }
+        }
+        // Merge collection records the new folder does not have.
+        let legacyCollections = decodeCollections(legacyCollectionsURL)
+        if !legacyCollections.isEmpty {
+            let newCollectionsURL = directory.appendingPathComponent(collectionsFileName)
+            var collections = decodeCollections(newCollectionsURL)
+            let known = Set(collections.map(\.id))
+            let added = legacyCollections.filter { !known.contains($0.id) }
+            if !added.isEmpty {
+                collections.append(contentsOf: added)
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                if let data = try? encoder.encode(collections) {
+                    try? data.write(to: newCollectionsURL, options: .atomic)
+                }
+            }
+        }
+        // Merge the pending queue the same way, so a song that
+        // was on its way (its `.part` moved above) resumes from
+        // Documents instead of vanishing with the old folder.
+        let legacyPendingURL = legacy.appendingPathComponent("downloads-pending.json")
+        if fm.fileExists(atPath: legacyPendingURL.path) {
+            func decodePending(_ url: URL) -> [PendingDownload] {
+                guard let data = try? Data(contentsOf: url) else { return [] }
+                // The queue's own coding (DownloadQueue save/load):
+                // default date strategy, not the index's ISO8601.
+                return (try? JSONDecoder().decode([PendingDownload].self, from: data)) ?? []
+            }
+            let newPendingURL = directory.appendingPathComponent("downloads-pending.json")
+            var pending = decodePending(newPendingURL)
+            let known = Set(pending.map(\.id))
+            let added = decodePending(legacyPendingURL).filter { !known.contains($0.id) }
+            if !added.isEmpty {
+                pending.append(contentsOf: added)
+                if let data = try? JSONEncoder().encode(pending) {
+                    try? data.write(to: newPendingURL, options: .atomic)
+                }
+            }
+            try? fm.removeItem(at: legacyPendingURL)
+        }
+        // The legacy index/collections go only once every song
+        // they named is recorded in the new index; until then the
+        // next launch retries the move. An emptied legacy folder
+        // goes too, so Application Support holds no stale copy.
+        let finalIDs = Set(decodeIndex(newIndexURL).tracks.map(\.id))
+        if legacyIndex.tracks.allSatisfy({ finalIDs.contains($0.id) }) {
+            try? fm.removeItem(at: legacyIndexURL)
+            try? fm.removeItem(at: legacyCollectionsURL)
+            if ((try? fm.contentsOfDirectory(atPath: legacy.path)) ?? []).isEmpty {
+                try? fm.removeItem(at: legacy)
+            }
+        }
     }
 
     /// Re-read the directory: index entries whose file is gone are

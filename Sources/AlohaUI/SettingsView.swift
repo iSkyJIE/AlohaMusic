@@ -778,6 +778,7 @@ struct SettingsView: View {
         Section {
             NavigationLink(value: SettingsRoute.storage) {
                 AlohaStorageCard(dataDirectory: dataDirectory,
+                                 downloadsDirectory: viewModel?.downloadsStore.directory,
                                  accent: settingsStore.settings.themeAccent,
                                  cyan: settingsStore.settings.themeCyan)
             }
@@ -1947,9 +1948,10 @@ struct AlohaStorageCard: View {
     let accent: Color
     let cyan: Color
     @StateObject private var model: AlohaStorageModel
-    init(dataDirectory: URL?, accent: Color, cyan: Color) {
+    init(dataDirectory: URL?, downloadsDirectory: URL? = nil, accent: Color, cyan: Color) {
         self.dataDirectory = dataDirectory; self.accent = accent; self.cyan = cyan
-        _model = StateObject(wrappedValue: AlohaStorageModel(dataDirectory: dataDirectory))
+        _model = StateObject(wrappedValue: AlohaStorageModel(
+            dataDirectory: dataDirectory, downloadsDirectory: downloadsDirectory))
     }
     private var total: Int64? { model.snapshot?.appBytes }
     private var cache: Int64 { model.snapshot?.cacheBytes ?? 0 }
@@ -2098,11 +2100,19 @@ final class AlohaStorageModel: ObservableObject {
     @Published private(set) var clearing: Item?
     @Published private(set) var message: String?
     let dataDirectory: URL?
+    /// The store's real downloads folder (Documents in the
+    /// app since the move, CodaPaths.swift:44-59); nil falls
+    /// back to the data directory's `Downloads` (plugin).
+    private let storeDownloadsDirectory: URL?
 
-    init(dataDirectory: URL?) { self.dataDirectory = dataDirectory }
+    init(dataDirectory: URL?, downloadsDirectory: URL? = nil) {
+        self.dataDirectory = dataDirectory
+        self.storeDownloadsDirectory = downloadsDirectory
+    }
 
     private var downloadsDirectory: URL? {
-        dataDirectory?.appendingPathComponent("Downloads", isDirectory: true)
+        storeDownloadsDirectory
+            ?? dataDirectory?.appendingPathComponent("Downloads", isDirectory: true)
     }
     /// Coda 歌曲缓存 (`StorageSpaceModel.musicCacheDirectories`,
     /// StorageSpaceModel.swift:25-28): Aloha's song-cache folder.
@@ -2177,7 +2187,13 @@ final class AlohaStorageModel: ObservableObject {
             snap.items[.diagnostics] = diagnosticsFiles.reduce(Int64(0)) { $0 + Self.size(of: $1) }
             snap.items[.application] = AlohaStorageCard.size(of: bundleURL)
             let dataTotal = dataDirectory.map { AlohaStorageCard.size(of: $0) } ?? 0
-            snap.items[.other] = max(0, dataTotal - downloadsTotal - (snap.items[.library] ?? 0) - (snap.items[.musicCache] ?? 0))
+            // Downloads may live in Documents, outside the
+            // data directory: only subtract them from the
+            // data total when they are inside it.
+            let downloadsInsideData = downloadsDirectory.map {
+                dataDirectory.map { $0.path.hasPrefix($1.path) } ?? false
+            } ?? false
+            snap.items[.other] = max(0, dataTotal - (downloadsInsideData ? downloadsTotal : 0) - (snap.items[.library] ?? 0) - (snap.items[.musicCache] ?? 0))
             return snap
         }.value
     }
@@ -2296,7 +2312,9 @@ struct AlohaStorageDetailView: View {
     init(settingsStore: PluginSettingsStore, dataDirectory: URL?, viewModel: AlohaViewModel? = nil) {
         self.settingsStore = settingsStore
         self.viewModel = viewModel
-        _model = StateObject(wrappedValue: AlohaStorageModel(dataDirectory: dataDirectory))
+        _model = StateObject(wrappedValue: AlohaStorageModel(
+            dataDirectory: dataDirectory,
+            downloadsDirectory: viewModel?.downloadsStore.directory))
     }
 
     var body: some View {
@@ -4619,18 +4637,29 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
 /// #5525). Kubai artworks are stills `IconStyle` maps to a
 /// symbol, so a Kubai pick still has a symbol for the tab bar
 /// and for Icon Style > System Symbols; every section's own
-/// artwork is among them. Aloha adaptation, stated: Yingxia
-/// offers 46 artworks, Aloha ships 21 of them in
-/// Resources/Kubai.xcassets, and only those 21 are offered
-/// here, in Yingxia's order — the other 25 (k-play-red,
-/// k-play-green, k-tv-cyan, k-tv-pink, k-film-blue,
-/// k-film-teal, k-clapperboard-indigo, k-compass-blue,
-/// k-star-amber, k-sparkles-purple, k-music-slate,
-/// k-book-open-orange, k-book-green, k-rss-orange,
-/// k-grid-violet, k-layers-indigo, k-hard-drive-indigo,
-/// k-heart-pink, k-pin-amber, k-inbox-blue,
-/// k-user-round-blue, k-megaphone-orange, k-eye-off-violet,
-/// k-gift-red, k-zap-yellow) are not drawn or substituted.
+/// artwork is among them. 45 of Yingxia's 46 artworks are
+/// offered: the 24 added 2026-12-22 (k-play-red, k-play-green,
+/// k-tv-cyan, k-tv-pink, k-film-blue, k-film-teal,
+/// k-clapperboard-indigo, k-compass-blue, k-star-amber,
+/// k-sparkles-purple, k-music-slate, k-book-open-orange,
+/// k-book-green, k-rss-orange, k-grid-violet,
+/// k-layers-indigo, k-hard-drive-indigo, k-heart-pink,
+/// k-pin-amber, k-inbox-blue, k-user-round-blue,
+/// k-megaphone-orange, k-eye-off-violet, k-zap-yellow) are
+/// copied from Yingxia 1.8.46 App/Assets.xcassets/Kubai,
+/// downscaled 168px to Aloha's 138px palette stills, with
+/// the `-motion` strips Yingxia ships for ten of them
+/// (tv-pink, clapperboard-indigo, music-slate,
+/// book-open-orange, book-green, rss-orange, grid-violet,
+/// pin-amber, megaphone-orange, eye-off-violet; the other
+/// 14 are static-only in that Yingxia and stay static).
+/// The 46th, k-gift-red, has no artwork in Yingxia 1.8.46
+/// (only k-gift-cyan, SettingsView.swift:651) and is not
+/// drawn, recoloured or substituted — stated gap. Order
+/// follows the palette's own symbol order below, colour
+/// variants beside their glyph; Yingxia 1.8.46 predates
+/// `TabIconPalette`, so the exact interleaving of variants
+/// could not be read from it.
 /// k-calendar-clock-purple is appended: it is Aloha's report
 /// section's own artwork (no Yingxia section), and Yingxia's
 /// rule is that every section's own artwork is offered.
@@ -4639,11 +4668,16 @@ enum AlohaMainTab: String, CaseIterable, Identifiable {
 /// Yingxia reads `UIImage(named:)` in its one app bundle.
 enum TabIconPalette {
     static let kubai: [String] = [
-        "k-play-cyan", "k-compass-violet", "k-radio-tower-coral", "k-radio-tower-red", "k-globe-mint",
-        "k-music-pink", "k-playlist-indigo", "k-audio-lines-pink", "k-library-orange", "k-scroll-blue",
-        "k-search-blue", "k-grid-indigo", "k-folder-blue", "k-cloud-blue", "k-image-blue",
-        "k-history-amber", "k-heart-rose", "k-download-teal", "k-home-green", "k-sliders-indigo",
-        "k-settings-gray", "k-calendar-clock-purple",
+        "k-play-cyan", "k-play-red", "k-play-green", "k-tv-cyan", "k-tv-pink",
+        "k-film-blue", "k-film-teal", "k-clapperboard-indigo", "k-compass-violet", "k-compass-blue",
+        "k-star-amber", "k-sparkles-purple", "k-radio-tower-coral", "k-radio-tower-red", "k-globe-mint",
+        "k-music-pink", "k-music-slate", "k-playlist-indigo", "k-audio-lines-pink", "k-book-open-orange",
+        "k-library-orange", "k-book-green", "k-rss-orange", "k-scroll-blue", "k-search-blue",
+        "k-grid-indigo", "k-grid-violet", "k-layers-indigo", "k-folder-blue", "k-cloud-blue",
+        "k-hard-drive-indigo", "k-image-blue", "k-history-amber", "k-heart-rose", "k-heart-pink",
+        "k-pin-amber", "k-download-teal", "k-inbox-blue", "k-home-green", "k-user-round-blue",
+        "k-megaphone-orange", "k-eye-off-violet", "k-zap-yellow", "k-sliders-indigo", "k-settings-gray",
+        "k-calendar-clock-purple",
     ]
     static let symbols: [String] = [
         "play.rectangle.fill", "play.circle.fill", "tv.fill", "film.fill", "film.stack.fill", "popcorn.fill",

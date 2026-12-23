@@ -155,9 +155,9 @@ private struct StorageCard: View {
 // still badges it), account = first signed-in platform
 // (Aloha has no single account; library header's rule).
 // Gaps: no download-tasks page (queue lives on 已缓存页),
-// no wide split sidebar header (phone hero in both widths,
-// as 最近播放沉浸), no loading/error header (store is
-// synchronous local).
+// wide split sidebar holds the phone hero header (Coda's
+// wide MusicLibraryHeader form not ported), no
+// loading/error header (store is synchronous local).
 
 /// Download entry routing by style (Jack 2026-12-19):
 /// 沉浸 first the Coda 已下载 page, 默认 straight to the
@@ -190,6 +190,11 @@ struct AlohaDownloadedView: View {
     @State private var showCached = false
     @State private var preparedExport: PreparedExport?
     @State private var showExportFailed = false
+    /// Page width for the wide split (Coda PhonePageLayout:
+    /// compact window < 760 is phone form,
+    /// GlassTabBar.swift:29-63).
+    @State private var pageWidth: CGFloat = 0
+    private var isWide: Bool { pageWidth >= 760 }
 
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
@@ -236,24 +241,73 @@ struct AlohaDownloadedView: View {
         player.isCurrentQueue(trackIDs: displayedTracks.map(\.videoId))
     }
 
+    /// Coda `SongCollectionSplitPage` sidebar width
+    /// (Detail/SongCollectionSplitPage.swift:48-54).
+    private static func sidebarWidth(for totalWidth: CGFloat) -> CGFloat {
+        guard totalWidth.isFinite, totalWidth > 0 else { return 340 }
+        let proportional = (totalWidth * 0.32).rounded()
+        let preferred = min(384, max(312, proportional))
+        return min(preferred, max(280, (totalWidth * 0.45).rounded()))
+    }
+
     var body: some View {
-        // SongCollectionSplitPage phone form: one scroll,
-        // header above the tracks (同最近播放沉浸).
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if isSelecting {
-                    selectionHeader
-                        .padding(.bottom, 12)
-                } else {
-                    header
-                        .padding(.bottom, 12)
+        // SongCollectionSplitPage (DownloadedMusicView.swift:
+        // 32-74): phone form one scroll, header above the
+        // tracks; wide form a fixed left header column beside
+        // an independently scrolling list, the selection
+        // header moving into the list column (:50-52).
+        // Gap stated: the sidebar holds Aloha's phone hero
+        // header, not Coda MusicLibraryHeader's wide sidebar
+        // form (detailSidebarLayout centering,
+        // SongCollectionSplitPage.swift:3-8,81-86).
+        GeometryReader { geometry in
+            if geometry.size.width >= 760 {
+                let leftWidth = Self.sidebarWidth(for: geometry.size.width)
+                let rightWidth = max(1, geometry.size.width - leftWidth)
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView {
+                        header
+                            .padding(.bottom, 12)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .frame(width: leftWidth, height: geometry.size.height, alignment: .top)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if isSelecting {
+                                selectionHeader
+                                    .padding(.bottom, 12)
+                            }
+                            // MusicLibraryTrackLayout.columns
+                            // (TrackListScrollView.swift:26-29):
+                            // two columns once the list pane
+                            // itself is 700pt or wider.
+                            content(columns: rightWidth >= 700 ? 2 : 1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .frame(width: rightWidth, height: geometry.size.height, alignment: .top)
                 }
-                content
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if isSelecting {
+                            selectionHeader
+                                .padding(.bottom, 12)
+                        } else {
+                            header
+                                .padding(.bottom, 12)
+                        }
+                        content(columns: 1)
+                    }
+                    .frame(maxWidth: 1240)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
             }
-            .frame(maxWidth: 1240)
-            .frame(maxWidth: .infinity)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(AlohaDetailArtworkBackground(
             artworkURL: downloadsStore.tracks.first.flatMap {
@@ -263,7 +317,10 @@ struct AlohaDownloadedView: View {
         .navigationTitle(L.string("storage.downloaded"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // DownloadedMusicView.swift:92-103: 选择/完成.
+            // DownloadedMusicView.swift:92-103: 选择/完成;
+            // wide form shows it only while selecting (the
+            // header … menu carries 选择 there).
+            if !isWide || isSelecting {
             ToolbarItem(placement: .primaryAction) {
                 Button(isSelecting ? L.string("coda.done") : L.string("picker.select")) {
                     selectedIDs = []
@@ -271,6 +328,7 @@ struct AlohaDownloadedView: View {
                 }
                 .disabled(!isSelecting && displayed.isEmpty)
                 .accessibilityIdentifier("select-downloads")
+            }
             }
         }
         .navigationDestination(isPresented: $showCached) {
@@ -416,7 +474,7 @@ struct AlohaDownloadedView: View {
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(columns: Int) -> some View {
         if downloadsStore.tracks.isEmpty {
             // DownloadedMusicView.swift:56-58.
             codaEmptyState(icon: "arrow.down.circle",
@@ -428,6 +486,15 @@ struct AlohaDownloadedView: View {
                            title: L.string("coda.noMatchingSongs"),
                            subtitle: L.string("coda.noMatchingSongsHint"),
                            minHeight: 180)
+        } else if columns == 2 {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16),
+                                GridItem(.flexible(), spacing: 16)],
+                      alignment: .leading, spacing: 0) {
+                ForEach(Array(displayed.enumerated()), id: \.element.id) { index, track in
+                    row(track, at: index, isLast: index + 1 == displayed.count)
+                        .padding(.horizontal, 8)
+                }
+            }
         } else {
             ForEach(Array(displayed.enumerated()), id: \.element.id) { index, track in
                 row(track, at: index, isLast: index + 1 == displayed.count)
@@ -568,6 +635,11 @@ struct MusicDownloadsView: View {
     /// header's Select button starts the edit mode, and the bar
     /// acts on the picked songs together.
     @State private var picker = MusicSongPicker(.downloads)
+    /// Row menu by style (Jack 2026-12-22 菜单全部统一）:
+    /// 沉浸 the Coda plain-text song menu, 默认 the Yingxia
+    /// icon menu below, unchanged.
+    @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+    private var immersive: Bool { miniBarStyle == .coda }
 
     init(downloadsStore: DownloadsStore, player: PlayerViewModel, viewModel: AlohaViewModel) {
         self.downloadsStore = downloadsStore
@@ -875,15 +947,32 @@ struct MusicDownloadsView: View {
                                       downloadedMark: true,
                                       localCoverURL: downloadsStore.localArtworkURL(for: track),
                                       picker: picker, pickable: cachedTracks,
-                                      menuContent: AnyView(MusicDownloadTrackMenu(
-                                          track: playlistTrack,
-                                          viewModel: viewModel,
-                                          player: player,
-                                          downloadsStore: downloadsStore,
-                                          play: { play(track) },
-                                          remove: { removeDownload(track) },
-                                          share: { share(track) }
-                                      ))) {
+                                      // 沉浸： Coda plain-text menu
+                                      // (TrackList.swift:545-622,
+                                      // second row 移除下载
+                                      // DownloadedMusicView.swift:
+                                      // 405-408, export kept plain
+                                      // after 分享）; 默认： Yingxia
+                                      // icon menu, unchanged.
+                                      menuContent: AnyView(Group {
+                                          if immersive {
+                                              AlohaHostSongMenu(
+                                                  track: playlistTrack,
+                                                  viewModel: viewModel,
+                                                  play: { play(track) },
+                                                  removeDownload: { removeDownload(track) },
+                                                  export: { share(track) })
+                                          } else {
+                                              MusicDownloadTrackMenu(
+                                                  track: playlistTrack,
+                                                  viewModel: viewModel,
+                                                  player: player,
+                                                  downloadsStore: downloadsStore,
+                                                  play: { play(track) },
+                                                  remove: { removeDownload(track) },
+                                                  share: { share(track) })
+                                          }
+                                      })) {
                             play(track)
                         }
                     }
@@ -1344,15 +1433,28 @@ private struct MusicDownloadedCollectionView: View {
                                           index: collection.kind == .album ? index : nil,
                                           downloadedMark: true,
                                           localCoverURL: downloadsStore.localArtworkURL(for: track),
-                                          menuContent: AnyView(MusicDownloadTrackMenu(
-                                              track: track,
-                                              viewModel: viewModel,
-                                              player: player,
-                                              downloadsStore: downloadsStore,
-                                              play: { player.playLocalTracks(displayedTracks, at: index) },
-                                              remove: { removeDownload(track) },
-                                              share: { share(track) }
-                                          )),
+                                          // 沉浸： Coda plain-text
+                                          // menu as the 已缓存页；
+                                          // 默认： Yingxia icon menu.
+                                          menuContent: AnyView(Group {
+                                              if immersive {
+                                                  AlohaHostSongMenu(
+                                                      track: track,
+                                                      viewModel: viewModel,
+                                                      play: { player.playLocalTracks(displayedTracks, at: index) },
+                                                      removeDownload: { removeDownload(track) },
+                                                      export: { share(track) })
+                                              } else {
+                                                  MusicDownloadTrackMenu(
+                                                      track: track,
+                                                      viewModel: viewModel,
+                                                      player: player,
+                                                      downloadsStore: downloadsStore,
+                                                      play: { player.playLocalTracks(displayedTracks, at: index) },
+                                                      remove: { removeDownload(track) },
+                                                      share: { share(track) })
+                                              }
+                                          }),
                                           codaDetail: immersive,
                                           codaDivider: index + 1 < displayedTracks.count) {
                                 player.playLocalTracks(displayedTracks, at: index)
@@ -1984,4 +2086,315 @@ struct ShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+
+// MARK: - 下载选源页 (Coda DownloadSourcePicker, whole page)
+//
+// Coda `DownloadSourcePicker` (Features/Shared/
+// DownloadSourcePicker.swift:12-86): the sheet a single-song
+// download opens — song header (:25-31), 自动 section
+// （自动选择音源 + the 下载音质 tier, 按指定音质自动选择 tier
+// submenu, footer 按音源列表顺序查找，与直接下载相同。,
+// :32-42), one section per enabled custom source with one
+// row per platform and tier (CustomSourceSections :88-175),
+// title 选择下载音源 (:48), toolbar 取消 / 查询其余
+// (magnifyingglass, disabled while searching or nothing
+// unasked, help 查询还没有结果的音源，每个平台查到可用音质
+// 即停， :52-62). Opening it asks nothing (:9-10); tapping
+// an unasked row asks it, tapping a found row downloads
+// from it (candidateRow :110-145), leaving cancels the
+// asking (:67). Rows are SourceOptionLabel (:177-221) via
+// AlohaSourceOptionLabel, detail in Coda's words
+// (detail :146-167, formatted in `queryCustomRow`), red
+// warning when the file holds less than the tier asked
+// (warning :169-175), 最佳 badge on the best found row
+// (search.bestPin, :41). The tier submenu is Coda
+// `DownloadQualityMenu` (TrackDownloadButton.swift:137-158):
+// fixed tiers, the 下载音质 tier marked （默认）, a choice
+// applies to this download only.
+// Aloha wiring: custom sources are the enabled LX sources
+// (`player.customSourceSections`, the 音源优选 page's rows);
+// a pick enqueues with its pin/tier on the queue item
+// (`player.download(track:quality:pin:)`), so pause/relaunch
+// resolve from the same source. Gaps stated: Coda's
+// metered-network confirm (MeteredDownloadCenter, :75-82)
+// has no Aloha counterpart — downloads already queue
+// directly everywhere else; a source that failed to load
+// shows no failure line (Aloha's LX rows carry no load
+// failure, only declared tiers), and an empty section reads
+// 尚未加载，查询时载入 (:98-102) as Coda's unloaded state.
+struct AlohaDownloadSourcePicker: View {
+    let track: PlaylistTrack
+    @ObservedObject var viewModel: AlohaViewModel
+    @Environment(\.dismiss) private var dismiss
+    /// Row answers by row id (Coda DownloadCandidateResult):
+    /// found carries the claim/detail/held title
+    /// `queryCustomRow` formatted; failed its reason.
+    @State private var answers: [String: Answer] = [:]
+    @State private var querying: Set<String> = []
+    @State private var isQueryingRest = false
+    @State private var queryRestTask: Task<Void, Never>?
+
+    private enum Answer {
+        case found(claim: String?, detail: String, heldTitle: String)
+        case failed(String)
+    }
+
+    private var player: PlayerViewModel { viewModel.player }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title).font(.headline).lineLimit(2)
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    .padding(.vertical, 2)
+                }
+                Section {
+                    Button { download(quality: nil, pin: nil) } label: {
+                        LabeledContent(L.string("coda.downloadPicker.autoSelect"),
+                                       value: player.downloadQualityLevel.title)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    qualityMenu
+                } header: {
+                    Text(L.string("coda.downloadPicker.auto"))
+                } footer: {
+                    Text(L.string("coda.downloadPicker.autoFooter"))
+                }
+                ForEach(player.customSourceSections) { section in
+                    customSection(section)
+                }
+            }
+            .modifier(AlohaCodaPageFormStyle())
+            .tint(player.themeAccent)
+            .navigationTitle(L.string("coda.downloadPicker.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L.string("coda.cancel")) { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { startQueryingRest() } label: {
+                        Label(L.string("coda.sourcePicker.queryRest"),
+                              systemImage: "magnifyingglass")
+                    }
+                    .disabled(isQueryingRest || !hasUnasked)
+                    .help(L.string("coda.downloadPicker.queryRestHelp"))
+                }
+            }
+        }
+        .onDisappear { queryRestTask?.cancel() }
+    }
+
+    private var subtitle: String {
+        [track.displayArtist ?? "", track.album ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// 按指定音质自动选择 (DownloadQualityMenu showsIcon:
+    /// false, DownloadSourcePicker.swift:39;
+    /// TrackDownloadButton.swift:144-158).
+    private var qualityMenu: some View {
+        Menu {
+            ForEach(AlohaDownloadQuality.fixedChoices) { choice in
+                if let level = choice.fixedLevel {
+                    Button(level == player.downloadQualityLevel
+                           ? String(format: L.string("coda.menu.qualityWithDefault"), choice.title)
+                           : choice.title) {
+                        download(quality: level, pin: nil)
+                    }
+                }
+            }
+        } label: {
+            Text(L.string("coda.downloadPicker.byQuality"))
+        }
+    }
+
+    // MARK: - 自定义音源 sections (DownloadSourcePicker.swift:88-175)
+
+    private func customSection(_ section: PlayerViewModel.CustomSourceSection) -> some View {
+        Section {
+            if section.rows.isEmpty {
+                Text(L.string("coda.sourcePicker.customNotLoaded"))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(section.rows) { row in
+                candidateRow(row)
+            }
+        } header: {
+            HStack(spacing: 6) {
+                Text(section.name)
+                if section.rows.contains(where: { querying.contains($0.id) }) {
+                    AlohaLoadingMark(size: 14, color: player.themeAccent)
+                }
+            }
+            .textCase(nil)
+        }
+    }
+
+    private func candidateRow(_ row: PlayerViewModel.CustomSourceRow) -> some View {
+        let answer = answers[row.id]
+        let found: Bool = if case .found? = answer { true } else { false }
+        let isQuerying = querying.contains(row.id)
+        let canAsk = !found && !isQuerying
+        return Button {
+            if found {
+                download(quality: nil, pin: DownloadPin(
+                    provider: row.provider, platform: row.platform.rawValue,
+                    quality: row.quality.rawValue))
+            } else if canAsk {
+                Task { await ask(row) }
+            }
+        } label: {
+            AlohaSourceOptionLabel(
+                title: "\(platformName(row.platform)) · \(tokenTitle(row))",
+                detail: detail(row, answer: answer, isQuerying: isQuerying),
+                warning: warning(row, answer: answer),
+                isLoading: isQuerying,
+                isAvailable: found || canAsk,
+                isBest: bestRowID == row.id,
+                accent: player.themeAccent)
+        }
+        .buttonStyle(.plain)
+        .disabled(!found && !canAsk)
+    }
+
+    private func detail(_ row: PlayerViewModel.CustomSourceRow,
+                        answer: Answer?, isQuerying: Bool) -> String {
+        if isQuerying { return L.string("coda.sourcePicker.querying") }
+        switch answer {
+        case nil:
+            return L.string("coda.sourcePicker.notQueried")
+        case .failed(let reason)?:
+            return reason
+        case .found(_, let detail, _)?:
+            return detail
+        }
+    }
+
+    /// Red line when the found file holds less than the tier
+    /// asked (DownloadSourcePicker.swift:169-175; wording
+    /// Models.swift:767-773 via coda.sourcePicker.belowTier).
+    private func warning(_ row: PlayerViewModel.CustomSourceRow,
+                         answer: Answer?) -> String? {
+        guard case .found(let claim, let detail, let heldTitle)? = answer else { return nil }
+        let held = claim.flatMap(AlohaExpectedQualityLevel.claimed) ?? row.level
+        // queryCustomRow drops the tier title from the detail
+        // exactly when the held tier is below the asked one
+        // (detail :146-167), which also catches a claim that
+        // names the asked tier over a smaller file.
+        let dropped = detail != heldTitle && !detail.hasPrefix(heldTitle)
+        guard rank(held) < rank(row.level) || dropped else { return nil }
+        return String(format: L.string("coda.sourcePicker.belowTier"), heldTitle)
+    }
+
+    /// The best found row (search.bestPin): highest held
+    /// tier, first such row in list order.
+    private var bestRowID: String? {
+        var best: (id: String, rank: Int)?
+        for row in player.customSourceSections.flatMap(\.rows) {
+            guard case .found(let claim, _, _)? = answers[row.id] else { continue }
+            let held = claim.flatMap(AlohaExpectedQualityLevel.claimed) ?? row.level
+            if best == nil || rank(held) > best!.rank {
+                best = (row.id, rank(held))
+            }
+        }
+        return best?.id
+    }
+
+    private func rank(_ level: AlohaExpectedQualityLevel) -> Int {
+        AlohaExpectedQualityLevel.allCases.firstIndex(of: level) ?? 0
+    }
+
+    private func platformName(_ platform: MusicPlatform) -> String {
+        switch platform {
+        case .qq: return L.string("music.platform.qq")
+        case .netease: return L.string("music.platform.netease")
+        case .migu: return L.string("music.platform.migu")
+        case .kuwo: return L.string("music.platform.kuwo")
+        case .ext: return L.string("music.platform.ext")
+        case .server: return L.string("music.platform.server")
+        case .local: return L.string("music.platform.local")
+        }
+    }
+
+    /// Coda tokenTitle (LXQualityToken.swift:38, :47-49):
+    /// flac24bit reads Hi-Res（24bit）.
+    private func tokenTitle(_ row: PlayerViewModel.CustomSourceRow) -> String {
+        row.quality == .flac24bit
+            ? row.level.title + "（24bit）" : row.level.title
+    }
+
+    // MARK: - Asking (DownloadSourceSearch.start/query)
+
+    private var hasUnasked: Bool {
+        player.customSourceSections.flatMap(\.rows)
+            .contains { answers[$0.id] == nil }
+    }
+
+    /// 查询其余： ask every unasked row, one task per
+    /// source+platform, tiers highest first, stopping a
+    /// platform once a usable tier is found (toolbar help,
+    /// DownloadSourcePicker.swift:58-61).
+    private func startQueryingRest() {
+        guard !isQueryingRest else { return }
+        var groups: [String: [PlayerViewModel.CustomSourceRow]] = [:]
+        var order: [String] = []
+        for row in player.customSourceSections.flatMap(\.rows)
+        where answers[row.id] == nil && !querying.contains(row.id) {
+            let key = "\(row.provider)|\(row.platform.rawValue)"
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(row)
+        }
+        guard !order.isEmpty else { return }
+        isQueryingRest = true
+        queryRestTask = Task { @MainActor in
+            await withTaskGroup(of: Void.self) { group in
+                for key in order {
+                    let rows = (groups[key] ?? []).sorted {
+                        rank($0.level) > rank($1.level)
+                    }
+                    group.addTask { @MainActor in
+                        for row in rows {
+                            if Task.isCancelled { break }
+                            if await ask(row) { break }
+                        }
+                    }
+                }
+            }
+            isQueryingRest = false
+        }
+    }
+
+    /// Ask one row; true when it found a usable tier.
+    @discardableResult
+    @MainActor
+    private func ask(_ row: PlayerViewModel.CustomSourceRow) async -> Bool {
+        querying.insert(row.id)
+        defer { querying.remove(row.id) }
+        do {
+            let answer = try await player.queryCustomRow(row, for: track)
+            answers[row.id] = .found(claim: answer.claim,
+                                     detail: answer.detail,
+                                     heldTitle: answer.heldTitle)
+            return true
+        } catch let error as SourceError {
+            answers[row.id] = .failed(L.sourceErrorText(error))
+            return false
+        } catch {
+            answers[row.id] = .failed(error.localizedDescription)
+            return false
+        }
+    }
+
+    private func download(quality: AlohaExpectedQualityLevel?, pin: DownloadPin?) {
+        let track = track
+        dismiss()
+        Task { await player.download(track: track, quality: quality, pin: pin) }
+    }
 }

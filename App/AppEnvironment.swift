@@ -9,8 +9,13 @@ import os
 // adapted to it; here the app owns the same four services natively:
 //
 // - data directory: `Application Support/AlohaMusic/` in the app's
-//   own sandbox (playlists, favorites, downloads, history, lyrics,
+//   own sandbox (playlists, favorites, history, lyrics,
 //   LX sources, extensions, health).
+// - downloads directory: Documents' localized downloads folder
+//   (Coda `CodaPaths.publicDownloads`, CodaPaths.swift:44-59),
+//   so downloaded songs show in the Files app; the old
+//   Application Support `Downloads` folder migrates into it
+//   (DownloadsStore legacyDirectory).
 // - preferences: `UserDefaults.standard`, same `aloha.*` keys.
 // - logger: `os.Logger`.
 // - network: an `NWPathMonitor` wrapper.
@@ -68,15 +73,18 @@ struct AlohaLogger: AlohaLogging {
 /// stores at launch.
 struct AppEnvironment: AlohaContext {
     let dataDirectory: URL
+    let downloadsDirectory: URL
     let preferences: any AlohaPreferences
     let logger: any AlohaLogging
     // Set once at launch, read on the main actor through the
     // @MainActor `AlohaContext.network` requirement.
     nonisolated(unsafe) let network: any AlohaNetworkMonitoring
 
-    init(dataDirectory: URL, preferences: any AlohaPreferences,
+    init(dataDirectory: URL, downloadsDirectory: URL,
+         preferences: any AlohaPreferences,
          logger: any AlohaLogging, network: any AlohaNetworkMonitoring) {
         self.dataDirectory = dataDirectory
+        self.downloadsDirectory = downloadsDirectory
         self.preferences = preferences
         self.logger = logger
         self.network = network
@@ -87,8 +95,26 @@ struct AppEnvironment: AlohaContext {
             ?? FileManager.default.temporaryDirectory
         let directory = support.appendingPathComponent("AlohaMusic", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Coda `publicDownloads` (CodaPaths.swift:44-59): a
+        // folder made under another interface language stays
+        // in use; otherwise the folder takes the interface
+        // language's name (`files.downloadsFolder`, the same
+        // name AlohaApp creates at launch).
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? directory
+        var downloads = documents.appendingPathComponent(
+            L.string("files.downloadsFolder"), isDirectory: true)
+        for name in ["下载", "Downloads", "下載", "ダウンロード", "다운로드"] {
+            let candidate = documents.appendingPathComponent(name, isDirectory: true)
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                downloads = candidate
+                break
+            }
+        }
+        try? FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
         return AppEnvironment(
             dataDirectory: directory,
+            downloadsDirectory: downloads,
             preferences: UserDefaults.standard,
             logger: AlohaLogger(),
             network: NetworkMonitor()

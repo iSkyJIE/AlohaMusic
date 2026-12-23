@@ -1610,13 +1610,22 @@ extension AlohaPluginManager {
 
     /// Platforms switched on in 账号管理 (Coda
     /// `AggregateMode.browsingProviders`,
-    /// AggregateMode.swift:104-106): 推荐/探索/搜索 only
-    /// include these.
+    /// AggregateMode.swift:98-101): 推荐/探索/搜索 only
+    /// include these, in the user's platform order
+    /// (`AggregateMode.order`, :21-24, normalized
+    /// :53-60: saved order first, platforms added later
+    /// go to the end). Installed order alone made the
+    /// 音源优选 platform sections jump as answers landed.
     @MainActor
     var browsingPlatforms: [AlohaScriptPlatform] {
-        enabledPlatforms.filter {
+        let order = AlohaAggregateMode.shared.cardOrder
+        return enabledPlatforms.filter {
             AlohaAggregateMode.shared.isBrowsing($0.provider, signedIn: $0.isSignedIn, noAuth: $0.isNoAuth)
-        }
+        }.enumerated().sorted { a, b in
+            let ia = order.firstIndex(of: a.element.provider) ?? Int.max
+            let ib = order.firstIndex(of: b.element.provider) ?? Int.max
+            return ia == ib ? a.offset < b.offset : ia < ib
+        }.map(\.element)
     }
 }
 
@@ -2105,10 +2114,11 @@ func alohaPluginShareURL(_ song: AlohaPluginSong) -> URL? {
 /// Button("播放") rows and TrackDownloadActions
 /// showsIcons=false (DownloadedMusicView.swift:393-437);
 /// Jack 2026-12-22: Aloha's icon menu differed too much.
-/// Aloha wording: 下载 is 缓存 (Jack), and it caches
-/// directly — Coda's 下载… opens its download source
-/// picker (MeteredDownloadCenter.chooseSource), which
-/// Aloha has no per-track equivalent of (stated gap).
+/// Aloha wording: 下载 is 缓存 (Jack), so Coda's 下载…
+/// (MeteredDownloadCenter.chooseSource) reads 缓存… and
+/// opens the download source picker
+/// (AlohaDownloadSourcePicker, DownloadSourcePicker.swift
+/// whole page).
 /// Gaps stated: Coda's QQ-only 歌曲相关内容 (:553-555) has
 /// no Aloha page; 从云盘/歌单中删除 (:565-580) only exist
 /// on those pages, not 推荐/探索; 减少推荐 is macOS-only
@@ -2148,9 +2158,9 @@ struct AlohaPluginSongMenu: View {
         Button(L.string("player.play")) {
             alohaPlayPluginSongs(songs, at: index, title: title, viewModel: viewModel)
         }
-        Button(L.string("collection.download")) {
+        Button(L.string("collection.download") + "…") {
             AlohaPluginSongRegistry.shared.remember([song])
-            Task { await viewModel.player.download(track: song.playlistTrack) }
+            viewModel.downloadSourceTrack = song.playlistTrack
         }
         Button(L.string("search.playNext")) {
             AlohaPluginSongRegistry.shared.remember([song])
@@ -2257,8 +2267,8 @@ struct AlohaHostSongMenu: View {
             Button(L.string("coda.menu.removeDownload"),
                    role: .destructive, action: removeDownload)
         } else {
-            Button(L.string("collection.download")) {
-                Task { await viewModel.player.download(track: track) }
+            Button(L.string("collection.download") + "…") {
+                viewModel.downloadSourceTrack = track
             }
         }
         Button(L.string("search.playNext")) {

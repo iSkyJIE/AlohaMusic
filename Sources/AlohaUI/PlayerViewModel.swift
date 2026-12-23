@@ -125,7 +125,58 @@ private final class PlayerObservationTokens {
 /// among what channels answer. Channels that name no
 /// master/spatial tier simply never win those ranks.
 enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
-    case standard, higher, exhigh, lossless, hires, master, highest
+    case standard, higher, exhigh, lossless, hires
+    /// 高清臻音 (Coda .jyeffect) and 全景声 (Coda .sky): tiers
+    /// a platform/LX row can name, never slider stops — the
+    /// slider keeps Coda's seven stops and spatial rides its
+    /// own toggle (SettingsManager.swift:4-13, :149-189).
+    /// Raw values are Coda's quality names, as plugin
+    /// qualityOptions and cache metadata spell them.
+    case effect = "jyeffect"
+    case sky
+    case master, highest
+
+    /// The 期望音质 slider's seven stops, in order
+    /// (PlaybackQualityLevel.allCases,
+    /// SettingsManager.swift:149-151).
+    static let sliderLevels: [AlohaExpectedQualityLevel] = [
+        .standard, .higher, .exhigh, .lossless, .hires,
+        .master, .highest,
+    ]
+
+    /// Comparable tiers (DownloadSourceSearch.rank,
+    /// DownloadSourceSearch.swift:181-190): the spatial mix
+    /// and the effect tier sit with the master tier — none
+    /// is better than the others. 最高 is a slider stop, not
+    /// a served tier; it ranks above master so a current-row
+    /// comparison never demotes it.
+    var codaRank: Int {
+        switch self {
+        case .standard: return 0
+        case .higher: return 1
+        case .exhigh: return 2
+        case .lossless: return 3
+        case .hires: return 4
+        case .effect, .sky, .master: return 5
+        case .highest: return 6
+        }
+    }
+
+    /// Orders the tiers for "best" (PlaybackSourcePicker
+    /// .preference, PlaybackSourcePicker.swift:548-560):
+    /// master, effect and surround share the top rank;
+    /// among them the master stereo file wins, or the
+    /// surround mix when spatial audio is preferred.
+    func bestPreference(preferSpatial: Bool) -> Int {
+        let top: Int
+        switch self {
+        case .sky: top = preferSpatial ? 3 : 0
+        case .master: top = 2
+        case .effect: top = 1
+        default: top = 0
+        }
+        return codaRank * 10 + top
+    }
 
     var id: String { rawValue }
 
@@ -136,6 +187,8 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         case .exhigh: return L.string("coda.quality.level.exhigh")
         case .lossless: return L.string("coda.quality.level.lossless")
         case .hires: return L.string("coda.quality.level.hires")
+        case .effect: return L.string("coda.quality.level.effect")
+        case .sky: return L.string("coda.quality.level.sky")
         case .master: return L.string("coda.quality.level.master")
         case .highest: return L.string("coda.quality.level.highest")
         }
@@ -148,6 +201,8 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         case .exhigh: return L.string("coda.quality.level.exhigh.detail")
         case .lossless: return L.string("coda.quality.level.lossless.detail")
         case .hires: return L.string("coda.quality.level.hires.detail")
+        case .effect: return L.string("coda.quality.level.effect.detail")
+        case .sky: return L.string("coda.quality.level.sky.detail")
         case .master: return L.string("coda.quality.level.master.detail")
         case .highest: return L.string("coda.quality.level.highest.detail")
         }
@@ -165,7 +220,7 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         case .higher: return "192 kbps"
         case .exhigh: return "320 kbps"
         case .lossless: return "16 bit / 44.1 kHz"
-        case .hires, .master: return "24 bit"
+        case .hires, .effect, .sky, .master: return "24 bit"
         case .highest: return nil
         }
     }
@@ -181,6 +236,8 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         case .exhigh: return .high
         case .lossless: return .losslessPreferred
         case .hires: return .hires
+        case .effect: return .effect
+        case .sky: return .spatial
         case .master: return .master
         case .highest: return .highest
         }
@@ -215,9 +272,12 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
             return .lossless
         }
         guard let bitrate = format.bitrate else { return nil }
-        if bitrate >= 250 { return .exhigh }
-        if bitrate >= 160 { return .higher }
-        return .standard
+        // AudioQualityCheck.lossyTier (AudioQualityCheck
+        // .swift:10-17): at or below 128k standard, at or
+        // below 192k higher, above that exhigh.
+        if bitrate <= 128 { return .standard }
+        if bitrate <= 192 { return .higher }
+        return .exhigh
     }
 
     /// The tier a channel claimed for its stream
@@ -228,6 +288,16 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
     static func claimed(_ claim: String?) -> AlohaExpectedQualityLevel? {
         guard let claim else { return nil }
         let text = claim.lowercased()
+        // Spatial/effect claims name their own tier (Coda
+        // AudioQuality .sky/.jyeffect, SettingsManager
+        // .swift:4-13); dropping them left sky/effect rows
+        // out of the picker entirely.
+        if text.contains("sky") || text.contains("spatial")
+            || text.contains("atmos") || text.contains("dolby")
+            || text.contains("全景") { return .sky }
+        if text.contains("jyeffect") || text.contains("臻音") {
+            return .effect
+        }
         if text.contains("master") || text.contains("母带") { return .master } // jymaster too
         if text.contains("hires") || text.contains("hi-res") || text.contains("24bit") { return .hires }
         if text.contains("lossless") || text.contains("flac") || text.contains("alac")
@@ -844,10 +914,29 @@ public final class PlayerViewModel {
         let provider: String
         let platform: MusicPlatform
         let songID: String
+        /// The tier the source names (Coda
+        /// AudioQualityOption.quality, Models.swift:750-754).
         let level: AlohaExpectedQualityLevel
         /// The plugin's own row title (Coda option.title),
         /// nil for a probed answer.
         var title: String? = nil
+        /// Why the account cannot play this tier, when the
+        /// source refused it (Coda option.restriction,
+        /// Models.swift:758-765): a locked row, excluded
+        /// from best, never dropped.
+        var restriction: String? = nil
+        /// The tier the stream actually holds, when a check
+        /// found it below `level` (Coda option.actual,
+        /// Models.swift:755-764): best compares this, the
+        /// row warns 标称与实际不符.
+        var actualLevel: AlohaExpectedQualityLevel? = nil
+        var isPlayable: Bool { restriction == nil }
+        /// What "best" compares: the tier the file holds,
+        /// not the one named (Coda effectiveQuality,
+        /// Models.swift:762-764).
+        var effectiveLevel: AlohaExpectedQualityLevel {
+            actualLevel ?? level
+        }
         var id: String { "\(platform.rawValue)|\(provider)|\(level.rawValue)" }
     }
     private(set) var platformTierAnswers: [PlatformTierAnswer] = []
@@ -2338,7 +2427,14 @@ public final class PlayerViewModel {
     /// starts it again.
     /// extension comes from the download response's MIME type
     /// (1.0.71).
-    public func download(track: PlaylistTrack) async {
+    /// Queue a download, optionally from the source/tier the
+    /// user picked in the download source picker (Coda
+    /// `DownloadManager.enqueue(track:quality:pin:)`,
+    /// DownloadSourcePicker.swift:75-82). No pick is the
+    /// automatic download every other entry makes.
+    public func download(track: PlaylistTrack,
+                         quality: AlohaExpectedQualityLevel? = nil,
+                         pin: DownloadPin? = nil) async {
         guard let queue = downloadQueue else {
             errorKey = "download.notReady"
             return
@@ -2359,7 +2455,7 @@ public final class PlayerViewModel {
             log("Already cached \(track.videoId), skipping download")
             return
         }
-        queue.enqueue(track)
+        queue.enqueue(track, pin: pin, qualityRaw: quality?.rawValue)
         log("Queued \(track.videoId) for download")
     }
 
@@ -2414,7 +2510,9 @@ public final class PlayerViewModel {
         var source = storedSource(for: track)
         while true {
             if source == nil {
-                let fresh = try await downloadSource(for: track)
+                let fresh = try await downloadSource(
+                    for: track, pin: item.pin,
+                    quality: item.qualityRaw.flatMap(AlohaExpectedQualityLevel.init(rawValue:)))
                 downloadQueue?.setSource(fresh.source.ref, for: track.videoId)
                 downloadQueue?.setCandidate(fresh.candidate, for: track.videoId)
                 if let probe = fresh.probe { downloadQueue?.setProbe(probe, for: track.videoId) }
@@ -2729,7 +2827,9 @@ public final class PlayerViewModel {
     /// with the song. A YouTube/Spotify direct download records
     /// a candidate with no platform (`MusicPlatform` has no
     /// youtube case) and provider `"youtube"`.
-    private func downloadSource(for track: PlaylistTrack) async throws -> (source: DownloadSource, candidate: DownloadCandidate, probe: MusicProbeResult?) {
+    private func downloadSource(for track: PlaylistTrack,
+                                pin: DownloadPin? = nil,
+                                quality: AlohaExpectedQualityLevel? = nil) async throws -> (source: DownloadSource, candidate: DownloadCandidate, probe: MusicProbeResult?) {
         // (1.0.93) Own tracks never go through the catalog
         // resolver here either (plan §5.6): a server song caches
         // its stream at original quality
@@ -2776,11 +2876,42 @@ public final class PlayerViewModel {
             // ask at all (no subscription, no LX source, no
             // extension).
             let resolved: ResolvedSource
-            do {
-                resolved = try await resolveSourcedTrack(
-                    track, preference: downloadQualityLevel.preference)
-            } catch SourceError.noChannels where resolverHasProviders {
-                throw SourceError.noSourceCouldPlay
+            if let pin, let platform = MusicPlatform(rawValue: pin.platform) {
+                // The picked custom source alone (Coda pin,
+                // DownloadSourcePicker.swift:75-82): ask that
+                // one route at the picked tier, the same ask
+                // the picker's row made (`queryCustomRow`).
+                // A failure fails the download row with its
+                // reason; it never silently goes automatic.
+                let settings = settingsStore?.settings ?? PluginSettings()
+                guard let resolver = resolver(for: settings) else {
+                    throw SourceError.noChannels
+                }
+                var asked = track
+                if asked.allSongIDs[platform] == nil,
+                   let wider = await resolver.widenedTrack(track) {
+                    asked = wider
+                }
+                guard let songID = asked.allSongIDs[platform] else {
+                    throw SourceError.noResource
+                }
+                let tier = LXQuality(rawValue: pin.quality)
+                let preference = quality?.preference
+                    ?? tier.map { CustomSourceRow(provider: pin.provider, platform: platform, quality: $0).preference }
+                    ?? downloadQualityLevel.preference
+                resolved = try await resolver.refresh(
+                    candidate: MusicCandidate(
+                        route: MusicRoutes.Route(platform, pin.provider),
+                        songID: songID),
+                    track: asked, preference: preference,
+                    key: settings.key(for: "hyw"))
+            } else {
+                do {
+                    resolved = try await resolveSourcedTrack(
+                        track, preference: (quality ?? downloadQualityLevel).preference)
+                } catch SourceError.noChannels where resolverHasProviders {
+                    throw SourceError.noSourceCouldPlay
+                }
             }
             let stream = resolved.stream
             let source = try await sniffDownloadSource(url: stream.url, headers: stream.headers)
@@ -3840,11 +3971,18 @@ public final class PlayerViewModel {
     func chooseChannel(provider: String,
                               level: AlohaExpectedQualityLevel? = nil,
                               platform: MusicPlatform? = nil,
-                              songID: String? = nil) {
+                              songID: String? = nil,
+                              lxToken: LXQuality? = nil) {
         // Coda switchStream guard + page disable
         // (PlayerService.swift:922, PlaybackSourcePicker
         // .swift:131-139): one switch at a time.
         guard let track = queue?.currentTrack, !changingQuality else { return }
+        // A non-custom pick ends the custom pin; the check
+        // must not stay on a row that no longer plays.
+        if lxToken == nil {
+            pinnedCustomRowID = nil
+            pinnedCustomTrackID = nil
+        }
         dropPrepared()
         dropIncoming()
         guard let resolved = currentResolved, currentProbe != nil,
@@ -3871,7 +4009,8 @@ public final class PlayerViewModel {
                     key: settings.key(for: "hyw"),
                     // An explicit tier row （母带/最佳） is asked
                     // exactly; spatial only rides the slider.
-                    preferSpatial: level == nil && preferSpatialAudio)
+                    preferSpatial: level == nil && preferSpatialAudio,
+                    lxToken: lxToken)
                 guard self.playGeneration == run else { return }
                 self.changingQuality = false
                 // Exact tier row (Coda PlayerService
@@ -3880,18 +4019,42 @@ public final class PlayerViewModel {
                 // pick, not a silent different row. A
                 // master claim satisfies hires/master.
                 if let level, level != .highest {
-                    let served = AlohaExpectedQualityLevel
-                        .claimed(chosen.stream.claimedQuality) == .master
-                        ? .master
-                        : AlohaExpectedQualityLevel.actual(format: chosen.probe?.format)
-                        ?? AlohaExpectedQualityLevel.claimed(chosen.stream.claimedQuality)
-                    let order = AlohaExpectedQualityLevel.allCases
+                    let claimedLevel = AlohaExpectedQualityLevel
+                        .claimed(chosen.stream.claimedQuality)
+                    let actualLevel = AlohaExpectedQualityLevel
+                        .actual(format: chosen.probe?.format)
+                    // Coda labelled: a master ask served at
+                    // high resolution is master; a spatial
+                    // ask served lossless is the mix (no
+                    // channel count in Aloha's probe — the
+                    // stated gap). An LX token claim is the
+                    // token asked, so it never outranks a
+                    // probed tier below it.
+                    let served: AlohaExpectedQualityLevel?
+                    if claimedLevel == .master,
+                       lxToken == nil || actualLevel == .hires {
+                        // A plugin's master claim is its
+                        // served tier (Jack 2026-12-21); an
+                        // LX token claim is only the token
+                        // asked, so it needs the 24-bit file.
+                        served = .master
+                    } else if level == .sky,
+                              chosen.probe?.format.isLossless == true {
+                        served = .sky
+                    } else {
+                        served = actualLevel ?? claimedLevel
+                    }
                     let exact = served.map {
-                        level == .master ? $0 == .master
-                            : (order.firstIndex(of: $0) ?? 0)
-                                >= (order.firstIndex(of: level) ?? 0)
-                                && (level == .lossless || level == .hires
-                                    || $0 == level)
+                        // Master/effect/sky share the top rank
+                        // but are different versions: each
+                        // row is satisfied only by itself
+                        // (DownloadSourceSearch.rank).
+                        if level.codaRank == 5 {
+                            return $0 == level
+                        }
+                        return $0.codaRank >= level.codaRank
+                            && (level == .lossless || level == .hires
+                                || $0 == level)
                     } ?? false
                     guard exact else {
                         self.flash(L.string("coda.sourcePicker.switchFailed"))
@@ -4083,21 +4246,36 @@ public final class PlayerViewModel {
         let provider: String
         let platform: MusicPlatform
         let quality: LXQuality
+        /// The pin naming source + platform + asked token
+        /// (Coda CustomSourcePin, DownloadSourceSearch
+        /// .swift:6-11): the row's identity, its check and
+        /// its recorded answer all key by this, never by
+        /// provider alone.
         var id: String { "\(provider)|\(platform.rawValue)|\(quality.rawValue)" }
+        /// The tier the token asks for (LXQualityToken.tier,
+        /// LXQualityToken.swift:41-56).
         var level: AlohaExpectedQualityLevel {
             switch quality {
             case .q128k: return .standard
+            case .q192k: return .higher
             case .q320k: return .exhigh
             case .flac: return .lossless
-            case .flac24bit: return .hires
+            case .flac24bit, .q24bit, .hires: return .hires
+            case .jyeffect: return .effect
+            case .spatial, .sky, .atmos, .atmosPlus: return .sky
+            case .master, .jymaster: return .master
             }
         }
         var preference: MusicQualityPreference {
-            switch quality {
-            case .q128k: return .standard
-            case .q320k: return .high
-            case .flac: return .losslessPreferred
-            case .flac24bit: return .hires
+            switch level {
+            case .standard: return .standard
+            case .higher: return .higher
+            case .exhigh: return .high
+            case .lossless: return .losslessPreferred
+            case .hires: return .hires
+            case .effect: return .effect
+            case .sky: return .spatial
+            case .master, .highest: return .master
             }
         }
     }
@@ -4107,11 +4285,35 @@ public final class PlayerViewModel {
         let rows: [CustomSourceRow]
     }
     var customSourceSections: [CustomSourceSection] {
-        (lxSources?.sources ?? []).filter(\.enabled).map { source in
+        // Platforms the script declares and the song can be
+        // found on, the track's own first, then Coda's
+        // searchable order wy/tx/kg/kw/mg/qs
+        // (CustomAudioSource.platforms,
+        // CustomAudioSource.swift:430-441;
+        // searchablePlatforms :17). Aloha has no kg/qs
+        // catalog, so those platforms list no rows — a
+        // stated gap, not a filled one. Tiers highest
+        // first, each token once in the script's own word
+        // (DownloadSourceSearch.tokens,
+        // DownloadSourceSearch.swift:372-376;
+        // LXQualityToken.effective).
+        let searchable: [MusicPlatform] = [.netease, .qq, .kuwo, .migu]
+        let own = currentTrack.flatMap {
+            MusicPlatform(rawValue: $0.effectiveSource.rawValue)
+        }
+        let platforms = (own.map { [$0] } ?? [])
+            + searchable.filter { $0 != own }
+        return (lxSources?.sources ?? []).filter(\.enabled).map { source in
             var rows: [CustomSourceRow] = []
-            for platform in [MusicPlatform.qq, .netease, .kuwo, .migu] {
+            for platform in platforms {
                 guard let key = LXSourceKey.key(for: platform) else { continue }
-                for quality in source.declaredQualities(for: key) {
+                let declared = source.declaredQualities(for: key)
+                let tokens = LXQuality.effective(declared)
+                // LX's basic four when it lists none Coda
+                // knows (DownloadSourceSearch.tokens).
+                let shown = (tokens.isEmpty && !declared.isEmpty)
+                    ? LXQuality.basicTokens : tokens
+                for quality in shown.reversed() {
                     rows.append(CustomSourceRow(
                         provider: "lx:\(source.id)", platform: platform, quality: quality))
                 }
@@ -4120,37 +4322,205 @@ public final class PlayerViewModel {
         }
     }
 
-    /// Query one custom row without switching
-    /// (DownloadSourcePicker candidateRow: tap asks,
-    /// one request). Returns the claimed tier title or
-    /// throws the source error.
+    // MARK: - Custom pin + recorded answers
+    // (Coda CustomSourceResults, CustomSourceResults
+    // .swift:12-60: what one script answered for one
+    // platform and tier of a song, kept in memory for
+    // every reader, so a request is never sent twice for
+    // the same answer and the page opens without asking
+    // anything. Addresses expire within minutes and are
+    // not written to disk.)
+
+    /// How long an answer is reused (addressLifetime /
+    /// failureLifetime, CustomSourceResults.swift:15-18).
+    private static let customAnswerLifetime: TimeInterval = 10 * 60
+    /// Records kept at most (capacity, :19-20).
+    private static let customAnswerCapacity = 500
+
+    struct CustomRowAnswer {
+        let claim: String?
+        let detail: String
+        let heldTitle: String
+        /// The tier the found file holds (Coda
+        /// DownloadCandidateResult.Found.quality).
+        let heldLevel: AlohaExpectedQualityLevel
+        let byteCount: Int64?
+        /// The resolved stream itself, so picking the row
+        /// reuses the address already on record instead of
+        /// asking again (CustomAudioSource.resolve,
+        /// DownloadSourceSearch.swift:359-379).
+        let resolved: ResolvedSource
+        let at: Date
+    }
+    private var customAnswers: [String: CustomRowAnswer] = [:]
+    private var customFailures: [String: (reason: String, at: Date)] = [:]
+    /// The pin the current song is playing from (Coda
+    /// pinnedSource, PlaybackSourcePicker.swift:454-458;
+    /// CustomSourceResults.choose/lastChosen).
+    private(set) var pinnedCustomRowID: String?
+    private var pinnedCustomTrackID: String?
+
+    private func customAnswerKey(_ row: CustomSourceRow) -> String? {
+        guard let track = currentTrack else { return nil }
+        // Song identity as Coda keys it: title, artists,
+        // duration seconds (CustomSourceResults.song,
+        // CustomSourceResults.swift:62-64), then the pin.
+        let song = "\(track.title)|\(track.artist ?? "")|\(Int(track.durationSeconds ?? 0))"
+        return song + "|" + row.id
+    }
+
+    /// The fresh recorded answer for a row, if there is
+    /// one (CustomSourceResults.outcome/found, :72-90).
+    func recordedCustomAnswer(_ row: CustomSourceRow)
+        -> CustomRowAnswer? {
+        guard let key = customAnswerKey(row),
+              let answer = customAnswers[key] else { return nil }
+        guard Date().timeIntervalSince(answer.at)
+            < Self.customAnswerLifetime else {
+            customAnswers[key] = nil
+            return nil
+        }
+        return answer
+    }
+
+    /// The fresh recorded failure for a row, if there is
+    /// one (failureLifetime, :17-18).
+    func recordedCustomFailure(_ row: CustomSourceRow) -> String? {
+        guard let key = customAnswerKey(row),
+              let failure = customFailures[key] else { return nil }
+        guard Date().timeIntervalSince(failure.at)
+            < Self.customAnswerLifetime else {
+            customFailures[key] = nil
+            return nil
+        }
+        return failure.reason
+    }
+
+    private func recordCustomAnswer(_ row: CustomSourceRow,
+                                    _ answer: CustomRowAnswer) {
+        guard let key = customAnswerKey(row) else { return }
+        customAnswers[key] = answer
+        customFailures[key] = nil
+        if customAnswers.count > Self.customAnswerCapacity {
+            let excess = customAnswers.count
+                - Self.customAnswerCapacity
+            for old in customAnswers.sorted(by: {
+                $0.value.at < $1.value.at
+            }).prefix(excess).map(\.key) {
+                customAnswers[old] = nil
+            }
+        }
+    }
+
+    private func recordCustomFailure(_ row: CustomSourceRow,
+                                     reason: String) {
+        guard let key = customAnswerKey(row) else { return }
+        customFailures[key] = (reason, Date())
+        customAnswers[key] = nil
+    }
+
+    /// Whether this exact pin is the one playing (Coda
+    /// candidateRow: row.pin == currentPin,
+    /// DownloadSourcePicker.swift:126). The recorded pin
+    /// decides; a stream that arrived by the general race
+    /// names its token in the attempt's claim, which is
+    /// the same pin spelled out.
+    func isPinnedCustomRow(_ row: CustomSourceRow) -> Bool {
+        guard !isPlayingLocalFile,
+              pinnedCustomTrackID == currentTrack?.videoId,
+              let pinned = pinnedCustomRowID else { return false }
+        return pinned == row.id
+    }
+
+    func pinCustomRow(_ row: CustomSourceRow) {
+        pinnedCustomRowID = row.id
+        pinnedCustomTrackID = currentTrack?.videoId
+    }
+
     /// Ask one custom row; returns its claim plus the
     /// detail line and held-tier title in Coda's words
     /// (DownloadSourcePicker.detail, :146-167: 档名 ·
     /// 约kbps · 格式 · 大小 · 秒数， the title dropped
     /// when the file holds less than asked, that case
     /// told in the red warning instead).
+    ///
+    /// The row is a pin: the script is asked that exact
+    /// token (Coda ask(pin), DownloadSourceSearch
+    /// .swift:323-347), and a fresh recorded answer is
+    /// reused without asking again
+    /// (CustomSourceResults.outcome, :72-83). A failure
+    /// is recorded the same way, so reopening the page
+    /// shows it instead of re-asking every row.
     func queryCustomRow(_ row: CustomSourceRow) async throws
         -> (claim: String?, detail: String, heldTitle: String) {
-        guard let track = currentTrack,
-              let songID = track.allSongIDs[row.platform] else {
+        if let recorded = recordedCustomAnswer(row) {
+            return (recorded.claim, recorded.detail,
+                    recorded.heldTitle)
+        }
+        guard let track = currentTrack else {
             throw SourceError.noResource
         }
+        return try await queryCustomRow(row, for: track)
+    }
+
+    /// The same row ask for a song that is not playing — the
+    /// download source picker's rows (DownloadSourcePicker
+    /// .swift:110-145: tapping an unasked row asks it, one
+    /// request). A platform the song has no ID for is matched
+    /// into its catalog first, as the platform catalogue does
+    /// (`loadPlatformCatalogue` widenedTrack).
+    func queryCustomRow(_ row: CustomSourceRow, for track: PlaylistTrack) async throws
+        -> (claim: String?, detail: String, heldTitle: String) {
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { throw SourceError.noChannels }
+        var track = track
+        if track.allSongIDs[row.platform] == nil,
+           let wider = await resolver.widenedTrack(track) {
+            track = wider
+        }
+        guard let songID = track.allSongIDs[row.platform] else {
+            throw SourceError.noResource
+        }
         let candidate = MusicCandidate(
             route: MusicRoutes.Route(row.platform, row.provider), songID: songID)
         let started = Date()
-        let found = try await resolver.refresh(
-            candidate: candidate, track: track, preference: row.preference,
-            key: settings.key(for: "hyw"))
+        let found: ResolvedSource
+        do {
+            found = try await resolver.refresh(
+                candidate: candidate, track: track, preference: row.preference,
+                key: settings.key(for: "hyw"), lxToken: row.quality)
+        } catch {
+            recordCustomFailure(row, reason: L.errorText(error))
+            throw error
+        }
         let elapsed = Date().timeIntervalSince(started)
-        await refreshChannelAttempts()
+        // Channel attempts describe the playing song only; a
+        // download picker's ask must not rewrite them.
+        if currentTrack?.videoId == track.videoId {
+            await refreshChannelAttempts()
+        }
+        // The tier the file holds (Coda labelled,
+        // CustomAudioSource.swift:501-513): a master
+        // request served at high resolution is the master
+        // tier; served below that it is what it is, never
+        // the token's name. A spatial token served as a
+        // surround file is the mix; a stereo file is the
+        // script stepping down. Aloha's probe carries no
+        // channel count, so a spatial claim stands only
+        // when the file is lossless — the stated gap.
         let claimed = AlohaExpectedQualityLevel
             .claimed(found.stream.claimedQuality)
-        let held: AlohaExpectedQualityLevel = claimed == .master ? .master
-            : (AlohaExpectedQualityLevel.actual(format: found.probe?.format)
-            ?? claimed ?? row.level)
+        let actual = AlohaExpectedQualityLevel
+            .actual(format: found.probe?.format)
+        let held: AlohaExpectedQualityLevel
+        if row.level == .master, actual == .hires {
+            held = .master
+        } else if row.level == .sky,
+                  found.probe?.format.isLossless == true {
+            held = .sky
+        } else {
+            held = actual ?? claimed ?? row.level
+        }
         let duration = found.probe?.duration ?? track.durationSeconds
         var kbps: Double?
         if let bytes = found.probe?.byteLength, bytes > 0,
@@ -4179,12 +4549,39 @@ public final class PlayerViewModel {
             parts.append(String(
                 format: L.string("coda.sourcePicker.seconds"), elapsed))
         }
-        let rank = { (level: AlohaExpectedQualityLevel) in
-            AlohaExpectedQualityLevel.allCases.firstIndex(of: level) ?? 0
+        if held.codaRank < row.level.codaRank {
+            parts.removeFirst()
         }
-        if rank(held) < rank(row.level) { parts.removeFirst() }
-        return (found.stream.claimedQuality,
-                parts.joined(separator: " · "), heldTitle)
+        let answer = CustomRowAnswer(
+            claim: found.stream.claimedQuality,
+            detail: parts.joined(separator: " · "),
+            heldTitle: heldTitle, heldLevel: held,
+            byteCount: found.probe?.byteLength.map(Int64.init),
+            resolved: found, at: Date())
+        recordCustomAnswer(row, answer)
+        return (answer.claim, answer.detail, answer.heldTitle)
+    }
+
+    /// Pick a custom row (Coda choose(.custom(pin)) ->
+    /// CustomAudioSource.resolve, DownloadSourceSearch
+    /// .swift:359-379): the address already on record
+    /// while it is fresh, else one request for that pin.
+    /// The pin is recorded as the one playing, so the
+    /// check lands on this row alone.
+    func chooseCustomRow(_ row: CustomSourceRow) {
+        guard let track = currentTrack, !changingQuality else { return }
+        pinCustomRow(row)
+        if let recorded = recordedCustomAnswer(row) {
+            dropPrepared()
+            dropIncoming()
+            let at = currentTime
+            switchStream(to: recorded.resolved,
+                         at: at > 1 ? at : nil, run: playGeneration)
+            Task { await refreshChannelAttempts() }
+            return
+        }
+        chooseChannel(provider: row.provider, level: row.level,
+                      platform: row.platform, lxToken: row.quality)
     }
 
     /// 查询其余 (PlaybackSourcePicker.swift:119-127):
@@ -4322,7 +4719,8 @@ public final class PlayerViewModel {
         await withTaskGroup(
             of: (Int, String,
                  [(level: AlohaExpectedQualityLevel,
-                   title: String?)]).self
+                   title: String?, restriction: String?,
+                   actualLevel: AlohaExpectedQualityLevel?)]).self
         ) { group in
             for (index, entry) in tableGroups.enumerated() {
                 for provider in entry.providers where provider.hasPrefix("plugin:") {
@@ -4346,7 +4744,10 @@ public final class PlayerViewModel {
                         let levels = await platform.qualityOptionLevels(song: song)
                             .compactMap { option in
                                 AlohaExpectedQualityLevel.claimed(option.quality)
-                                    .map { (level: $0, title: option.title) }
+                                    .map { (level: $0, title: option.title,
+                                            restriction: option.restriction,
+                                            actualLevel: AlohaExpectedQualityLevel
+                                                .claimed(option.actual)) }
                             }
                         return (index, provider, levels)
                     }
@@ -4366,7 +4767,9 @@ public final class PlayerViewModel {
                     let answer = PlatformTierAnswer(
                         provider: provider, platform: entry.platform,
                         songID: entry.songID, level: option.level,
-                        title: option.title)
+                        title: option.title,
+                        restriction: option.restriction,
+                        actualLevel: option.actualLevel)
                     if !platformTierAnswers.contains(where: { $0.id == answer.id }) {
                         platformTierAnswers.append(answer)
                     }
@@ -4585,19 +4988,28 @@ public final class PlayerViewModel {
         guard let total, total > 0 else { return nil }
         return Int((Double(total) * 8 / duration / 1000).rounded())
     }
-    /// Red warning when the playing file holds less
-    /// than its named tier (Coda currentWarning).
+    /// The tier the playing file's measured bitrate
+    /// allows when it is below the named tier (Coda
+    /// AudioQualityOption.bitrateCeiling, Models
+    /// .swift:801-813, checked :787-790): a "lossless"
+    /// stream averaging 320 kbps is not lossless, and a
+    /// "320k" one averaging 128 kbps is not 320k. A
+    /// lossless claim at or above 360 kbps is not
+    /// second-guessed — a FLAC's resolution needs its
+    /// header, so lossless and Hi-Res are not told apart
+    /// here. Nil when the file holds its tier.
     var currentQualityWarningLevel: AlohaExpectedQualityLevel? {
         guard let level = currentQualityLevel,
-              let kbps = currentMeasuredBitrateKbps else { return nil }
-        let floor: Int
-        switch level {
-        case .standard: floor = 100
-        case .higher: floor = 160
-        case .exhigh: floor = 250
-        case .lossless, .hires, .master, .highest: floor = 500
-        }
-        return kbps < floor ? level : nil
+              let kbps = currentMeasuredBitrateKbps, kbps > 0
+        else { return nil }
+        let lossless = level.codaRank
+            >= AlohaExpectedQualityLevel.lossless.codaRank
+        if lossless, kbps >= 360 { return nil }
+        // AudioQualityCheck.lossyTier (AudioQualityCheck
+        // .swift:10-17).
+        let tier: AlohaExpectedQualityLevel = kbps <= 128
+            ? .standard : kbps <= 192 ? .higher : .exhigh
+        return tier.codaRank < level.codaRank ? tier : nil
     }
 
     /// What a resolve asks for: the active network's
@@ -4646,7 +5058,20 @@ public final class PlayerViewModel {
         // playing (Coda badge reads the served level,
         // PlayerService.swift:2484; Jack 2026-12-21).
         if AlohaExpectedQualityLevel.claimed(currentResolvedStream?.claimedQuality) == .master {
-            return .master
+            // An LX master token is the token asked, not a
+            // served tier (Coda labelled,
+            // CustomAudioSource.swift:501-513): it is
+            // master only on a high-resolution file.
+            let playingLX = channelAttempts.first {
+                if case .succeeded = $0.outcome { return true }
+                return false
+            }?.provider.hasPrefix("lx:") == true
+            if !playingLX
+                || AlohaExpectedQualityLevel.actual(
+                    format: currentQualityFormat) == .hires
+                || currentQualityFormat == nil {
+                return .master
+            }
         }
         // Unknown stays unknown (Coda servedQuality nil
         // -> 未知音质, PlaybackSourcePicker.swift:491);
@@ -4989,7 +5414,12 @@ public final class PlayerViewModel {
         if let old = player.currentItem, old !== item {
             sound.finish(old)
         }
-        guard let tap = sound.playing(item, track: track, duration: duration, url: url) else { return false }
+        // HLS items cannot be tapped for the fluid backdrop;
+        // the cache tee's handle knows where its fetched
+        // parts are (nil when the cache is off / direct).
+        let hlsAnalysis = songCacheHandles[ObjectIdentifier(item)]?.hlsAnalysisSource
+        guard let tap = sound.playing(item, track: track, duration: duration, url: url,
+                                      hlsAnalysis: hlsAnalysis) else { return false }
         Task { [weak self] in
             guard let self else { return }
             // Cap the wait: a slow HLS loadTracks must not hold
@@ -5331,7 +5761,8 @@ public final class PlayerViewModel {
         }
         // The tap is already on; this only tells the controller
         // the song is the current one now.
-        _ = sound.playing(handoff.item, track: track, duration: trustedDuration, url: handoff.url)
+        _ = sound.playing(handoff.item, track: track, duration: trustedDuration, url: handoff.url,
+                          hlsAnalysis: songCacheHandles[ObjectIdentifier(handoff.item)]?.hlsAnalysisSource)
         observeItemStatus(handoff.item, run: run)
         currentPlaybackURL = handoff.url
         currentPlaybackHeaders = [:]
