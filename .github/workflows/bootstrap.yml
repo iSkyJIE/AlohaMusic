@@ -19,8 +19,7 @@ jobs:
           test -f batchU-bootstrap.zip
           rm -rf /tmp/batchU && mkdir -p /tmp/batchU
           unzip -o batchU-bootstrap.zip -d /tmp/batchU
-          test -f /tmp/batchU/apply.sh
-          bash /tmp/batchU/apply.sh
+          cp -a /tmp/batchU/. ./
           rm -f batchU-bootstrap.zip .github/workflows/bootstrap.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
