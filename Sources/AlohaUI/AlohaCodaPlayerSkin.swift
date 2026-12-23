@@ -6964,7 +6964,13 @@ private struct AlohaCodaAddToPlaylistColumn: View {
                 playerFill: .black.opacity(0.18), shape: Capsule()))
 
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                // Not LazyVStack: platform playlists arrive
+                // asynchronously after the local section, and
+                // lazy height estimation left a screen-sized
+                // blank gap hiding a playlist until scrolled
+                // (Jack dev495). The list is short; a plain
+                // VStack lays every row out continuously.
+                VStack(alignment: .leading, spacing: 0) {
                     if isCreating || createPlatform != nil {
                         creationEditor
                         Divider().overlay(separator)
@@ -7305,6 +7311,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
             }
         }
         .padding(.vertical, 12)
+        .frame(height: 72)
         .contentShape(Rectangle())
     }
 
