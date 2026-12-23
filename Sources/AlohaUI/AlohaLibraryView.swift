@@ -2073,7 +2073,7 @@ private struct AlohaCollectionsPage: View {
     /// "itemID|provider" of the version to open, held by
     /// the page so rotation never pops the subpage.
     private enum OpenTarget: Hashable {
-        case album(String), artist(String), likedSongs, likedCollections, myPlaylists, likedArtists
+        case album(String), artist(String), localArtist(String), likedSongs, likedCollections, myPlaylists, likedArtists
     }
     @State private var openTarget: OpenTarget?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -2087,6 +2087,32 @@ private struct AlohaCollectionsPage: View {
     private var artists: [AlohaCollectedArtist] {
         guard let filter else { return model.artists }
         return model.artists.filter { $0.platforms.contains { $0.provider == filter } }
+    }
+    /// Merge (Jack 2026-12-22, batch C): the artists tab is
+    /// the same merged page as MusicLikedArtistsView — local
+    /// liked artists (Yingxia MusicLikedArtistsView.swift:
+    /// 53-85) deduped into the platform followed artists
+    /// (Coda CollectionsView.swift:195-205,237-255;
+    /// AggregateCollections.swift:20-56). A local artist a
+    /// platform also follows is that platform card (heart
+    /// marks it); local-only artists follow as their own
+    /// cards. A platform filter hides local-only cards —
+    /// they belong to no platform (Coda filtered(),
+    /// CollectionsView.swift:27-31).
+    private var localOnlyArtists: [MusicLikedArtist] {
+        guard filter == nil else { return [] }
+        let platformKeys = Set(model.artists.map { MusicLikedArtist.key($0.shown.name) })
+        return viewModel.favorites.artists.filter { !platformKeys.contains($0.id) }
+    }
+    private var mergedArtistCount: Int { artists.count + localOnlyArtists.count }
+    /// Unfiltered merged count for the liked-artists card.
+    private var mergedLikedArtistCount: Int {
+        let platformKeys = Set(model.artists.map { MusicLikedArtist.key($0.shown.name) })
+        return model.artists.count
+            + viewModel.favorites.artists.filter { !platformKeys.contains($0.id) }.count
+    }
+    private func isLocallyLiked(_ item: AlohaCollectedArtist) -> Bool {
+        viewModel.favorites.artists.contains { $0.id == MusicLikedArtist.key(item.shown.name) }
     }
     private func albumVersion(_ item: AlohaCollectedAlbum)
         -> (album: AlohaPluginAlbum, platform: AlohaScriptPlatform) {
@@ -2165,6 +2191,8 @@ private struct AlohaCollectionsPage: View {
                 MyPlaylistsView(viewModel: viewModel)
             case .likedArtists:
                 MusicLikedArtistsView(viewModel: viewModel)
+            case .localArtist(let name):
+                MusicArtistView(name: name, viewModel: viewModel)
             }
         }
     }
@@ -2214,7 +2242,7 @@ private struct AlohaCollectionsPage: View {
                 coverURL: viewModel.favorites.artists.first?.artwork,
                 title: L.string("home.likedArtists"),
                 subtitle: String(format: L.string("home.likedArtistsCount"),
-                                 viewModel.favorites.artists.count)),
+                                 mergedLikedArtistCount)),
         ] + albums.map { item in
             let version = albumVersion(item)
             let count = (version.album.trackCount ?? 0) > 0
@@ -2309,7 +2337,7 @@ private struct AlohaCollectionsPage: View {
             likedCard(icon: "music.mic",
                       title: L.string("home.likedArtists"),
                       subtitle: String(format: L.string("home.likedArtistsCount"),
-                                       viewModel.favorites.artists.count)) {
+                                       mergedLikedArtistCount)) {
                 openTarget = .likedArtists
             }
         }
@@ -2360,7 +2388,7 @@ private struct AlohaCollectionsPage: View {
                 Spacer(minLength: 0)
                 Text(tab == .albums
                      ? String(format: L.string("coda.library.albumCount"), albums.count)
-                     : String(format: L.string("coda.library.artistCount"), artists.count))
+                     : String(format: L.string("coda.library.artistCount"), mergedArtistCount))
                     .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
             if platforms.count > 1 { platformFilter }
@@ -2406,7 +2434,8 @@ private struct AlohaCollectionsPage: View {
 
     @ViewBuilder
     private var content: some View {
-        if model.isLoadingCollections {
+        if model.isLoadingCollections
+            && !(tab == .artists && !localOnlyArtists.isEmpty) {
             cardLoadingSkeleton
         } else {
             switch tab {
@@ -2418,7 +2447,7 @@ private struct AlohaCollectionsPage: View {
                     }
                 } else { albumWall }
             case .artists:
-                if artists.isEmpty {
+                if artists.isEmpty && localOnlyArtists.isEmpty {
                     if model.collectionErrors.isEmpty {
                         emptyState(icon: "music.microphone", title: L.string("coda.library.noFollowedArtists"))
                             .frame(maxWidth: .infinity, minHeight: 300)
@@ -2488,7 +2517,15 @@ private struct AlohaCollectionsPage: View {
                 } label: {
                     VStack(spacing: 4) {
                         artistCard(version.artist)
-                        platformMarkRow(item.platforms)
+                        HStack(spacing: 4) {
+                            platformMarkRow(item.platforms)
+                            if isLocallyLiked(item) {
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                    .accessibilityLabel(L.string("home.likedArtists"))
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -2506,6 +2543,31 @@ private struct AlohaCollectionsPage: View {
                     }
                 }
                 .accessibilityIdentifier("collectionArtist-\(version.artist.id)")
+            }
+            ForEach(localOnlyArtists) { local in
+                Button {
+                    openTarget = .localArtist(local.name)
+                } label: {
+                    VStack(spacing: 4) {
+                        artistCard(AlohaPluginArtist(
+                            id: local.id, name: local.name,
+                            coverURL: local.artwork, provider: "local"))
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .accessibilityLabel(L.string("home.likedArtists"))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(AlohaLibraryPressStyle.interactiveCard)
+                .contextMenu {
+                    Button(role: .destructive) {
+                        Task { await viewModel.toggleLike(artist: local) }
+                    } label: {
+                        Label(L.string("favorites.unlike"), menuIcon: "heart.slash")
+                    }
+                }
+                .accessibilityIdentifier("collectionArtist-local-\(local.id)")
             }
         }
         .padding(.horizontal, contentInset)
