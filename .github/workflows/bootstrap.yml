@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['sourcefix-bootstrap.zip']
+    paths: ['sourcefix-bootstrap.zip', '.github/workflows/bootstrap.yml']
 permissions:
   contents: write
 jobs:
