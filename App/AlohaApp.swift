@@ -1729,109 +1729,34 @@ private struct AlohaTabBarScrollUpWatcher: UIViewRepresentable {
     }
 }
 
-/// The tab accessory, by mini-bar set:
-/// - 沉浸: Coda MiniPlayerAccessoryModifier +
-///   IOSMiniPlayerAccessory (IOSMainWindow.swift:1815-1870):
-///   iOS 26 system bottom accessory owns size/glass;
-///   placement inline -> compact metrics, else bottom
-///   metrics (GlassTabBar.swift:266-340). Landscape:
-///   disabled, chrome bar carries mini player. No track:
-///   empty (Jack portrait hide rule).
-/// - 经典: Yingxia `MusicAccessoryModifier`
-///   (App/MusicMiniPlayer.swift:147-163), applied at the
-///   root with `enabled: showsStrip && phoneTabs`
-///   (App/RootView.swift:314; phoneTabs = compact or phone
-///   idiom, App/MoreView.swift:27-30). iOS 26.1 only —
-///   before that the slot cannot be hidden, so pages show
-///   the floating strip in their inset instead
-///   (App/MusicPlayerViews.swift:23-30). Content follows
-///   the resolved colour scheme and primary foreground
-///   (:154-158).
+/// Self-drawn mini bar (Jack dev499 outer portrait/
+/// landscape video): the iOS 26 tab accessory slot's
+/// glass stays full width while dragging — content
+/// slides inside it and never shrinks with the finger.
+/// So the slot is never created. 沉浸 draws its own
+/// glass capsule here at the root, above the tab bar
+/// (legacyOverlay form, GlassTabBar.swift:227-237
+/// own-glass presentation), and `AlohaMiniSwipe`
+/// shrinks bar + glass as one piece and parks the
+/// cover capsule at the edge. Landscape keeps the
+/// chrome bar's centre player (enabled false there).
+/// 经典 draws nothing here: each page's inset shows
+/// the floating Yingxia strip (MusicPlayerViews
+/// .swift:23-30), likewise self-glass. No track:
+/// empty (Jack portrait hide rule).
 private struct AlohaMiniAccessoryModifier: ViewModifier {
     let player: PlayerViewModel
     let immersive: Bool
     let enabled: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    /// Jack 2026-12-22 (dev492): collapsed, the system
-    /// accessory slot's full-width glass cannot shrink,
-    /// so the slot is disabled and the parked cover
-    /// button is drawn here, outside the slot, at the
-    /// bottom edge on the parked side. Tap restores
-    /// the bar (and the slot with it).
-    @ObservedObject private var miniSwipe = AlohaMiniSwipeState.shared
-    private var collapsed: Bool { miniSwipe.collapsedSide != nil }
-    private var slotEnabled: Bool {
-        enabled && player.currentTrack != nil && !collapsed
-    }
     func body(content: Content) -> some View {
-        Group {
-            if immersive {
-                if #available(iOS 26.1, *) {
-                    content.tabViewBottomAccessory(isEnabled: slotEnabled) { accessory }
-                } else if #available(iOS 26.0, *) {
-                    // No isEnabled before 26.1: empty
-                    // content while collapsed, parked
-                    // button drawn by the overlay below.
-                    content.tabViewBottomAccessory { if slotEnabled { accessory } }
-                } else { content }
-            } else if #available(iOS 26.1, *) {
-                content.tabViewBottomAccessory(isEnabled: slotEnabled) {
-                    AlohaClassicAccessoryContent(player: player)
-                        .environment(\.colorScheme, colorScheme)
-                        .foregroundStyle(.primary)
-                }
-            } else { content }
-        }
-        .overlay(alignment: miniSwipe.collapsedSide == 1
-                 ? .bottomTrailing : .bottomLeading) {
-            if collapsed, enabled, player.currentTrack != nil {
-                AlohaMiniParkedButton(player: player,
-                                      coverSize: immersive ? 40 : 34)
+        content.overlay(alignment: .bottom) {
+            if immersive, enabled, player.currentTrack != nil {
+                AlohaCoverFlowMiniPlayer(player: player,
+                                         presentation: .legacyOverlay)
+                    .frame(height: 52)
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
-                    .transition(.opacity)
+                    .padding(.bottom, 8)
             }
         }
-        .animation(.spring(response: 0.38, dampingFraction: 0.86),
-                   value: collapsed)
-    }
-    @available(iOS 26.0, *)
-    @ViewBuilder private var accessory: some View {
-        AlohaMiniAccessoryContent(player: player)
-    }
-}
-
-/// Yingxia `MusicAccessoryContent`
-/// (App/MusicMiniPlayer.swift:173-182): the mini player,
-/// inline beside the minimized bar. The zoom source rides
-/// here as Yingxia's does inside the strip (:93); the
-/// floating form gets it from `PlayerStrip`.
-@available(iOS 26.1, *)
-private struct AlohaClassicAccessoryContent: View {
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    @ObservedObject private var orientation = AlohaLandscapeState.shared
-    let player: PlayerViewModel
-    var body: some View {
-        PlayerBar(player: player, inline: placement == .inline, inAccessory: true,
-                  showsInlineTransport: orientation.isWidePortrait)
-            .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
-    }
-}
-@available(iOS 26.0, *)
-private struct AlohaMiniAccessoryContent: View {
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    /// Coda `IOSMiniPlayerAccessory` (IOSMainWindow.swift:
-    /// 1872-1889): content ink follows the tab bar titles
-    /// (`AlohaTabBarInk`, synced by the visibility probe);
-    /// placement nil counts as inline
-    /// (NowPlayingPresentation.swift:45-51).
-    @ObservedObject private var ink = AlohaTabBarInk.shared
-    @ObservedObject private var orientation = AlohaLandscapeState.shared
-    let player: PlayerViewModel
-    var body: some View {
-        AlohaCoverFlowMiniPlayer(player: player,
-            presentation: (placement.map { $0 == .inline } ?? true) ? .inlineAccessory : .bottomAccessory,
-            ink: ink.color,
-            showsInlineTransport: orientation.isWidePortrait)
     }
 }
