@@ -73,33 +73,119 @@ final class LXSourceTests: XCTestCase {
             .q128k)
     }
 
+    // Coda token(for:declared:) (CustomAudioSource
+    // .swift:445-471): the highest declared token not
+    // above the wanted tier, the lowest when all are
+    // above it.
     func testQualityHighFallsBackTo128k() {
         XCTAssertEqual(
             LXSourceInfo.qualityFor(requested: .high, declared: [.flac, .q128k]),
             .q128k)
         XCTAssertEqual(
             LXSourceInfo.qualityFor(requested: .high, declared: [.flac]),
-            nil)
+            .flac)
     }
 
     func testQualityStandardOnly128k() {
         XCTAssertEqual(
             LXSourceInfo.qualityFor(requested: .standard, declared: [.flac, .q320k, .q128k]),
             .q128k)
-        XCTAssertNil(
-            LXSourceInfo.qualityFor(requested: .standard, declared: [.flac, .q320k]))
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(requested: .standard, declared: [.flac, .q320k]),
+            .q320k)
     }
 
     func testQualityNoDeclarationDefaults() {
+        // A script that lists nothing is asked in LX's
+        // basic terms: the wanted basic token, else
+        // flac24bit; 192k becomes 320k.
         XCTAssertEqual(
             LXSourceInfo.qualityFor(requested: .lossless, declared: []),
-            .q320k)
+            .flac)
         XCTAssertEqual(
             LXSourceInfo.qualityFor(requested: .high, declared: []),
             .q320k)
         XCTAssertEqual(
             LXSourceInfo.qualityFor(requested: .standard, declared: []),
             .q128k)
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(requested: .higher, declared: []),
+            .q320k)
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(requested: .hires, declared: []),
+            .flac24bit)
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(requested: .jymaster, declared: []),
+            .flac24bit)
+    }
+
+    func testQualityHiresMasterSkyTokens() {
+        // hires is its own rung above flac24bit; master
+        // above hires (ladder, CustomAudioSource.swift:23).
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .hires,
+                declared: [.flac24bit, .hires, .master]),
+            .hires)
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .jymaster,
+                declared: [.flac24bit, .hires, .master]),
+            .master)
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .jymaster, declared: [.flac24bit, .hires]),
+            .hires)
+        // Spatial mixes first, newer/better known first
+        // (spatialTokens, :24-26); effect only when wanted.
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .sky,
+                declared: [.sky, .atmos, .atmosPlus, .master]),
+            .atmosPlus)
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .sky, declared: [.spatial, .hires]),
+            .spatial)
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .jyeffect, declared: [.jyeffect, .hires]),
+            .jyeffect)
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .hires, declared: [.jyeffect, .sky, .flac]),
+            .flac)
+    }
+
+    func testQualityAliasesSpeakScriptsWord() {
+        // 24bit stands in for flac24bit and jymaster for
+        // master only where the token itself is not
+        // listed; the script is asked in its own word
+        // (LXQualityToken.effective/spoken).
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .hires, declared: [.q24bit, .flac]),
+            .q24bit)
+        XCTAssertEqual(
+            LXQuality.effective([.q24bit, .flac24bit]),
+            [.flac24bit])
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .jymaster, declared: [.jymaster, .hires]),
+            .jymaster)
+        XCTAssertEqual(
+            LXQuality.effective([.jymaster, .master]),
+            [.master])
+        // 192k becomes 320k rather than 128k when the
+        // script lists no 192k.
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .higher, declared: [.q128k, .q320k]),
+            .q320k)
+        XCTAssertEqual(
+            LXSourceInfo.qualityFor(
+                requested: .higher, declared: [.q128k, .q192k, .q320k]),
+            .q192k)
     }
 
     // MARK: LX keys

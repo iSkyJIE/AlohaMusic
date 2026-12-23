@@ -94,8 +94,12 @@ public enum L {
 
     /// Localised text for a source error, following the app
     /// language (never the core's English `errorDescription`).
-    /// The upstream detail (often already Chinese, e.g. a
-    /// membership notice) is appended when present.
+    /// The upstream detail is appended only when it is not
+    /// core English: a membership notice a platform wrote
+    /// in the interface's script stays, a parser's
+    /// "QQ search: not JSON" does not leak into a Chinese
+    /// row. English interface keeps the detail, where it
+    /// is the useful part.
     public static func sourceErrorText(_ error: SourceError) -> String {
         let base = string(error.localizationKey)
         let detail: String?
@@ -108,7 +112,62 @@ public enum L {
         }
         guard let detail, !detail.isEmpty, !base.contains(detail)
         else { return base }
+        let language = AppLanguage.resolvedLanguage()
+        let detailIsEnglish = detail.unicodeScalars.allSatisfy {
+            $0.value < 128
+        }
+        if language != "en", detailIsEnglish { return base }
         return base + "（" + detail + "）"
+    }
+
+    /// The one entry every surface shows an error through
+    /// (Coda PlaybackFailure.describe,
+    /// PlaybackSourceResolver.swift:41-59): a SourceError
+    /// follows the interface language, a cancellation and
+    /// the common URL failures read in the interface
+    /// language, and anything else keeps its own words —
+    /// a plugin's message is already in the language the
+    /// host handed it. No surface reads
+    /// `error.localizedDescription` for a core error
+    /// itself, which is how "No audio for this song from
+    /// this source" reached a Chinese row.
+    public static func errorText(_ error: Error) -> String {
+        if let source = error as? SourceError {
+            return sourceErrorText(source)
+        }
+        if error is CancellationError {
+            return string("source.error.cancelled")
+        }
+        let value = error as NSError
+        guard value.domain == NSURLErrorDomain else {
+            return error.localizedDescription
+        }
+        switch value.code {
+        case NSURLErrorTimedOut:
+            return string("source.error.timeout")
+        case NSURLErrorNotConnectedToInternet,
+             NSURLErrorDataNotAllowed,
+             NSURLErrorInternationalRoamingOff:
+            return string("source.error.noNetwork")
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+            return string("source.error.dnsFailed")
+        case NSURLErrorCannotConnectToHost:
+            return string("source.error.cannotConnect")
+        case NSURLErrorNetworkConnectionLost:
+            return string("source.error.connectionLost")
+        case NSURLErrorCancelled:
+            return string("source.error.cancelled")
+        case NSURLErrorSecureConnectionFailed,
+             NSURLErrorServerCertificateHasBadDate,
+             NSURLErrorServerCertificateUntrusted,
+             NSURLErrorServerCertificateHasUnknownRoot,
+             NSURLErrorServerCertificateNotYetValid:
+            return string("source.error.badCertificate")
+        case NSURLErrorBadServerResponse:
+            return string("source.error.badResponse")
+        default:
+            return value.localizedDescription
+        }
     }
 
     /// Localised display name for a music platform (QQ / NetEase /

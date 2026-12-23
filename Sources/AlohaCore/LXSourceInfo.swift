@@ -60,11 +60,132 @@ public enum LXSourceKey: String, Codable, CaseIterable, Sendable {
 /// The quality tiers an LX source declares, in LX Music's own
 /// names. The host asks for one of these; the source answers with
 /// an audio address for that tier.
+///
+/// Every token Coda understands (LXQualityToken.swift:41-56
+/// `all`, lowest to highest as the source list orders them):
+/// LX's basic four, the further tiers scripts list (192k, hires,
+/// master), the spatial/effect mixes, and the aliases scripts
+/// use instead (24bit for flac24bit, jymaster for master). An
+/// alias stands in for its token only where the script does not
+/// list that token itself, and the script is always asked in
+/// its own word (LXQualityToken.swift:3-8, :64-82).
 public enum LXQuality: String, Codable, CaseIterable, Sendable {
     case q128k = "128k"
+    case q192k = "192k"
     case q320k = "320k"
     case flac
     case flac24bit
+    case q24bit = "24bit"
+    case hires
+    case jyeffect
+    case spatial
+    case sky
+    case atmos
+    case atmosPlus = "atmos_plus"
+    case master
+    case jymaster
+
+    /// What kind of tier a token names (LXQualityToken.Kind,
+    /// LXQualityToken.swift:11-18).
+    public enum Kind: Sendable {
+        /// A step on the ladder a request walks down.
+        case ladder
+        /// A spatial mix: another version of the song, asked
+        /// for only when wanted.
+        case spatial
+        /// An effect version (NetEase's 高清臻音), likewise.
+        case effect
+    }
+
+    public var kind: Kind {
+        switch self {
+        case .spatial, .sky, .atmos, .atmosPlus: return .spatial
+        case .jyeffect: return .effect
+        default: return .ladder
+        }
+    }
+
+    /// The LX token this one is another name for, if any
+    /// (LXQualityToken.aliasOf, LXQualityToken.swift:26-27).
+    public var aliasOf: LXQuality? {
+        switch self {
+        case .q24bit: return .flac24bit
+        case .jymaster: return .master
+        default: return nil
+        }
+    }
+
+    /// The LX token it stands for: itself, or the one it is an
+    /// alias of (LXQualityToken.canonical, :35-36).
+    public var canonical: LXQuality { aliasOf ?? self }
+
+    /// Beside the tier's unified name, to tell tokens of one
+    /// tier apart (LXQualityToken.brand, :47-53): flac24bit and
+    /// its alias read Hi-Res（24bit）; the spatial mixes keep
+    /// their product names. The brand words are localization
+    /// keys here — Core carries no UI strings — and the picker
+    /// resolves them through `L.string`; "24bit" is literal in
+    /// both.
+    public var brandKey: String? {
+        switch self {
+        case .flac24bit, .q24bit: return "24bit"
+        case .spatial: return "coda.quality.brand.spatial"
+        case .sky: return "coda.quality.brand.sky"
+        case .atmos: return "coda.quality.brand.atmos"
+        case .atmosPlus: return "coda.quality.brand.atmosPlus"
+        default: return nil
+        }
+    }
+
+    /// The ladder a step down walks through
+    /// (CustomAudioSource.swift:23): the spatial mixes are a
+    /// different version of the song, asked for only when
+    /// wanted.
+    public static let ladder: [LXQuality] = [
+        .q128k, .q192k, .q320k, .flac, .flac24bit, .hires, .master,
+    ]
+
+    /// The spatial mixes, the newer and better known first,
+    /// tried before the ladder when the spatial mix is wanted
+    /// (CustomAudioSource.swift:24-26).
+    public static let spatialTokens: [LXQuality] = [
+        .atmosPlus, .atmos, .sky, .spatial,
+    ]
+
+    /// What a script that lists no tokens is asked for: LX's
+    /// basic four (CustomAudioSource.swift:27-28).
+    public static let basicTokens: [LXQuality] = [
+        .q128k, .q320k, .flac, .flac24bit,
+    ]
+
+    /// The tokens a script's list stands for, lowest first:
+    /// each LX token once, in the script's own word for it —
+    /// the token itself when listed, else an alias it lists.
+    /// Tokens Coda does not know never reach here
+    /// (LXQualityToken.effective, LXQualityToken.swift:64-73).
+    public static func effective(_ declared: [LXQuality]) -> [LXQuality] {
+        allCases.filter { entry in
+            guard declared.contains(entry) else { return false }
+            guard let target = entry.aliasOf else { return true }
+            // An alias only where neither the token nor an
+            // earlier alias of it is listed.
+            return !declared.contains(target)
+                && !allCases.contains {
+                    $0.aliasOf == target && $0 != entry
+                        && declared.contains($0)
+                        && allCases.firstIndex(of: $0)!
+                            < allCases.firstIndex(of: entry)!
+                }
+        }
+    }
+
+    /// The script's word for each LX token it lists, by LX
+    /// token (LXQualityToken.spoken, LXQualityToken.swift:75-78).
+    public static func spoken(_ declared: [LXQuality])
+        -> [LXQuality: LXQuality] {
+        Dictionary(uniqueKeysWithValues:
+            effective(declared).map { ($0.canonical, $0) })
+    }
 }
 
 // MARK: - Source header
@@ -159,45 +280,56 @@ public struct LXSourceInfo: Codable, Hashable, Sendable {
 // MARK: - Quality selection
 
 extension LXSourceInfo {
-    /// Which LX tier to ask a source for, given the tier the user
-    /// wants and the tiers the source declared. `nil` means "do not
-    /// ask this source for this tier" (the resolver moves on).
-    ///
-    /// - lossless: `flac → flac24bit → 320k → 128k`.
-    /// - high: `320k → 128k`.
-    /// - standard: only `128k` — never ask a source for lossless
-    ///   when the user asked for standard.
-    /// - A source that declared nothing defaults to `320k` for
-    ///   lossless/high and `128k` for standard (the LX Music
-    ///   default when a source omits its quality list).
+    /// Which LX tier to ask a source for, given the tier the
+    /// user wants and the tiers the source declared: the
+    /// highest declared token not above the wanted tier, the
+    /// lowest when all are above it, the wanted token when
+    /// the script lists none. 192k, which few scripts offer,
+    /// becomes 320k rather than 128k. Works in LX tokens and
+    /// answers in the script's own word for one: a script
+    /// that lists only 24bit is asked for 24bit, one that
+    /// lists only jymaster for jymaster
+    /// (CustomAudioSource.token(for:declared:),
+    /// CustomAudioSource.swift:445-471).
     public static func qualityFor(
         requested: MusicAudioQuality,
         declared: [LXQuality]
     ) -> LXQuality? {
-        if declared.isEmpty {
-            switch requested {
-            case .standard: return .q128k
-            default: return .q320k
-            }
+        let spoken = LXQuality.spoken(declared)
+        if requested == .sky,
+           let spatial = LXQuality.spatialTokens.first(where: {
+               spoken[$0] != nil
+           }) {
+            return spoken[spatial]
         }
-        // Yingxia falls back to "320k" when a source declares none
-        // of the four tiers for lossless (`MusicLXSources.swift:67-78`):
-        // the source is still usable at 320k instead of being
-        // skipped outright.
-        let order: [LXQuality]
+        if requested == .jyeffect, let effect = spoken[.jyeffect] {
+            return effect
+        }
+        let wanted: LXQuality
         switch requested {
-        // Hi-Res/母带/全景声 ask an LX source for its
-        // 24-bit tier first (Coda tokens for .jymaster,
-        // CustomAudioSource.swift:460); plain 无损 keeps
-        // flac first so it does not silently upgrade.
-        case .hires, .jyeffect, .sky, .jymaster:
-            order = [.flac24bit, .flac, .q320k, .q128k]
-        case .lossless: order = [.flac, .flac24bit, .q320k, .q128k]
-        case .higher, .high: order = [.q320k, .q128k]
-        case .standard: order = [.q128k]
+        case .standard: wanted = .q128k
+        case .higher: wanted = .q192k
+        case .high: wanted = .q320k
+        case .lossless: wanted = .flac
+        case .hires, .jyeffect, .sky: wanted = .hires
+        case .jymaster: wanted = .master
         }
-        if let found = order.first(where: { declared.contains($0) }) { return found }
-        return requested.legacyTier == .lossless ? .q320k : nil
+        let known = LXQuality.ladder.filter { spoken[$0] != nil }
+        guard !known.isEmpty else {
+            // A script that lists nothing is asked in LX's
+            // basic terms.
+            if wanted == .q192k { return .q320k }
+            return LXQuality.basicTokens.contains(wanted)
+                ? wanted : .flac24bit
+        }
+        if wanted == .q192k, !known.contains(wanted),
+           known.contains(.q320k) {
+            return spoken[.q320k]
+        }
+        let limit = LXQuality.ladder.firstIndex(of: wanted)!
+        return spoken[known.last {
+            LXQuality.ladder.firstIndex(of: $0)! <= limit
+        } ?? known[0]]
     }
 }
 

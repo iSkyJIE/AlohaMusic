@@ -55,11 +55,22 @@ public protocol MusicStreamProvider: Sendable {
     /// artist (LX Music sources). Providers that resolve by ID
     /// only use the default, which forwards to the base method.
     func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream
+    /// Ask an LX source for one exact declared token — the
+    /// 音源优选 custom row's pin (Coda CustomSourcePin:
+    /// source + platform + token, DownloadSourceSearch
+    /// .swift:6-11; ask(pin) asks the script that token).
+    /// A preference ask cannot name it: flac24bit and hires
+    /// are one tier, 24bit/jymaster are aliases, and the
+    /// spatial mixes share .sky. Only LX providers answer.
+    func resolveExactLXToken(_ token: LXQuality, songID: String, platform: MusicPlatform, track: PlaylistTrack?) async throws -> ResolvedSourceStream
 }
 
 extension MusicStreamProvider {
     public func resolve(_ songID: String, platform: MusicPlatform, track: PlaylistTrack?, quality: MusicAudioQuality, key: String) async throws -> ResolvedSourceStream {
         try await resolve(songID, platform: platform, quality: quality, key: key)
+    }
+    public func resolveExactLXToken(_ token: LXQuality, songID: String, platform: MusicPlatform, track: PlaylistTrack?) async throws -> ResolvedSourceStream {
+        throw SourceError.noResource
     }
 }
 
@@ -971,6 +982,9 @@ public actor SourceResolver {
                                 || (probe.format.sampleRate ?? 44_100) > 48_000
                         case .spatial:
                             tierMet = isSpatialClaim
+                        case .effect:
+                            tierMet = claim.contains("jyeffect")
+                                || claim.contains("臻音")
                         default:
                             tierMet = true
                         }
@@ -1077,7 +1091,8 @@ public actor SourceResolver {
         else {
             switch quality {
             case .lossless: preference = .losslessPreferred
-            case .hires, .jyeffect: preference = .hires
+            case .hires: preference = .hires
+            case .jyeffect: preference = .effect
             case .jymaster: preference = .master
             case .sky: preference = .spatial
             case .higher: preference = .higher
@@ -1163,7 +1178,7 @@ public actor SourceResolver {
     private static func usable(_ found: [Found], for preference: MusicQualityPreference) -> [Found] {
         switch preference {
         case .losslessOnly: return found.filter(\.probe.format.isLossless)
-        case .losslessPreferred, .hires, .master, .highest, .spatial: return found
+        case .losslessPreferred, .hires, .master, .highest, .spatial, .effect: return found
         case .high, .higher, .standard:
             let lossy = found.filter { !$0.probe.format.isLossless }
             return lossy.isEmpty ? found : lossy
@@ -1178,7 +1193,7 @@ public actor SourceResolver {
             let format = found.probe.format
             let complete = found.probe.completeness == .complete ? 0 : 1
             switch preference {
-            case .hires, .master, .highest, .spatial:
+            case .hires, .master, .highest, .spatial, .effect:
                 // Coda preference() (PlaybackSourcePicker
                 // .swift:551-569): master/effect/spatial
                 // share the top rank; spatial wins that
@@ -1187,8 +1202,10 @@ public actor SourceResolver {
                 let isSpatial = claim.contains("sky") || claim.contains("spatial")
                     || claim.contains("atmos") || claim.contains("dolby") || claim.contains("全景")
                 let isMaster = claim.contains("master") || claim.contains("母带")
+                let isEffect = claim.contains("jyeffect") || claim.contains("臻音")
                 let top: Int
                 if preference == .spatial || preferSpatial { top = isSpatial ? 0 : isMaster ? 1 : 2 }
+                else if preference == .effect { top = isEffect ? 0 : isMaster ? 1 : 2 }
                 else if preference == .master { top = isMaster ? 0 : isSpatial ? 2 : 1 }
                 else { top = isMaster ? 0 : isSpatial ? 2 : 1 }
                 return [complete, format.isLossless ? 0 : 1, top,
@@ -1283,10 +1300,11 @@ public actor SourceResolver {
     /// is taken from that ask; anything else falls through
     /// to the slider tier's own ask on the same candidate
     /// (Coda official(), PlaybackSourceResolver.swift
-    /// :124-136). Custom routes (LX/ext) are asked the
-    /// slider tier directly, as Coda asks its other
-    /// platforms the wanted tier (:330-338) and lets the
-    /// custom race hunt spatial tokens itself. Without
+    /// :124-136). An LX route is asked the same way: its
+    /// spatial tokens come before the ladder when the mix
+    /// is wanted (CustomAudioSource.tokens(for:spatial:),
+    /// CustomAudioSource.swift:476-482), and only a true
+    /// spatial claim is taken from that ask. Without
     /// this, "sky" was the only ask and a plugin holding
     /// 母带 answered Hi-Res (Jack 2026-12-21).
     private func attemptPreferred(
@@ -1298,10 +1316,21 @@ public actor SourceResolver {
         requireCompleteLossless: Bool = false,
         key: String,
         budgetPreAdmitted: Bool = false,
-        preferSpatial: Bool
+        preferSpatial: Bool,
+        lxToken: LXQuality? = nil
     ) async -> Attempt {
+        // An exact-token pin ask is the ask itself; no
+        // spatial pre-ask rides it.
+        if let lxToken {
+            return await attempt(candidate, track: track, quality: quality,
+                                 timeout: timeout, cache: cache,
+                                 requireCompleteLossless: requireCompleteLossless,
+                                 key: key, budgetPreAdmitted: budgetPreAdmitted,
+                                 lxToken: lxToken)
+        }
         guard preferSpatial, quality != .sky,
-              candidate.provider.hasPrefix("plugin:") else {
+              candidate.provider.hasPrefix("plugin:")
+                || candidate.provider.hasPrefix("lx:") else {
             return await attempt(candidate, track: track, quality: quality,
                                  timeout: timeout, cache: cache,
                                  requireCompleteLossless: requireCompleteLossless,
@@ -1339,11 +1368,14 @@ public actor SourceResolver {
         cache: MusicStreamCache,
         requireCompleteLossless: Bool = false,
         key: String,
-        budgetPreAdmitted: Bool = false
+        budgetPreAdmitted: Bool = false,
+        lxToken: LXQuality? = nil
     ) async -> Attempt {
         let start = Date()
-        // Each quality gets its own address.
+        // Each quality gets its own address; an exact LX
+        // token gets its own too (flac24bit is not hires).
         let cacheKey = candidate.id + "|" + quality.rawValue
+            + (lxToken.map { "|lx:" + $0.rawValue } ?? "")
         if !requireCompleteLossless, let cached = await cache.get(cacheKey) {
             return (candidate, .success((cached.stream, cached.probe)), 0)
         }
@@ -1384,7 +1416,12 @@ public actor SourceResolver {
             // (Jack 2026-12-20). It gets the selection budget.
             let cap = candidate.provider == "plugin:youtube" ? timeout : min(8, timeout)
             var stream = try await MusicTimeout.withTimeout(cap) {
-                try await provider.resolve(candidate.songID, platform: candidate.platform, track: track, quality: quality, key: key)
+                if let lxToken {
+                    return try await provider.resolveExactLXToken(
+                        lxToken, songID: candidate.songID,
+                        platform: candidate.platform, track: track)
+                }
+                return try await provider.resolve(candidate.songID, platform: candidate.platform, track: track, quality: quality, key: key)
             }
             // The channel answered: that is a success for its
             // health, even if the address it gave then proves
@@ -1484,14 +1521,15 @@ public actor SourceResolver {
         preference: MusicQualityPreference, key: String,
         cache: MusicStreamCache? = nil,
         requireCompleteLossless: Bool = false,
-        preferSpatial: Bool = false
+        preferSpatial: Bool = false,
+        lxToken: LXQuality? = nil
     ) async throws -> ResolvedSource {
         let cache = cache ?? MusicStreamCache()
         let (_, result, _) = await attemptPreferred(
             candidate, track: track, quality: preference.requested,
             timeout: Self.selectionTimeout, cache: cache,
             requireCompleteLossless: requireCompleteLossless, key: key,
-            preferSpatial: preferSpatial)
+            preferSpatial: preferSpatial, lxToken: lxToken)
         switch result {
         case .success(let (stream, probe)):
             recordAttempt(provider: candidate.provider, platform: candidate.platform, songID: candidate.songID,

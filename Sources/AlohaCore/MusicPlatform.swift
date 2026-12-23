@@ -156,6 +156,10 @@ public enum MusicQualityPreference: String, Codable, Sendable, CaseIterable {
     /// PlaybackSourceResolver.swift:126-133), else the
     /// expected tier.
     case spatial
+    /// The effect tier alone (Coda .jyeffect, 高清臻音）:
+    /// asked only from its own 音源优选 row, never from the
+    /// slider (SettingsManager.swift:4-13, :149-189).
+    case effect
 
     /// The tier every channel is asked for (Yingxia
     /// `MusicQualityPreference.requested`).
@@ -169,6 +173,7 @@ public enum MusicQualityPreference: String, Codable, Sendable, CaseIterable {
         // .jymaster, :355); 优先全景声 asks "sky".
         case .master, .highest: return .jymaster
         case .spatial: return .sky
+        case .effect: return .jyeffect
         case .high: return .high
         case .higher: return .higher
         case .standard: return .standard

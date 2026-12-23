@@ -58,6 +58,8 @@ final class SongCacheTests: XCTestCase {
         XCTAssertEqual(SongCacheQuality.tier(forClaim: "320k"), "exhigh")
         XCTAssertEqual(SongCacheQuality.tier(forClaim: "128k"), "standard")
         XCTAssertEqual(SongCacheQuality.tier(forClaim: "母带"), "jymaster")
+        XCTAssertEqual(SongCacheQuality.tier(forClaim: "atmos_plus"), "sky")
+        XCTAssertEqual(SongCacheQuality.tier(forClaim: "jyeffect"), "jyeffect")
         XCTAssertNil(SongCacheQuality.tier(forClaim: "PQ"))
         XCTAssertNil(SongCacheQuality.tier(forClaim: nil))
 
@@ -71,6 +73,20 @@ final class SongCacheTests: XCTestCase {
             MusicAudioFormat(codec: .aac, bitrate: 192)), "higher")
         XCTAssertEqual(SongCacheQuality.tier(forFormat:
             MusicAudioFormat(codec: .aac, bitrate: 128)), "standard")
+        // Coda lossyTier thresholds: 129-192 higher,
+        // above 192 exhigh.
+        XCTAssertEqual(SongCacheQuality.tier(forFormat:
+            MusicAudioFormat(codec: .aac, bitrate: 160)), "higher")
+        XCTAssertEqual(SongCacheQuality.tier(forFormat:
+            MusicAudioFormat(codec: .aac, bitrate: 256)), "exhigh")
+        // A top-tier token claim on a lossy file is the
+        // token asked, not the tier served.
+        XCTAssertEqual(SongCacheQuality.tier(
+            format: MusicAudioFormat(codec: .mp3, bitrate: 320),
+            claim: "master"), "exhigh")
+        XCTAssertEqual(SongCacheQuality.tier(
+            format: MusicAudioFormat(codec: .flac, sampleRate: 96_000, bitDepth: 24),
+            claim: "master"), "jymaster")
         XCTAssertNil(SongCacheQuality.tier(forFormat:
             MusicAudioFormat(codec: .unknown, bitrate: 320)))
         XCTAssertNil(SongCacheQuality.tier(forFormat: nil))
