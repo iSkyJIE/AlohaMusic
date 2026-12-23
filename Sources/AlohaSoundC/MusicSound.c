@@ -360,12 +360,27 @@ static double fade_gain(YXSoundEngine *e, double t, double out_start, double out
     return g;
 }
 
+/// Limit while the target asks for it OR the gliding actual
+/// state can still raise peaks (gain/level/EQ/effects not yet
+/// settled to neutral). The target switch alone turned the
+/// limiter off instantly while a positive gain glided down
+/// over seconds (levelling tau), clipping hard meanwhile —
+/// Jack's popping, 2026-12-22.
+static int effective_limit(YXSoundEngine *e) {
+    if (e->p.limit) return 1;
+    if (e->gain_db + e->level_db > 0) return 1;
+    if (e->bass != 0 || e->vocal != 0 || e->crossfeed != 0 || e->width > 1.0) return 1;
+    for (int b = 0; b < BANDS; b++) if (e->band_db[b] > 0) return 1;
+    return 0;
+}
+
 /// The limiter for one frame of `nch` samples in `w` (processed): writes the frame due out now (delayed by la - 1).
 static void limit_frame(YXSoundEngine *e, double *w, int nch, double *out, double *least) {
     double peak = 0;
     for (int c = 0; c < nch; c++) peak = fmax(peak, fabs(w[c]));
     double ceiling = e->p.ceiling > 0 ? e->p.ceiling : 1.0;
-    double need = (e->p.limit && peak > ceiling) ? ceiling / peak : 1.0;
+    int limit = effective_limit(e);
+    double need = (limit && peak > ceiling) ? ceiling / peak : 1.0;
     long long index = e->count++;
     // Sliding minimum over the last `la` frames.
     int cap = LOOKAHEAD_MAX + 1;
@@ -405,7 +420,7 @@ static void limit_frame(YXSoundEngine *e, double *w, int nch, double *out, doubl
         line[e->dpos] = w[c];
         double y = line[read];
         if (gain != 1.0) y *= gain;
-        if (e->p.limit) y = fmax(-ceiling, fmin(ceiling, y));
+        if (limit) y = fmax(-ceiling, fmin(ceiling, y));
         out[c] = y;
     }
     e->dpos = read;
@@ -637,8 +652,22 @@ void yx_sound_process(YXSoundEngine *e, AudioBufferList *list, int frames, doubl
     if (nch == 0) return;
     read_params(e);
     if (!isfinite(start)) start = isnan(e->expected) ? 0 : e->expected;
-    // A seek: what was quiet before says nothing now.
-    if (!isnan(e->expected) && fabs(start - e->expected) > 0.05) e->quiet_local = NAN;
+    // A seek / discontinuity: what was quiet before says
+    // nothing now, and neither do the delay line or filter
+    // states — left in place they replay 1.5 ms of the old
+    // position and ring into the new one (seek pop).
+    if (!isnan(e->expected) && fabs(start - e->expected) > 0.05) {
+        e->quiet_local = NAN;
+        memset(e->delay, 0, (size_t)LOOKAHEAD_MAX * MAXCH * sizeof(double));
+        memset(e->band_s, 0, sizeof e->band_s);
+        memset(e->bass_s, 0, sizeof e->bass_s);
+        memset(e->harm_in_s, 0, sizeof e->harm_in_s);
+        memset(e->harm_out_s, 0, sizeof e->harm_out_s);
+        memset(e->vocal_hi_s, 0, sizeof e->vocal_hi_s);
+        memset(e->vocal_lo_s, 0, sizeof e->vocal_lo_s);
+        e->width_s = 0; e->cross_s[0] = 0; e->cross_s[1] = 0;
+        reset_limiter(e);
+    }
     e->expected = start + frames / e->rate;
     double out_start = atomic_load(&e->fade_out_start), out_len = atomic_load(&e->fade_out_len);
     double in_len = atomic_load(&e->fade_in_len);

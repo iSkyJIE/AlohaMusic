@@ -5350,7 +5350,13 @@ public final class PlayerViewModel {
         tailEnd = nil
         if quick { autoMixRamp.cancel() }
         guard let tail else { return }
-        if quick { tail.volume = 1; tail.rate = tail.rate == 0 ? 0 : 1 }
+        // Never pull a fading tail back to full volume: under
+        // AutoMix its volume IS the fade (Coda's cancel stops
+        // the discarded deck, AutoMixDeckTransitionController
+        // .swift:142-176); restoring 1.0 here blasted the old
+        // song back at +12…27 dB until the tap fade caught up
+        // (Jack's popping, 2026-12-22). It fades away from
+        // wherever it is.
         self.tail = nil
         let tap = tailTap
         tailTap = nil

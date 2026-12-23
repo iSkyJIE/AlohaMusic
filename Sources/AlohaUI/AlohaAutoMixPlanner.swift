@@ -1190,15 +1190,24 @@ final class AlohaAutoMixFadeRamp {
         }
     }
 
-    /// Stop without touching volumes/rates (the caller is
-    /// tearing the transition down itself). The EQ swap
+    /// Stop and restore the incoming (kept) player to full
+    /// volume / rate 1 — Coda's cancel gains [1,0] + rate
+    /// (AutoMixDeckTransitionController.swift:148-176).
+    /// Leaving them at transition values stranded the kept
+    /// song quiet and off-tempo, and the next transition's
+    /// first tick jumped it back (popping). The EQ swap
     /// is reset, as Coda's cancel resets its equalizers
     /// (AutoMixDeckTransitionController.swift:169): the
     /// incoming song keeps playing after a cancel and
     /// must not keep its -12 dB low band.
     func cancel() {
+        let wasRunning = task != nil
         task?.cancel()
         task = nil
+        if wasRunning, let incomingPlayer {
+            incomingPlayer.volume = 1
+            if incomingPlayer.rate != 0 { incomingPlayer.rate = 1 }
+        }
         incomingPlayer?.currentItem?.audioTimePitchAlgorithm = .timeDomain
         restoreEqualizers()
     }

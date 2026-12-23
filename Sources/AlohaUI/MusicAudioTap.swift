@@ -242,9 +242,18 @@ public final class MusicAudioTap: @unchecked Sendable {
 
     /// Puts the tap on `item`'s first audio track. False when it has none to tap: HLS, whose tracks AVFoundation
     /// doesn't list (nor run a tap on), or a stream that fails to load.
+    /// The item this tap is already on: re-assigning audioMix
+    /// rebuilds the audio chain and re-prepares the kernel
+    /// (state cleared, 1.5 ms hole) — an audible pop. Two
+    /// async installs (fluid attach + settings push) must not
+    /// each assign.
+    @MainActor private weak var installedItem: AVPlayerItem?
+
     @MainActor public func install(on item: AVPlayerItem) async -> Bool {
+        if installedItem === item { return true }
         guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first, let mix = audioMix(for: track) else { return false }
         item.audioMix = mix
+        installedItem = item
         return true
     }
 }

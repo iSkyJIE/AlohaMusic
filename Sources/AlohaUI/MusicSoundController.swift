@@ -110,10 +110,11 @@ import Observation
               tap.listener === AlohaFluidSpectrum.shared else { return }
         tap.setListener(nil)
         fluidSpectrumItem = nil
-        if !settings.processes, !AlohaAutoMixPreferences.shared.enabled {
-            item.audioMix = nil
-            entries.removeValue(forKey: ObjectIdentifier(item))
-        }
+        // The tap itself stays on the item: removing audioMix
+        // mid-song rebuilds the audio chain (pop) and the
+        // foreground re-install re-prepares the kernel (state
+        // cleared). Listener off, the neutral processor only
+        // feeds its delay line — no FFT, no shaping.
     }
 
     /// Foreground again: the spectrum goes back on the song
