@@ -2912,6 +2912,23 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             .frame(width: width, height: 52)
         }
         .frame(height: 52)
+        // Glass as background only, never on the
+        // content: the … Menu lives inside this
+        // capsule, and a Menu presented from inside
+        // interactive glass morphs the whole capsule
+        // into the menu — the mini player vanished
+        // while the menu was up (Jack 2026-12-18).
+        // Background glass keeps the capsule drawn
+        // under the menu; content stays put.
+        // Glass background BEFORE the swipe modifier, so
+        // the drag shrink carries the capsule with the
+        // content; applied after, it sized to the outer
+        // full-width frame and stayed put (Jack dev493).
+        .background {
+            Capsule().fill(Color.clear)
+                .modifier(AlohaMiniGlassSurface(shadow: .black.opacity(0.18)))
+                .accessibilityHidden(true)
+        }
         .modifier(AlohaMiniSwipe(player: player, height: 52,
                                  coverSize: 40))
         .overlay(alignment: .bottomTrailing) {
@@ -2960,19 +2977,6 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                         }
                 }
             }
-        }
-        // Glass as background only, never on the
-        // content: the … Menu lives inside this
-        // capsule, and a Menu presented from inside
-        // interactive glass morphs the whole capsule
-        // into the menu — the mini player vanished
-        // while the menu was up (Jack 2026-12-18).
-        // Background glass keeps the capsule drawn
-        // under the menu; content stays put.
-        .background {
-            Capsule().fill(Color.clear)
-                .modifier(AlohaMiniGlassSurface(shadow: .black.opacity(0.18)))
-                .accessibilityHidden(true)
         }
         .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
         // Panel open: swipes inside the lyrics/queue
@@ -3925,24 +3929,24 @@ struct AlohaMiniSwipe: ViewModifier {
             }
         } else {
             content
+                // Learn the bar's OWN resting width (glass
+                // included), never the outer container's:
+                // the container can span under the sidebar,
+                // so shrinking from it left the glass full
+                // width while the content slid inside it
+                // (Jack dev493 drag screenshots). Measured
+                // on the content itself, the frame below
+                // shrinks cover/title/buttons and the glass
+                // capsule as one piece.
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    if state.dragOffset == 0, width > parkedWidth {
+                        containerWidth = width
+                    }
+                }
                 .frame(width: barWidth)
                 .clipped()
                 .offset(x: state.dragOffset * 0.35)
                 .frame(maxWidth: .infinity, alignment: alignment)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                    // Real container geometry, every change:
-                    // rotation/fold re-learns the width and
-                    // drops any stale drag offset.
-                    if width > parkedWidth {
-                        if containerWidth > 0,
-                           abs(width - containerWidth) > 1 {
-                            state.dragOffset = 0
-                        }
-                        if state.dragOffset == 0 {
-                            containerWidth = width
-                        }
-                    }
-                }
                 .onChange(of: orientation.isLandscape) { _ in
                     state.dragOffset = 0
                     containerWidth = 0
