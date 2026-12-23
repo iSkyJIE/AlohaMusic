@@ -3879,14 +3879,14 @@ struct AlohaMiniSwipe: ViewModifier {
         }
         return state.dragOffset < 0 ? .leading : .trailing
     }
-    private var parkedWidth: CGFloat { coverSize }
+    private var parkedWidth: CGFloat { coverSize + 12 }
     private var barWidth: CGFloat? {
-        guard containerWidth > 0 else { return nil }
-        if collapsed { return parkedWidth }
-        if state.dragOffset != 0 {
-            return max(parkedWidth, containerWidth - abs(state.dragOffset) * 0.9)
-        }
-        return containerWidth
+        // Only constrain while dragging. A learned width
+        // from the other orientation must never size the
+        // resting bar (Jack dev493: after rotation the
+        // cover/title/next button were shifted/clipped).
+        guard state.dragOffset != 0, containerWidth > 0 else { return nil }
+        return max(parkedWidth, containerWidth - abs(state.dragOffset) * 0.9)
     }
     /// Duo outer, rotated so the camera corner is
     /// bottom-right (NowPlayingView DuoCornerAvoidance:
@@ -3930,9 +3930,30 @@ struct AlohaMiniSwipe: ViewModifier {
                 .offset(x: state.dragOffset * 0.35)
                 .frame(maxWidth: .infinity, alignment: alignment)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                    if state.dragOffset == 0, width > parkedWidth {
-                        containerWidth = width
+                    // Real container geometry, every change:
+                    // rotation/fold re-learns the width and
+                    // drops any stale drag offset.
+                    if width > parkedWidth {
+                        if containerWidth > 0,
+                           abs(width - containerWidth) > 1 {
+                            state.dragOffset = 0
+                        }
+                        if state.dragOffset == 0 {
+                            containerWidth = width
+                        }
                     }
+                }
+                .onChange(of: orientation.isLandscape) { _ in
+                    state.dragOffset = 0
+                    containerWidth = 0
+                }
+                .onChange(of: orientation.isWideScreen) { _ in
+                    state.dragOffset = 0
+                    containerWidth = 0
+                }
+                .onChange(of: orientation.isDuoOuterLandscape) { _ in
+                    state.dragOffset = 0
+                    containerWidth = 0
                 }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 14)
@@ -3959,8 +3980,32 @@ struct AlohaMiniSwipe: ViewModifier {
 
 }
 
+/// True Liquid Glass for the parked cover capsule
+/// (Jack dev493), both styles: iOS 26 glassEffect
+/// directly (not the classic-controls-aware
+/// `glassSurface`, which draws no glass in classic
+/// controls mode); material fallback below.
+private struct AlohaParkedGlass: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @ViewBuilder func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular.interactive(), in: Capsule())
+                .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.09),
+                        radius: 12, y: 4)
+        } else {
+            content.background { Capsule().fill(.ultraThinMaterial) }
+                .clipShape(Capsule())
+        }
+        #else
+        content.background { Capsule().fill(.ultraThinMaterial) }
+            .clipShape(Capsule())
+        #endif
+    }
+}
+
 /// Parked form: the cover image alone as one button
-/// (Jack 2026-12-22), no capsule/container around it;
+/// (Jack 2026-12-22) in a small Liquid Glass capsule;
 /// tap restores the full bar. Drawn by `AlohaMiniSwipe`
 /// in place, or by the app root outside the tab
 /// accessory slot when the bar lives in that slot.
@@ -3993,9 +4038,9 @@ struct AlohaMiniParkedButton: View {
             .frame(width: coverSize, height: coverSize)
             .clipShape(RoundedRectangle(cornerRadius: 10,
                                         style: .continuous))
-            .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-            .contentShape(RoundedRectangle(cornerRadius: 10,
-                                           style: .continuous))
+            .padding(6)
+            .modifier(AlohaParkedGlass())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(player.currentTrack.map {
