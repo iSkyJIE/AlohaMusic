@@ -5697,12 +5697,9 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
     /// (compact); before that there is no way to hide the
     /// slot, so pages show the floating strip themselves.
     private var classicAccessoryUsed: Bool {
-        // Jack dev499: the system accessory slot's glass
-        // never shrinks with the drag, so 经典 uses the
-        // floating self-glass strip in this inset in
-        // every form (Yingxia MusicPlayerViews.swift:
-        // 23-30 floating form), never the slot.
-        false
+        guard miniBarStyle != .coda, classicAccessoryAtRoot, compact else { return false }
+        if #available(iOS 26.1, *) { return true }
+        return false
     }
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     /// Window orientation, not this page's geometry:
@@ -5753,15 +5750,12 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         // .swift:1028-1042,1104).
                         Color.clear.frame(height: 52)
                     }
-                } else if miniBarStyle == .coda, chromeAtRoot {
-                    // App root draws the self-glass mini
-                    // bar as an overlay above the tab bar
-                    // (Jack dev499: accessory slot glass
-                    // does not follow the drag shrink);
-                    // pages keep its clearance only.
-                    if player.currentTrack != nil {
-                        Color.clear.frame(height: 60)
-                    }
+                } else if miniBarStyle == .coda, chromeAtRoot,
+                          #available(iOS 26.0, *) {
+                    // App root: iOS 26 tabViewBottomAccessory
+                    // (Coda IOSMainWindow.swift:1815-1870)
+                    // owns portrait mini bar size/place.
+                    EmptyView()
                 } else if miniBarStyle == .coda,
                           player.currentTrack != nil {
                     // Portrait Coda capsule, only while a

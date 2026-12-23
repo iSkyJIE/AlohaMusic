@@ -1425,6 +1425,7 @@ struct NowPlayingOpening: View {
                     Label(L.string("coda.player.lyricsTranslation"),
                           systemImage: "translate")
                         .labelStyle(.iconOnly)
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(showLyricsTranslation
                             ? Color.primary : Color.secondary)
                         .opacity(showLyricsTranslation ? 1 : 0.55)
