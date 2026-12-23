@@ -1752,20 +1752,48 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
     let immersive: Bool
     let enabled: Bool
     @Environment(\.colorScheme) private var colorScheme
+    /// Jack 2026-12-22 (dev492): collapsed, the system
+    /// accessory slot's full-width glass cannot shrink,
+    /// so the slot is disabled and the parked cover
+    /// button is drawn here, outside the slot, at the
+    /// bottom edge on the parked side. Tap restores
+    /// the bar (and the slot with it).
+    @ObservedObject private var miniSwipe = AlohaMiniSwipeState.shared
+    private var collapsed: Bool { miniSwipe.collapsedSide != nil }
+    private var slotEnabled: Bool {
+        enabled && player.currentTrack != nil && !collapsed
+    }
     func body(content: Content) -> some View {
-        if immersive {
-            if #available(iOS 26.1, *) {
-                content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) { accessory }
-            } else if #available(iOS 26.0, *) {
-                content.tabViewBottomAccessory { if enabled, player.currentTrack != nil { accessory } }
+        Group {
+            if immersive {
+                if #available(iOS 26.1, *) {
+                    content.tabViewBottomAccessory(isEnabled: slotEnabled) { accessory }
+                } else if #available(iOS 26.0, *) {
+                    // No isEnabled before 26.1: empty
+                    // content while collapsed, parked
+                    // button drawn by the overlay below.
+                    content.tabViewBottomAccessory { if slotEnabled { accessory } }
+                } else { content }
+            } else if #available(iOS 26.1, *) {
+                content.tabViewBottomAccessory(isEnabled: slotEnabled) {
+                    AlohaClassicAccessoryContent(player: player)
+                        .environment(\.colorScheme, colorScheme)
+                        .foregroundStyle(.primary)
+                }
             } else { content }
-        } else if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) {
-                AlohaClassicAccessoryContent(player: player)
-                    .environment(\.colorScheme, colorScheme)
-                    .foregroundStyle(.primary)
+        }
+        .overlay(alignment: miniSwipe.collapsedSide == 1
+                 ? .bottomTrailing : .bottomLeading) {
+            if collapsed, enabled, player.currentTrack != nil {
+                AlohaMiniParkedButton(player: player,
+                                      coverSize: immersive ? 40 : 34)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+                    .transition(.opacity)
             }
-        } else { content }
+        }
+        .animation(.spring(response: 0.38, dampingFraction: 0.86),
+                   value: collapsed)
     }
     @available(iOS 26.0, *)
     @ViewBuilder private var accessory: some View {

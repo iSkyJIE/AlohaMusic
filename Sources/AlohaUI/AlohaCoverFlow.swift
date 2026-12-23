@@ -3858,6 +3858,14 @@ struct AlohaMiniSwipe: ViewModifier {
     let player: PlayerViewModel
     let height: CGFloat
     let coverSize: CGFloat
+    /// In the iOS 26 tab accessory slot the system owns
+    /// a full-width glass capsule that cannot shrink
+    /// (Jack dev492 screenshot: cover parked, empty
+    /// glass bar still full width). Collapsed there,
+    /// this draws nothing and the app root disables
+    /// the slot and draws `AlohaMiniParkedButton`
+    /// itself, outside the slot.
+    var inAccessory = false
     @ObservedObject private var state = AlohaMiniSwipeState.shared
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     /// Full container width, learned while expanded;
@@ -3871,7 +3879,7 @@ struct AlohaMiniSwipe: ViewModifier {
         }
         return state.dragOffset < 0 ? .leading : .trailing
     }
-    private var parkedWidth: CGFloat { coverSize + 20 }
+    private var parkedWidth: CGFloat { coverSize }
     private var barWidth: CGFloat? {
         guard containerWidth > 0 else { return nil }
         if collapsed { return parkedWidth }
@@ -3898,53 +3906,69 @@ struct AlohaMiniSwipe: ViewModifier {
         #endif
     }
 
-    func body(content: Content) -> some View {
-        content
-            .opacity(collapsed ? 0 : 1)
-            .allowsHitTesting(!collapsed)
-            .frame(width: barWidth)
-            .offset(x: collapsed ? 0 : state.dragOffset * 0.35)
-            .frame(maxWidth: .infinity, alignment: alignment)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                if !collapsed, state.dragOffset == 0, width > parkedWidth {
-                    containerWidth = width
-                }
+    @ViewBuilder func body(content: Content) -> some View {
+        if collapsed {
+            // Jack 2026-12-22 (dev492): collapse fully —
+            // the bar itself is not rendered at all, so
+            // no empty glass container survives at full
+            // width; only the cover button remains,
+            // parked at the edge. The max-width frame is
+            // transparent layout only.
+            if !inAccessory {
+                AlohaMiniParkedButton(player: player,
+                                      coverSize: coverSize)
+                    .padding(.trailing, cameraShift)
+                    .frame(maxWidth: .infinity,
+                           minHeight: height,
+                           alignment: alignment)
+                    .transition(.opacity)
             }
-            .overlay(alignment: alignment) {
-                if collapsed {
-                    parkedCapsule
-                        .padding(.trailing, cameraShift)
-                        .transition(.opacity)
-                }
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 14)
-                    .onChanged { value in
-                        guard !collapsed,
-                              abs(value.translation.width)
-                                > abs(value.translation.height) * 1.2
-                        else { return }
-                        state.dragOffset = value.translation.width
+        } else {
+            content
+                .frame(width: barWidth)
+                .clipped()
+                .offset(x: state.dragOffset * 0.35)
+                .frame(maxWidth: .infinity, alignment: alignment)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    if state.dragOffset == 0, width > parkedWidth {
+                        containerWidth = width
                     }
-                    .onEnded { value in
-                        guard !collapsed else { return }
-                        let width = value.translation.width
-                        let predicted = value.predictedEndTranslation.width
-                        withAnimation(.spring(response: 0.38,
-                                              dampingFraction: 0.86)) {
-                            if abs(width) > 60 || abs(predicted) > 140,
-                               abs(width) > abs(value.translation.height) {
-                                state.collapsedSide = width < 0 ? -1 : 1
-                            }
-                            state.dragOffset = 0
+                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 14)
+                        .onChanged { value in
+                            guard abs(value.translation.width)
+                                    > abs(value.translation.height) * 1.2
+                            else { return }
+                            state.dragOffset = value.translation.width
                         }
-                    })
+                        .onEnded { value in
+                            let width = value.translation.width
+                            let predicted = value.predictedEndTranslation.width
+                            withAnimation(.spring(response: 0.38,
+                                                  dampingFraction: 0.86)) {
+                                if abs(width) > 60 || abs(predicted) > 140,
+                                   abs(width) > abs(value.translation.height) {
+                                    state.collapsedSide = width < 0 ? -1 : 1
+                                }
+                                state.dragOffset = 0
+                            }
+                        })
+        }
     }
 
-    /// Parked form: cover only (Jack 2026-12-22);
-    /// the whole capsule is the tap target that
-    /// restores the bar, with no play/pause glyph.
-    private var parkedCapsule: some View {
+}
+
+/// Parked form: the cover image alone as one button
+/// (Jack 2026-12-22), no capsule/container around it;
+/// tap restores the full bar. Drawn by `AlohaMiniSwipe`
+/// in place, or by the app root outside the tab
+/// accessory slot when the bar lives in that slot.
+struct AlohaMiniParkedButton: View {
+    let player: PlayerViewModel
+    let coverSize: CGFloat
+    @ObservedObject private var state = AlohaMiniSwipeState.shared
+    var body: some View {
         Button {
             withAnimation(.spring(response: 0.38,
                                   dampingFraction: 0.86)) {
@@ -3952,29 +3976,28 @@ struct AlohaMiniSwipe: ViewModifier {
             }
         } label: {
             Group {
-                    if let cover = player.currentTrack?.coverURL {
-                        CachedCoverImage(url: cover) {
-                            $0.resizable().scaledToFill()
-                        } placeholder: {
-                            Color.primary.opacity(0.14)
-                        }
-                    } else {
-                        ZStack {
-                            Color.primary.opacity(0.14)
-                            Image(systemName: "music.note")
-                                .foregroundStyle(Color.primary.opacity(0.25))
-                        }
+                if let cover = player.currentTrack?.coverURL {
+                    CachedCoverImage(url: cover) {
+                        $0.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.primary.opacity(0.14)
+                    }
+                } else {
+                    ZStack {
+                        Color.primary.opacity(0.14)
+                        Image(systemName: "music.note")
+                            .foregroundStyle(Color.primary.opacity(0.25))
                     }
                 }
-                .frame(width: coverSize, height: coverSize)
-                .clipShape(RoundedRectangle(cornerRadius: 6,
-                                            style: .continuous))
-            .padding(.horizontal, 10)
-            .frame(width: parkedWidth, height: height)
-            .contentShape(Capsule())
+            }
+            .frame(width: coverSize, height: coverSize)
+            .clipShape(RoundedRectangle(cornerRadius: 10,
+                                        style: .continuous))
+            .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+            .contentShape(RoundedRectangle(cornerRadius: 10,
+                                           style: .continuous))
         }
         .buttonStyle(.plain)
-        .modifier(AlohaMiniGlass(draws: true))
         .accessibilityLabel(player.currentTrack.map {
             "\($0.title)，\($0.displayArtist ?? "")"
         } ?? L.string("coda.notPlaying"))
@@ -4072,7 +4095,9 @@ struct AlohaCoverFlowMiniPlayer: View {
         .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
         .modifier(AlohaMiniSwipe(player: player,
                                  height: presentation.isInline ? 36 : 52,
-                                 coverSize: presentation.isInline ? 30 : 40))
+                                 coverSize: presentation.isInline ? 30 : 40,
+                                 inAccessory: presentation == .inlineAccessory
+                                     || presentation == .bottomAccessory))
         .simultaneousGesture(
             DragGesture(minimumDistance: 8).onEnded { value in
                 guard value.translation.height < -24

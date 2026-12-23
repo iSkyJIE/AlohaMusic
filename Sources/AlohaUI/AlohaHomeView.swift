@@ -6343,7 +6343,8 @@ struct PlayerBar: View {
         // opens Now Playing, buttons keep their taps.
         .modifier(AlohaMiniSwipe(player: player,
                                  height: inline ? 48 : 56,
-                                 coverSize: coverSize))
+                                 coverSize: coverSize,
+                                 inAccessory: inAccessory))
         .contextMenu {
             Button(role: .destructive) { player.stop() } label: {
                 Label(L.string("player.stop"), menuIcon: "xmark")
