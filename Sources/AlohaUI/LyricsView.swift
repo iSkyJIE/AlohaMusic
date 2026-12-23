@@ -728,7 +728,9 @@ struct LyricsPanelView: View {
     /// Translation rows under each line; the 简约 player's
     /// annotation button toggles this (Coda
     /// `settings.showLyricsTranslation`).
-    var showsTranslation: Bool = true
+    var showsTranslation: Bool? = nil
+    @AppStorage("settings.showLyricsTranslation") private var storedShowsTranslation = true
+    private var translationShown: Bool { showsTranslation ?? storedShowsTranslation }
     /// Room over the first line, beside its own margin: the title floating over full-height lyrics
     /// (Yingxia `MusicNowPlayingPanels.swift:18-19`).
     var topRoom: CGFloat = 0
@@ -771,7 +773,7 @@ struct LyricsPanelView: View {
                     AlohaSpringLyrics(lyrics: lyrics, store: store, player: player, size: scaledFontSize,
                                       translationSize: translationSize,
                                       spacing: 24 * max(1, look.scale) * look.lineSpacing,
-                                      showsTranslation: showsTranslation,
+                                      showsTranslation: translationShown,
                                       blurStrength: look.appearance.blurStrength, topRoom: topRoom,
                                       currentIndex: current) { line, index, current, next in
                         AnyView(lyricLine(line, index: index, currentIndex: current, nextLineTime: next, spring: true))
@@ -913,7 +915,7 @@ struct LyricsPanelView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if showsTranslation, let translation = line.translation, !translation.isEmpty {
+            if translationShown, let translation = line.translation, !translation.isEmpty {
                 Text(store.displayText(translation))
                     .font(look.font(size: translationSize, weight: .semibold))
                     .foregroundStyle(lit ? sung : dimmed)

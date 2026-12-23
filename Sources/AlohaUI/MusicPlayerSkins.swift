@@ -191,6 +191,7 @@ struct MusicSkinLyrics: View {
     var dim: Color
     var empty: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
 
     var body: some View {
         // The listener's face, size, spacing and colours; each
@@ -270,7 +271,7 @@ struct MusicSkinLyrics: View {
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if now, let translation = line.translation, !translation.isEmpty {
+            if now, showLyricsTranslation, let translation = line.translation, !translation.isEmpty {
                 Text(translation)
                     .font(look.font(size: size * 0.9 * look.scale, weight: .regular))
                     .foregroundStyle(dim)
