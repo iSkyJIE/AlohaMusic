@@ -3924,7 +3924,13 @@ struct AlohaMiniSwipe: ViewModifier {
         // resting bar (Jack dev493: after rotation the
         // cover/title/next button were shifted/clipped).
         guard state.dragOffset != 0, containerWidth > 0 else { return nil }
-        return max(parkedWidth, containerWidth - abs(state.dragOffset) * 0.9)
+        // Anchored-edge shrink (Jack 2026-12-23): swipe
+        // left, the leading edge stays put and the bar
+        // contracts toward it; swipe right, the trailing
+        // edge stays put. Width follows the finger 1:1
+        // and there is no offset, so the anchored edge
+        // never moves.
+        return max(parkedWidth, containerWidth - abs(state.dragOffset))
     }
     /// Duo outer, rotated so the camera corner is
     /// bottom-right (NowPlayingView DuoCornerAvoidance:
@@ -3979,7 +3985,9 @@ struct AlohaMiniSwipe: ViewModifier {
                 }
                 .frame(width: barWidth)
                 .clipped()
-                .offset(x: state.dragOffset * 0.35)
+                // No offset: alignment anchors the edge
+                // toward the swipe (leading when swiping
+                // left, trailing when swiping right).
                 .frame(maxWidth: .infinity, alignment: alignment)
                 .onChange(of: orientation.isLandscape) { _ in
                     state.clearOpenSuppression()
