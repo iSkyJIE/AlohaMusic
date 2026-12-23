@@ -1,0 +1,35 @@
+name: bootstrap-batchS
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Apply batchS bootstrap
+        run: |
+          set -euo pipefail
+          test -f batchS-bootstrap.zip
+          rm -rf /tmp/bootstrap && mkdir -p /tmp/bootstrap
+          unzip -q batchS-bootstrap.zip -d /tmp/bootstrap
+          if [ -d /tmp/bootstrap/payload ]; then SRC=/tmp/bootstrap/payload; else SRC=/tmp/bootstrap; fi
+          echo "SRC=$SRC"
+          find "$SRC" -maxdepth 3 -type f | sort
+          rsync -a --exclude='.git/' "$SRC"/ ./
+          rm -f batchS-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo 'No changes'; exit 1; fi
+          git commit -m 'Batch S: apply bootstrap payload'
+          git push origin HEAD:dev
