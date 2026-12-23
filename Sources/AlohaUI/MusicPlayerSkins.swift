@@ -679,6 +679,7 @@ struct GlassSkinView: View {
                 // colour here, as Studio's clock has none.
                 StudioTimeView(seconds: player.currentTime, size: compact ? 32 : 40)
                 Spacer(minLength: 12)
+                LyricsTranslationButton(player: player, ink: .white, frame: 38)
                 LikeCurrentButton(player: player, size: 17, frame: 38,
                                   on: player.themeAccent, off: .white.opacity(0.8)) {
                     Circle().fill(.white.opacity(0.1))
@@ -861,6 +862,42 @@ struct GlassSkinView: View {
         }
     }
 
+}
+
+/// Lyrics translation toggle in the playback controls
+/// (Jack 2026-12-23, replacing the auxiliary-bar button):
+/// like the immersive player's annotation button, it only
+/// appears when the lyrics carry a translation and writes
+/// the shared `settings.showLyricsTranslation`.
+struct LyricsTranslationButton: View {
+    let player: PlayerViewModel
+    var ink: Color = .white
+    var frame: CGFloat = 38
+    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
+    private var hasTranslation: Bool {
+        player.lyricsStore?.lyrics?.lines.contains { line in
+            guard let translation = line.translation else { return false }
+            return !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } == true
+    }
+    var body: some View {
+        if hasTranslation {
+            Button { showLyricsTranslation.toggle() } label: {
+                Image(systemName: "translate")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(ink.opacity(showLyricsTranslation ? 1 : 0.55))
+                    .frame(width: frame, height: frame)
+                    .background(ink.opacity(showLyricsTranslation ? 0.16 : 0), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.string("coda.player.lyricsTranslation"))
+            .accessibilityValue(L.string(showLyricsTranslation ? "coda.player.shown" : "coda.player.hidden"))
+            .accessibilityHint(L.string("coda.player.lyricsTranslationHint"))
+            .accessibilityIdentifier("playerLyricsTranslationButton")
+            .accessibilityAddTraits(showLyricsTranslation ? [.isSelected] : [])
+        }
+    }
 }
 
 /// Like for the song playing, in Now Playing (Yingxia `MusicLikeCurrentButton`, `App/MusicLikeCurrentButton.swift:7-41`):
@@ -1355,6 +1392,7 @@ struct StudioSkinView: View {
             modeCard(symbol: repeatSymbol, title: L.string("nowplaying.menu.repeat"), on: player.queue?.repeatMode != .off,
                      detail: repeatModeText,
                      enabled: true) { player.cycleRepeatMode() }
+            LyricsTranslationButton(player: player, ink: ink, frame: 44)
         }
         // Duo bottom corner: mode cards clear the camera.
         .padding(.leading, duoCorner.bottomLeadingInset)
@@ -2715,6 +2753,7 @@ struct TurntableSkinView: View {
                     .frame(width: 36, height: 36)
                     .accessibilityLabel(L.string("nowplaying.airPlay"))
                 Spacer()
+                LyricsTranslationButton(player: player, ink: .white, frame: 36)
                 shuffleButton
                 repeatButton
             }
@@ -2762,10 +2801,11 @@ struct TurntableSkinView: View {
             transport(size: 17, play: 44)
                 .fixedSize()
             SeekBar(player: player)
-                .frame(minWidth: 110, maxWidth: .infinity)
+                .frame(minWidth: 74, maxWidth: .infinity)
                 .layoutPriority(1)
                 .padding(.top, 14)
             LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55))
+            LyricsTranslationButton(player: player, ink: .white, frame: 36)
             shuffleButton
             repeatButton
             TurntableRoutePicker()

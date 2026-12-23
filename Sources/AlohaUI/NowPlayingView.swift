@@ -1176,6 +1176,8 @@ struct NowPlayingView: View {
             Spacer()
             bottomBarToggle(.lyrics, symbol: "quote.bubble", label: L.string("lyrics.title"))
             Spacer()
+            LyricsTranslationButton(player: player, ink: .white, frame: 44)
+            Spacer()
             AirPlayButton().frame(width: 44, height: 44)
                 .accessibilityLabel(L.string("nowplaying.airPlay"))
             Spacer()
@@ -1308,13 +1310,6 @@ struct NowPlayingOpening: View {
     /// bypass it, so the state ownership is the adaptation.
     @StateObject private var phaseStore = PhaseStore()
     @StateObject private var averageColor = CoverAverageColor()
-    /// Lyrics translation toggle (Jack 2026-12-23): the
-    /// auxiliary-bar button below writes the same
-    /// `settings.showLyricsTranslation` the immersive
-    /// player's annotation button uses, so all five skins
-    /// share one switch.
-    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
-
     /// The dots alone, then the player fading in over them,
     /// then the player alone (the spinner and its clock gone).
     /// Internal (not private): `PhaseStore.phase` is an internal
@@ -1362,7 +1357,6 @@ struct NowPlayingOpening: View {
     private var needsWait: Bool { player.presentedStyle != .standard }
 
     var body: some View {
-        NavigationStack {
         ZStack {
             // Opaque theme ground under every skin: the
             // zoom-to-mini transition snapshots this cover,
@@ -1402,41 +1396,6 @@ struct NowPlayingOpening: View {
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
             averageColor.load(url: player.currentCoverURL)
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            // iOS auxiliary navigation bar (Jack
-            // 2026-12-23): lyrics translation toggle for
-            // all five player skins, A/文 icon as in his
-            // screenshot; selected state is the filled
-            // glass circle, unselected the plain one.
-            // .secondaryAction lives in the overflow
-            // menu by default (Jack 2026-12-23: it showed
-            // as a useless …); .primaryAction renders
-            // directly in the auxiliary bar. Label with
-            // the system translate (A/文) symbol, like
-            // the settings gear, so the system draws the
-            // glass circle itself.
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showLyricsTranslation.toggle()
-                } label: {
-                    Label(L.string("coda.player.lyricsTranslation"),
-                          systemImage: "translate")
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(showLyricsTranslation
-                            ? Color.primary : Color.secondary)
-                        .opacity(showLyricsTranslation ? 1 : 0.55)
-                }
-                .accessibilityLabel(L.string("coda.player.lyricsTranslation"))
-                .accessibilityValue(L.string(showLyricsTranslation
-                    ? "coda.player.shown" : "coda.player.hidden"))
-                .accessibilityHint(L.string("coda.player.lyricsTranslationHint"))
-                .accessibilityIdentifier("playerLyricsTranslationButton")
-            }
-        }
         }
     }
 }
