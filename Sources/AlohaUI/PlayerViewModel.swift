@@ -408,6 +408,10 @@ public final class PlayerViewModel {
     /// once per next song.
     private var preparedFor: String?
     private var prepareTask: Task<Void, Never>?
+    /// When the current preparation started; an early
+    /// preparation (below) expires with the prepared
+    /// selection's lifetime and is refreshed, not kept stale.
+    private var preparedStartedAt: Date?
     /// The next own song's stream, found while this one ends
     /// (1.0.106): Yingxia prepares an own song's selection too
     /// (`MusicPlaybackSession.prepareNextIfDue`,
@@ -3561,6 +3565,8 @@ public final class PlayerViewModel {
                 // InnerTube call entirely: the next song was found
                 // while this one ended, and the preparation still
                 // holds (`usable(for:)`).
+                await awaitPrepared(for: track.videoId)
+                guard playGeneration == run else { return }
                 let media: ResolvedMedia
                 if let ready = prepared.flatMap({ $0.usable(for: track.videoId) ? $0 : nil }),
                    let readyMedia = ready.media {
@@ -3634,6 +3640,8 @@ public final class PlayerViewModel {
                 }
               }
             case .qq, .netease, .kuwo, .migu, .ext:
+                await awaitPrepared(for: track.videoId)
+                guard playGeneration == run else { return }
                 let resolved: ResolvedSource
                 if let ready = prepared.flatMap({ $0.usable(for: track.videoId) ? $0 : nil }),
                    let readySource = ready.source {
@@ -4984,7 +4992,17 @@ public final class PlayerViewModel {
         guard let tap = sound.playing(item, track: track, duration: duration, url: url) else { return false }
         Task { [weak self] in
             guard let self else { return }
-            await self.sound.install(tap, on: item, url: url)
+            // Cap the wait: a slow HLS loadTracks must not hold
+            // the song silent; the tap finishes installing
+            // beside playback (Coda starts at 0.3 s buffered,
+            // AudioPlaybackDeck.swift:220-245).
+            let installing = Task { await self.sound.install(tap, on: item, url: url) }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await installing.value }
+                group.addTask { try? await Task.sleep(for: .seconds(2)) }
+                _ = await group.next()
+                group.cancelAll()
+            }
             guard self.playGeneration == run, self.player.currentItem === item, self.isPlaying else { return }
             self.player.play()
         }
@@ -5383,6 +5401,17 @@ public final class PlayerViewModel {
         prepared = nil
         preparedFor = nil
         preparedOwnStream = nil
+        preparedStartedAt = nil
+    }
+
+    /// A manual switch to the song being prepared waits for
+    /// that preparation instead of starting a second resolve
+    /// of the same song beside it (double budget, double
+    /// probe traffic, slower both).
+    private func awaitPrepared(for trackID: String) async {
+        guard preparedFor == trackID, prepared == nil, preparedOwnStream == nil,
+              let task = prepareTask else { return }
+        await task.value
     }
 
     /// Find the next song's channel during the last seconds of
@@ -5415,16 +5444,32 @@ public final class PlayerViewModel {
         if AlohaAutoMixPreferences.shared.enabled {
             lead = max(lead, max(AlohaAutoMixPreferences.shared.preloadLeadTime, 60) + 12)
         }
-        guard isPlaying, let queue, queue.repeatMode != .one,
-              MusicPreparedSelection.isDue(position: currentTime, duration: duration, lead: lead) else { return }
+        // Coda prefetches the upcoming queue as soon as a song
+        // plays (PlayerService.updatePrefetch :2668-2685,
+        // held while buffering), so a manual switch mid-song
+        // is instant; Yingxia/Aloha only prepared in the last
+        // `lead` seconds, so every early switch resolved from
+        // scratch in silence. Prepare once this song is
+        // sounding and buffered ahead, refresh before the
+        // prepared selection's lifetime runs out.
+        let nearEnd = MusicPreparedSelection.isDue(position: currentTime, duration: duration, lead: lead)
+        let bufferedAhead = player.currentItem?.loadedTimeRanges.last
+            .map { CMTimeGetSeconds($0.timeRangeValue.end) - currentTime } ?? 0
+        let early = currentTime >= 5 && bufferedAhead >= 8
+        guard isPlaying, let queue, queue.repeatMode != .one, nearEnd || early else { return }
         var copy = queue
-        guard let next = copy.next(), preparedFor != next.videoId else { return }
+        guard let next = copy.next() else { return }
+        if preparedFor == next.videoId {
+            let fresh = preparedStartedAt.map { Date().timeIntervalSince($0) < 90 } ?? false
+            if fresh { return }
+        }
         guard !sleepEndsWithItem, localFileURL(for: next) == nil else { return }
         prepareTask?.cancel()
         prepareTask = nil
         prepared = nil
         preparedOwnStream = nil
         preparedFor = next.videoId
+        preparedStartedAt = Date()
         prepareTask = Task {
             // (1.0.106) A song of the listener's own server or
             // folder: its address there, so a crossfade can reach

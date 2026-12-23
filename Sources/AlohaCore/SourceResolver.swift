@@ -654,6 +654,13 @@ public actor SourceResolver {
         // with a playable answer in hand, spatial hunting
         // stops 3 s in instead of draining every channel.
         let spatialDeadline = Date().addingTimeInterval(3)
+        // Coda QualityRace.window (AudioSourceResolver.swift:313):
+        // a playable answer below the wanted tier waits at most
+        // 6 s for a better one, then plays. Without it the tier
+        // race drained every slow channel (each up to its 8 s
+        // cap, 15 s budget) before the best in hand could sound
+        // — the many-seconds switch Jack reported.
+        let raceWindowDeadline = Date().addingTimeInterval(6)
         let quality = preference.requested
         // Usable routes, in subscription order: a provider that
         // exists, covers the platform, has an ID for it, and is
@@ -877,20 +884,28 @@ public actor SourceResolver {
                         return .reply(await self.attemptPreferred(candidate, track: askingTrack, quality: quality, timeout: remaining, cache: cache, key: key, budgetPreAdmitted: lxWave, preferSpatial: preferSpatial))
                     }
                 }
-                if preferSpatial && tierRace {
-                    // Coda spatialWindow (AudioSourceResolver
-                    // .swift:315, QualityRace.run): a tier-met
-                    // answer waits 3 s for the spatial mix,
-                    // then plays — it does not drain every
-                    // slow channel first.
+                let raceWindow = tierRace || preferSpatial
+                    || preference == .losslessPreferred
+                if raceWindow {
+                    // Coda QualityRace window/spatialWindow
+                    // (AudioSourceResolver.swift:313-315): the
+                    // best playable answer plays when the window
+                    // passes instead of draining every slow
+                    // channel first.
+                    let windowEnd = preferSpatial ? spatialDeadline : raceWindowDeadline
                     group.addTask {
-                        let left = spatialDeadline.timeIntervalSinceNow
+                        let left = windowEnd.timeIntervalSinceNow
                         if left > 0 {
                             try? await Task.sleep(for: .seconds(left))
                         }
-                        return .spatialWindowEnded
+                        return .windowEnded
                     }
                 }
+                // Coda catchUp (PlaybackSourceResolver.swift:117,
+                // QualityRace.run :518-521): once the platform
+                // entries have all answered and one plays, the
+                // custom sources get 2.5 s more to beat it.
+                let leadIDs = Set(wave.filter { $0.provider.hasPrefix("plugin:") }.map(\.id))
                 if parallelCatalog {
                     group.addTask {
                         guard let pick = await self.parallelPick(askingIDs, track: askingTrack, first: first, excluding: checked, deadline: deadline, lookup: lookup, gate: looked, wakeEarly: preference == .losslessOnly && mayFindAlternate, disabledProviders: disabledProviders) else { return .unavailable }
@@ -898,18 +913,23 @@ public actor SourceResolver {
                     }
                 }
                 var startedAlternate = false
+                var leadAnswered = Set<String>()
+                var catchUpArmed = false
                 for await event in group {
                     if case .ready(let pick, let alternateTrack) = event, !Task.isCancelled {
                         startedAlternate = true
                         group.addTask { await self.parallelAttempt((candidate: pick, track: alternateTrack), alongside: first, quality: quality, deadline: deadline, cache: cache, key: key) }
                     }
-                    if case .spatialWindowEnded = event {
-                        // Only a true 母带 answer ends the hunt
-                        // early; a Hi-Res-only best keeps
-                        // waiting for a master channel.
-                        if let best = found.min(by: { better($0, than: $1, preference: preference, preferSpatial: preferSpatial) }),
-                           (best.stream.claimedQuality ?? "").lowercased().contains("master"),
-                           best.probe.completeness == .complete {
+                    var windowDone = false
+                    if case .windowEnded = event { windowDone = true }
+                    if case .spatialWindowEnded = event { windowDone = true }
+                    if windowDone {
+                        // Window passed with a playable answer in
+                        // hand: it plays (Coda QualityRace.run
+                        // :536). Nothing playable yet: keep
+                        // waiting for the channels still out.
+                        let usable = Self.usable(found, for: preference)
+                        if let best = usable.min(by: { better($0, than: $1, preference: preference, preferSpatial: preferSpatial) }) {
                             group.cancelAll(); return (best, nil)
                         }
                         continue
@@ -978,6 +998,15 @@ public actor SourceResolver {
                         // A cancelled selection stops here — it
                         // must not drain the queue wave by wave.
                         if error == .cancelled { group.cancelAll(); return nil }
+                    }
+                    if leadIDs.contains(candidate.id) { leadAnswered.insert(candidate.id) }
+                    if raceWindow, !catchUpArmed, !leadIDs.isEmpty, leadAnswered.count >= leadIDs.count,
+                       !Self.usable(found, for: preference).isEmpty {
+                        catchUpArmed = true
+                        group.addTask {
+                            try? await Task.sleep(for: .seconds(2.5))
+                            return .windowEnded
+                        }
                     }
                     if parallelCatalog, !startedAlternate { group.cancelAll(); return nil }
                 }
@@ -1124,6 +1153,7 @@ public actor SourceResolver {
         case reply(Attempt, alternateTrack: PlaylistTrack? = nil)
         case unavailable
         case spatialWindowEnded
+        case windowEnded
     }
 
     /// What can play: only lossless for lossless-only; for a

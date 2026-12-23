@@ -129,7 +129,7 @@ public enum MusicProber {
             request.setValue(value, forHTTPHeaderField: name)
         }
         do {
-            let (data, response) = try await session.fetchData(for: request)
+            let (data, response) = try await session.fetchData(for: request, limit: probeBytes)
             guard let http = response as? HTTPURLResponse else { return nil }
             switch http.statusCode {
             case 200, 206: break
@@ -231,7 +231,7 @@ public enum MusicProber {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await MusicTimeout.withTimeout(probeTimeout) {
-                try await session.fetchData(for: request)
+                try await session.fetchData(for: request, limit: probeByteLimit)
             }
         } catch {
             if Task.isCancelled || (error as? URLError)?.code == .cancelled {

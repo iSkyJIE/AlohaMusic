@@ -75,4 +75,77 @@ extension URLSession {
     func fetchData(from url: URL) async throws -> (Data, URLResponse) {
         try await fetchData(for: URLRequest(url: url))
     }
+
+    /// Fetch at most `limit` bytes, stopping as soon as they arrive.
+    /// A server that ignores the prober's Range header answers 200
+    /// with the whole song; the completion-handler fetch waited for
+    /// the entire file (or the probe timeout, failing the route)
+    /// before playback could start — seconds of silence on every
+    /// switch to a master/Hi-Res stream. The delegate cancels the
+    /// task once the header bytes the sniffer needs are in hand.
+    func fetchData(for request: URLRequest, limit: Int) async throws -> (Data, URLResponse) {
+        let delegate = CappedFetchDelegate(limit: max(1, limit))
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                delegate.continuation = continuation
+                let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+                delegate.session = session
+                let task = session.dataTask(with: request)
+                delegate.task = task
+                task.resume()
+                if delegate.cancelled { task.cancel() }
+            }
+        } onCancel: {
+            delegate.cancelled = true
+            delegate.task?.cancel()
+        }
+    }
+}
+
+private final class CappedFetchDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    let limit: Int
+    var data = Data()
+    var response: URLResponse?
+    var continuation: CheckedContinuation<(Data, URLResponse), Error>?
+    var finished = false
+    var task: URLSessionTask?
+    var session: URLSession?
+    var cancelled = false
+    init(limit: Int) { self.limit = limit }
+    func finish(_ result: Result<(Data, URLResponse), Error>) {
+        guard !finished, let continuation else { return }
+        finished = true
+        self.continuation = nil
+        session?.invalidateAndCancel()
+        continuation.resume(with: result)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        self.response = response
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        data.append(chunk)
+        if data.count >= limit {
+            let head = Data(data.prefix(limit))
+            let response = response ?? dataTask.response
+            dataTask.cancel()
+            if let response { finish(.success((head, response))) }
+        }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            // Our own cancel after the cap is success, handled
+            // in didReceive; any other error is real.
+            if finished { return }
+            finish(.failure(error))
+            return
+        }
+        guard let response = response ?? task.response else {
+            finish(.failure(PlaylistError.networkFailure("No response")))
+            return
+        }
+        finish(.success((Data(data.prefix(limit)), response)))
+    }
 }

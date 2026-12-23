@@ -739,9 +739,12 @@ enum AlohaYouTubePlugin {
         let song = AlohaPluginSong(id: videoId, title: "", artists: "", album: "",
                                    coverURL: nil, duration: 0, fee: 0,
                                    data: ["videoId": .string(videoId)], provider: "youtube")
+        // 7 s, the plugin 1.1.6 ladder's own cap: direct
+        // first, but a hung direct resolve must hand over to
+        // title matching in seconds, not the 20 s call default.
         let value = try await platform.call(
             "playback.audio@1", "getAudioSource", AlohaPluginModels.json(song),
-            .string(preferHighQuality ? "exhigh" : "standard"))
+            .string(preferHighQuality ? "exhigh" : "standard"), timeout: 7)
         guard let address = value["url"]?.string, let url = URL(string: address) else {
             // Not noResource: that line ("这个渠道没有这首歌
             // 的音频") masked a plugin answer with no
