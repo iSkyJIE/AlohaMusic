@@ -217,6 +217,9 @@
 "lyrics.color.black" = "검정";
 "lyrics.preview" = "미리듣기";
 "lyrics.colorNote" = "단어 강조는 단어별 타이밍 가사에서 부르는 단어를 이 색으로 칠합니다. 설정하지 않으면 부르는 줄이 자체 색상으로 밝아집니다.";
+"lyrics.blur" = "가사 흐림";
+"lyrics.blur.note" = "부르는 줄 앞뒤의 가사를 부드럽게 흐리게 합니다. '표준' 및 '턴테이블' 스타일에 적용됩니다. 끄면 모든 줄이 선명하게 보입니다.";
+"lyrics.blur.off" = "끔";
 "lyrics.resetLook" = "가사 모양 재설정";
 "lyrics.showNextLine" = "다음 줄 표시";
 "lyrics.showNextLine.note" = "iPhone의 '스튜디오'나 iPad 페이지 아래의 플레이어처럼 가사가 한두 줄만 표시되는 곳에서 부르는 줄 아래에 다음 줄을 표시합니다.";
@@ -257,6 +260,8 @@
 "lyrics.choose.importFailed" = "가사를 가져올 수 없음";
 "lyrics.choose.importFailedNote" = "같은 곡이 재생되는 동안 1 MB 미만의 UTF-8 TTML 파일을 선택하세요.";
 "nowplaying.playMV" = "뮤직비디오 재생";
+"settings.lyricsAutoHide" = "가사 화면에서 컨트롤 자동 숨기기";
+"settings.lyricsAutoHideNote" = "재생 중 가사를 열어 두면 3초 동안 조작이 없을 때 제목, 진행 막대, 버튼이 사라집니다. 탭하면 다시 나타납니다.";
 "settings.lyricsInNowPlaying" = "지금 재생 중에 가사 표시";
 "settings.lyricsInNowPlayingNote" = "CarPlay와 잠금 화면에서 지금 부르는 가사 한 줄을 제목으로 표시하고, 그 아래에 곡명과 아티스트를 표시합니다.";
 "nowplaying.menu.channels" = "채널";

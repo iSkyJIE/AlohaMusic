@@ -255,6 +255,18 @@ struct NowPlayingView: View {
     }
 
     @State private var panel: Panel = .none
+    /// Music Settings › Auto-Hide Controls in Lyrics (#8165, Yingxia
+    /// `MusicNowPlayingScreen.swift:19-20`): off unless switched on.
+    @AppStorage("aloha.musicLyricsAutoHide") private var lyricsAutoHide = false
+    /// Full-height lyrics: the title's and controls' measured heights, and the safe area the lines run into
+    /// (Yingxia :21-23).
+    @State private var lyricsHeader: CGFloat = 0
+    @State private var lyricsControls: CGFloat = 0
+    @State private var lyricsInsets = EdgeInsets()
+    /// With the lyrics open and the song playing, the title, the scrubber and the buttons fade after a few
+    /// seconds untouched, leaving the lines alone (#8165); a tap anywhere brings them back (Yingxia :39-40).
+    @State private var lyricsAlone = false
+    @State private var lyricsIdle: Task<Void, Never>?
     /// Whether the lyrics' timing bar is up over the panel (Yingxia `showsTiming`, `MusicNowPlayingScreen.swift:28`).
     @State private var showsTiming = false
     /// The cover shrunk to 48px for the standard backdrop's two turning layers (Yingxia `MusicArtworkBackdrop.thumbnail`).
@@ -287,6 +299,47 @@ struct NowPlayingView: View {
     // corner is threaded into content(corner:) instead.
 
     private var sideways: Bool { verticalSizeClass == .compact }
+
+    /// The panel actually shown: landscape always carries lyrics unless Up Next is chosen.
+    private var effectivePanel: Panel { sideways && panel == .none ? .lyrics : panel }
+    /// Upright lyrics whose controls hide by themselves take the whole height; with the controls always up,
+    /// the lines stay between the title and them (Yingxia :216).
+    private var fullLyrics: Bool { lyricsAutoHide && !sideways && panel == .lyrics }
+    /// How far the title reaches down, and the controls up, over full-height lyrics (Yingxia :220-221;
+    /// Aloha's portrait page padding is top 34 / bottom 8, Jack 2026-12-21, not Yingxia's panelTop 56 / 6).
+    private var lyricsTop: CGFloat { lyricsInsets.top + 34 + lyricsHeader }
+    private var lyricsBottom: CGFloat { lyricsInsets.bottom + 8 + lyricsControls }
+
+    /// Full-height lyrics fade out behind the title and controls while those show (Yingxia :224-235).
+    private var lyricsMask: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                LinearGradient(stops: [.init(color: .clear, location: 0.8), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: lyricsTop)
+                Color.black
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .clear, location: 0.12)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: lyricsBottom)
+            }
+            Color.black.opacity(lyricsAlone ? 1 : 0)
+        }
+    }
+
+    /// Shows the controls again and, with the lyrics open and the song playing, fades them after three seconds
+    /// untouched (#8165, Yingxia :312-322). Only with lines to read; never with VoiceOver, nor while the
+    /// timing bar is up. Guard uses the effective panel so landscape lyrics hide too.
+    private func wakeLyrics() {
+        lyricsIdle?.cancel()
+        if lyricsAlone { withAnimation(.smooth(duration: 0.3)) { lyricsAlone = false } }
+        guard lyricsAutoHide, effectivePanel == .lyrics, player.isPlaying,
+              player.lyricsStore?.lyrics?.lines.isEmpty == false, !showsTiming,
+              !UIAccessibility.isVoiceOverRunning else { return }
+        lyricsIdle = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, lyricsAutoHide, effectivePanel == .lyrics, player.isPlaying,
+                  player.lyricsStore?.lyrics?.lines.isEmpty == false, !showsTiming else { return }
+            withAnimation(.smooth(duration: 0.6)) { lyricsAlone = true }
+        }
+    }
 
     // Duo landscape fill lives in DuoCameraFill below:
     // the full width is used and only the camera's
@@ -449,7 +502,16 @@ struct NowPlayingView: View {
                 portraitContent(corner: corner)
             }
         }
-        .overlay { artworkOverlay }
+        .overlay { artworkOverlay.opacity(lyricsAlone ? 0 : 1) }
+        // Any touch on the page wakes the faded controls, the buttons under it still taking theirs
+        // (Yingxia :166-174).
+        .simultaneousGesture(TapGesture().onEnded { wakeLyrics() })
+        .onChange(of: panel) { _, _ in wakeLyrics() }
+        .onChange(of: player.isPlaying) { _, _ in wakeLyrics() }
+        .onChange(of: showsTiming) { _, _ in wakeLyrics() }
+        .onChange(of: player.lyricsStore?.lyrics?.lines.count) { _, _ in wakeLyrics() }
+        .onChange(of: lyricsAutoHide) { _, _ in wakeLyrics() }
+        .onDisappear { lyricsIdle?.cancel() }
         // The full-screen close button sits in the top overlay
         // (8pt + 40pt). A sideways cover, or the small cover
         // beside the title with a panel open, starts at the
@@ -463,8 +525,9 @@ struct NowPlayingView: View {
         // portraitContent, top 34, bottom 8); landscape
         // solves the minimal split geometry itself in
         // landscapeContent, so no page padding there.
-        .padding(.top, sideways ? 0 : 34)
-        .padding(.bottom, sideways ? 0 : 8)
+        // Full-height lyrics carry that padding on their title and controls instead (Yingxia :181-182).
+        .padding(.top, sideways || fullLyrics ? 0 : 34)
+        .padding(.bottom, sideways || fullLyrics ? 0 : 8)
         .foregroundStyle(.white)
         .tint(.white)
         .overlay(alignment: .top) {
@@ -520,17 +583,43 @@ struct NowPlayingView: View {
             let inset: CGFloat = proxy.size.width < 600
                 ? 24 : min(32, proxy.size.width * 0.04)
             let width = max(0, min(proxy.size.width - inset * 2, 960))
-            VStack(spacing: 0) {
-                if panel != .none {
-                    header(compact: true, corner: corner)
-                    panelView
+            Group {
+                if fullLyrics {
+                    // The lines run the whole height and the title and controls float over them, as in Music
+                    // (Yingxia :131-150): over the lines they come and go without the panel changing height,
+                    // so the line being sung stays put.
+                    ZStack {
+                        panelView
+                            .mask { lyricsMask }
+                            .ignoresSafeArea(.container, edges: .vertical)
+                        VStack(spacing: 0) {
+                            header(compact: true, corner: corner)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lyricsHeader = $0 }
+                                .modifier(AlohaChromeFade(hidden: lyricsAlone))
+                            Spacer(minLength: 0)
+                            VStack(spacing: 0) { controls(corner: corner) }
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lyricsControls = $0 }
+                                .modifier(AlohaChromeFade(hidden: lyricsAlone))
+                        }
+                        .padding(.top, 34).padding(.bottom, 8)
+                    }
+                    .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { lyricsInsets = $0 }
                 } else {
-                    Spacer(minLength: 12)
-                    coverPlaceholder
-                    Spacer(minLength: 12)
-                    header(compact: false, corner: corner)
+                    VStack(spacing: 0) {
+                        if panel != .none {
+                            header(compact: true, corner: corner)
+                                .modifier(AlohaChromeFade(hidden: lyricsAlone))
+                            panelView
+                        } else {
+                            Spacer(minLength: 12)
+                            coverPlaceholder
+                            Spacer(minLength: 12)
+                            header(compact: false, corner: corner)
+                        }
+                        VStack(spacing: 0) { controls(corner: corner) }
+                            .modifier(AlohaChromeFade(hidden: lyricsAlone))
+                    }
                 }
-                controls(corner: corner)
             }
             .frame(width: width, height: proxy.size.height)
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -580,8 +669,10 @@ struct NowPlayingView: View {
             // title + artist + format badge) and the
             // compact controls (seek 2+40, status 28,
             // transport 64, bottom bar 2+50).
-            let headerHeight: CGFloat = 72
-            let controlsHeight: CGFloat = 186
+            // With lyrics up the format badge moves under the scrubber (Yingxia d5239f46e): the header
+            // loses its badge line, the controls gain the reserved 22pt row.
+            let headerHeight: CGFloat = effectivePanel == .lyrics ? 52 : 72
+            let controlsHeight: CGFloat = effectivePanel == .lyrics ? 208 : 186
             let artworkGap: CGFloat = 8
             let coverSide = max(0, min(controlsWidth,
                 contentHeight - headerHeight - controlsHeight - artworkGap))
@@ -601,8 +692,10 @@ struct NowPlayingView: View {
                     Color.clear.frame(height: artworkGap)
                     header(compact: false, corner: corner)
                         .frame(width: controlsWidth)
+                        .modifier(AlohaChromeFade(hidden: lyricsAlone))
                     controls(corner: corner, compact: true)
                         .frame(width: controlsWidth)
+                        .modifier(AlohaChromeFade(hidden: lyricsAlone))
                     Color.clear.frame(height: surplus / 2)
                 }
                 .padding(.leading, 24)
@@ -648,6 +741,20 @@ struct NowPlayingView: View {
         Group {
             SeekBar(player: player)
                 .padding(.top, compact ? 2 : 16)
+            if effectivePanel == .lyrics {
+                // The format badge under the scrubber while lyrics are up, its row reserved while the
+                // format is unavailable so the controls stay put (Yingxia :291-303, d5239f46e).
+                ZStack {
+                    if let format = player.currentQualityFormat, format.codec != .unknown {
+                        Text(format.label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.75).truncationMode(.middle)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(.white.opacity(0.14), in: Capsule())
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 22)
+            }
             statusRow
             transportRow(compact: compact)
             bottomBar(corner: corner).padding(.top, compact ? 2 : 18)
@@ -668,15 +775,16 @@ struct NowPlayingView: View {
                 EmptyView()
             case .lyrics:
                 if let store = player.lyricsStore, player.currentTrack != nil {
-                    LyricsPanelView(store: store, player: player, fontSize: 28)
+                    LyricsPanelView(store: store, player: player, fontSize: 28,
+                                    topRoom: fullLyrics ? lyricsTop : 0)
                         // The timing over the lines only when asked for in the menu: a tap on the lines or a
                         // scroll puts it away (Yingxia `MusicNowPlayingScreen.panelView`).
                         .simultaneousGesture(TapGesture().onEnded { hideTiming() })
-                        .onUserScroll { hideTiming() }
+                        .onUserScroll { hideTiming(); wakeLyrics() }
                         .overlay(alignment: .bottom) {
                             if showsTiming, store.lyrics?.synced == true {
                                 LyricsTimingBar(store: store, isPresented: $showsTiming)
-                                    .padding(.bottom, 4)
+                                    .padding(.bottom, fullLyrics ? lyricsBottom : 4)
                                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
                             }
                         }
@@ -884,7 +992,8 @@ struct NowPlayingView: View {
                 // under the title. Aloha's format is the probed
                 // one (`currentQualityFormat`); unknown codec
                 // prints nothing, as the quality menu treats it.
-                if let format = player.currentQualityFormat, format.codec != .unknown {
+                // With lyrics up the badge sits under the scrubber instead (Yingxia :388, d5239f46e).
+                if effectivePanel != .lyrics, let format = player.currentQualityFormat, format.codec != .unknown {
                     Text(format.label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(.white.opacity(0.14), in: Capsule())
@@ -3360,5 +3469,16 @@ struct ChannelsSheet: View {
         case .notTried:
             return L.string("nowplaying.channels.notTried")
         }
+    }
+}
+
+
+/// The title, scrubber and buttons beside the lyrics, faded while the lines are left alone (#8165,
+/// Yingxia `MusicChromeFade`, `MusicNowPlayingScreen.swift:1096-1100`): they keep their places, so the
+/// lines don't jump, and take no touches while hidden.
+private struct AlohaChromeFade: ViewModifier {
+    let hidden: Bool
+    func body(content: Content) -> some View {
+        content.opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden)
     }
 }

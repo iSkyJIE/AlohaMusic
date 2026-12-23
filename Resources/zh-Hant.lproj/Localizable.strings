@@ -217,6 +217,9 @@
 "lyrics.color.black" = "黑色";
 "lyrics.preview" = "試聽片段";
 "lyrics.colorNote" = "逐字醒目會在逐字歌詞中把正在唱的字染上這個顏色。未設定時，目前歌詞以自己的顏色亮起。";
+"lyrics.blur" = "歌詞模糊";
+"lyrics.blur.note" = "讓正在唱的那句前後的歌詞變得柔和，適用於「標準」和「黑膠唱機」樣式。關閉後每一句都清晰顯示。";
+"lyrics.blur.off" = "關";
 "lyrics.resetLook" = "還原預設歌詞樣式";
 "lyrics.showNextLine" = "顯示下一句";
 "lyrics.showNextLine.note" = "在只顯示一兩行歌詞的地方（如 iPhone 上的「錄音室」樣式和 iPad 頁面下方的播放器），正在唱的歌詞下方會顯示下一句。";
@@ -257,6 +260,8 @@
 "lyrics.choose.importFailed" = "無法匯入歌詞";
 "lyrics.choose.importFailedNote" = "請在同一首歌曲播放期間選擇小於 1 MB 的 UTF-8 TTML 檔案。";
 "nowplaying.playMV" = "播放 MV";
+"settings.lyricsAutoHide" = "歌詞介面自動隱藏控制項";
+"settings.lyricsAutoHideNote" = "播放時打開歌詞，3 秒沒有操作後，標題、進度條和按鈕會淡出。點一下即可恢復。";
 "settings.lyricsInNowPlaying" = "在「正在播放」中顯示歌詞";
 "settings.lyricsInNowPlayingNote" = "在 CarPlay 和鎖定畫面上，以正在唱的那句歌詞作為標題，歌名和歌手顯示在它下面。";
 "nowplaying.menu.channels" = "播放渠道";

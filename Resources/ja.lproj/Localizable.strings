@@ -217,6 +217,9 @@
 "lyrics.color.black" = "黒";
 "lyrics.preview" = "試聴版";
 "lyrics.colorNote" = "単語ハイライトは、単語ごとにタイミングのある歌詞で、歌われた単語をこの色にします。設定しない場合、歌唱中の行は自身の色で光ります。";
+"lyrics.blur" = "歌詞のぼかし";
+"lyrics.blur.note" = "歌唱中の行の前後をやわらかくぼかします。「標準」と「ターンテーブル」スタイルに適用されます。オフにするとすべての行がくっきり表示されます。";
+"lyrics.blur.off" = "オフ";
 "lyrics.resetLook" = "歌詞の見た目をリセット";
 "lyrics.showNextLine" = "次の行を表示";
 "lyrics.showNextLine.note" = "iPhone の「スタジオ」や iPad のページ下部のプレーヤーなど、歌詞が 1〜2 行だけ表示される場所で、歌唱中の行の下に次の行を表示します。";
@@ -257,6 +260,8 @@
 "lyrics.choose.importFailed" = "歌詞を読み込めません";
 "lyrics.choose.importFailedNote" = "同じ曲の再生中に、1 MB未満のUTF-8 TTMLファイルを選んでください。";
 "nowplaying.playMV" = "MV を再生";
+"settings.lyricsAutoHide" = "歌詞表示中にコントロールを自動で隠す";
+"settings.lyricsAutoHideNote" = "再生中に歌詞を開いていると、3 秒操作しないとタイトル、再生バー、ボタンがフェードアウトします。タップすると戻ります。";
 "settings.lyricsInNowPlaying" = "「再生中」に歌詞を表示";
 "settings.lyricsInNowPlayingNote" = "CarPlay とロック画面で、歌っている行をタイトルとして表示し、その下に曲名とアーティストを表示します。";
 "nowplaying.menu.channels" = "再生チャンネル";

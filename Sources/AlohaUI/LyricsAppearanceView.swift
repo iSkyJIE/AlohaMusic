@@ -156,6 +156,17 @@ struct LyricsAppearanceView: View {
             } footer: {
                 Text(L.string("lyrics.appearance.previewNote"))
             }
+            // Right under the preview, so its outer lines can be watched softening while the slider moves
+            // (Yingxia `MusicLyricsSettings.swift:49-56`); spring lyrics are iOS 18+, so the row is too.
+            if #available(iOS 18, *) {
+                Section {
+                    LyricsBlurRow(strength: Binding(
+                        get: { look.appearance.blurStrength },
+                        set: { look.appearance.blurStrength = $0 }))
+                } footer: {
+                    Text(L.string("lyrics.blur.note"))
+                }
+            }
             Section {
                 Picker(L.string("lyrics.font"), selection: Binding(
                     get: { look.appearance.font },
@@ -302,10 +313,11 @@ struct LyricsFloatingSection: View {
 }
 
 /// Three lines as Standard's Now Playing shows them, the middle
-/// one sung word by word, in the listener's face, size, spacing
-/// and colours. It loops while on screen; with Reduce Motion it
-/// holds the line half sung (Yingxia `MusicLyricsPreview`,
-/// `App/MusicLyricsSettings.swift:237-262` at 4455b65; the
+/// one sung word by word, in the listener's face, size, spacing,
+/// colours and blur. It loops while on screen; with Reduce Motion
+/// it holds the line half sung, and like Now Playing then draws
+/// every line sharp (Yingxia `MusicLyricsPreview`,
+/// `App/MusicLyricsSettings.swift:266-319` at 685e3ada2; the
 /// word-timed preview lines are Yingxia `MusicLyrics.preview`,
 /// `Sources/TVCore/MusicLyricsAppearance.swift:205-218`).
 struct LyricsLookPreview: View {
@@ -333,15 +345,17 @@ struct LyricsLookPreview: View {
         let base: CGFloat = 22
         let size = base * look.scale
         let lit = look.sung(.white), rest = look.upcoming(.white.opacity(0.32))
+        let soft = softness(look, size: size)
         GeometryReader { proxy in
             let width = max(1, proxy.size.width - 40)
             VStack(alignment: .leading, spacing: size * 0.8 * look.lineSpacing) {
-                Text(lines[0]).font(look.font(size: size, weight: .bold)).foregroundStyle(rest)
+                Text(lines[0]).font(look.font(size: size, weight: .bold)).foregroundStyle(rest).blur(radius: soft)
                 LyricsPreviewLine(line: sungLine, size: size, width: width, lit: lit,
                                   highlight: look.highlight, reduceMotion: reduceMotion, faceKey: look.appearance.font,
                                   font: look.face == .standard ? nil : look.face.boldFont(size: size))
-                Text(lines[2]).font(look.font(size: size, weight: .bold)).foregroundStyle(rest)
+                Text(lines[2]).font(look.font(size: size, weight: .bold)).foregroundStyle(rest).blur(radius: soft)
             }
+            .animation(.smooth(duration: 0.25), value: soft)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .padding(.horizontal, 20)
@@ -353,6 +367,61 @@ struct LyricsLookPreview: View {
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.string("lyrics.preview"))
+    }
+}
+
+extension LyricsLookPreview {
+    /// Match Now Playing: only spring lyrics blur the surrounding lines
+    /// (Yingxia `MusicLyricsSettings.swift:309-319`).
+    private func softness(_ look: LyricsLook, size: CGFloat) -> CGFloat {
+        guard #available(iOS 18, *), !reduceMotion else { return 0 }
+        return CGFloat(look.appearance.springBlurRadius(distance: 1, size: Double(size)))
+    }
+}
+
+/// Lyrics Blur (#8405, Yingxia `MusicLyricsBlurRow`,
+/// `App/MusicLyricsSettings.swift:190-229` at 685e3ada2): how soft
+/// the lines around the one being sung are in Now Playing, from Off
+/// to twice the original blur, which stays the default. The slider
+/// sits between a sharp dot and a soft one, so its ends read
+/// without words; each step ticks, and the preview above blurs its
+/// outer lines to match. Icon is the mapped music icon (Yingxia
+/// d716adf6a), here through `SettingsFormLabel` so Kubai applies.
+private struct LyricsBlurRow: View {
+    @Binding var strength: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                SettingsFormLabel(symbol: "music.note", tint: .pink, title: L.string("lyrics.blur"))
+                Spacer()
+                Text(Self.title(strength)).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: $strength, in: MusicLyricsAppearance.blurStrengths, step: MusicLyricsAppearance.blurStep) {
+                Text(L.string("lyrics.blur"))
+            } minimumValueLabel: {
+                dot(blur: 0)
+            } maximumValueLabel: {
+                dot(blur: 1.6)
+            }
+            .labelsHidden()
+            .accessibilityLabel(L.string("lyrics.blur"))
+            .accessibilityValue(Self.title(strength))
+            .accessibilityIdentifier("music.lyricsLook.blur")
+        }
+        .sensoryFeedback(.selection, trigger: strength)
+    }
+
+    private func dot(blur: CGFloat) -> some View {
+        Image(systemName: "circle.fill").font(.system(size: 9)).foregroundStyle(.secondary).blur(radius: blur)
+            .frame(width: 18, height: 18).accessibilityHidden(true)
+    }
+
+    /// Off, Default (the original blur), or a percentage of it.
+    static func title(_ strength: Double) -> String {
+        if strength == 0 { return L.string("lyrics.blur.off") }
+        if strength == MusicLyricsAppearance.standardBlurStrength { return L.string("lyrics.color.default") }
+        return LyricsAppearanceView.scaleTitle(strength)
     }
 }
 

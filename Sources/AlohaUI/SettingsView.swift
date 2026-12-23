@@ -962,6 +962,7 @@ struct SettingsView: View {
                     channelsSection
                 }
                 music140LyricsAppearanceSection
+                lyricsAutoHideSection
                 lyricsInNowPlayingSection
                 music140TtmlSection
                 music140LyricsServerSection
@@ -1175,6 +1176,7 @@ struct SettingsView: View {
                 // storage key, both stay in sync.
                 playerStyleSection
                 lyricsAppearanceSection
+                lyricsAutoHideSection
                 lyricsInNowPlayingSection
                 ttmlSection
             }
@@ -1369,6 +1371,20 @@ struct SettingsView: View {
     /// car's Now Playing screen has no lyrics of its own, so the
     /// sung line takes the title's place on the Lock Screen /
     /// CarPlay when this is on. Off unless switched on.
+    /// Auto-Hide Controls in Lyrics (#8165, Yingxia
+    /// `MusicPlayerViews.swift:1194-1200`): the lyrics left alone
+    /// while a song plays. Off unless switched on; same storage
+    /// key the standard player reads.
+    @AppStorage("aloha.musicLyricsAutoHide") private var lyricsAutoHide = false
+    private var lyricsAutoHideSection: some View {
+        Section {
+            Toggle(L.string("settings.lyricsAutoHide"), isOn: $lyricsAutoHide)
+                .accessibilityIdentifier("music.lyricsAutoHide")
+        } footer: {
+            Text(L.string("settings.lyricsAutoHideNote"))
+        }
+    }
+
     private var lyricsInNowPlayingSection: some View {
         Section {
             Toggle(L.string("settings.lyricsInNowPlaying"), isOn: $settingsStore.settings.lyricsInNowPlaying)

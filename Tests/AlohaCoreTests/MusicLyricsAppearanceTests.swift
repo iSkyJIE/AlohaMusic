@@ -38,6 +38,7 @@ final class MusicLyricsAppearanceTests: XCTestCase {
         XCTAssertNil(appearance.upcomingColor)
         XCTAssertNil(appearance.highlightColor)
         XCTAssertFalse(appearance.showsNextLine)
+        XCTAssertEqual(appearance.blurStrength, 1.0)
         XCTAssertFalse(appearance.hasCustomColors)
         // The floating-lyrics toggles (G5): off, two lines on.
         let floating = MusicFloatingLyricsSettings()
@@ -75,7 +76,7 @@ final class MusicLyricsAppearanceTests: XCTestCase {
         let custom = MusicLyricsAppearance(font: "rounded", scale: 1.3, lineSpacing: 1.25,
                                            sungColor: MusicLyricsColor(hex: "#FFD60AFF"),
                                            upcomingColor: MusicLyricsColor(hex: "#8E8E93FF"),
-                                           highlightColor: nil, showsNextLine: true)
+                                           highlightColor: nil, showsNextLine: true, blurStrength: 0.5)
         XCTAssertFalse(custom.isStandard)
         XCTAssertTrue(custom.hasCustomColors)
         custom.save()
@@ -103,6 +104,16 @@ final class MusicLyricsAppearanceTests: XCTestCase {
         XCTAssertEqual(MusicLyricsAppearance(lineSpacing: 10).lineSpacing, 3)
         XCTAssertEqual(MusicLyricsAppearance(lineSpacing: 0).lineSpacing, 0.3)
         XCTAssertEqual(MusicLyricsAppearance(lineSpacing: .nan).lineSpacing, 1.0)
+        // Lyrics Blur (#8405): Off to twice the original, default kept.
+        XCTAssertEqual(MusicLyricsAppearance(blurStrength: 5).blurStrength, 2.0)
+        XCTAssertEqual(MusicLyricsAppearance(blurStrength: -1).blurStrength, 0.0)
+        XCTAssertEqual(MusicLyricsAppearance(blurStrength: .nan).blurStrength, 1.0)
+        // Radius: current/browsing/Off sharp, grows to five rows out.
+        XCTAssertEqual(MusicLyricsAppearance.springBlurRadius(strength: 1, distance: 1, size: 28), 2 * 28 * 0.018, accuracy: 0.0001)
+        XCTAssertEqual(MusicLyricsAppearance.springBlurRadius(strength: 1, distance: 9, size: 28), 6 * 28 * 0.018, accuracy: 0.0001)
+        XCTAssertEqual(MusicLyricsAppearance.springBlurRadius(strength: 0, distance: 1, size: 28), 0)
+        XCTAssertEqual(MusicLyricsAppearance.springBlurRadius(strength: 1, distance: 1, size: 28, browsing: true), 0)
+        XCTAssertEqual(MusicLyricsAppearance.springBlurRadius(strength: 1, distance: 0, size: 28, current: true), 0)
     }
 
     func testNextLineSkipsBlankAndSameTime() {

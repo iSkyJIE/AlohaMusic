@@ -235,6 +235,9 @@
 "lyrics.color.black" = "Black";
 "lyrics.preview" = "Preview";
 "lyrics.colorNote" = "Word Highlight colors each word as it is sung, in lyrics timed word by word. Without it, the sung line lights up in its own color.";
+"lyrics.blur" = "Lyrics Blur";
+"lyrics.blur.note" = "Softens the lines around the one being sung, in the Standard and Turntable styles. Off keeps every line sharp.";
+"lyrics.blur.off" = "Off";
 "lyrics.resetLook" = "Reset Lyrics Look";
 "lyrics.showNextLine" = "Show Next Line";
 "lyrics.showNextLine.note" = "Where lyrics show as one or two lines, such as Studio on iPhone and the player under iPad pages, the next line shows under the one being sung.";
@@ -275,6 +278,8 @@
 "lyrics.choose.importFailed" = "Unable to Import Lyrics";
 "lyrics.choose.importFailedNote" = "Choose a UTF-8 TTML file smaller than 1 MB while the same song is playing.";
 "nowplaying.playMV" = "Play Music Video";
+"settings.lyricsAutoHide" = "Auto-Hide Controls in Lyrics";
+"settings.lyricsAutoHideNote" = "With the lyrics open while a song plays, the title, progress bar and buttons fade after 3 seconds. Tap to bring them back.";
 "settings.lyricsInNowPlaying" = "Lyrics in Now Playing";
 "settings.lyricsInNowPlayingNote" = "Shows the line being sung as the title in CarPlay and on the Lock Screen, with the song and artist under it.";
 "nowplaying.menu.channels" = "Channels";

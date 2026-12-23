@@ -729,7 +729,11 @@ struct LyricsPanelView: View {
     /// annotation button toggles this (Coda
     /// `settings.showLyricsTranslation`).
     var showsTranslation: Bool = true
+    /// Room over the first line, beside its own margin: the title floating over full-height lyrics
+    /// (Yingxia `MusicNowPlayingPanels.swift:18-19`).
+    var topRoom: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var panelHeight: CGFloat = 0
 
     /// The translation size for this panel size (Yingxia
     /// `MusicNowPlayingPanels.swift:24-25`: 17pt under a 28pt
@@ -761,9 +765,21 @@ struct LyricsPanelView: View {
                 AlohaLoadingMark(size: 28)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let lyrics = store.lyrics {
+                // Timed lyrics move as Music's do (Yingxia `MusicNowPlayingPanels.swift:31-40`, #7385);
+                // Reduce Motion, iOS 17 and untimed lyrics keep the plain list below.
+                if #available(iOS 18, *), lyrics.synced, !reduceMotion {
+                    AlohaSpringLyrics(lyrics: lyrics, store: store, player: player, size: scaledFontSize,
+                                      translationSize: translationSize,
+                                      spacing: 24 * max(1, look.scale) * look.lineSpacing,
+                                      showsTranslation: showsTranslation,
+                                      blurStrength: look.appearance.blurStrength, topRoom: topRoom,
+                                      currentIndex: current) { line, index, current, next in
+                        AnyView(lyricLine(line, index: index, currentIndex: current, nextLineTime: next, spring: true))
+                    }
+                } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 24 * look.lineSpacing) {
+                        LazyVStack(alignment: .leading, spacing: 24 * max(1, look.scale) * look.lineSpacing) {
                             ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                                 lyricLine(line, index: index, currentIndex: current,
                                           nextLineTime: index + 1 < lyrics.lines.count
@@ -784,8 +800,11 @@ struct LyricsPanelView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 8)
                         }
-                        .padding(.vertical, 28)
+                        .padding(.top, 28 + topRoom).padding(.bottom, 28)
                     }
+                    // Room under the last line, so it can scroll up to the anchor (Yingxia :83-86, #6581).
+                    .contentMargins(.bottom, panelHeight * 0.7, for: .scrollContent)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
                     // The lines fade in and out at the panel's
                     // edges instead of being cut (Yingxia
                     // `MusicNowPlayingPanels.swift:47-50`).
@@ -813,6 +832,7 @@ struct LyricsPanelView: View {
                         }
                     }
                 }
+                }
             } else {
                 // Yingxia `EmptyResults` (`MusicNowPlayingPanels.swift:67`):
                 // symbol + title + message, filling the panel.
@@ -830,7 +850,7 @@ struct LyricsPanelView: View {
     /// `MusicWordLyrics.swift:45-78,119-167`).
     @ViewBuilder
     private func lyricLine(_ line: LyricLine, index: Int, currentIndex: Int?,
-                           nextLineTime: Double?) -> some View {
+                           nextLineTime: Double?, spring: Bool = false) -> some View {
         // Yingxia `MusicLyricText` (`MusicWordLyrics.swift:162-165`): a line is lit when it is the
         // current one OR the lyric is unsynced (`active || !synced`) — unsynced lyrics show every
         // line at full opacity, none dimmed. Only synced, non-current lines fade — to the 简约
@@ -903,13 +923,280 @@ struct LyricsPanelView: View {
         }
         // A word-timed line that is not being sung shrinks a
         // touch (Yingxia `MusicNowPlayingPanels.swift:39-40`).
-        .scaleEffect(!reduceMotion && synced && !line.words.isEmpty && !isCurrent ? 0.97 : 1, anchor: .leading)
+        // In spring lyrics the row's own swell (Yingxia :307-308) does this; don't compound it.
+        .scaleEffect(!spring && !reduceMotion && synced && !line.words.isEmpty && !isCurrent ? 0.97 : 1, anchor: .leading)
         // Coda lyric emphasis (AppleMusicLyricsColumn): the
         // current line settles in instead of snapping.
-        .animation(reduceMotion ? nil
+        .animation(spring || reduceMotion ? nil
                    : .interpolatingSpring(mass: 1, stiffness: 350, damping: 40,
                                           initialVelocity: 0),
                    value: isCurrent)
+    }
+}
+
+/// Timed lyrics in Now Playing on iOS 18 and later, moving as
+/// Music's do (Yingxia `MusicSpringLyrics`,
+/// `App/MusicNowPlayingPanels.swift:109-263` at 685e3ada2, #7385;
+/// after the open source AMLL player's behaviour, not its code).
+/// When the next line starts, the lines don't scroll as one sheet:
+/// each springs to its new place a moment after the line above it,
+/// so they ripple up and settle with a small bounce. The line being
+/// sung swells to full size; the others stand back, a little
+/// smaller and softly blurred the further they are from it
+/// (Lyrics Blur #8405). Scrolling by hand clears the blur, and the
+/// next line brings the view back. Adaptation: Aloha has one
+/// current line (no simultaneous-line set / duet alignment), and
+/// its rows keep Aloha's 简约 karaoke wipe (Jack 2026-12-21) in
+/// place of Yingxia's word-float drawing; rows are not Equatable
+/// because the wipe samples `lyricTime` per render.
+@available(iOS 18, *)
+private struct AlohaSpringLyrics: View {
+    private static let space = "aloha.springLyrics"
+    /// Where the line being sung is held: a third of the way down, as before.
+    private static let anchor: CGFloat = 0.3
+
+    let lyrics: Lyrics
+    let store: LyricsStore
+    let player: PlayerViewModel
+    let size: CGFloat
+    let translationSize: CGFloat
+    let spacing: CGFloat
+    let showsTranslation: Bool
+    let blurStrength: Double
+    var topRoom: CGFloat = 0
+    /// The line being sung, from the panel (found once per render there).
+    let currentIndex: Int?
+    /// One line's content, from the panel's own row builder.
+    let row: (LyricLine, Int, Int?, Double?) -> AnyView
+
+    @State private var position = ScrollPosition(idType: Int.self)
+    @State private var panelHeight: CGFloat = 0
+    @State private var current: Int?
+    @State private var wave = AlohaLyricsWave()
+    /// Scrolled by hand since the view last followed the song: no blur, so every line reads.
+    @State private var browsing = false
+    @State private var layout = AlohaLyricsLayout()
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            // Lazy: only the rows on screen exist, so long lyrics cost no more than short ones.
+            LazyVStack(alignment: .leading, spacing: spacing) {
+                // Room over the first line, in the lines rather than padding (Yingxia :148-150).
+                Color.clear.frame(height: max(0, 28 + topRoom - spacing))
+                ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
+                    let lit = current == index
+                    let distance = current.map { min(5, abs(index - $0)) } ?? 0
+                    AlohaSpringLyricRow(
+                        index: index, lit: lit,
+                        blur: CGFloat(MusicLyricsAppearance.springBlurRadius(
+                            strength: blurStrength, distance: distance, size: Double(size),
+                            browsing: browsing, current: lit)),
+                        blurs: blurStrength > 0, motion: wave.motion(for: index),
+                        content: row(line, index, current,
+                                     index + 1 < lyrics.lines.count ? lyrics.lines[index + 1].time : nil))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { layout.rows[index] = $0 }
+                        .onTapGesture { player.seek(to: line.time - store.timeOffset) }
+                        .id(index)
+                }
+                Text(String(format: L.string("lyrics.source"), store.sourceLabel))
+                    .font(.caption).foregroundStyle(.secondary).padding(.top, 8)
+                // Room under the last line, so it can reach the anchor (Yingxia :165-167).
+                Color.clear.frame(height: panelHeight * 0.7)
+            }
+            .scrollTargetLayout()
+            .coordinateSpace(.named(Self.space))
+        }
+        .scrollPosition($position, anchor: UnitPoint(x: 0.5, y: Self.anchor))
+        .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in layout.scroll = geometry }
+        .onScrollPhaseChange { _, phase in
+            layout.phase = phase
+            if phase == .interacting, !browsing { withAnimation(.smooth(duration: 0.3)) { browsing = true } }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.07),
+                                     .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+                             startPoint: .top, endPoint: .bottom))
+        // Once the lines are laid out, as before: set as the view appeared, the position was dropped.
+        .task {
+            try? await Task.sleep(for: .milliseconds(60))
+            if let current { await reach(current, animated: false) }
+        }
+        .onChange(of: currentIndex, initial: true) { _, index in current = index }
+        .onChange(of: current) { _, index in follow(index) }
+        // Kept frames of lines out of sight would be wrong at another size: they are measured again as they show.
+        .onChange(of: [size, translationSize, spacing, showsTranslation ? 1 : 0]) { layout.rows = [:] }
+    }
+
+    /// The scroll offset that holds line `index` at the anchor, once the line is laid out (Yingxia :195-203).
+    private func spot(for index: Int) -> (target: CGFloat, height: CGFloat)? {
+        guard let row = layout.rows[index], let scroll = layout.scroll, scroll.containerSize.height > 0 else { return nil }
+        let height = panelHeight > 0 ? panelHeight : scroll.containerSize.height + scroll.contentInsets.top + scroll.contentInsets.bottom
+        let lowest = -scroll.contentInsets.top
+        let highest = max(lowest, scroll.contentSize.height + scroll.contentInsets.bottom - height)
+        return (min(highest, max(lowest, row.minY + Self.anchor * (row.height - height))), height)
+    }
+
+    /// Brings a line that may not be laid out yet to the anchor (Yingxia :205-213).
+    private func reach(_ index: Int, animated: Bool) async {
+        if spot(for: index) == nil {
+            position.scrollTo(id: index, anchor: .top)
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        guard let spot = spot(for: index) else { return }
+        withAnimation(animated ? .smooth(duration: 0.45) : nil) { position.scrollTo(y: spot.target) }
+    }
+
+    /// Brings the line being sung to the anchor: a next line close by moves as a ripple; a seek, or a view
+    /// scrolled away by hand, scrolls there in one smooth move instead (Yingxia :215-263).
+    private func follow(_ index: Int?) {
+        guard let index else { return }
+        guard layout.phase != .interacting, layout.phase != .tracking else { return }
+        let wasBrowsing = browsing
+        if browsing { withAnimation(.smooth(duration: 0.5)) { browsing = false } }
+        guard let spot = spot(for: index), let scroll = layout.scroll else {
+            Task { await reach(index, animated: true) }
+            return
+        }
+        let target = spot.target, height = spot.height
+        let shift = target - scroll.contentOffset.y
+        guard abs(shift) > 0.5 else { return }
+        if wasBrowsing || abs(shift) > height * 0.75 {
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.9)) { position.scrollTo(y: target) }
+            return
+        }
+        let margin = abs(shift) + height * 0.25
+        let seen = layout.rows.filter { $0.value.maxY > target - margin && $0.value.minY < target + height + margin }.keys
+        var next = wave
+        next.generation += 1
+        next.shift = shift
+        next.anchor = index
+        next.start = Date.timeIntervalSinceReferenceDate
+        next.before = wave.generation > 0 ? .init(shift: wave.shift, anchor: wave.anchor, start: wave.start, low: wave.low, high: wave.high) : nil
+        next.low = max(0, (seen.min() ?? index) - 4)
+        next.high = (seen.max() ?? index) + 6
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            position.scrollTo(y: target)
+            wave = next
+        }
+    }
+}
+
+/// One line of AlohaSpringLyrics: its size, blur and ripple
+/// (Yingxia `MusicSpringLyricRow`, `MusicNowPlayingPanels.swift:265-325`).
+@available(iOS 18, *)
+private struct AlohaSpringLyricRow: View {
+    let index: Int
+    let lit: Bool
+    let blur: CGFloat
+    /// Constant while lines light up and browsing changes, so those changes keep each row's view identity.
+    let blurs: Bool
+    let motion: AlohaLyricsWave.Motion?
+    let content: AnyView
+    @State private var appeared = false
+
+    private struct Trigger: Equatable {
+        var generation: Int
+        var appeared: Bool
+    }
+
+    var body: some View {
+        Group {
+            if blurs {
+                content.blur(radius: blur)
+            } else {
+                content
+            }
+        }
+        .animation(.smooth(duration: 0.5), value: blur)
+        // The line coming in swells into place with a little overshoot; the one leaving settles back.
+        .scaleEffect(lit ? 1 : 0.97, anchor: .leading)
+        .animation(.spring(response: 0.6, dampingFraction: 0.75), value: lit)
+        .keyframeAnimator(initialValue: motion?.offset(at: Date.timeIntervalSinceReferenceDate) ?? 0,
+                          trigger: Trigger(generation: motion?.generation ?? -1, appeared: appeared)) { content, offset in
+            content.offset(y: offset)
+        } keyframes: { _ in
+            AlohaLyricsWave.track(motion)
+        }
+        .onAppear { appeared = true }
+        .contentShape(.rect)
+    }
+}
+
+/// Frames kept between line changes without drawing anything again
+/// (Yingxia `MusicLyricsLayout`, `MusicNowPlayingPanels.swift:340-346`).
+@available(iOS 18, *)
+private final class AlohaLyricsLayout {
+    var rows: [Int: CGRect] = [:]
+    var scroll: ScrollGeometry?
+    var phase: ScrollPhase = .idle
+}
+
+/// One move to the next line (Yingxia `MusicLyricsWave`,
+/// `MusicNowPlayingPanels.swift:348-425`, verbatim numbers).
+private struct AlohaLyricsWave: Equatable {
+    var generation = 0
+    var shift: CGFloat = 0
+    var anchor = 0
+    var start: Double = 0
+    var low = 0
+    var high = -1
+    var before: Earlier?
+
+    struct Earlier: Equatable {
+        var shift: CGFloat
+        var anchor: Int
+        var start: Double
+        var low: Int
+        var high: Int
+    }
+
+    static let spring = Spring(response: 0.5, dampingRatio: 0.8)
+    static let stagger = 0.05
+    static let decay = 1.05
+    static let longestWait = 0.4
+
+    struct Motion: Equatable {
+        var generation: Int
+        var from: CGFloat
+        var wait: Double
+        var start: Double
+
+        func offset(at time: Double) -> CGFloat {
+            let elapsed = time - start
+            guard elapsed > wait else { return from }
+            return AlohaLyricsWave.spring.value(fromValue: from, toValue: 0, initialVelocity: 0, time: elapsed - wait)
+        }
+    }
+
+    func motion(for index: Int) -> Motion? {
+        guard index >= low && index <= high else { return nil }
+        var left: CGFloat = 0
+        if let before, index >= before.low && index <= before.high {
+            let earlier = Motion(generation: 0, from: before.shift,
+                                 wait: Self.wait(index, anchor: before.anchor, shift: before.shift), start: before.start)
+            left = earlier.offset(at: start)
+        }
+        return Motion(generation: generation, from: shift + left, wait: Self.wait(index, anchor: anchor, shift: shift), start: start)
+    }
+
+    static func wait(_ index: Int, anchor: Int, shift: CGFloat) -> Double {
+        let steps = shift >= 0 ? index - anchor : anchor - index
+        guard steps > 0 else { return 0 }
+        let wait = stagger * (1 - pow(1 / decay, Double(steps))) / (1 - 1 / decay)
+        return min(longestWait, wait)
+    }
+
+    static func track(_ motion: Motion?) -> some Keyframes<CGFloat> {
+        let now = Date.timeIntervalSinceReferenceDate
+        let start = motion?.offset(at: now) ?? 0
+        let wait = motion.map { max(0, $0.wait - (now - $0.start)) } ?? 0
+        return KeyframeTrack(\CGFloat.self) {
+            MoveKeyframe(start)
+            LinearKeyframe(start, duration: max(wait, 0.001))
+            SpringKeyframe(0, spring: motion == nil ? Spring(duration: 0.001) : spring)
+        }
     }
 }
 

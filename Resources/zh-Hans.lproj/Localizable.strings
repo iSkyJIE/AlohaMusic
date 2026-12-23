@@ -235,6 +235,9 @@
 "lyrics.color.black" = "黑色";
 "lyrics.preview" = "试听片段";
 "lyrics.colorNote" = "逐字高亮会在逐字歌词中把正在唱的字染上这个颜色。不设置时，当前歌词以自己的颜色亮起。";
+"lyrics.blur" = "歌词模糊";
+"lyrics.blur.note" = "让正在唱的那句前后的歌词变得柔和，适用于“标准”和“黑胶唱机”样式。关闭后每一句都清晰显示。";
+"lyrics.blur.off" = "关";
 "lyrics.resetLook" = "恢复默认歌词样式";
 "lyrics.showNextLine" = "显示下一句";
 "lyrics.showNextLine.note" = "在只显示一两行歌词的地方（如 iPhone 上的“录音室”样式和 iPad 页面下方的播放器），正在唱的歌词下方会显示下一句。";
@@ -275,6 +278,8 @@
 "lyrics.choose.importFailed" = "无法导入歌词";
 "lyrics.choose.importFailedNote" = "在同一首歌播放时选一个小于 1 MB 的 UTF-8 TTML 文件。";
 "nowplaying.playMV" = "播放 MV";
+"settings.lyricsAutoHide" = "歌词界面自动隐藏控件";
+"settings.lyricsAutoHideNote" = "播放时打开歌词，3 秒没有操作后，标题、进度条和按钮会淡出。点一下即可恢复。";
 "settings.lyricsInNowPlaying" = "锁屏显示歌词";
 "settings.lyricsInNowPlayingNote" = "在 CarPlay 和锁定屏幕上，用正在唱的那句歌词作为标题，歌名和歌手显示在它下面。";
 "nowplaying.menu.channels" = "播放渠道";
