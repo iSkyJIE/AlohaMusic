@@ -2329,7 +2329,7 @@ final class AlohaRecommendModel: ObservableObject {
     /// 2026-12-14). `load` already no-ops on the same key.
     static let shared = AlohaRecommendModel()
     struct PlatformHome: Identifiable {
-        let platform: AlohaScriptPlatform
+        var platform: AlohaScriptPlatform
         var id: String { platform.provider }
         var daily: [AlohaPluginSong] = []
         var dailyError: String?
@@ -2341,10 +2341,36 @@ final class AlohaRecommendModel: ObservableObject {
         var albums: [AlohaPluginAlbum] = []
         var artists: [AlohaPluginArtist] = []
         var isLoading = true
+        /// Parts of the featured row that have answered once,
+        /// successfully or not (Coda `settledParts`,
+        /// AggregateHomeModel.swift:19-21): until daily/radars
+        /// settle, their featured places are placeholders, so
+        /// a cover card never takes a place a radar card then
+        /// pushes it out of (Jack 2026-12-22: 专属精选混封面,
+        /// pull-to-refresh to fix).
+        var dailySettled = false
+        var radarsSettled = false
     }
 
     @Published private(set) var homes: [PlatformHome] = []
     private var loadedKey = ""
+    /// Load generation, Coda's gate ticket in Aloha shape
+    /// (PanelRefreshGate `accepts`, AggregateHomeModel.swift:
+    /// 100-115): homes are structs in an array written back by
+    /// index, so a load still in flight when the next load
+    /// rebuilds `homes` (platforms/sign-in settling at launch,
+    /// pull-to-refresh) wrote its platform's shelves into
+    /// whatever home then sat at that index — an Apple card
+    /// wearing a QQ playlist's title and cover (Jack
+    /// 2026-12-22 screenshot). Only the current generation
+    /// may write.
+    private var loadGeneration = 0
+
+    private func isCurrent(_ index: Int, _ platform: AlohaScriptPlatform,
+                           _ generation: Int) -> Bool {
+        generation == loadGeneration && homes.indices.contains(index)
+            && homes[index].platform === platform
+    }
     /// HomeSongSuggestionsModel state kept across page loads
     /// (HomeSongRecommendationLists.swift:56-72): previous seed
     /// batch per account, and the 300s loadIfNeeded cache.
@@ -2355,10 +2381,32 @@ final class AlohaRecommendModel: ObservableObject {
         let key = platforms.map { $0.provider + ":" + ($0.isSignedIn ? "1" : "0") }.joined(separator: "|")
         guard force || key != loadedKey else { return }
         loadedKey = key
-        homes = platforms.map { PlatformHome(platform: $0) }
+        loadGeneration += 1
+        let generation = loadGeneration
+        // Keep a same-provider, same-sign-in home's loaded
+        // content across the rebuild (Coda's per-provider
+        // home object persists, AggregateHomeModel.swift:
+        // 5-13): blanking every home on each key change made
+        // the featured row reshuffle its covers as platforms
+        // answered again, and only a manual refresh settled
+        // it. Account-specific parts reset with sign-in.
+        let previous = homes
+        homes = platforms.map { platform in
+            if var kept = previous.first(where: {
+                $0.platform.provider == platform.provider
+                    && $0.platform.isSignedIn == platform.isSignedIn
+            }) {
+                kept.platform = platform
+                kept.isLoading = true
+                return kept
+            }
+            return PlatformHome(platform: platform)
+        }
         await withTaskGroup(of: Void.self) { group in
             for index in homes.indices {
-                group.addTask { @MainActor in await self.loadHome(index, force: force) }
+                group.addTask { @MainActor in
+                    await self.loadHome(index, force: force, generation: generation)
+                }
             }
         }
     }
@@ -2366,29 +2414,34 @@ final class AlohaRecommendModel: ObservableObject {
     /// AggregateProviderHome.load (AggregateHomeModel.swift:
     /// 73-85): daily, shelves, radars, catalog in parallel;
     /// one failing part never holds the rest.
-    private func loadHome(_ index: Int, force: Bool) async {
+    private func loadHome(_ index: Int, force: Bool, generation: Int) async {
         let platform = homes[index].platform
-        async let daily: Void = loadDaily(index)
-        async let shelves: Void = loadShelves(index, force: force)
-        async let similar: Void = loadSimilar(index, force: force)
-        async let radars: Void = loadRadars(index)
-        async let catalog: Void = loadCatalog(index)
+        async let daily: Void = loadDaily(index, generation: generation)
+        async let shelves: Void = loadShelves(index, force: force, generation: generation)
+        async let similar: Void = loadSimilar(index, force: force, generation: generation)
+        async let radars: Void = loadRadars(index, generation: generation)
+        async let catalog: Void = loadCatalog(index, generation: generation)
         _ = await (daily, shelves, similar, radars, catalog)
-        guard homes.indices.contains(index), homes[index].platform === platform else { return }
+        guard isCurrent(index, platform, generation) else { return }
         homes[index].isLoading = false
     }
 
-    private func loadDaily(_ index: Int) async {
+    private func loadDaily(_ index: Int, generation: Int) async {
         let platform = homes[index].platform
-        guard platform.isSignedIn, platform.descriptor.supports("dailySongs") else { return }
+        guard platform.isSignedIn, platform.descriptor.supports("dailySongs") else {
+            if isCurrent(index, platform, generation) { homes[index].dailySettled = true }
+            return
+        }
         do {
             let songs = try await platform.dailySongs()
-            guard homes.indices.contains(index) else { return }
+            guard isCurrent(index, platform, generation) else { return }
             homes[index].daily = songs
+            homes[index].dailySettled = true
             AlohaPluginSongRegistry.shared.remember(songs)
         } catch {
-            guard homes.indices.contains(index) else { return }
+            guard isCurrent(index, platform, generation) else { return }
             homes[index].dailyError = error.localizedDescription
+            homes[index].dailySettled = true
         }
     }
 
@@ -2402,7 +2455,7 @@ final class AlohaRecommendModel: ObservableObject {
     /// skipped outright, so Aloha's 推荐 lacked
     /// 「根据你喜爱的歌曲推荐」 that Coda shows first among
     /// the song sections (Jack 2026-12-14 screenshot).
-    private func loadSimilar(_ index: Int, force: Bool) async {
+    private func loadSimilar(_ index: Int, force: Bool, generation: Int) async {
         let platform = homes[index].platform
         guard platform.isSignedIn,
               platform.descriptor.supports("personalizedSuggestions") else { return }
@@ -2413,7 +2466,7 @@ final class AlohaRecommendModel: ObservableObject {
         let cacheKey = accountKey + "|" + likedIDs.sorted().joined(separator: ",")
         if !force, let cached = similarCache[accountKey], cached.key == cacheKey,
            Date().timeIntervalSince(cached.at) < 300 {
-            guard homes.indices.contains(index), homes[index].platform === platform else { return }
+            guard isCurrent(index, platform, generation) else { return }
             homes[index].similar = cached.songs
             return
         }
@@ -2436,7 +2489,7 @@ final class AlohaRecommendModel: ObservableObject {
             }
             return seeds.indices.compactMap { results[$0] }
         }
-        guard homes.indices.contains(index), homes[index].platform === platform,
+        guard isCurrent(index, platform, generation),
               platform.activeUserID == userID
         else { return }
         let failed = groups.isEmpty
@@ -2460,12 +2513,12 @@ final class AlohaRecommendModel: ObservableObject {
     /// HomeDiscoveryModel.load fallback shape
     /// (HomeDiscoveryModel.swift:42-103): server feed first,
     /// then playlists/trending/regional fallbacks.
-    private func loadShelves(_ index: Int, force: Bool) async {
+    private func loadShelves(_ index: Int, force: Bool, generation: Int) async {
         let platform = homes[index].platform
         let slots = platform.homeBlocks.map(\.slot)
         guard !slots.isEmpty else { return }
         let server = (try? await platform.homeFeed(refresh: force)) ?? [:]
-        guard homes.indices.contains(index) else { return }
+        guard isCurrent(index, platform, generation) else { return }
         for slot in slots {
             if let fresh = server[slot] { homes[index].contents[slot] = fresh }
         }
@@ -2476,11 +2529,12 @@ final class AlohaRecommendModel: ObservableObject {
                 }
             }
             for await (slot, fresh) in group {
-                guard homes.indices.contains(index) else { continue }
+                guard isCurrent(index, platform, generation) else { continue }
                 if let fresh { homes[index].contents[slot] = fresh }
                 else { homes[index].failedSlots.insert(slot) }
             }
         }
+        guard isCurrent(index, platform, generation) else { return }
         for content in homes[index].contents.values {
             if case .songs(let songs) = content { AlohaPluginSongRegistry.shared.remember(songs) }
         }
@@ -2516,21 +2570,26 @@ final class AlohaRecommendModel: ObservableObject {
         }
     }
 
-    private func loadRadars(_ index: Int) async {
+    private func loadRadars(_ index: Int, generation: Int) async {
         let platform = homes[index].platform
-        guard platform.isSignedIn, platform.descriptor.supports("radarPlaylists") else { return }
-        guard let radars = try? await platform.radarPlaylists(), homes.indices.contains(index) else { return }
-        homes[index].radars = radars
+        guard platform.isSignedIn, platform.descriptor.supports("radarPlaylists") else {
+            if isCurrent(index, platform, generation) { homes[index].radarsSettled = true }
+            return
+        }
+        let radars = try? await platform.radarPlaylists()
+        guard isCurrent(index, platform, generation) else { return }
+        if let radars { homes[index].radars = radars }
+        homes[index].radarsSettled = true
     }
 
-    private func loadCatalog(_ index: Int) async {
+    private func loadCatalog(_ index: Int, generation: Int) async {
         let platform = homes[index].platform
         async let albums = platform.descriptor.supports("newAlbums")
             ? try? await platform.newAlbums(limit: 30) : nil
         async let artists = platform.descriptor.supports("topArtists")
             ? try? await platform.topArtists(limit: 60) : nil
         let (freshAlbums, freshArtists) = await (albums, artists)
-        guard homes.indices.contains(index) else { return }
+        guard isCurrent(index, platform, generation) else { return }
         if let freshAlbums { homes[index].albums = freshAlbums }
         if let freshArtists { homes[index].artists = freshArtists }
     }
@@ -2803,13 +2862,27 @@ struct AlohaRecommendView: View {
         let detail: String
         let action: Action
         var tracks: [AlohaPluginSong] = []
+        /// AggregateFeatureSlot.placeholder
+        /// (AggregateHomeModel.swift:244-255): a place held
+        /// while its part of the row is still answering.
+        var isPlaceholder = false
     }
 
     private var features: [Feature] {
         let groups = model.homes.map { home -> [Feature] in
             let platform = home.platform
             var mixes: [Feature] = []
-            let dailyCover = home.daily.first?.coverURL
+            // Neither card has artwork of its own: the daily
+            // songs lend theirs, the continuous mix takes a
+            // different one, so the two never look alike
+            // (Coda seenCovers, AggregateHomeModel.swift:
+            // 328-336). Aloha took first/second song covers
+            // raw — repeated cover URLs made both cards wear
+            // the same cover.
+            var seenCovers = Set<String>()
+            let dailyCovers = home.daily.compactMap(\.coverURL)
+                .filter { seenCovers.insert($0.absoluteString).inserted }
+            let dailyCover = dailyCovers.first
             if !home.daily.isEmpty {
                 mixes.append(Feature(
                     id: "daily:\(home.id)", platform: platform, coverURL: dailyCover,
@@ -2824,7 +2897,7 @@ struct AlohaRecommendView: View {
                 }
                 mixes.append(Feature(
                     id: "fm:\(home.id)", platform: platform,
-                    coverURL: home.daily.dropFirst().first?.coverURL ?? dailyCover,
+                    coverURL: dailyCovers.dropFirst().first ?? dailyCover,
                     headline: headline, caption: L.string("coda.featured.continuous"),
                     detail: L.string("coda.featured.continuousDetail"), action: .mix))
             }
@@ -2856,10 +2929,44 @@ struct AlohaRecommendView: View {
                             ?? platform.descriptor.name,
                         action: .playlist(playlist))
             }
+            // AggregateFeatureSlot places (Coda
+            // AggregateHomeModel.swift:374-390): a daily
+            // placeholder while daily is still answering;
+            // radars come before playlists, so until they
+            // answer no cover has a settled place — cover
+            // places are placeholders, not playlist cards a
+            // radar then pushes out (the reshuffle Jack saw
+            // as mixed covers). Featured playlists still
+            // loading likewise hold their places.
+            let awaitsDaily = platform.isSignedIn
+                && platform.descriptor.supports("dailySongs")
+                && home.daily.isEmpty && !home.dailySettled
+            let awaitsRadars = platform.isSignedIn
+                && platform.descriptor.supports("radarPlaylists")
+                && home.radars.isEmpty && !home.radarsSettled
+            let featuredSlots = platform.homeBlocks
+                .filter { $0.layout == .playlists && $0.slot != "radios" }
+                .map(\.slot)
+            let awaitsFeaturedPlaylists = home.isLoading && featuredSlots.contains {
+                home.contents[$0] == nil && !home.failedSlots.contains($0)
+            }
+            func placeholder(_ id: String) -> Feature {
+                Feature(id: id, platform: platform, coverURL: nil,
+                        headline: "", caption: "", detail: "",
+                        action: .mix, isPlaceholder: true)
+            }
+            var mixSlots = mixes
+            if awaitsDaily { mixSlots.insert(placeholder("daily:\(home.id)"), at: 0) }
+            var coverSlots = awaitsRadars ? [] : covers
+            if awaitsRadars || awaitsFeaturedPlaylists {
+                for index in coverSlots.count..<max(coverSlots.count, 4) {
+                    coverSlots.append(placeholder("cover\(index):\(home.id)"))
+                }
+            }
             var result: [Feature] = []
-            for index in 0..<max(mixes.count, covers.count) {
-                if mixes.indices.contains(index) { result.append(mixes[index]) }
-                if covers.indices.contains(index) { result.append(covers[index]) }
+            for index in 0..<max(mixSlots.count, coverSlots.count) {
+                if mixSlots.indices.contains(index) { result.append(mixSlots[index]) }
+                if coverSlots.indices.contains(index) { result.append(coverSlots[index]) }
             }
             return result
         }
@@ -2900,7 +3007,18 @@ struct AlohaRecommendView: View {
                             }
                         }
                         ForEach(features) { feature in
-                            featureCard(feature)
+                            if feature.isPlaceholder {
+                                // SkeletonView Radius.cover=22
+                                // (AggregateHomeView.swift:
+                                // 103-108), theme-filled as
+                                // above.
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .fill(accent.opacity(0.16))
+                                    .frame(width: 250, height: 334)
+                                    .accessibilityElement(children: .ignore)
+                            } else {
+                                featureCard(feature)
+                            }
                         }
                     }
                     .padding(.horizontal, inset)
