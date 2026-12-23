@@ -4080,7 +4080,8 @@ struct AlohaMiniParkedButton: View {
             .frame(width: coverSize, height: coverSize)
             .clipShape(RoundedRectangle(cornerRadius: 10,
                                         style: .continuous))
-            .padding(6)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
             .modifier(AlohaParkedGlass())
             .contentShape(Capsule())
         }
@@ -4113,8 +4114,10 @@ struct AlohaCoverFlowMiniPlayer: View {
     /// on a phone, where there is no room).
     var showsInlineTransport = false
     private var showsTransport: Bool {
-        !presentation.isInline || showsInlineTransport
+        (!presentation.isInline || showsInlineTransport)
+            && abs(swipe.dragOffset) < 70
     }
+    @ObservedObject private var swipe = AlohaMiniSwipeState.shared
     @ObservedObject private var orientation = AlohaLandscapeState.shared
     /// Duo outer landscape only (Jack 2026-12-21):
     /// the three transport buttons' spacing tightens
@@ -4175,7 +4178,7 @@ struct AlohaCoverFlowMiniPlayer: View {
         }
         .padding(.horizontal, presentation.isInline ? 8 : 12)
         .padding(.vertical, presentation.isInline ? 3 : 6)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: presentation.drawsBackground ? .infinity : nil)
         .modifier(AlohaMiniGlass(draws: presentation.drawsBackground))
         // Shrink-to-mini target (Yingxia NowPlayingZoomSource):
         // every 沉浸 form — portrait capsule, landscape
@@ -4215,6 +4218,7 @@ struct AlohaCoverFlowMiniPlayer: View {
             .frame(width: presentation.isInline ? 30 : 40, height: presentation.isInline ? 30 : 40)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
+            if abs(swipe.dragOffset) < 130 {
             VStack(alignment: .leading, spacing: 1) {
                 Text(player.currentTrack?.title ?? L.string("coda.notPlaying"))
                     .font(.subheadline.weight(.semibold))
@@ -4234,6 +4238,7 @@ struct AlohaCoverFlowMiniPlayer: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(-1)
+            }
         }
         .contentShape(Rectangle())
         .frame(maxWidth: .infinity, alignment: .leading)
