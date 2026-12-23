@@ -6335,7 +6335,14 @@ struct PlayerBar: View {
         // `.contentShape(.rect)` + `onTapGesture` on the whole
         // strip — the buttons on it still take their own taps).
         .contentShape(.rect)
-        .onTapGesture { player.openNowPlaying() }
+        .onTapGesture {
+            // A sideways pull must not mistap into Now
+            // Playing on release (Jack 2026-12-22);
+            // plain tap still opens.
+            guard !AlohaMiniSwipeState.shared.shouldSuppressOpen
+            else { return }
+            player.openNowPlaying()
+        }
         // Jack 2026-12-22: sideways swipe shrinks the
         // strip to the parked capsule (AlohaMiniSwipe),
         // replacing Yingxia's swipe-changes-song

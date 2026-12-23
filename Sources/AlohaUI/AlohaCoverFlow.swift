@@ -2986,6 +2986,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 8).onEnded { value in
                 guard panel == nil,
+                      !AlohaMiniSwipeState.shared.shouldSuppressOpen,
                       value.translation.height < -24
                         || value.predictedEndTranslation.height < -60,
                       player.currentTrack != nil else { return }
@@ -3076,7 +3077,9 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         ZStack(alignment: .bottom) {
             HStack(spacing: 9) {
                 Button {
-                    guard player.currentTrack != nil else { return }
+                    guard player.currentTrack != nil,
+                          !AlohaMiniSwipeState.shared.shouldSuppressOpen
+                    else { return }
                     player.openNowPlaying()
                 } label: {
                     Group {
@@ -3128,7 +3131,9 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    guard player.currentTrack != nil else { return }
+                    guard player.currentTrack != nil,
+                          !AlohaMiniSwipeState.shared.shouldSuppressOpen
+                    else { return }
                     player.openNowPlaying()
                 }
                 // Coda moreMenuButton (PlayerBar.swift:
@@ -3855,6 +3860,35 @@ final class AlohaMiniSwipeState: ObservableObject {
     /// -1 parked leading, +1 parked trailing, nil full.
     @Published var collapsedSide: Int?
     @Published var dragOffset: CGFloat = 0
+    /// Jack 2026-12-22: pulling the bar sideways easily
+    /// mistapped into Now Playing — the tap recognizers
+    /// on the bar (summary button, classic strip tap,
+    /// swipe-up) fire on the same touch-up that ends
+    /// the drag. Once a horizontal drag passes a small
+    /// threshold, opening is suppressed for the rest of
+    /// the drag and briefly after release; a plain tap
+    /// (no drag past the threshold) still opens.
+    private var suppressOpenUntil = Date.distantPast
+    var shouldSuppressOpen: Bool { Date() < suppressOpenUntil }
+    func noteHorizontalDrag(_ translation: CGSize) {
+        guard abs(translation.width) > 18,
+              abs(translation.width) > abs(translation.height) * 1.2
+        else { return }
+        // Refreshed on every move, so it still covers
+        // the release even if the tap fires before the
+        // drag's onEnded; onEnded shortens it below.
+        suppressOpenUntil = Date().addingTimeInterval(5)
+    }
+    func noteHorizontalDragEnded(_ translation: CGSize) {
+        // Any release after a suppressed drag (even one
+        // dragged back under the threshold) keeps only
+        // the short post-release window.
+        guard shouldSuppressOpen else { return }
+        suppressOpenUntil = Date().addingTimeInterval(0.35)
+    }
+    func clearOpenSuppression() {
+        suppressOpenUntil = .distantPast
+    }
     private init() {}
 }
 
@@ -3948,6 +3982,7 @@ struct AlohaMiniSwipe: ViewModifier {
                 .offset(x: state.dragOffset * 0.35)
                 .frame(maxWidth: .infinity, alignment: alignment)
                 .onChange(of: orientation.isLandscape) { _ in
+                    state.clearOpenSuppression()
                     state.dragOffset = 0
                     containerWidth = 0
                 }
@@ -3962,12 +3997,14 @@ struct AlohaMiniSwipe: ViewModifier {
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 14)
                         .onChanged { value in
+                            state.noteHorizontalDrag(value.translation)
                             guard abs(value.translation.width)
                                     > abs(value.translation.height) * 1.2
                             else { return }
                             state.dragOffset = value.translation.width
                         }
                         .onEnded { value in
+                            state.noteHorizontalDragEnded(value.translation)
                             let width = value.translation.width
                             let predicted = value.predictedEndTranslation.width
                             withAnimation(.spring(response: 0.38,
@@ -4019,6 +4056,7 @@ struct AlohaMiniParkedButton: View {
     @ObservedObject private var state = AlohaMiniSwipeState.shared
     var body: some View {
         Button {
+            guard !state.shouldSuppressOpen else { return }
             withAnimation(.spring(response: 0.38,
                                   dampingFraction: 0.86)) {
                 state.collapsedSide = nil
@@ -4092,7 +4130,9 @@ struct AlohaCoverFlowMiniPlayer: View {
             // 358-374): the button is never disabled; idle
             // it simply opens nothing.
             Button {
-                guard player.currentTrack != nil else { return }
+                guard player.currentTrack != nil,
+                      !AlohaMiniSwipeState.shared.shouldSuppressOpen
+                else { return }
                 player.openNowPlaying()
             } label: { trackSummary }
                 .buttonStyle(.plain)
@@ -4151,7 +4191,9 @@ struct AlohaCoverFlowMiniPlayer: View {
             DragGesture(minimumDistance: 8).onEnded { value in
                 guard value.translation.height < -24
                         || value.predictedEndTranslation.height < -60,
-                      player.currentTrack != nil else { return }
+                      player.currentTrack != nil,
+                      !AlohaMiniSwipeState.shared.shouldSuppressOpen
+                else { return }
                 player.openNowPlaying()
             })
     }
