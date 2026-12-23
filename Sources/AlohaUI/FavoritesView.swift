@@ -47,6 +47,35 @@ struct LikedSongsView: View {
     private var immersive: Bool { miniBarStyle == .coda }
     /// The track offered to "Add to playlist" from a row's menu.
     @State private var addToPlaylistTrack: PlaylistTrack?
+    /// Merge (Jack 2026-12-22): every signed-in platform's
+    /// liked songs join the local ones on this page, like
+    /// the artists page — deduped by title+artists, local
+    /// first. A platform-only song's heart adds it locally;
+    /// unliking it on its platform stays there (no fake
+    /// mutation).
+    @State private var platformFavorites = AlohaPlatformFavorites()
+    @State private var loadingPlatforms = false
+    @State private var loadedOnce = false
+
+    private var mergedTracks: [PlaylistTrack] {
+        let localKeys = Set(viewModel.favorites.tracks.map {
+            AlohaPlatformFavoritesLoader.songKey(title: $0.title, artist: $0.artist)
+        })
+        return viewModel.favorites.tracks + platformFavorites.likedSongs
+            .filter {
+                !localKeys.contains(AlohaPlatformFavoritesLoader.songKey(
+                    title: $0.song.title, artist: $0.song.artists))
+            }
+            .map(\.song.playlistTrack)
+    }
+    private func isPlatformLiked(_ track: PlaylistTrack) -> Bool {
+        let key = AlohaPlatformFavoritesLoader.songKey(
+            title: track.title, artist: track.artist)
+        return platformFavorites.likedSongs.contains {
+            AlohaPlatformFavoritesLoader.songKey(
+                title: $0.song.title, artist: $0.song.artists) == key
+        }
+    }
 
     /// Liked songs matching the search field. Yingxia
     /// `MusicTrack.matches` (`MusicModels.swift:86-92`): every
@@ -57,8 +86,8 @@ struct LikedSongsView: View {
         // 沉浸 sort first (Coda orderedTracks), then the
         // search narrows the rows.
         let ordered = immersive
-            ? sortOrder.sorted(viewModel.favorites.tracks)
-            : viewModel.favorites.tracks
+            ? sortOrder.sorted(mergedTracks)
+            : mergedTracks
         let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return ordered }
         let words = SourcedSearch.normalize(text).split(separator: " ").map(String.init)
@@ -99,7 +128,7 @@ struct LikedSongsView: View {
             // all disabled while the shown list is empty.
                 if immersive {
                     AlohaCodaCollectionHeader(
-                        coverURL: viewModel.favorites.tracks.first?.coverURL,
+                        coverURL: mergedTracks.first?.coverURL,
                         title: L.string("home.likedSongs"),
                         subtitle: "",
                         metadata: String(format: L.string("coda.songCount"), filteredTracks.count),
@@ -137,7 +166,7 @@ struct LikedSongsView: View {
                             Label(L.string(downloadMenuState.labelKey),
                                   menuIcon: downloadMenuState.icon)
                         }
-                        .disabled(viewModel.favorites.tracks.isEmpty)
+                        .disabled(mergedTracks.isEmpty)
                     }
                     .padding(.bottom, 12)
                 } else {
@@ -190,8 +219,13 @@ struct LikedSongsView: View {
                 .padding(.bottom, 20)
                 }
 
-            if viewModel.favorites.tracks.isEmpty {
+            if mergedTracks.isEmpty {
+                if loadingPlatforms || !loadedOnce {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 300)
+                } else {
                     emptyState(symbol: "heart", title: L.string("favorites.noSongs"), message: L.string("favorites.noSongsMessage"), settings: viewModel.settingsStore.settings)
+                }
             } else if filteredTracks.isEmpty {
                     emptyState(symbol: "magnifyingglass", title: L.string("favorites.noMatchingSongs"), message: nil, settings: viewModel.settingsStore.settings)
             } else {
@@ -223,10 +257,18 @@ struct LikedSongsView: View {
                                     // Add to Playlist, View Artist,
                                     // View Album, then Download after a
                                     // divider.
-                                    Button(role: .destructive) {
-                                        Task { await viewModel.toggleLike(track: track) }
-                                    } label: {
-                                        Label(L.string("favorites.unlike"), menuIcon: "heart.slash")
+                                    if viewModel.isLikedSync(track: track) {
+                                        Button(role: .destructive) {
+                                            Task { await viewModel.toggleLike(track: track) }
+                                        } label: {
+                                            Label(L.string("favorites.unlike"), menuIcon: "heart.slash")
+                                        }
+                                    } else {
+                                        Button {
+                                            Task { await viewModel.toggleLike(track: track) }
+                                        } label: {
+                                            Label(L.string("favorites.like"), menuIcon: "heart")
+                                        }
                                     }
                                     Button {
                                         viewModel.player.playNext(track: track)
@@ -272,9 +314,9 @@ struct LikedSongsView: View {
                             Button {
                                 Task { await viewModel.toggleLike(track: track) }
                             } label: {
-                                Image(systemName: viewModel.isLikedSync(track: track) ? "heart.fill" : "heart")
+                                Image(systemName: (viewModel.isLikedSync(track: track) || isPlatformLiked(track)) ? "heart.fill" : "heart")
                                     .font(.title3)
-                                    .foregroundStyle(viewModel.isLikedSync(track: track) ? viewModel.settingsStore.settings.themeAccent : .secondary)
+                                    .foregroundStyle((viewModel.isLikedSync(track: track) || isPlatformLiked(track)) ? viewModel.settingsStore.settings.themeAccent : .secondary)
                             }
                             .buttonStyle(.plain)
                             .fixedSize()
@@ -308,7 +350,7 @@ struct LikedSongsView: View {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
         .modifier(AlohaDetailArtworkBackground(
-            artworkURL: viewModel.favorites.tracks.first?.coverURL, enabled: immersive))
+            artworkURL: mergedTracks.first?.coverURL, enabled: immersive))
         .modifier(LikedSearchGate(active: !immersive, query: $filter))
         .alohaPhoneCoverFlow(
             title: L.string("home.likedSongs"),
@@ -342,9 +384,18 @@ struct LikedSongsView: View {
                    role: .destructive) { removeDownloads() }
             Button(L.string("home.renameCancel"), role: .cancel) {}
         }
-        .task {
+        .refreshable { await loadPlatforms() }
+        .task(id: AlohaPlatformFavoritesLoader.taskID) {
             await viewModel.reloadFavorites()
+            await loadPlatforms()
         }
+    }
+
+    private func loadPlatforms() async {
+        loadingPlatforms = true
+        platformFavorites = await AlohaPlatformFavoritesLoader.load()
+        loadingPlatforms = false
+        loadedOnce = true
     }
 
     /// Play the filtered liked songs from an index (an ephemeral
@@ -354,13 +405,13 @@ struct LikedSongsView: View {
     /// reaches the queue; classic queues the filtered list.
     private var isThisListQueue: Bool {
         viewModel.player.isCurrentQueue(
-            trackIDs: sortOrder.sorted(viewModel.favorites.tracks).map(\.videoId))
+            trackIDs: sortOrder.sorted(mergedTracks).map(\.videoId))
     }
 
     private func playFiltered(from index: Int) {
         guard filteredTracks.indices.contains(index) else { return }
         let queue = immersive
-            ? sortOrder.sorted(viewModel.favorites.tracks)
+            ? sortOrder.sorted(mergedTracks)
             : filteredTracks
         let start = immersive
             ? (queue.firstIndex(where: { $0.id == filteredTracks[index].id }) ?? 0)
@@ -381,7 +432,7 @@ struct LikedSongsView: View {
     /// PlaylistDetailView.swift:385-386), not the filter.
     private var downloadMenuState: AlohaCollectionDownloadState {
         AlohaCollectionDownloadState.state(
-            tracks: viewModel.favorites.tracks, isSaved: isSaved,
+            tracks: mergedTracks, isSaved: isSaved,
             queue: viewModel.player.downloadQueue,
             removal: .removePlaylist)
     }
@@ -397,7 +448,7 @@ struct LikedSongsView: View {
     private func downloadMenuAction() {
         switch downloadMenuState {
         case .downloadAll, .resume:
-            let tracks = viewModel.favorites.tracks
+            let tracks = mergedTracks
             Task {
                 for track in tracks where !isSaved(track) {
                     await viewModel.player.download(track: track)
@@ -405,14 +456,14 @@ struct LikedSongsView: View {
             }
         case .stop:
             viewModel.player.downloadQueue?
-                .remove(viewModel.favorites.tracks.map(\.videoId))
+                .remove(mergedTracks.map(\.videoId))
         case .removeAlbum, .removePlaylist:
             confirmsRemoveDownloads = true
         }
     }
 
     private func removeDownloads() {
-        let ids = viewModel.favorites.tracks.map(\.videoId)
+        let ids = mergedTracks.map(\.videoId)
         viewModel.player.downloadQueue?.remove(ids)
         for trackID in ids {
             if let saved = downloadsStore.tracks
@@ -428,7 +479,7 @@ struct LikedSongsView: View {
     /// `MusicQueue.shuffled(tracks)` (`MusicQueue.swift:22-26`).
     private func playShuffledFiltered() {
         let list = immersive
-            ? sortOrder.sorted(viewModel.favorites.tracks)
+            ? sortOrder.sorted(mergedTracks)
             : filteredTracks
         guard !list.isEmpty else { return }
         let playlist = SavedPlaylist(
@@ -484,6 +535,41 @@ struct LikedCollectionsView: View {
     /// Yingxia's single hand-drawn chevron remains. Same pattern as
     /// `appleAlbumDestination` in `MusicSearchView`.
     @State private var selectedCollection: MusicCollection?
+    /// Merge (Jack 2026-12-22): signed-in platforms' saved
+    /// albums and subscribed playlists join the local
+    /// liked collections, deduped by title+artist / title;
+    /// a platform card opens that platform's page (Coda
+    /// CollectionsView openDestination, :199-245).
+    @State private var platformFavorites = AlohaPlatformFavorites()
+    @State private var loadingPlatforms = false
+    @State private var loadedOnce = false
+    @State private var selectedPlatformAlbum: AlohaCollectedAlbum?
+    @State private var selectedPlatformPlaylist: AlohaLibraryEntry?
+
+    private var platformAlbums: [AlohaCollectedAlbum] {
+        let localKeys = Set(viewModel.favorites.collections
+            .filter { $0.kind == .album }.map {
+                AlohaPlatformFavoritesLoader.songKey(title: $0.title, artist: $0.subtitle)
+            })
+        return platformFavorites.albums.filter {
+            !localKeys.contains(AlohaPlatformFavoritesLoader.songKey(
+                title: $0.shown.title, artist: $0.shown.artistName))
+        }
+    }
+    private var platformPlaylists: [AlohaLibraryEntry] {
+        let localKeys = Set(viewModel.favorites.collections
+            .filter { $0.kind == .playlist }.map {
+                AlohaPlatformFavoritesLoader.titleKey($0.title)
+            })
+        return platformFavorites.subscribedPlaylists.filter {
+            !localKeys.contains(
+                AlohaPlatformFavoritesLoader.titleKey($0.playlist.title))
+        }
+    }
+    private var isEmptyMerged: Bool {
+        viewModel.favorites.collections.isEmpty
+            && platformAlbums.isEmpty && platformPlaylists.isEmpty
+    }
 
     /// Yingxia `MusicCollectionRow.details()` (`MusicView.swift:863`):
     /// subtitle · "%lld songs" · year · platform, joined " · ".
@@ -502,11 +588,103 @@ struct LikedCollectionsView: View {
         return parts.joined(separator: " · ")
     }
 
+    /// A platform saved album / subscribed playlist card,
+    /// the local grid card's shape.
+    private func platformCard(coverURL: URL?, title: String, details: String,
+                              trackCount: Int?, symbol: String,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        GeometryReader { proxy in
+                            if let coverURL {
+                                CachedCoverImage(url: coverURL) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Color.secondary.opacity(0.2)
+                                }
+                                .frame(width: proxy.size.width, height: proxy.size.width)
+                                .clipped()
+                            } else {
+                                Image(systemName: symbol)
+                                    .font(.title)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: proxy.size.width, height: proxy.size.width)
+                                    .background(Color.secondary.opacity(0.2))
+                            }
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+                    .overlay(alignment: .topLeading) {
+                        if let trackCount {
+                            HStack(spacing: 4) {
+                                Image(systemName: "play.circle")
+                                Text(String(format: L.string("coda.library.trackBadge"), trackCount))
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.45), in: Capsule())
+                            .padding(8)
+                        }
+                    }
+                Text(AlohaContentText.display(title))
+                    .font(.body.weight(.medium))
+                    .lineLimit(2, reservesSpace: true)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(details)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var failureRows: some View {
+        ForEach(platformFavorites.failures, id: \.platform.provider) { failure in
+            HStack(spacing: 8) {
+                AlohaPlatformMark(provider: failure.platform.provider,
+                                  glyph: failure.platform.descriptor.glyph,
+                                  shortName: failure.platform.descriptor.shortName,
+                                  name: failure.platform.descriptor.name, size: 20)
+                    .foregroundStyle(.secondary)
+                Text(failure.message).lineLimit(2).foregroundStyle(.secondary)
+                Button(L.string("coda.retry")) {
+                    Task { await loadPlatforms() }
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+        }
+    }
+
     var body: some View {
         ScrollView {
-            if viewModel.favorites.collections.isEmpty {
-                emptyState(symbol: "heart", title: L.string("favorites.noCollections"), message: L.string("favorites.noCollectionsMessage"), settings: viewModel.settingsStore.settings)
-                    .padding(.top, 40)
+            if isEmptyMerged {
+                if loadingPlatforms || !loadedOnce {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 300)
+                } else {
+                    emptyState(symbol: "heart", title: L.string("favorites.noCollections"), message: L.string("favorites.noCollectionsMessage"), settings: viewModel.settingsStore.settings)
+                        .padding(.top, 40)
+                }
             } else {
                 // Grid, same Coda `CardGrid` as My Playlists
                 // (`Cards.swift:151-165`, content inset 20):
@@ -616,11 +794,44 @@ struct LikedCollectionsView: View {
                             }
                         }
                     }
+                    ForEach(platformAlbums) { item in
+                        platformCard(
+                            coverURL: item.shown.coverURL
+                                ?? item.hits.compactMap(\.album.coverURL).first,
+                            title: item.shown.title,
+                            details: [item.shown.artistName,
+                                      item.shown.trackCount.map {
+                                          String(format: L.string("home.tracksCount"), $0)
+                                      },
+                                      item.hits[0].platform.descriptor.name]
+                                .compactMap { $0 }.filter { !$0.isEmpty }
+                                .joined(separator: " · "),
+                            trackCount: item.shown.trackCount,
+                            symbol: "square.stack") {
+                            selectedPlatformAlbum = item
+                        }
+                    }
+                    ForEach(platformPlaylists) { entry in
+                        platformCard(
+                            coverURL: entry.playlist.coverURL,
+                            title: entry.playlist.title,
+                            details: [entry.playlist.trackCount > 0
+                                        ? String(format: L.string("home.tracksCount"),
+                                                 entry.playlist.trackCount) : nil,
+                                      entry.platform.descriptor.name]
+                                .compactMap { $0 }.joined(separator: " · "),
+                            trackCount: entry.playlist.trackCount > 0
+                                ? entry.playlist.trackCount : nil,
+                            symbol: "music.note.list") {
+                            selectedPlatformPlaylist = entry
+                        }
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
             }
+            failureRows
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
@@ -630,19 +841,23 @@ struct LikedCollectionsView: View {
                 AlohaCoverFlowItem(id: collection.id, coverURL: collection.artworkURL,
                                    title: collection.title,
                                    subtitle: detailsText(collection))
+            } + platformAlbums.map { item in
+                AlohaCoverFlowItem(id: "platform-album:" + item.id,
+                                   coverURL: item.shown.coverURL,
+                                   title: item.shown.title,
+                                   subtitle: item.shown.artistName)
+            } + platformPlaylists.map { entry in
+                AlohaCoverFlowItem(id: "platform-playlist:" + entry.id,
+                                   coverURL: entry.playlist.coverURL,
+                                   title: entry.playlist.title,
+                                   subtitle: entry.platform.descriptor.name)
             },
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: .collections,
             isDetail: true, allowsEmpty: true,
-            onPlay: { index in
-                guard viewModel.favorites.collections.indices.contains(index) else { return }
-                selectedCollection = viewModel.favorites.collections[index]
-            },
-            onOpen: { index in
-                guard viewModel.favorites.collections.indices.contains(index) else { return }
-                selectedCollection = viewModel.favorites.collections[index]
-            })
+            onPlay: { openCoverFlow(at: $0) },
+            onOpen: { openCoverFlow(at: $0) })
         .navigationTitle(L.string("home.likedCollections"))
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
@@ -655,9 +870,52 @@ struct LikedCollectionsView: View {
                 MusicCollectionView(collection: collection, viewModel: viewModel)
             }
         }
-        .task {
-            await viewModel.reloadFavorites()
+        .navigationDestination(isPresented: Binding(
+            get: { selectedPlatformAlbum != nil },
+            set: { if !$0 { selectedPlatformAlbum = nil } }
+        )) {
+            if let item = selectedPlatformAlbum {
+                AlohaPluginAlbumView(album: item.hits[0].album,
+                                     platform: item.hits[0].platform,
+                                     viewModel: viewModel, current: .collections)
+            }
         }
+        .navigationDestination(isPresented: Binding(
+            get: { selectedPlatformPlaylist != nil },
+            set: { if !$0 { selectedPlatformPlaylist = nil } }
+        )) {
+            if let entry = selectedPlatformPlaylist {
+                AlohaPluginPlaylistView(playlist: entry.playlist,
+                                        platform: entry.platform,
+                                        viewModel: viewModel, current: .collections)
+            }
+        }
+        .refreshable { await loadPlatforms() }
+        .task(id: AlohaPlatformFavoritesLoader.taskID) {
+            await viewModel.reloadFavorites()
+            await loadPlatforms()
+        }
+    }
+
+    private func openCoverFlow(at index: Int) {
+        let local = viewModel.favorites.collections
+        if local.indices.contains(index) {
+            selectedCollection = local[index]
+        } else if platformAlbums.indices.contains(index - local.count) {
+            selectedPlatformAlbum = platformAlbums[index - local.count]
+        } else {
+            let rest = index - local.count - platformAlbums.count
+            if platformPlaylists.indices.contains(rest) {
+                selectedPlatformPlaylist = platformPlaylists[rest]
+            }
+        }
+    }
+
+    private func loadPlatforms() async {
+        loadingPlatforms = true
+        platformFavorites = await AlohaPlatformFavoritesLoader.load()
+        loadingPlatforms = false
+        loadedOnce = true
     }
 }
 

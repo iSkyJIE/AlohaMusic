@@ -86,6 +86,21 @@ extension AlohaScriptPlatform {
         return AlohaPluginModels.artists(
             try await call("library@1", "getFollowedArtists"), provider: provider)
     }
+    /// The liked-songs list among the account's playlists
+    /// (Coda `isLikedSongsList`, Models.swift:112; the
+    /// plugin flag rides in data, PluginModels.swift:61).
+    static func isLikedPlaylist(_ playlist: AlohaPluginPlaylist) -> Bool {
+        playlist.title.contains("喜欢")
+            || playlist.data[AlohaPluginModels.likedKey]?.bool == true
+    }
+    /// `likedSongs(among:)` (PlatformCapabilities.swift:
+    /// 44-49): the contents of the 「我喜欢」 playlist.
+    func likedSongs(among playlists: [AlohaPluginPlaylist]) async throws -> [AlohaPluginSong] {
+        guard let liked = playlists.first(where: Self.isLikedPlaylist) else { return [] }
+        let songs = try await playlistSongs(liked)
+        AlohaPluginSongRegistry.shared.remember(songs)
+        return songs
+    }
     /// `cloudTracks()` (:772): items[].song.
     func cloudSongs() async throws -> [AlohaPluginSong] {
         let value = try await call("coda.cloud@1", "getCloudTracks")
@@ -118,7 +133,7 @@ private enum AlohaLibraryLayout: String, CaseIterable, Identifiable {
     var symbol: String { self == .merged ? "square.grid.2x2" : "rectangle.grid.1x2" }
 }
 
-private struct AlohaLibraryEntry: Identifiable, Hashable {
+struct AlohaLibraryEntry: Identifiable, Hashable {
     let playlist: AlohaPluginPlaylist
     let platform: AlohaScriptPlatform
     var id: String { platform.provider + ":" + playlist.id }
@@ -126,9 +141,7 @@ private struct AlohaLibraryEntry: Identifiable, Hashable {
     /// the platform is a class, so equality/hash use `id`.
     static func == (lhs: AlohaLibraryEntry, rhs: AlohaLibraryEntry) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
-    var isLiked: Bool {
-        playlist.title.contains("喜欢") || playlist.data[AlohaPluginModels.likedKey]?.bool == true
-    }
+    var isLiked: Bool { AlohaScriptPlatform.isLikedPlaylist(playlist) }
     var isOwn: Bool { playlist.isOwned == true }
 }
 
@@ -136,7 +149,7 @@ private struct AlohaLibraryEntry: Identifiable, Hashable {
 /// (Coda `CollectedItem`, AggregateCollections.swift:5-70):
 /// the version that stands for the group leads (first with
 /// a cover), the rest follow in platform order.
-private struct AlohaCollectedAlbum: Identifiable {
+struct AlohaCollectedAlbum: Identifiable {
     var hits: [(album: AlohaPluginAlbum, platform: AlohaScriptPlatform)]
     var id: String { hits[0].platform.provider + ":" + hits[0].album.id }
     var shown: AlohaPluginAlbum { hits[0].album }
@@ -154,6 +167,11 @@ private struct AlohaCollectedArtist: Identifiable {
 @MainActor
 private final class AlohaLibraryModel: ObservableObject {
     @Published var playlists: [String: [AlohaPluginPlaylist]] = [:]
+    /// Every signed-in platform's liked songs, merged and
+    /// deduped across platforms (Jack 2026-12-22: the
+    /// 收藏 cards merge platform favorites like the
+    /// artists card already did).
+    @Published var likedSongs: [(song: AlohaPluginSong, platform: AlohaScriptPlatform)] = []
     @Published var albums: [AlohaCollectedAlbum] = []
     @Published var artists: [AlohaCollectedArtist] = []
     @Published var errors: [String: String] = [:]
@@ -163,6 +181,8 @@ private final class AlohaLibraryModel: ObservableObject {
     @Published var loadingCollections: Set<String> = []
     @Published private(set) var hasLoadedCollections = false
 
+    private var likedSongsBy: [String: [(AlohaPluginSong, AlohaScriptPlatform)]] = [:]
+    private var likedLoaded: Set<String> = []
     private var albumsBy: [String: [(AlohaPluginAlbum, AlohaScriptPlatform)]] = [:]
     private var artistsBy: [String: [(AlohaPluginArtist, AlohaScriptPlatform)]] = [:]
     private var collectionErrorBy: [String: String] = [:]
@@ -236,6 +256,8 @@ private final class AlohaLibraryModel: ObservableObject {
 
     private func clear(_ provider: String) {
         playlists[provider] = nil
+        likedSongsBy[provider] = nil
+        likedLoaded.remove(provider)
         errors[provider] = nil
         albumsBy[provider] = nil
         artistsBy[provider] = nil
@@ -258,6 +280,22 @@ private final class AlohaLibraryModel: ObservableObject {
                 errors[platform.provider] = nil
             } catch { errors[platform.provider] = error.localizedDescription }
             loading.remove(platform.provider)
+        }
+        if let lists = playlists[platform.provider],
+           force || !likedLoaded.contains(platform.provider) {
+            do {
+                likedSongsBy[platform.provider] =
+                    try await platform.likedSongs(among: lists).map { ($0, platform) }
+                likedLoaded.insert(platform.provider)
+            } catch {
+                // Keep whatever was there; the playlists
+                // error line already says the platform
+                // failed, and a retry comes with refresh.
+                if likedSongsBy[platform.provider] == nil {
+                    likedSongsBy[platform.provider] = []
+                }
+            }
+            rebuild()
         }
         await loadCollections(platform, force: force)
     }
@@ -296,7 +334,35 @@ private final class AlohaLibraryModel: ObservableObject {
         rebuild()
     }
 
+    /// Own playlists of every signed-in platform (the
+    /// liked list excluded — it is 我喜欢的歌曲), in
+    /// platform order (Coda AggregateMode.playlists(of:)
+    /// :271-276 created tier).
+    var ownPlaylists: [AlohaLibraryEntry] {
+        order.flatMap { provider in
+            (playlists[provider] ?? []).compactMap { playlist in
+                guard playlist.isOwned == true,
+                      !AlohaScriptPlatform.isLikedPlaylist(playlist),
+                      let platform = platformsByID[provider] else { return nil }
+                return AlohaLibraryEntry(playlist: playlist, platform: platform)
+            }
+        }
+    }
+    /// Subscribed (saved) playlists, liked list excluded
+    /// (Coda saved tier, AggregateMode.swift:275).
+    var subscribedPlaylists: [AlohaLibraryEntry] {
+        order.flatMap { provider in
+            (playlists[provider] ?? []).compactMap { playlist in
+                guard playlist.isSubscribed == true,
+                      !AlohaScriptPlatform.isLikedPlaylist(playlist),
+                      let platform = platformsByID[provider] else { return nil }
+                return AlohaLibraryEntry(playlist: playlist, platform: platform)
+            }
+        }
+    }
+
     private func rebuild() {
+        likedSongs = Self.mergeLikedSongs(order.compactMap { likedSongsBy[$0] })
         albums = Self.mergeAlbums(order.compactMap { albumsBy[$0] }, order: order)
         artists = Self.mergeArtists(order.compactMap { artistsBy[$0] }, order: order)
         collectionErrors = order.compactMap { provider in
@@ -306,12 +372,34 @@ private final class AlohaLibraryModel: ObservableObject {
         }
     }
 
+    /// Liked songs merged rank side-by-side like the
+    /// collections merge; the same title+artists on
+    /// another platform is the same song, first wins.
+    static func mergeLikedSongs(
+        _ sources: [[(AlohaPluginSong, AlohaScriptPlatform)]]
+    ) -> [(song: AlohaPluginSong, platform: AlohaScriptPlatform)] {
+        var merged: [(song: AlohaPluginSong, platform: AlohaScriptPlatform)] = []
+        var seen: Set<String> = []
+        for rank in 0..<(sources.map(\.count).max() ?? 0) {
+            for source in sources where rank < source.count {
+                let (song, platform) = source[rank]
+                guard seen.insert(platform.provider + ":" + song.id).inserted else { continue }
+                let key = normalize(song.title) + "|" + normalize(song.artists)
+                guard !merged.contains(where: {
+                    normalize($0.song.title) + "|" + normalize($0.song.artists) == key
+                }) else { continue }
+                merged.append((song, platform))
+            }
+        }
+        return merged
+    }
+
     /// CollectedItem.merge (:18-61): the platforms' lists
     /// are taken side by side by rank (each lists its
     /// latest save first), same title+artist groups merge,
     /// a platform's second namesake stays its own release,
     /// the shown version prefers a cover.
-    private static func mergeAlbums(
+    static func mergeAlbums(
         _ sources: [[(AlohaPluginAlbum, AlohaScriptPlatform)]], order: [String]
     ) -> [AlohaCollectedAlbum] {
         var groups: [[(album: AlohaPluginAlbum, platform: AlohaScriptPlatform)]] = []
@@ -385,10 +473,131 @@ private final class AlohaLibraryModel: ObservableObject {
         return [lead] + others
     }
 
-    private static func normalize(_ text: String) -> String {
+    static func normalize(_ text: String) -> String {
         text.lowercased().unicodeScalars
             .filter { CharacterSet.alphanumerics.contains($0) }
             .map(String.init).joined()
+    }
+}
+
+
+// MARK: - Platform favorites snapshot (Jack 2026-12-22)
+
+/// One load of every signed-in platform's favorites for
+/// the three liked pages, the same side-by-side shape
+/// MusicLikedArtistsView loads followed artists with
+/// (AggregateCollections.swift:103-114): liked songs
+/// (the 「我喜欢」 list contents, PlatformCapabilities
+/// .swift:44-49), saved albums merged across platforms
+/// (AggregateCollections.swift:20-56), own and
+/// subscribed playlists (AggregateMode.swift:271-276).
+/// A platform that serves none of it, or is signed out,
+/// contributes nothing — no invented data. Failures
+/// keep the other platforms and say so (auth-required
+/// verbatim, else the generic hint).
+struct AlohaPlatformFavorites {
+    var likedSongs: [(song: AlohaPluginSong, platform: AlohaScriptPlatform)] = []
+    var albums: [AlohaCollectedAlbum] = []
+    var ownPlaylists: [AlohaLibraryEntry] = []
+    var subscribedPlaylists: [AlohaLibraryEntry] = []
+    var failures: [(platform: AlohaScriptPlatform, message: String)] = []
+}
+
+@MainActor
+enum AlohaPlatformFavoritesLoader {
+    static var platforms: [AlohaScriptPlatform] {
+        AlohaPluginManager.shared.browsingPlatforms.filter(\.isSignedIn)
+    }
+    static var taskID: String {
+        platforms.map { "\($0.provider):\($0.activeUserID)" }.joined(separator: "|")
+    }
+
+    static func load() async -> AlohaPlatformFavorites {
+        let platforms = platforms
+        var result = AlohaPlatformFavorites()
+        var likedBy: [String: [(AlohaPluginSong, AlohaScriptPlatform)]] = [:]
+        var albumsBy: [String: [(AlohaPluginAlbum, AlohaScriptPlatform)]] = [:]
+        await withTaskGroup(of: (String, AlohaPlatformFavorites, String?).self) { group in
+            for platform in platforms {
+                group.addTask {
+                    var one = AlohaPlatformFavorites()
+                    var failure: Error?
+                    if platform.has("library@1", "getUserPlaylists") {
+                        do {
+                            let lists = try await platform.userPlaylists()
+                            one.ownPlaylists = lists.compactMap { playlist in
+                                guard playlist.isOwned == true,
+                                      !AlohaScriptPlatform.isLikedPlaylist(playlist)
+                                else { return nil }
+                                return AlohaLibraryEntry(playlist: playlist, platform: platform)
+                            }
+                            one.subscribedPlaylists = lists.compactMap { playlist in
+                                guard playlist.isSubscribed == true,
+                                      !AlohaScriptPlatform.isLikedPlaylist(playlist)
+                                else { return nil }
+                                return AlohaLibraryEntry(playlist: playlist, platform: platform)
+                            }
+                            one.likedSongs = try await platform.likedSongs(among: lists)
+                                .map { ($0, platform) }
+                        } catch { failure = error }
+                    }
+                    if platform.has("library@1", "getUserAlbums") {
+                        do {
+                            let albums = try await platform.userAlbums()
+                            one.albums = albums.map {
+                                AlohaCollectedAlbum(hits: [(album: $0, platform: platform)])
+                            }
+                        } catch { failure = failure ?? error }
+                    }
+                    let message = failure.map { error in
+                        (error as? AlohaPluginError)?.code == "auth-required"
+                            ? error.localizedDescription
+                            : L.string("coda.library.collectionsFailed")
+                    }
+                    return (platform.provider, one, message)
+                }
+            }
+            for await (provider, one, message) in group {
+                likedBy[provider] = one.likedSongs
+                albumsBy[provider] = one.albums.map { ($0.shown, $0.hits[0].platform) }
+                result.ownPlaylists += one.ownPlaylists
+                result.subscribedPlaylists += one.subscribedPlaylists
+                if let message,
+                   let platform = platforms.first(where: { $0.provider == provider }) {
+                    result.failures.append((platform, message))
+                }
+            }
+        }
+        let order = platforms.map(\.provider)
+        result.likedSongs = AlohaLibraryModel.mergeLikedSongs(
+            order.compactMap { likedBy[$0] })
+        result.albums = AlohaLibraryModel.mergeAlbums(
+            order.compactMap { albumsBy[$0] }, order: order)
+        // Platform order, not answer order.
+        result.ownPlaylists.sort {
+            (order.firstIndex(of: $0.platform.provider) ?? 0)
+                < (order.firstIndex(of: $1.platform.provider) ?? 0)
+        }
+        result.subscribedPlaylists.sort {
+            (order.firstIndex(of: $0.platform.provider) ?? 0)
+                < (order.firstIndex(of: $1.platform.provider) ?? 0)
+        }
+        result.failures.sort {
+            (order.firstIndex(of: $0.platform.provider) ?? 0)
+                < (order.firstIndex(of: $1.platform.provider) ?? 0)
+        }
+        return result
+    }
+
+    /// Dedup keys shared by the cards and the pages: the
+    /// collections merge identity (normalized title +
+    /// artist), a playlist by normalized title.
+    static func songKey(title: String, artist: String?) -> String {
+        AlohaLibraryModel.normalize(title) + "|"
+            + AlohaLibraryModel.normalize(artist ?? "")
+    }
+    static func titleKey(_ title: String) -> String {
+        AlohaLibraryModel.normalize(title)
     }
 }
 
@@ -2111,6 +2320,49 @@ private struct AlohaCollectionsPage: View {
         return model.artists.count
             + viewModel.favorites.artists.filter { !platformKeys.contains($0.id) }.count
     }
+    /// The other three cards merge the same way (Jack
+    /// 2026-12-22): local favorites plus every signed-in
+    /// platform's, deduped by the collections identity —
+    /// a song/album the platform also holds is one, a
+    /// playlist with a local namesake is one.
+    private var mergedLikedSongCount: Int {
+        let localKeys = Set(viewModel.favorites.tracks.map {
+            AlohaPlatformFavoritesLoader.songKey(title: $0.title, artist: $0.artist)
+        })
+        return viewModel.favorites.tracks.count + model.likedSongs.filter {
+            !localKeys.contains(AlohaPlatformFavoritesLoader.songKey(
+                title: $0.song.title, artist: $0.song.artists))
+        }.count
+    }
+    private var mergedCollectionCount: Int {
+        let localAlbumKeys = Set(viewModel.favorites.collections
+            .filter { $0.kind == .album }.map {
+                AlohaPlatformFavoritesLoader.songKey(title: $0.title, artist: $0.subtitle)
+            })
+        let localPlaylistKeys = Set(viewModel.favorites.collections
+            .filter { $0.kind == .playlist }.map {
+                AlohaPlatformFavoritesLoader.titleKey($0.title)
+            })
+        return viewModel.favorites.collections.count
+            + model.albums.filter {
+                !localAlbumKeys.contains(AlohaPlatformFavoritesLoader.songKey(
+                    title: $0.shown.title, artist: $0.shown.artistName))
+            }.count
+            + model.subscribedPlaylists.filter {
+                !localPlaylistKeys.contains(
+                    AlohaPlatformFavoritesLoader.titleKey($0.playlist.title))
+            }.count
+    }
+    private var mergedMyPlaylistCount: Int {
+        let localKeys = Set(viewModel.playlists.flatMap {
+            [AlohaPlatformFavoritesLoader.titleKey($0.title),
+             AlohaPlatformFavoritesLoader.titleKey($0.displayTitle)]
+        })
+        return viewModel.playlists.count + model.ownPlaylists.filter {
+            !localKeys.contains(
+                AlohaPlatformFavoritesLoader.titleKey($0.playlist.title))
+        }.count
+    }
     private func isLocallyLiked(_ item: AlohaCollectedArtist) -> Bool {
         viewModel.favorites.artists.contains { $0.id == MusicLikedArtist.key(item.shown.name) }
     }
@@ -2221,22 +2473,26 @@ private struct AlohaCollectionsPage: View {
         [
             AlohaCoverFlowItem(
                 id: "aloha-liked-songs",
-                coverURL: viewModel.favorites.tracks.first?.coverURL,
+                coverURL: viewModel.favorites.tracks.first?.coverURL
+                    ?? model.likedSongs.first?.song.coverURL,
                 title: L.string("home.likedSongs"),
                 subtitle: String(format: L.string("home.likedSongsCount"),
-                                 viewModel.favorites.tracks.count)),
+                                 mergedLikedSongCount)),
             AlohaCoverFlowItem(
                 id: "aloha-liked-collections",
-                coverURL: viewModel.favorites.collections.first?.artworkURL,
+                coverURL: viewModel.favorites.collections.first?.artworkURL
+                    ?? model.albums.first?.shown.coverURL
+                    ?? model.subscribedPlaylists.first?.playlist.coverURL,
                 title: L.string("home.likedCollections"),
                 subtitle: String(format: L.string("home.likedCollectionsCount"),
-                                 viewModel.favorites.collections.count)),
+                                 mergedCollectionCount)),
             AlohaCoverFlowItem(
                 id: "aloha-my-playlists",
-                coverURL: viewModel.playlists.first?.tracks.first?.coverURL,
+                coverURL: viewModel.playlists.first?.tracks.first?.coverURL
+                    ?? model.ownPlaylists.first?.playlist.coverURL,
                 title: L.string("home.myPlaylists"),
                 subtitle: String(format: L.string("home.playlistsCount"),
-                                 viewModel.playlists.count)),
+                                 mergedMyPlaylistCount)),
             AlohaCoverFlowItem(
                 id: "aloha-liked-artists",
                 coverURL: viewModel.favorites.artists.first?.artwork,
@@ -2319,19 +2575,19 @@ private struct AlohaCollectionsPage: View {
             likedCard(icon: "heart.fill",
                       title: L.string("home.likedSongs"),
                       subtitle: String(format: L.string("home.likedSongsCount"),
-                                       viewModel.favorites.tracks.count)) {
+                                       mergedLikedSongCount)) {
                 openTarget = .likedSongs
             }
             likedCard(icon: "square.stack.fill",
                       title: L.string("home.likedCollections"),
                       subtitle: String(format: L.string("home.likedCollectionsCount"),
-                                       viewModel.favorites.collections.count)) {
+                                       mergedCollectionCount)) {
                 openTarget = .likedCollections
             }
             likedCard(icon: "music.note.list",
                       title: L.string("home.myPlaylists"),
                       subtitle: String(format: L.string("home.playlistsCount"),
-                                       viewModel.playlists.count)) {
+                                       mergedMyPlaylistCount)) {
                 openTarget = .myPlaylists
             }
             likedCard(icon: "music.mic",

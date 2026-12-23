@@ -3466,6 +3466,25 @@ struct MyPlaylistsView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     private var immersive: Bool { miniBarStyle == .coda }
+    /// Merge (Jack 2026-12-22): signed-in platforms' own
+    /// playlists join the local ones, deduped by title; a
+    /// platform card opens that platform's playlist page.
+    /// The liked list is not here — it is 我喜欢的歌曲.
+    @State private var platformFavorites = AlohaPlatformFavorites()
+    @State private var loadingPlatforms = false
+    @State private var loadedOnce = false
+    @State private var selectedPlatformPlaylist: AlohaLibraryEntry?
+
+    private var platformPlaylists: [AlohaLibraryEntry] {
+        let localKeys = Set(viewModel.playlists.flatMap {
+            [AlohaPlatformFavoritesLoader.titleKey($0.title),
+             AlohaPlatformFavoritesLoader.titleKey($0.displayTitle)]
+        })
+        return platformFavorites.ownPlaylists.filter {
+            !localKeys.contains(
+                AlohaPlatformFavoritesLoader.titleKey($0.playlist.title))
+        }
+    }
 
     /// Coda `CardGrid` compact rule (`Cards.swift:146-159`).
     private var isCompact: Bool { horizontalSizeClass == .compact }
@@ -3492,7 +3511,11 @@ struct MyPlaylistsView: View {
                 .fixedSize()
                 .padding(.horizontal, 20)
 
-                if viewModel.playlists.isEmpty {
+                if viewModel.playlists.isEmpty && platformPlaylists.isEmpty {
+                    if loadingPlatforms || !loadedOnce {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: 300)
+                    } else {
                     // Yingxia `EmptyResults`
                     // (App/StateViews.swift:48-105, 172-198):
                     // the 76pt glass disc, the 20pt semibold
@@ -3518,6 +3541,7 @@ struct MyPlaylistsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 40)
                     .padding(.horizontal, 16)
+                    }
                 } else {
                     // Coda `CardGrid` (`Cards.swift:151-165`)
                     // inside the library section page's
@@ -3615,9 +3639,19 @@ struct MyPlaylistsView: View {
                                 }
                             }
                         }
+                        ForEach(platformPlaylists) { entry in
+                            Button {
+                                selectedPlatformPlaylist = entry
+                            } label: {
+                                PlatformPlaylistGridCard(entry: entry,
+                                                         width: gridCardWidth)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     .padding(.horizontal, 20)
                 }
+                failureRows
             }
             .padding(.top, 16)
             .padding(.bottom, 8)
@@ -3634,24 +3668,41 @@ struct MyPlaylistsView: View {
                     title: playlist.displayTitle,
                     subtitle: String(format: L.string("home.tracksCount"),
                                      playlist.tracks.count))
+            } + platformPlaylists.map { entry in
+                AlohaCoverFlowItem(
+                    id: "platform-playlist:" + entry.id,
+                    coverURL: entry.playlist.coverURL,
+                    title: entry.playlist.title,
+                    subtitle: String(format: L.string("home.tracksCount"),
+                                     entry.playlist.trackCount))
             },
             isLoading: false,
             settings: viewModel.settingsStore.settings,
             player: viewModel.player, current: .collections,
             isDetail: true, allowsEmpty: true,
             onPlay: { index in
-                guard viewModel.playlists.indices.contains(index) else { return }
-                let playlist = viewModel.playlists[index]
-                viewModel.player.play(playlist: playlist, at: 0,
-                                      savedPlaylist: playlist)
+                if viewModel.playlists.indices.contains(index) {
+                    let playlist = viewModel.playlists[index]
+                    viewModel.player.play(playlist: playlist, at: 0,
+                                          savedPlaylist: playlist)
+                } else if platformPlaylists.indices.contains(
+                            index - viewModel.playlists.count) {
+                    selectedPlatformPlaylist =
+                        platformPlaylists[index - viewModel.playlists.count]
+                }
             },
             onOpen: { index in
-                guard viewModel.playlists.indices.contains(index) else { return }
-                let playlist = viewModel.playlists[index]
-                if let path {
-                    path.wrappedValue.append(AlohaHomeRoute.playlist(playlist))
-                } else {
-                    selectedPlaylist = playlist
+                if viewModel.playlists.indices.contains(index) {
+                    let playlist = viewModel.playlists[index]
+                    if let path {
+                        path.wrappedValue.append(AlohaHomeRoute.playlist(playlist))
+                    } else {
+                        selectedPlaylist = playlist
+                    }
+                } else if platformPlaylists.indices.contains(
+                            index - viewModel.playlists.count) {
+                    selectedPlatformPlaylist =
+                        platformPlaylists[index - viewModel.playlists.count]
                 }
             })
         .navigationTitle(L.string("home.myPlaylists"))
@@ -3665,7 +3716,115 @@ struct MyPlaylistsView: View {
                 TrackListView(playlist: playlist, viewModel: viewModel)
             }
         }
+        .navigationDestination(isPresented: Binding(
+            get: { selectedPlatformPlaylist != nil },
+            set: { if !$0 { selectedPlatformPlaylist = nil } }
+        )) {
+            if let entry = selectedPlatformPlaylist {
+                AlohaPluginPlaylistView(playlist: entry.playlist,
+                                        platform: entry.platform,
+                                        viewModel: viewModel, current: .collections)
+            }
+        }
+        .refreshable { await loadPlatforms() }
+        .task(id: AlohaPlatformFavoritesLoader.taskID) {
+            await loadPlatforms()
+        }
         .alohaHomeDestinations(viewModel: viewModel, path: path)
+    }
+
+    @ViewBuilder
+    private var failureRows: some View {
+        ForEach(platformFavorites.failures, id: \.platform.provider) { failure in
+            HStack(spacing: 8) {
+                AlohaPlatformMark(provider: failure.platform.provider,
+                                  glyph: failure.platform.descriptor.glyph,
+                                  shortName: failure.platform.descriptor.shortName,
+                                  name: failure.platform.descriptor.name, size: 20)
+                    .foregroundStyle(.secondary)
+                Text(failure.message).lineLimit(2).foregroundStyle(.secondary)
+                Button(L.string("coda.retry")) {
+                    Task { await loadPlatforms() }
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func loadPlatforms() async {
+        loadingPlatforms = true
+        platformFavorites = await AlohaPlatformFavoritesLoader.load()
+        loadingPlatforms = false
+        loadedOnce = true
+    }
+}
+
+/// A signed-in platform's own playlist card, the local
+/// grid card's shape (`MyPlaylistGridCard` metrics).
+private struct PlatformPlaylistGridCard: View {
+    let entry: AlohaLibraryEntry
+    var width: CGFloat?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    GeometryReader { proxy in
+                        if let cover = entry.playlist.coverURL {
+                            CachedCoverImage(url: cover) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Color.secondary.opacity(0.2)
+                            }
+                            .frame(width: proxy.size.width, height: proxy.size.width)
+                            .clipped()
+                        } else {
+                            Image(systemName: "music.note.list")
+                                .font(.title)
+                                .foregroundStyle(.secondary)
+                                .frame(width: proxy.size.width, height: proxy.size.width)
+                                .background(Color.secondary.opacity(0.2))
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                )
+                .overlay(alignment: .topLeading) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.circle")
+                        Text(String(format: L.string("coda.library.trackBadge"),
+                                    entry.playlist.trackCount))
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.45), in: Capsule())
+                    .padding(8)
+                }
+            Text(AlohaContentText.display(entry.playlist.title))
+                .font(.body.weight(.medium))
+                .lineLimit(2, reservesSpace: true)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(entry.platform.descriptor.name)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: width, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
