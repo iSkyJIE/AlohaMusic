@@ -65,9 +65,13 @@ final class LXSourceTests: XCTestCase {
         XCTAssertEqual(
             LXSourceInfo.qualityFor(requested: .lossless, declared: [.q320k, .flac, .q128k]),
             .flac)
+        // Coda token(for:declared:) never asks above the
+        // wanted tier: lossless wants flac, flac24bit is
+        // a rung above it, so the highest declared token
+        // not above flac is q320k.
         XCTAssertEqual(
             LXSourceInfo.qualityFor(requested: .lossless, declared: [.flac24bit, .q320k]),
-            .flac24bit)
+            .q320k)
         XCTAssertEqual(
             LXSourceInfo.qualityFor(requested: .lossless, declared: [.q128k]),
             .q128k)

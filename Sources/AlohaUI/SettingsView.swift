@@ -2210,8 +2210,10 @@ final class AlohaStorageModel: ObservableObject {
             // Downloads may live in Documents, outside the
             // data directory: only subtract them from the
             // data total when they are inside it.
-            let downloadsInsideData = downloadsDirectory.map {
-                dataDirectory.map { $0.path.hasPrefix($1.path) } ?? false
+            let downloadsInsideData = downloadsDirectory.map { downloads in
+                dataDirectory.map { data in
+                    downloads.path.hasPrefix(data.path)
+                } ?? false
             } ?? false
             snap.items[.other] = max(0, dataTotal - (downloadsInsideData ? downloadsTotal : 0) - (snap.items[.library] ?? 0) - (snap.items[.musicCache] ?? 0))
             return snap

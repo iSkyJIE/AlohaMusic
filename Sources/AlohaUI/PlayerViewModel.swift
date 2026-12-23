@@ -124,7 +124,7 @@ private final class PlayerObservationTokens {
 /// nearest-192k / Hi-Res / master-claimed / highest
 /// among what channels answer. Channels that name no
 /// master/spatial tier simply never win those ranks.
-enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
+public enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
     case standard, higher, exhigh, lossless, hires
     /// 高清臻音 (Coda .jyeffect) and 全景声 (Coda .sky): tiers
     /// a platform/LX row can name, never slider stops — the
@@ -178,7 +178,7 @@ enum AlohaExpectedQualityLevel: String, CaseIterable, Identifiable {
         return codaRank * 10 + top
     }
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
     var title: String {
         switch self {
