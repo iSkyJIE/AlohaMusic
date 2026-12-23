@@ -2,7 +2,7 @@ name: Bootstrap
 on:
   push:
     branches: [dev]
-    paths: [batchR-bootstrap.zip]
+    paths: [batchR-bootstrap.zip, .github/workflows/bootstrap.yml]
 permissions:
   contents: write
 jobs:
