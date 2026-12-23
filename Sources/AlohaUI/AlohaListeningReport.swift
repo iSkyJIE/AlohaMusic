@@ -44,6 +44,10 @@ import UIKit
 // backdropDark gradient, quaternary card/step fills ->
 // theme panel at Coda's opacities, page canvas ThemeBackdrop,
 // share brand Aloha. Sizes/frames/copy/data stay Coda's.
+// Copy is Coda's Chinese verbatim in zh-Hans; the other
+// four interface languages are Aloha translations keyed
+// `report.*` in Localizable.strings (Coda ships no report
+// translations — its en.lproj has none of these strings).
 // Existing local play history seeds the log once (each deduped
 // entry = one listen at playedAt, seconds = saved position);
 // new plays record real heard seconds from then on.
@@ -249,10 +253,10 @@ enum AlohaReportPeriod: String, CaseIterable, Identifiable, Hashable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .week: return "周"
-        case .month: return "月"
-        case .year: return "年"
-        case .all: return "全部"
+        case .week: return L.string("report.period.week")
+        case .month: return L.string("report.period.month")
+        case .year: return L.string("report.period.year")
+        case .all: return L.string("report.period.all")
         }
     }
     func interval(offset: Int, now: Date = .now, calendar: Calendar = .current) -> DateInterval? {
@@ -268,13 +272,13 @@ enum AlohaReportPeriod: String, CaseIterable, Identifiable, Hashable {
     }
     func label(offset: Int, now: Date = .now, calendar: Calendar = .current) -> String {
         guard let interval = interval(offset: offset, now: now, calendar: calendar) else {
-            return "全部时间"
+            return L.string("report.label.allTime")
         }
         switch (self, offset) {
-        case (.week, 0): return "本周"
-        case (.week, 1): return "上周"
-        case (.month, 0): return "本月"
-        case (.year, 0): return "今年"
+        case (.week, 0): return L.string("report.label.thisWeek")
+        case (.week, 1): return L.string("report.label.lastWeek")
+        case (.month, 0): return L.string("report.label.thisMonth")
+        case (.year, 0): return L.string("report.label.thisYear")
         default: break
         }
         let start = interval.start
@@ -282,11 +286,14 @@ enum AlohaReportPeriod: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .week:
             let end = calendar.date(byAdding: .day, value: -1, to: interval.end) ?? interval.end
-            let format = Date.FormatStyle(calendar: calendar).month(.defaultDigits).day()
+            var format = Date.FormatStyle(calendar: calendar).month(.defaultDigits).day()
+            format.locale = Locale(identifier: AppLanguage.resolvedLanguage())
             return "\(start.formatted(format)) – \(end.formatted(format))"
-        case .month: return "\(year)年\(calendar.component(.month, from: start))月"
-        case .year: return "\(year)年"
-        case .all: return "全部时间"
+        case .month:
+            return String(format: L.string("report.label.monthYear"),
+                          year, calendar.component(.month, from: start))
+        case .year: return String(format: L.string("report.label.year"), year)
+        case .all: return L.string("report.label.allTime")
         }
     }
 }
@@ -325,14 +332,14 @@ struct AlohaListeningReport {
             switch provider {
             case "youtube": return "YouTube"
             case "spotify": return "Spotify"
-            case "qq", "aloha-qq": return "QQ 音乐"
-            case "netease", "aloha-netease": return "网易云音乐"
-            case "kuwo": return "酷我音乐"
-            case "migu": return "咪咕音乐"
-            case "kugou": return "酷狗音乐"
-            case "bodian": return "波点音乐"
-            case "qishui": return "汽水音乐"
-            case "ext": return "扩展"
+            case "qq", "aloha-qq": return L.string("music.platform.qq")
+            case "netease", "aloha-netease": return L.string("music.platform.netease")
+            case "kuwo": return L.string("music.platform.kuwo")
+            case "migu": return L.string("music.platform.migu")
+            case "kugou": return L.string("report.provider.kugou")
+            case "bodian": return L.string("report.provider.bodian")
+            case "qishui": return L.string("report.provider.qishui")
+            case "ext": return L.string("music.platform.ext")
             default: return provider
             }
         }
@@ -467,7 +474,8 @@ struct AlohaListeningReport {
             let label: String
             switch unit {
             case .day: label = "\(calendar.component(.day, from: cursor))"
-            case .month: label = "\(calendar.component(.month, from: cursor))月"
+            case .month: label = String(format: L.string("report.bucket.month"),
+                                         calendar.component(.month, from: cursor))
             case .year: label = "\(calendar.component(.year, from: cursor))"
             }
             result.append(Bucket(start: cursor, label: label, seconds: 0))
@@ -486,24 +494,26 @@ struct AlohaListeningReport {
         guard let hour = busiestHour else { return nil }
         let title: String
         switch hour {
-        case 0..<5: title = "深夜漫游者"
-        case 5..<9: title = "清晨唤醒者"
-        case 9..<12: title = "上午专注者"
-        case 12..<14: title = "午间放松派"
-        case 14..<18: title = "午后陪伴派"
-        case 18..<22: title = "夜晚沉浸者"
-        default: title = "夜猫子"
+        case 0..<5: title = L.string("report.listener.lateNight")
+        case 5..<9: title = L.string("report.listener.earlyMorning")
+        case 9..<12: title = L.string("report.listener.morningFocus")
+        case 12..<14: title = L.string("report.listener.middayRelax")
+        case 14..<18: title = L.string("report.listener.afternoon")
+        case 18..<22: title = L.string("report.listener.evening")
+        default: title = L.string("report.listener.nightOwl")
         }
-        return (title, "最常在 \(hour) 点听歌")
+        return (title, String(format: L.string("report.listener.detail"), hour))
     }
 
     static func durationText(_ seconds: TimeInterval) -> String {
         let minutes = Int((seconds / 60).rounded())
         if minutes >= 60 {
             let hours = minutes / 60, rest = minutes % 60
-            return rest == 0 ? "\(hours) 小时" : "\(hours) 小时 \(rest) 分"
+            return rest == 0
+                ? String(format: L.string("report.duration.hours"), hours)
+                : String(format: L.string("report.duration.hoursMinutes"), hours, rest)
         }
-        return "\(minutes) 分钟"
+        return String(format: L.string("report.duration.minutes"), minutes)
     }
 }
 
@@ -519,6 +529,7 @@ struct AlohaListeningReportView: View {
         self.viewModel = viewModel
         _settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
     }
+    @StateObject private var language = LanguageRefresh()
     @ObservedObject private var log = AlohaListeningLog.shared
     @State private var period: AlohaReportPeriod = .month
     @State private var offset = 0
@@ -579,8 +590,8 @@ struct AlohaListeningReportView: View {
                         Image(systemName: "chart.bar.xaxis")
                             .font(.system(size: 40)).foregroundStyle(.tertiary)
                         VStack(spacing: 8) {
-                            Text("这段时间还没有听歌记录").font(.headline)
-                            Text("播放歌曲后，这里会生成你的听歌报告")
+                            Text(L.string("report.empty.title")).font(.headline)
+                            Text(L.string("report.empty.detail"))
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
@@ -598,7 +609,7 @@ struct AlohaListeningReportView: View {
                     // platform (a single 100% share is not
                     // shown).
                     if report.providers.count > 1 { providersCard(report) }
-                    Text("仅统计在本机播放的歌曲。播放满 30 秒（短歌曲为一半）计为一次播放。")
+                    Text(L.string("report.footer"))
                         .font(.caption).foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
@@ -626,10 +637,10 @@ struct AlohaListeningReportView: View {
         .sheet(isPresented: $sharing) {
             AlohaReportShareSheet(report: report, label: periodLabel, accent: accent, palette: heroPalette, settings: settingsStore.settings)
         }
-        .confirmationDialog("清除全部听歌记录？", isPresented: $confirmsClear, titleVisibility: .visible) {
-            Button("清除", role: .destructive) { log.clear() }
+        .confirmationDialog(L.string("report.clear.title"), isPresented: $confirmsClear, titleVisibility: .visible) {
+            Button(L.string("sources.clear"), role: .destructive) { log.clear() }
         } message: {
-            Text("听歌报告的统计会从头开始，此操作无法撤销。最近播放列表不受影响。")
+            Text(L.string("report.clear.message"))
         }
     }
 
@@ -638,16 +649,16 @@ struct AlohaListeningReportView: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L.string("coda.listeningReport")).font(.largeTitle.bold())
-                    Text("本机播放统计").font(.subheadline).foregroundStyle(.secondary)
+                    Text(L.string("report.subtitle")).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Button { sharing = true } label: { iconLabel("square.and.arrow.up") }
                     .buttonStyle(AlohaReportPressableStyle())
                     .disabled(report.isEmpty).opacity(report.isEmpty ? 0.4 : 1)
-                    .accessibilityLabel("分享听歌报告")
+                    .accessibilityLabel(L.string("report.share"))
                 Menu {
                     Button(role: .destructive) { confirmsClear = true } label: {
-                        Label("清除听歌记录", menuIcon: "trash")
+                        Label(L.string("report.clearRecord"), menuIcon: "trash")
                     }
                     .disabled(log.events.isEmpty)
                 } label: { iconLabel("ellipsis") }
@@ -655,19 +666,19 @@ struct AlohaListeningReportView: View {
                     .accessibilityLabel(L.string("coda.moreActions"))
             }
             .foregroundStyle(.primary)
-            Picker("时间范围", selection: $period) {
+            Picker(L.string("report.periodPicker"), selection: $period) {
                 ForEach(AlohaReportPeriod.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
             if period != .all {
                 HStack(spacing: 8) {
-                    stepButton("chevron.backward", label: "上一个", enabled: offset < oldestOffset) { offset += 1 }
+                    stepButton("chevron.backward", label: L.string("report.previous"), enabled: offset < oldestOffset) { offset += 1 }
                     Text(periodLabel).font(.headline).monospacedDigit().frame(minWidth: 120)
                         .contentTransition(.numericText())
-                    stepButton("chevron.forward", label: "下一个", enabled: offset > 0) { offset -= 1 }
+                    stepButton("chevron.forward", label: L.string("report.next"), enabled: offset > 0) { offset -= 1 }
                     Spacer(minLength: 0)
                     if offset > 0 {
-                        Button("回到现在") { offset = 0 }
+                        Button(L.string("report.backToNow")) { offset = 0 }
                             .font(.subheadline.weight(.medium)).foregroundStyle(accent)
                             .buttonStyle(.plain)
                     }
@@ -743,12 +754,12 @@ struct AlohaListeningReportView: View {
         let songs = Array(report.songs.prefix(10))
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("最常听的歌曲").font(.title2.weight(.semibold))
+                Text(L.string("report.topSongs")).font(.title2.weight(.semibold))
                 Spacer()
                 Button {
                     viewModel.player.playLocalTracks(songs.map(\.track), at: 0)
                 } label: {
-                    Label("播放", systemImage: "play.fill")
+                    Label(L.string("player.play"), systemImage: "play.fill")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 14).frame(height: 32)
                         .background(Capsule().fill(accent.opacity(0.14)))
@@ -799,7 +810,7 @@ struct AlohaListeningReportView: View {
             cover(song.track.coverURLString, size: featured ? 64 : 44, radius: featured ? 12 : 8)
             VStack(alignment: .leading, spacing: 3) {
                 if featured {
-                    Text("最爱单曲").font(.caption2.weight(.bold)).foregroundStyle(accent)
+                    Text(L.string("report.favoriteSong")).font(.caption2.weight(.bold)).foregroundStyle(accent)
                 }
                 Text(AlohaContentText.display(song.track.title)).font(featured ? .headline : .body.weight(.medium)).lineLimit(1)
                 Text(AlohaContentText.display(song.track.artist ?? "")).font(.footnote)
@@ -807,7 +818,7 @@ struct AlohaListeningReportView: View {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                Text("\(song.plays) 次").font(.subheadline.weight(.semibold)).monospacedDigit()
+                Text(String(format: L.string("report.plays"), song.plays)).font(.subheadline.weight(.semibold)).monospacedDigit()
                 Text(AlohaListeningReport.durationText(song.seconds))
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -819,7 +830,7 @@ struct AlohaListeningReportView: View {
     private func topArtists(_ report: AlohaListeningReport) -> some View {
         let artists = Array(report.artists.prefix(phoneLayout ? 6 : 8))
         return VStack(alignment: .leading, spacing: 12) {
-            Text("最常听的歌手").font(.title2.weight(.semibold))
+            Text(L.string("report.topArtists")).font(.title2.weight(.semibold))
             card {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 16, alignment: .top)],
                           spacing: 16) {
@@ -835,7 +846,8 @@ struct AlohaListeningReportView: View {
                                         .overlay(Circle().stroke(panel, lineWidth: 2))
                                 }
                             Text(AlohaContentText.display(artist.name)).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text("\(artist.plays) 次 · \(AlohaListeningReport.durationText(artist.seconds))")
+                            Text(String(format: L.string("report.artistPlays"), artist.plays,
+                                        AlohaListeningReport.durationText(artist.seconds)))
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }.frame(maxWidth: .infinity)
                     }
@@ -849,21 +861,21 @@ struct AlohaListeningReportView: View {
             : report.bucketUnit == .month ? .month : .year
         let peak = report.buckets.max { $0.seconds < $1.seconds }
         return VStack(alignment: .leading, spacing: 12) {
-            Text("听歌趋势").font(.title2.weight(.semibold))
+            Text(L.string("report.trend")).font(.title2.weight(.semibold))
             card {
                 VStack(alignment: .leading, spacing: 12) {
                     if let peakDay = report.peakDay {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("听得最多的一天").font(.subheadline).foregroundStyle(.secondary)
-                            Text(peakDay.date.formatted(.dateTime.month().day()))
+                            Text(L.string("report.peakDay")).font(.subheadline).foregroundStyle(.secondary)
+                            Text(peakDay.date.formatted(peakDayFormat))
                                 .font(.subheadline.weight(.semibold))
                             Text(AlohaListeningReport.durationText(peakDay.seconds))
                                 .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
                         }
                     }
                     Chart(report.buckets) { bucket in
-                        BarMark(x: .value("时间", bucket.start, unit: unit),
-                                y: .value("分钟", bucket.seconds / 60))
+                        BarMark(x: .value(L.string("report.chart.time"), bucket.start, unit: unit),
+                                y: .value(L.string("report.minutesUnit"), bucket.seconds / 60))
                             .foregroundStyle(bucket.id == peak?.id
                                              ? AnyShapeStyle(accentGradient)
                                              : AnyShapeStyle(accent.opacity(0.4)))
@@ -883,10 +895,15 @@ struct AlohaListeningReportView: View {
                         }
                     }
                     .frame(height: 180)
-                    Text("单位：分钟").font(.caption2).foregroundStyle(.tertiary)
+                    Text(L.string("report.unit.minutes")).font(.caption2).foregroundStyle(.tertiary)
                 }
             }
         }
+    }
+    private var peakDayFormat: Date.FormatStyle {
+        var style = Date.FormatStyle.dateTime.month().day()
+        style.locale = Locale(identifier: AppLanguage.resolvedLanguage())
+        return style
     }
     private func axisValues(_ report: AlohaListeningReport) -> AxisMarkValues {
         switch (report.period, report.bucketUnit) {
@@ -897,16 +914,19 @@ struct AlohaListeningReportView: View {
         }
     }
     private func axisFormat(_ report: AlohaListeningReport) -> Date.FormatStyle {
+        var style: Date.FormatStyle
         switch report.bucketUnit {
-        case .day: return report.period == .week ? .dateTime.weekday(.abbreviated) : .dateTime.day()
-        case .month: return .dateTime.month(.abbreviated)
-        case .year: return .dateTime.year()
+        case .day: style = report.period == .week ? .dateTime.weekday(.abbreviated) : .dateTime.day()
+        case .month: style = .dateTime.month(.abbreviated)
+        case .year: style = .dateTime.year()
         }
+        style.locale = Locale(identifier: AppLanguage.resolvedLanguage())
+        return style
     }
 
     private func hoursCard(_ report: AlohaListeningReport) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("听歌时段").font(.title2.weight(.semibold))
+            Text(L.string("report.hours")).font(.title2.weight(.semibold))
             card {
                 VStack(alignment: .leading, spacing: 12) {
                     if let type = report.listenerType {
@@ -949,13 +969,15 @@ struct AlohaListeningReportView: View {
             }.frame(maxHeight: .infinity, alignment: .bottom)
             HStack(spacing: 0) {
                 ForEach([0, 6, 12, 18], id: \.self) { hour in
-                    Text("\(hour)时").frame(maxWidth: .infinity, alignment: .leading)
+                    Text(String(format: L.string("report.hourLabel"), hour)).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Text("24时")
+                Text(String(format: L.string("report.hourLabel"), 24))
             }.font(.caption2).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(report.busiestHour.map { "最常在 \($0) 点听歌" } ?? "")
+        .accessibilityLabel(report.busiestHour.map {
+                String(format: L.string("report.listener.detail"), $0)
+            } ?? "")
     }
 
     private func providersCard(_ report: AlohaListeningReport) -> some View {
@@ -983,7 +1005,7 @@ struct AlohaListeningReportView: View {
                          blue: Double(value & 0xFF) / 255)
         }
         return VStack(alignment: .leading, spacing: 12) {
-            Text("平台分布").font(.title2.weight(.semibold))
+            Text(L.string("report.providers")).font(.title2.weight(.semibold))
             card {
                 VStack(alignment: .leading, spacing: 16) {
                     GeometryReader { proxy in
@@ -1052,7 +1074,7 @@ struct AlohaReportHero: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(label).font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.75))
-                    Text("共听歌").font(.headline).foregroundStyle(.white.opacity(0.9))
+                    Text(L.string("report.hero.total")).font(.headline).foregroundStyle(.white.opacity(0.9))
                 }
                 Spacer()
                 if let type = report.listenerType {
@@ -1068,26 +1090,29 @@ struct AlohaReportHero: View {
                     .font(.system(size: 64, weight: .heavy, design: .rounded))
                     .monospacedDigit().contentTransition(.numericText())
                     .minimumScaleFactor(0.6).lineLimit(1)
-                Text("分钟").font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                Text(L.string("report.minutesUnit")).font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
             }.foregroundStyle(.white)
             if let dailyMinutes {
-                Text("约 \(AlohaListeningReport.durationText(report.totalSeconds)) · 听歌的日子平均每天 \(dailyMinutes) 分钟")
+                Text(String(format: L.string("report.hero.daily"),
+                                AlohaListeningReport.durationText(report.totalSeconds),
+                                dailyMinutes))
                     .font(.subheadline).foregroundStyle(.white.opacity(0.8))
             }
             HStack(spacing: 0) {
-                stat("\(report.plays)", "次播放")
-                stat("\(report.songCount)", "首歌曲")
-                stat("\(report.artistCount)", "位歌手")
-                stat("\(report.activeDays)", "天")
+                stat("\(report.plays)", L.string("report.stat.plays"))
+                stat("\(report.songCount)", L.string("report.stat.songs"))
+                stat("\(report.artistCount)", L.string("report.stat.artists"))
+                stat("\(report.activeDays)", L.string("report.stat.days"))
             }
             .padding(.vertical, 12)
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.12)))
             if report.longestStreak > 1 {
-                Label("最长连续听歌 \(report.longestStreak) 天", systemImage: "flame.fill")
+                Label(String(format: L.string("report.streak"), report.longestStreak),
+                      systemImage: "flame.fill")
                     .font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.9))
             }
             Button(action: share) {
-                Label("生成分享卡片", systemImage: "square.and.arrow.up")
+                Label(L.string("report.shareCard"), systemImage: "square.and.arrow.up")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity).frame(height: 44)
                     .background(Capsule().fill(.white)).foregroundStyle(palette.secondary)
@@ -1172,8 +1197,9 @@ struct AlohaReportShareSheet: View {
                 if let rendered {
                     let picture = Image(uiImage: rendered)
                     ShareLink(item: picture,
-                              preview: SharePreview("我的听歌报告 · \(label)", image: picture)) {
-                        Label("分享图片", systemImage: "square.and.arrow.up")
+                              preview: SharePreview(String(format: L.string("report.sharePreview"), label),
+                                               image: picture)) {
+                        Label(L.string("report.shareImage"), systemImage: "square.and.arrow.up")
                             .font(.headline).frame(maxWidth: .infinity).frame(height: 50)
                             .background(Capsule().fill(accent)).foregroundStyle(.white)
                             .contentShape(Capsule())
@@ -1185,10 +1211,10 @@ struct AlohaReportShareSheet: View {
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { ThemeBackdrop(settings: settings) }
             .tint(accent)
-            .navigationTitle("分享听歌报告").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(L.string("report.share")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L.string("coda.done")) { dismiss() }
                 }
             }
         }
@@ -1235,38 +1261,38 @@ struct AlohaReportShareCard: View {
                     .foregroundStyle(.white.opacity(0.75))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text("我的听歌报告").font(.system(size: 15, weight: .semibold))
+                Text(L.string("report.myReport")).font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.8))
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("\(report.minutes)")
                         .font(.system(size: 60, weight: .heavy, design: .rounded))
                         .minimumScaleFactor(0.5).lineLimit(1)
-                    Text("分钟").font(.system(size: 18, weight: .bold))
+                    Text(L.string("report.minutesUnit")).font(.system(size: 18, weight: .bold))
                         .foregroundStyle(.white.opacity(0.85))
                 }
                 HStack(spacing: 14) {
-                    stat(report.plays, "次播放")
-                    stat(report.songCount, "首歌")
-                    stat(report.artistCount, "位歌手")
-                    stat(report.activeDays, "天")
+                    stat(report.plays, L.string("report.stat.plays"))
+                    stat(report.songCount, L.string("report.stat.songsShort"))
+                    stat(report.artistCount, L.string("report.stat.artists"))
+                    stat(report.activeDays, L.string("report.stat.days"))
                 }
             }
             if let top = report.songs.first {
                 HStack(spacing: 14) {
                     cover(top.track.coverURLString, size: 84, radius: 14)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("最爱单曲").font(.system(size: 11, weight: .bold))
+                        Text(L.string("report.favoriteSong")).font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white.opacity(0.7))
                         Text(AlohaContentText.display(top.track.title)).font(.system(size: 19, weight: .bold)).lineLimit(2)
                         Text(AlohaContentText.display(top.track.artist ?? "")).font(.system(size: 13))
                             .foregroundStyle(.white.opacity(0.75)).lineLimit(1)
-                        Text("听了 \(top.plays) 次").font(.system(size: 12, weight: .semibold))
+                        Text(String(format: L.string("report.listenedTimes"), top.plays)).font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.9))
                     }
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text("TOP 歌曲").font(.system(size: 11, weight: .bold)).tracking(1)
+                Text(L.string("report.topSongsCard")).font(.system(size: 11, weight: .bold)).tracking(1)
                     .foregroundStyle(.white.opacity(0.6))
                 ForEach(Array(report.songs.dropFirst().prefix(4).enumerated()),
                         id: \.element.id) { index, song in
@@ -1280,14 +1306,14 @@ struct AlohaReportShareCard: View {
                                 .foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                         }
                         Spacer(minLength: 4)
-                        Text("\(song.plays) 次").font(.system(size: 11, weight: .semibold))
+                        Text(String(format: L.string("report.plays"), song.plays)).font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.7))
                     }
                 }
             }
             if !report.artists.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("最爱歌手").font(.system(size: 11, weight: .bold)).tracking(1)
+                    Text(L.string("report.favoriteArtists")).font(.system(size: 11, weight: .bold)).tracking(1)
                         .foregroundStyle(.white.opacity(0.6))
                     HStack(spacing: 12) {
                         ForEach(report.artists.prefix(3)) { artist in
@@ -1309,7 +1335,7 @@ struct AlohaReportShareCard: View {
                     }
                 }
                 Spacer()
-                Text("由 Aloha 生成").font(.system(size: 10, weight: .medium))
+                Text(L.string("report.generatedBy")).font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
             }
         }

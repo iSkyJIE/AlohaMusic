@@ -334,9 +334,20 @@ final class AlohaPluginManager: ObservableObject {
     /// cached entry URLs swap `.alohaPlugin` for `.codaplugin`
     /// so installs work before the next refresh. If both
     /// addresses were added, the duplicate goes.
+    /// The one Aloha plugin source address (Jack
+    /// 2026-12-22, unified on Coda's extension/index): the
+    /// repo's `index.json` address is its old name and is
+    /// canonicalized to this wherever it arrives — already
+    /// added (migration below) or added now (`addIndex`).
+    /// No source is seeded by default; the user adds it.
+    static let alohaPluginsIndexURL =
+        "https://raw.githubusercontent.com/TheSkyAloha/Aloha-plugins/main/coda-index.json"
+    private static let legacyAlohaPluginsIndexURL =
+        "https://raw.githubusercontent.com/TheSkyAloha/Aloha-plugins/main/index.json"
+
     private func migrateAlohaPluginsIndexIfNeeded() {
-        let oldURL = "https://raw.githubusercontent.com/TheSkyAloha/Aloha-plugins/main/index.json"
-        let newURL = "https://raw.githubusercontent.com/TheSkyAloha/Aloha-plugins/main/coda-index.json"
+        let oldURL = Self.legacyAlohaPluginsIndexURL
+        let newURL = Self.alohaPluginsIndexURL
         guard indexes.contains(where: { $0.url == oldURL }) else { return }
         if indexes.contains(where: { $0.url == newURL }) {
             indexes.removeAll { $0.url == oldURL }
@@ -847,7 +858,14 @@ final class AlohaPluginManager: ObservableObject {
     // MARK: - Plugin indexes and updates (PluginManager.swift:616-677)
 
     func addIndex(_ address: String) async throws {
-        guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme == "https" else {
+        // The Aloha-plugins repo's old `index.json` address
+        // lands on the unified `coda-index.json` at once,
+        // not at the next launch's migration, so its entries
+        // carry `.codaplugin` URLs from the first fetch.
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canonical = trimmed == Self.legacyAlohaPluginsIndexURL
+            ? Self.alohaPluginsIndexURL : trimmed
+        guard let url = URL(string: canonical), url.scheme == "https" else {
             throw InstallError.download(L.string("plugin.error.httpsOnly"))
         }
         let index = try await Self.fetchIndex(url)

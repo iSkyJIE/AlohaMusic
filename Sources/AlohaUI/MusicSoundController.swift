@@ -61,6 +61,10 @@ import Observation
         let track: PlaylistTrack
         let duration: Double?
         let url: URL
+        /// HLS only: where the cache tee's already-fetched
+        /// parts can be read for the fluid backdrop, since
+        /// an HLS item cannot be tapped.
+        var hlsAnalysis: AlohaHLSAnalysisSource?
     }
     @ObservationIgnored private var current: Current?
 
@@ -68,7 +72,8 @@ import Observation
     /// visible): the current song's tap carries the spectrum
     /// listener, and each next song gets one too. The tap is
     /// installed without deferring play when Sound itself
-    /// needs none; HLS simply never feeds it.
+    /// needs none; HLS feeds it from its cache parts
+    /// instead (`AlohaHLSFluidFeeder`).
     @ObservationIgnored private var fluidSpectrumWanted = false
     @ObservationIgnored private weak var fluidSpectrumItem: AVPlayerItem?
     /// Screen off / app backgrounded while the minimal skin is
@@ -79,6 +84,17 @@ import Observation
     /// song starting in the background gets no spectrum tap
     /// either; foregrounding re-attaches to whatever plays.
     @ObservationIgnored private var fluidSpectrumSuspended = false
+    /// The HLS part feeder for the current item, when the
+    /// fluid backdrop is wanted and the song is HLS with
+    /// cache parts to decode (`AlohaHLSFluidFeeder`).
+    @ObservationIgnored private var fluidHLSFeeder: AlohaHLSFluidFeeder?
+    @ObservationIgnored private weak var fluidHLSItem: AVPlayerItem?
+
+    private func stopFluidHLSFeeder() {
+        fluidHLSFeeder?.stop()
+        fluidHLSFeeder = nil
+        fluidHLSItem = nil
+    }
 
     func setFluidSpectrumWanted(_ wanted: Bool) {
         guard wanted != fluidSpectrumWanted else { return }
@@ -88,12 +104,16 @@ import Observation
             if !fluidSpectrumSuspended, let current, let item = current.item {
                 attachFluidSpectrum(to: item, track: current.track,
                                     duration: current.duration, url: current.url,
+                                    hlsAnalysis: current.hlsAnalysis,
                                     soundNeedsTap: settings.processes
                                         || AlohaAutoMixPreferences.shared.enabled)
             }
-        } else if let item = fluidSpectrumItem {
-            tap(for: item)?.setListener(nil)
-            fluidSpectrumItem = nil
+        } else {
+            stopFluidHLSFeeder()
+            if let item = fluidSpectrumItem {
+                tap(for: item)?.setListener(nil)
+                fluidSpectrumItem = nil
+            }
         }
     }
 
@@ -106,6 +126,7 @@ import Observation
     func suspendFluidSpectrum() {
         fluidSpectrumSuspended = true
         AlohaFluidSpectrum.shared.setSampling(false)
+        stopFluidHLSFeeder()
         guard let item = fluidSpectrumItem, let tap = tap(for: item),
               tap.listener === AlohaFluidSpectrum.shared else { return }
         tap.setListener(nil)
@@ -126,16 +147,38 @@ import Observation
         guard fluidSpectrumWanted, let current, let item = current.item else { return }
         attachFluidSpectrum(to: item, track: current.track,
                             duration: current.duration, url: current.url,
+                            hlsAnalysis: current.hlsAnalysis,
                             soundNeedsTap: settings.processes
                                 || AlohaAutoMixPreferences.shared.enabled)
     }
 
     private func attachFluidSpectrum(to item: AVPlayerItem, track: PlaylistTrack?,
-                                     duration: Double?, url: URL, soundNeedsTap: Bool) {
+                                     duration: Double?, url: URL,
+                                     hlsAnalysis: AlohaHLSAnalysisSource?,
+                                     soundNeedsTap: Bool) {
         if let old = fluidSpectrumItem, old !== item {
             tap(for: old)?.setListener(nil)
         }
         fluidSpectrumItem = item
+        // HLS cannot be tapped: decode the cache tee's
+        // already-fetched parts instead (a complete cached
+        // folder is its own source). No parts — cache off,
+        // direct HLS — keeps the decorative fallback.
+        let analysis = hlsAnalysis ?? (url.isFileURL
+            && url.pathExtension.lowercased() == "m3u8"
+            ? AlohaHLSAnalysisSource.localPlaylist(url) : nil)
+        if let analysis {
+            tap(for: item)?.setListener(nil)
+            if fluidHLSItem !== item || fluidHLSFeeder == nil {
+                stopFluidHLSFeeder()
+                let feeder = AlohaHLSFluidFeeder(item: item, source: analysis)
+                fluidHLSFeeder = feeder
+                fluidHLSItem = item
+                feeder.start()
+            }
+            return
+        }
+        stopFluidHLSFeeder()
         let existing = tap(for: item)
         guard let tap = existing ?? makeTap(for: item, track: track, duration: duration,
                                             startsNeutral: !soundNeedsTap) else { return }
@@ -150,8 +193,11 @@ import Observation
 
     /// The player was given `item` (MusicPlaybackSession.setItem): the tap to put on it before it plays, when Sound
     /// changes anything. Nil otherwise: the song then plays untouched, with no tap at all.
-    func playing(_ item: AVPlayerItem, track: PlaylistTrack, duration: Double?, url: URL) -> MusicAudioTap? {
-        current = Current(item: item, track: track, duration: duration, url: url)
+    func playing(_ item: AVPlayerItem, track: PlaylistTrack, duration: Double?, url: URL,
+                 hlsAnalysis: AlohaHLSAnalysisSource? = nil) -> MusicAudioTap? {
+        if fluidHLSItem !== item { stopFluidHLSFeeder() }
+        current = Current(item: item, track: track, duration: duration, url: url,
+                          hlsAnalysis: hlsAnalysis)
         unreachable = false
         let soundNeedsTap = settings.processes || AlohaAutoMixPreferences.shared.enabled
         if fluidSpectrumWanted, !fluidSpectrumSuspended {
@@ -160,7 +206,8 @@ import Observation
             // windows/detectors, no previous song bleeding in.
             AlohaFluidSpectrum.shared.reset()
             attachFluidSpectrum(to: item, track: track, duration: duration,
-                                url: url, soundNeedsTap: soundNeedsTap)
+                                url: url, hlsAnalysis: hlsAnalysis,
+                                soundNeedsTap: soundNeedsTap)
         }
         guard soundNeedsTap else { return nil }
         return makeTap(for: item, track: track, duration: duration)
@@ -239,6 +286,7 @@ import Observation
 
     /// The song stopped (it ended, or another took its place): its measure is kept when nearly all of it was heard.
     func finish(_ item: AVPlayerItem?) {
+        if let item, fluidHLSItem === item { stopFluidHLSFeeder() }
         guard let item, let entry = entries.removeValue(forKey: ObjectIdentifier(item)) else { return }
         guard settings.levelling, !entry.levelKnown, let key = entry.key, let measure = entry.tap.meter?.measure,
               let duration = entry.duration, duration > 30, measure.seconds >= duration * MusicLevelling.keepShare else { return }

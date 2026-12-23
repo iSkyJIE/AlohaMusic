@@ -279,8 +279,10 @@ public final class MusicAudioTap: @unchecked Sendable {
 // same tap EQ/AutoMix ride, put on only while the fluid
 // skin is visible (MusicSoundController.setFluidSpectrum-
 // Wanted) and never deferring play. HLS items cannot be
-// tapped (`MusicAudioTap.install`): no samples arrive, the
-// snapshot stays not-live, and the backdrop falls back to
+// tapped (`MusicAudioTap.install`): their already-fetched
+// cache parts are decoded and fed instead
+// (`AlohaHLSFluidFeeder` below); with no parts on disk the
+// snapshot stays not-live and the backdrop falls back to
 // its time-only flow, as Coda's untappable state does.
 // Calibration (Jack 2026-12-21, fluid less accurate than
 // Coda; FluidAcc2 same day): live stays set once signal is
@@ -648,5 +650,329 @@ public final class AlohaFluidSpectrum: MusicAudioListener, @unchecked Sendable {
             return true
         } ?? false
         if publishedNow { pendingBass = 0; pendingMelody = 0 }
+    }
+}
+
+// MARK: - HLS fluid feed (no tap: decode the cache's parts)
+//
+// HLS items cannot be tapped (`MusicAudioTap.install`:
+// AVFoundation lists no audio track for them), and Coda has
+// no HLS audio path at all — its spectrum comes from its own
+// decoder's frame filter (AudioPlaybackDeck.swift:116) and
+// an untappable source rests at zero levels with the
+// decorative flow (AudioSpectrum.swift:44-59 TapState,
+// NowPlayingFluidBackground.swift:773-782). Aloha's HLS
+// playback already fetches every segment once through the
+// song-cache tee (`SongCachePlayback`: loopback proxy parts
+// written to the cache folder, or a complete cached folder
+// played locally), so those same part files — never a second
+// download — are decoded here with AVAssetReader (the
+// existing decode path, MusicLevellingMedia.swift:34-55 /
+// AlohaAutoMixPlanner.swift:176-190) and fed into the same
+// `AlohaFluidSpectrum` analysis (Coda bands/onsets above),
+// paced by the item's own clock so levels/onsets land on
+// the beat being heard. Segment timeline is the localized
+// playlist's EXTINF order (`HLSPlaylist.localize`,
+// AlohaCore/HLSPlaylist.swift:130-205).
+//
+// Stated gaps: with the song cache off an HLS stream plays
+// direct and no parts land on disk, so the backdrop stays
+// decorative, as Coda's untappable state does; AES-128 /
+// FairPlay parts and MPEG-TS parts AVAssetReader cannot
+// open are skipped segment by segment (packed ADTS AAC —
+// YouTube's HLS audio, HLSPlaylist.swift:207-225 — and
+// fMP4 with its init section decode); a part the proxy has
+// not fetched yet waits, and one that never lands is
+// skipped once playback is past it. Decoding runs only
+// while the fluid skin is wanted and foregrounded
+// (MusicSoundController owns start/stop), one segment of
+// mono PCM in memory at a time.
+
+/// Where an HLS item's already-fetched parts can be read:
+/// the localized playlist text and the folder holding its
+/// `parts/…`, resolved per segment because the cache folder
+/// moves from partial to final when the copy commits.
+struct AlohaHLSAnalysisSource: @unchecked Sendable {
+    var playlistText: @Sendable () -> String?
+    var folder: @Sendable () -> URL?
+
+    /// A complete cached HLS folder played locally
+    /// (`index.m3u8` + `parts/…`).
+    static func localPlaylist(_ url: URL) -> AlohaHLSAnalysisSource {
+        let folder = url.deletingLastPathComponent()
+        return AlohaHLSAnalysisSource(
+            playlistText: { try? String(contentsOf: url, encoding: .utf8) },
+            folder: { folder })
+    }
+}
+
+extension AlohaFluidSpectrum {
+    /// Feed decoded mono PCM (the HLS feeder) through the
+    /// same analysis the tap listener uses. `start` is the
+    /// song time of the first sample, so a seek re-primes
+    /// flux exactly as a tap discontinuity does.
+    func feedPCM(_ samples: [Float], sampleRate: Double, start: Double) {
+        guard !samples.isEmpty, sampleRate > 0 else { return }
+        let format = AudioStreamBasicDescription(
+            mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+            mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+        prepare(format)
+        samples.withUnsafeBufferPointer { buffer in
+            var list = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(
+                    mNumberChannels: 1,
+                    mDataByteSize: UInt32(samples.count * MemoryLayout<Float>.size),
+                    mData: UnsafeMutableRawPointer(mutating: buffer.baseAddress)))
+            add(&list, frames: samples.count, start: start)
+        }
+    }
+}
+
+/// Decodes an HLS item's cached parts just ahead of the
+/// playhead and feeds them to `AlohaFluidSpectrum` at
+/// playback pace. Owned by MusicSoundController; start/stop
+/// follow the fluid skin's wanted/suspended gates.
+final class AlohaHLSFluidFeeder: @unchecked Sendable {
+    private weak var item: AVPlayerItem?
+    private let source: AlohaHLSAnalysisSource
+    private var task: Task<Void, Never>?
+
+    init(item: AVPlayerItem, source: AlohaHLSAnalysisSource) {
+        self.item = item
+        self.source = source
+    }
+
+    func start() {
+        guard task == nil else { return }
+        task = Task(priority: .utility) { await self.run() }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+    }
+
+    private struct Segment {
+        let name: String
+        let start: Double
+        let duration: Double
+        let initName: String?
+        var end: Double { start + duration }
+    }
+
+    private func run() async {
+        guard let segments = await loadSegments() else { return }
+        var fedUntil: Double?
+        var decoded: (index: Int, samples: [Float], rate: Double)?
+        var undecodable: Set<Int> = []
+        while !Task.isCancelled {
+            guard let item else { return }
+            let now = item.currentTime().seconds
+            if now.isFinite {
+                if fedUntil == nil { fedUntil = now }
+                if let fed = fedUntil, now < fed - 0.3 || now - fed > 3 {
+                    // Seek (or a long stall): re-prime like a
+                    // tap discontinuity, feed from the new
+                    // playhead.
+                    AlohaFluidSpectrum.shared.reset()
+                    fedUntil = now
+                    decoded = nil
+                }
+                var budget = 1.0 // catch-up cap per tick
+                feedLoop: while let fed = fedUntil, fed < now - 0.02, budget > 0 {
+                    guard let index = segments.firstIndex(where: {
+                        fed >= $0.start && fed < $0.end
+                    }) else {
+                        if let first = segments.first, fed < first.start {
+                            fedUntil = first.start
+                        }
+                        break feedLoop
+                    }
+                    let segment = segments[index]
+                    if undecodable.contains(index) {
+                        fedUntil = segment.end
+                        continue
+                    }
+                    if decoded?.index != index {
+                        switch await decode(segment) {
+                        case .samples(let samples, let rate):
+                            decoded = (index, samples, rate)
+                        case .missing:
+                            // The proxy has not landed this
+                            // part yet; wait for it, unless
+                            // playback is already past it
+                            // (candidate refused), then skip.
+                            if now > segment.end + 1.5 {
+                                fedUntil = segment.end
+                                continue
+                            }
+                            break feedLoop
+                        case .undecodable:
+                            undecodable.insert(index)
+                            fedUntil = segment.end
+                            continue
+                        }
+                    }
+                    guard let current = decoded else { break feedLoop }
+                    let sliceEnd = min(now, segment.end, fed + budget)
+                    let from = Int((fed - segment.start) * current.rate)
+                    let to = Int((sliceEnd - segment.start) * current.rate)
+                    let lo = max(0, min(from, current.samples.count))
+                    let hi = max(lo, min(to, current.samples.count))
+                    if hi > lo {
+                        AlohaFluidSpectrum.shared.feedPCM(
+                            Array(current.samples[lo..<hi]),
+                            sampleRate: current.rate, start: fed)
+                    }
+                    budget -= sliceEnd - fed
+                    fedUntil = sliceEnd
+                    if sliceEnd >= segment.end { decoded = nil }
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+    }
+
+    /// The localized playlist's segment timeline. Polls
+    /// briefly: the proxy claims its cache candidate when
+    /// the media playlist is first fetched, which can be
+    /// after the item mounts.
+    private func loadSegments() async -> [Segment]? {
+        for _ in 0..<120 {
+            if Task.isCancelled || item == nil { return nil }
+            if let text = source.playlistText() {
+                return Self.parse(text)
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        return nil
+    }
+
+    private static func parse(_ text: String) -> [Segment]? {
+        var segments: [Segment] = []
+        var start = 0.0
+        var pendingDuration: Double?
+        var initName: String?
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            if line.hasPrefix("#EXT-X-KEY:") {
+                // Encrypted parts cannot be decoded here.
+                if !line.contains("METHOD=NONE") { return nil }
+            } else if line.hasPrefix("#EXT-X-MAP:") {
+                initName = uriAttribute(in: line)
+            } else if line.hasPrefix("#EXTINF:") {
+                pendingDuration = Double(String(
+                    line.dropFirst("#EXTINF:".count)
+                        .split(separator: ",").first ?? ""))
+            } else if line.hasPrefix("#") {
+                continue
+            } else {
+                let duration = pendingDuration ?? 0
+                segments.append(Segment(name: line, start: start,
+                                        duration: duration, initName: initName))
+                start += duration
+                pendingDuration = nil
+            }
+        }
+        guard !segments.isEmpty, start > 0 else { return nil }
+        return segments
+    }
+
+    private static func uriAttribute(in line: String) -> String? {
+        guard let open = line.range(of: "URI=\""),
+              let close = line.range(of: "\"", range: open.upperBound..<line.endIndex)
+        else { return nil }
+        return String(line[open.upperBound..<close.lowerBound])
+    }
+
+    private enum DecodeResult {
+        case samples([Float], Double)
+        case missing
+        case undecodable
+    }
+
+    /// One part file decoded to mono Float32 at its native
+    /// rate (MusicLevellingMedia.swift:34-55 settings, one
+    /// channel: the spectrum mixes to mono anyway).
+    private func decode(_ segment: Segment) async -> DecodeResult {
+        guard let folder = source.folder() else { return .missing }
+        let partURL = folder.appendingPathComponent(segment.name)
+        guard FileManager.default.fileExists(atPath: partURL.path) else {
+            return .missing
+        }
+        var assetURL = partURL
+        var tempURL: URL?
+        if let initName = segment.initName {
+            // An fMP4 segment decodes only with its init
+            // section in front of it.
+            let initURL = folder.appendingPathComponent(initName)
+            guard FileManager.default.fileExists(atPath: initURL.path) else {
+                return .missing
+            }
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("aloha-hls-fluid-\(UUID().uuidString).mp4")
+            guard let initData = try? Data(contentsOf: initURL),
+                  let partData = try? Data(contentsOf: partURL),
+                  (try? (initData + partData).write(to: temp)) != nil
+            else { return .undecodable }
+            assetURL = temp
+            tempURL = temp
+        }
+        defer {
+            if let tempURL { try? FileManager.default.removeItem(at: tempURL) }
+        }
+        let asset = AVURLAsset(url: assetURL)
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+              let reader = try? AVAssetReader(asset: asset) else {
+            return .undecodable
+        }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+        guard reader.canAdd(output) else { return .undecodable }
+        reader.add(output)
+        guard reader.startReading() else { return .undecodable }
+        var samples: [Float] = []
+        var rate = 0.0
+        // One segment of PCM at a time; a pathological
+        // single-segment song is capped, the rest of that
+        // segment feeds silence rather than holding the
+        // whole song in memory.
+        let cap = 48_000 * 130
+        while reader.status == .reading, samples.count < cap,
+              let buffer = output.copyNextSampleBuffer() {
+            if rate == 0,
+               let description = CMSampleBufferGetFormatDescription(buffer),
+               let format = CMAudioFormatDescriptionGetStreamBasicDescription(
+                   description)?.pointee {
+                rate = format.mSampleRate
+            }
+            guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
+            var length = 0
+            var pointer: UnsafeMutablePointer<Int8>?
+            guard CMBlockBufferGetDataPointer(
+                    block, atOffset: 0, lengthAtOffsetOut: nil,
+                    totalLengthOut: &length, dataPointerOut: &pointer)
+                    == kCMBlockBufferNoErr, let pointer else { continue }
+            let count = min(length / MemoryLayout<Float>.stride, cap - samples.count)
+            samples.append(contentsOf: UnsafeBufferPointer(
+                start: UnsafeRawPointer(pointer).assumingMemoryBound(to: Float.self),
+                count: count))
+            if Task.isCancelled {
+                reader.cancelReading()
+                return .missing
+            }
+        }
+        guard rate > 0, !samples.isEmpty else { return .undecodable }
+        return .samples(samples, rate)
     }
 }
