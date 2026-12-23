@@ -222,7 +222,7 @@ struct AlohaPluginsView: View {
                     }
                     .settingsFormRowButton()
                     .navigationLinkIndicatorVisibility(.hidden)
-                    if flow.isWorking { ProgressView(L.string("plugin.reading")) }
+                    if flow.isWorking { HStack(spacing: 8) { AlohaLoadingMark(size: 20); Text(L.string("plugin.reading")) } }
                 }
                 .disabled(flow.isWorking)
 
@@ -767,7 +767,7 @@ struct AlohaPluginIndexesView: View {
                     } label: {
                         Label(L.string("plugin.sources.addEllipsis"), systemImage: "plus")
                     }
-                    if isAdding { ProgressView() }
+                    if isAdding { AlohaLoadingMark(size: 28) }
                 }
             }
             .settingsGlassRows(store: settingsStore, glow: true)

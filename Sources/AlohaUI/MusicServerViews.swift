@@ -177,7 +177,7 @@ struct MusicServerView: View {
                 } else {
                     searchResults
                 }
-                if model.loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40) }
+                if model.loading { AlohaLoadingMark(size: 28).frame(maxWidth: .infinity).padding(.vertical, 40) }
                 if let error = model.error {
                     // (Yingxia `MusicServerView`, `MusicServerViews.swift:140-142`, HEAD 1e1ac37 — the error is
                     // `ErrorPresentation.summarize`d onto the card, with the raw text behind "Show details",
@@ -407,7 +407,7 @@ struct MusicServerArtistView: View {
                     MusicOwnPlayButtons(tracks: tracks, source: name, player: viewModel.player)
                 }
                 .padding(.bottom, 20)
-                if albums == nil && error == nil { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60) }
+                if albums == nil && error == nil { AlohaLoadingMark(size: 28).frame(maxWidth: .infinity).padding(.vertical, 60) }
                 if let error {
                     let shown = summarizeServerError(error, fallback: L.string("search.failedMessage"))
                     emptyState(symbol: "exclamationmark.triangle", title: L.string("collection.loadFailed"), message: shown.message,

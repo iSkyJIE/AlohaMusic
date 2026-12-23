@@ -1122,7 +1122,7 @@ struct AlohaPodcastsView: View {
             HStack {
                 sectionTitle(L.string("podcast.myShows"))
                 Spacer()
-                if !store.refreshing.isEmpty { ProgressView().controlSize(.small) }
+                if !store.refreshing.isEmpty { AlohaLoadingMark(size: 18) }
             }
             PodcastRail {
                 ForEach(store.shows) { show in
@@ -1252,7 +1252,7 @@ struct AlohaPodcastsView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    if opening { ProgressView().controlSize(.small) }
+                    if opening { AlohaLoadingMark(size: 18) }
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
@@ -1265,7 +1265,7 @@ struct AlohaPodcastsView: View {
             }
         } else {
             if searching && results.isEmpty {
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+                AlohaLoadingMark(size: 28).frame(maxWidth: .infinity).padding(.vertical, 40)
             } else if let searchError {
                 PodcastEmptyResults(symbol: "exclamationmark.triangle",
                                     title: L.string("podcast.couldntSearch"),
@@ -1514,7 +1514,7 @@ private struct PodcastPlayPill: View {
         HStack(spacing: 7) {
             Group {
                 if current && player.isResolving {
-                    ProgressView().controlSize(.small).tint(ink)
+                    AlohaLoadingMark(size: 18, color: ink)
                 } else {
                     Image(systemName: playing ? "waveform" : "play.fill")
                         .symbolEffect(.variableColor.iterative, isActive: playing)
@@ -1654,7 +1654,7 @@ private struct PodcastPlayMark: View {
                     .padding(size * 0.035)
             }
             if current && player.isResolving {
-                ProgressView().controlSize(.small)
+                AlohaLoadingMark(size: 18)
             } else {
                 Image(systemName: playing ? "waveform" : finished ? "checkmark" : "play.fill")
                     .font(.system(size: size * 0.36, weight: .bold))
@@ -1867,7 +1867,7 @@ struct PodcastShowView: View {
                 }
                 if episodes.isEmpty {
                     if loading || store.refreshing.contains(show.id) {
-                        ProgressView().frame(maxWidth: .infinity)
+                        AlohaLoadingMark(size: 28).frame(maxWidth: .infinity)
                             .padding(.vertical, 40)
                     } else if let error = store.feedErrors[show.id] {
                         PodcastEmptyResults(

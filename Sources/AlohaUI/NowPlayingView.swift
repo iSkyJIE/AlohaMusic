@@ -1007,9 +1007,7 @@ struct NowPlayingView: View {
                         player.retryCurrentTrack()
                     }
                 } else if player.isResolving && !player.isPlaying {
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(.white)
+                    AlohaLoadingMark(size: 44, color: .white)
                         .frame(width: compact ? 56 : 72, height: compact ? 56 : 72)
                 } else {
                     transportControl(player.isPlaying ? "pause.fill" : "play.fill", size: 44, frame: compact ? 56 : 72, label: L.string(player.isPlaying ? "player.pause" : "player.play")) {

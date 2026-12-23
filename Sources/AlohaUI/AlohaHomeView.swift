@@ -3716,7 +3716,7 @@ private struct MyPlaylistGridCard: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     if refreshing {
-                        ProgressView()
+                        AlohaLoadingMark(size: 28)
                             .padding(8)
                     }
                 }
@@ -4464,7 +4464,7 @@ private struct RowActivityMark: View {
     var body: some View {
         Group {
             if player.isResolving {
-                ProgressView()
+                AlohaLoadingMark(size: 20, color: accent)
             } else if player.isPlaying {
                 Image(systemName: "waveform")
                     .foregroundStyle(accent)
@@ -6269,7 +6269,7 @@ struct PlayerBar: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(L.string("player.retry"))
                 } else if player.isResolving, !player.isPlaying {
-                    ProgressView()
+                    AlohaLoadingMark(size: 28)
                         .frame(width: 36, height: 36)
                 } else {
                     Button {

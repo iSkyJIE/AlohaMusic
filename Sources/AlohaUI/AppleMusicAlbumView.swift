@@ -165,9 +165,9 @@ struct AppleMusicAlbumView: View {
 
             if isLoading, tracks.isEmpty {
                 // Yingxia `MusicCollectionView`
-                // (`MusicView.swift:881`): a bare spinner,
+                // (`MusicView.swift:881`): a bare spinner (Aloha: the Settings loading mark),
                 // full width, 60 above and below — no label.
-                ProgressView()
+                AlohaLoadingMark(size: 28)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 60)
             } else if loadFailed, tracks.isEmpty {

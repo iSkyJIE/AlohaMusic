@@ -2261,7 +2261,7 @@ private struct AlohaCoverFlowScreen: View {
     @ViewBuilder
     private var emptyState: some View {
         if isLoading {
-            ProgressView().controlSize(.large).tint(.primary)
+            AlohaLoadingMark(size: 44, color: .primary)
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "music.note.list")
@@ -3030,7 +3030,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             transport("backward.fill", label: L.string("player.previous"),
                       size: 17, width: 32) { player.previousTrack() }
             if player.isResolving, !player.isPlaying {
-                ProgressView().tint(.primary).frame(width: 34, height: 36)
+                AlohaLoadingMark(size: 28, color: .primary).frame(width: 34, height: 36)
             } else {
                 transport(player.isPlaying ? "pause.fill" : "play.fill",
                           label: L.string(player.isPlaying ? "player.pause" : "player.play"),
@@ -3310,7 +3310,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if player.currentTrack != nil {
                 VStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
+                    AlohaLoadingMark(size: 18)
                     Text(L.string("lyrics.loading"))
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
@@ -3887,7 +3887,7 @@ struct AlohaCoverFlowMiniPlayer: View {
             }
             Group {
                 if player.isResolving, !player.isPlaying {
-                    ProgressView().tint(ink ?? .primary)
+                    AlohaLoadingMark(size: 28, color: ink ?? .primary)
                         .frame(width: 36, height: 36)
                 } else {
                     transport(player.isPlaying ? "pause.fill" : "play.fill",

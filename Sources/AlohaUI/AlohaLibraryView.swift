@@ -1258,7 +1258,7 @@ struct AlohaLibraryView: View {
     private var emptyPlaylists: some View {
         Group {
             if signedIn.contains(where: { model.isLoading($0) }) {
-                ProgressView()
+                AlohaLoadingMark(size: 28)
             } else if signedIn.contains(where: { model.errors[$0.provider] != nil }) {
                 EmptyView()
             } else {
@@ -1316,7 +1316,7 @@ struct AlohaLibraryView: View {
             if entries.isEmpty {
                 Group {
                     if model.isLoading(platform) {
-                        ProgressView()
+                        AlohaLoadingMark(size: 28)
                     } else if let error = model.errors[platform.provider] {
                         HStack(spacing: 8) {
                             Text(error).lineLimit(2)
@@ -2689,7 +2689,7 @@ private struct AlohaPlayRankingPage: View {
     @ViewBuilder
     private var rankingSongs: some View {
         if isLoading {
-            ProgressView(L.string("coda.library.rankingLoading"))
+            HStack(spacing: 8) { AlohaLoadingMark(size: 20); Text(L.string("coda.library.rankingLoading")) }
                 .frame(maxWidth: .infinity, minHeight: 220)
         } else if let error {
             VStack(spacing: 16) {
@@ -2854,7 +2854,7 @@ struct AlohaCloudSongsView: View {
                     isLoading: loading, error: error,
                     reload: { await load() })
             } else if loading {
-                ProgressView().controlSize(.large)
+                AlohaLoadingMark(size: 44)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
                     .navigationTitle(L.string("coda.library.cloud"))

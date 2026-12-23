@@ -247,7 +247,7 @@ struct MusicCollectionView: View {
                 ZStack {
                     Color.black.opacity(0.18).ignoresSafeArea()
                     HStack(spacing: 12) {
-                        ProgressView()
+                        AlohaLoadingMark(size: 28)
                         Text(L.string("downloads.exportPreparing")).font(.callout)
                     }
                     .padding(.horizontal, 20).padding(.vertical, 14)
@@ -482,9 +482,9 @@ struct MusicCollectionView: View {
                 .accessibilityHidden(true)
             } else if isLoading, tracks.isEmpty {
                 // Yingxia `MusicCollectionView`
-                // (`MusicView.swift:881`): a bare spinner,
+                // (`MusicView.swift:881`): a bare spinner (Aloha: the Settings loading mark),
                 // full width, 60 above and below — no label.
-                ProgressView()
+                AlohaLoadingMark(size: 28)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 60)
             } else if loadFailed, tracks.isEmpty {

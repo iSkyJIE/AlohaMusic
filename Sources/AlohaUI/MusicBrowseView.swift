@@ -81,9 +81,9 @@ struct MusicBrowseShelves: View, Equatable {
         VStack(alignment: .leading, spacing: 28) {
             if loading, sections.isEmpty {
                 // Yingxia `App/MusicView.swift:476-477`: a bare
-                // `ProgressView` with 60pt vertical padding, no
+                // `ProgressView` (Aloha: the Settings loading mark) with 60pt vertical padding, no
                 // label text. (1.0.98 G12)
-                ProgressView()
+                AlohaLoadingMark(size: 28)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 60)
             }

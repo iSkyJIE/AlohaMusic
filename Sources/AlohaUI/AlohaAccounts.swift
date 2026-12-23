@@ -1442,7 +1442,7 @@ private struct AlohaPhoneLoginForm: View {
         } label: {
             Group {
                 if session.activity == .sendingCode {
-                    ProgressView().controlSize(.small)
+                    AlohaLoadingMark(size: 18)
                 } else if wait > 0 {
                     Text(String(format: L.string("accounts.login.resendIn"), wait)).monospacedDigit()
                 } else {
@@ -1482,7 +1482,7 @@ private struct AlohaLoginSubmitButton: View {
     var body: some View {
         Button(action: action) {
             Group {
-                if isBusy { ProgressView().controlSize(.small) } else { Text(title) }
+                if isBusy { AlohaLoadingMark(size: 18) } else { Text(title) }
             }
             .font(.body.weight(.semibold))
             .foregroundStyle(.white)
@@ -1523,7 +1523,7 @@ struct AlohaLoginQRCodeFrame: View {
                     .interpolation(.none)
                     .frame(width: 180, height: 180)
             } else {
-                ProgressView()
+                AlohaLoadingMark(size: 28)
             }
         }
     }

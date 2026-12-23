@@ -168,7 +168,7 @@ struct AlohaMusicVideosView: View {
             }
             Spacer(minLength: 8)
             if lookingID == track.videoId {
-                ProgressView()
+                AlohaLoadingMark(size: 28)
             } else {
                 Image(systemName: "play.rectangle.fill")
                     .font(.title3).foregroundStyle(accent)
@@ -291,7 +291,7 @@ struct LatestMusicVideoShelf: View {
                     } placeholder: {
                         Image(systemName: "music.note.tv").foregroundStyle(.secondary)
                     }
-                    if lookingID == listing.id { ProgressView() }
+                    if lookingID == listing.id { AlohaLoadingMark(size: 28) }
                 }
                 .frame(width: width, height: width * 9 / 16)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

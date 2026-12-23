@@ -92,7 +92,7 @@ struct LyricsPickerView: View {
                 }
                 Section {
                     if searching {
-                        ProgressView(L.string("lyrics.loadingShort"))
+                        HStack(spacing: 8) { AlohaLoadingMark(size: 20); Text(L.string("lyrics.loadingShort")) }
                             .accessibilityIdentifier("music.lyricsPicker.searching")
                     } else if searchFailed {
                         VStack(alignment: .leading, spacing: 8) {
@@ -256,7 +256,7 @@ struct LyricsPickerView: View {
                 }
             }
             if let entryID, loading == entryID {
-                ProgressView().controlSize(.small)
+                AlohaLoadingMark(size: 18)
                     .accessibilityIdentifier("music.lyricsPicker.loading")
                     .frame(width: 22)
             } else {

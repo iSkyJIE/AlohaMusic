@@ -67,7 +67,7 @@ struct MusicLocalView: View {
                 if let songs {
                     content(songs)
                 } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+                    AlohaLoadingMark(size: 28).frame(maxWidth: .infinity).padding(.vertical, 60)
                 }
             }
             .padding(16)
@@ -111,7 +111,7 @@ struct MusicLocalView: View {
             Group {
                 if let scan = own.scan {
                     HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
+                        AlohaLoadingMark(size: 18)
                         Text(scan.toRead > 0
                              ? String(format: L.string("own.reading"), scan.read, scan.toRead)
                              : String(format: L.string("own.indexing"), scan.found))

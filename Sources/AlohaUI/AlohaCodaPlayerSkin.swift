@@ -8863,7 +8863,7 @@ struct AlohaSourcePickerSheet: View {
                 if section.rows.contains(where: {
                     queryingCustom.contains($0.id)
                 }) {
-                    ProgressView().controlSize(.mini)
+                    AlohaLoadingMark(size: 14)
                 }
             }
             .textCase(nil)
@@ -9473,7 +9473,7 @@ struct AlohaSourcePickerSheet: View {
             if shown.isEmpty {
                 if player.isLoadingPlatformTiers {
                     HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
+                        AlohaLoadingMark(size: 18)
                         Text(L.string("coda.sourcePicker.loadingQuality"))
                             .foregroundStyle(.secondary)
                     }

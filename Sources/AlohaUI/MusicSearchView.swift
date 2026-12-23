@@ -801,10 +801,10 @@ struct MusicSearchView: View {
 
             // Yingxia `content` (`MusicView.swift:280-281`): the spinner
             // only while busy with nothing found yet — a bare
-            // ProgressView, full width, 80pt of vertical room.
+            // ProgressView (Aloha: the Settings loading mark), full width, 80pt of vertical room.
             if isSearching || explorePending > 0, results.isEmpty, youtubeTracks.isEmpty, collections.isEmpty, appleSongs.isEmpty, appleAlbums.isEmpty, pluginArtists.isEmpty, pluginAlbums.isEmpty, pluginPlaylists.isEmpty {
                 Section {
-                    ProgressView()
+                    AlohaLoadingMark(size: 28)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 80)
                         .listRowBackground(Color.clear)
@@ -1030,7 +1030,7 @@ struct MusicSearchView: View {
                         }
                     } label: {
                         if viewModel.isAdding {
-                            ProgressView(L.string("home.adding"))
+                            HStack(spacing: 8) { AlohaLoadingMark(size: 20); Text(L.string("home.adding")) }
                         } else {
                             Text(L.string("home.add"))
                                 .frame(maxWidth: .infinity)
@@ -2679,13 +2679,13 @@ struct MusicTrackRow: View {
                     .glassSurface(.regular.tint(.secondary.opacity(0.15)), in: Capsule())
             }
             if isCurrent, !codaDetail {
-                // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView, failure →
+                // Yingxia `MusicActivityMark` (`MusicPlayerViews.swift:45`): busy → ProgressView (Aloha: the Settings loading mark), failure →
                 // exclamationmark.circle in amber (`errorKey` is this player's failure), playing →
                 // waveform in the theme accent with the iterative variable-color effect, paused →
                 // speaker icon secondary; 24×24.
                 Group {
                     if player.isResolving {
-                        ProgressView()
+                        AlohaLoadingMark(size: 20, color: viewModel.settingsStore.settings.themeAccent)
                     } else if player.errorKey != nil {
                         Image(systemName: "exclamationmark.circle")
                             .foregroundStyle(viewModel.settingsStore.settings.themeAmber)

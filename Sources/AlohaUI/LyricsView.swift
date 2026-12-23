@@ -757,8 +757,8 @@ struct LyricsPanelView: View {
         VStack(spacing: 0) {
             if store.isLoading {
                 // Yingxia (`MusicNowPlayingPanels.swift:64-65`): a
-                // bare spinner filling the panel — no label.
-                ProgressView()
+                // bare spinner filling the panel (Aloha: the Settings loading mark) — no label.
+                AlohaLoadingMark(size: 28)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let lyrics = store.lyrics {
                 ScrollViewReader { proxy in
@@ -995,8 +995,8 @@ private struct LyricsSheetContent: View {
             Group {
                 if store.isLoading {
                     // Yingxia (`MusicPlayerViews.swift:373-374`):
-                    // a bare spinner filling the sheet — no label.
-                    ProgressView()
+                    // a bare spinner filling the sheet (Aloha: the Settings loading mark) — no label.
+                    AlohaLoadingMark(size: 28)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let lyrics = store.lyrics {
                     ScrollViewReader { proxy in
@@ -1225,7 +1225,7 @@ struct LyricsEditorView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if isLoading {
-                    ProgressView(L.string("lyrics.loading"))
+                    HStack(spacing: 8) { AlohaLoadingMark(size: 20); Text(L.string("lyrics.loading")) }
                         .padding()
                 } else {
                     TextEditor(text: $text)

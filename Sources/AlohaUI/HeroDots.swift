@@ -257,23 +257,45 @@ enum LoadingStyle: String, CaseIterable, Identifiable {
 }
 
 /// Aloha's loading mark everywhere (Jack 2026-12-14
-/// premises): the Settings choice — breathing dots
-/// (Yingxia `BreathingDots`) or Classic spinner
-/// (`LoadingStyle.isClassic`, DotPatterns.swift:121-136)
-/// — dyed the colour theme's accent by the caller.
-/// Observes the style key so a Settings change applies
-/// at once, as `AlohaBrowseLoading` does.
+/// premises; 2026-12-22: the loading animation must use
+/// the pattern chosen in Settings): the Settings choice
+/// — the chosen pattern's breathing dots (`BreathingDots`
+/// reads `DotPattern.current` + its tuning, as the wait
+/// field does, Yingxia `PlaybackWaitView.swift:60,150`)
+/// or Classic spinner (`LoadingStyle.isClassic`,
+/// DotPatterns.swift:121-136) — dyed the colour theme's
+/// accent unless the caller passes its own colour (a
+/// dark player ground, a white button). Observes the
+/// style and theme keys so a Settings change applies at
+/// once, as `AlohaBrowseLoading` does. The theme is read
+/// from the same `aloha.*` defaults the settings store
+/// persists to (`PluginSettingsStore.colorThemeKey`;
+/// preferences are `UserDefaults.standard` in both the
+/// IPA and the plugin, `App/AppEnvironment.swift:14`),
+/// so a caller with no settings in scope still gets the
+/// theme accent instead of the system spinner grey.
 struct AlohaLoadingMark: View {
     var size: CGFloat = 28
-    let color: Color
+    var color: Color? = nil
     @AppStorage(LoadingStyle.key) private var loadingStyle = LoadingStyle.dots.rawValue
+    @AppStorage(PluginSettingsStore.colorThemeKey) private var colorThemeRaw = ""
+
+    private var resolvedColor: Color {
+        if let color { return color }
+        var settings = PluginSettings()
+        if !colorThemeRaw.isEmpty { settings.colorTheme = colorThemeRaw }
+        if let custom = UserDefaults.standard.object(forKey: PluginSettingsStore.customThemeColorsKey) as? [String: String] {
+            settings.customThemeColors = custom
+        }
+        return settings.themeAccent
+    }
 
     var body: some View {
         if LoadingStyle.isClassic {
-            ProgressView().tint(color)
+            ProgressView().tint(resolvedColor)
                 .frame(width: size, height: size)
         } else {
-            BreathingDots(size: size, color: color)
+            BreathingDots(size: size, color: resolvedColor)
         }
     }
 }
@@ -563,16 +585,22 @@ struct BreathingField: View {
     }
 }
 
-/// The player's loading mark in place of a spinner: a small round field of dots breathing in the same fBm as the heroes'
-/// wait, a little faster, so it always reads as busy. 30 frames a second and a few dozen dots: next to nothing.
-/// (`HeroCover.swift`, `BreathingDots`; the `dotTile` shader's numbers — radius 0.12 to 0.36 of the pitch, opacity
-/// 0.2 to 1, fading to the round rim, halo 0.25 — drawn on a Canvas here.)
+/// The player's loading mark in place of a spinner: a small round field of dots in the pattern chosen in
+/// Settings › Playback › Loading Animation, with that pattern's tuning, a little faster than the wait field
+/// so it always reads as busy (Jack 2026-12-22: the loading animation must use the set pattern; Yingxia's
+/// small mark is generic fBm, `HeroCover.swift:144`, only its wait field takes the pattern,
+/// `PlaybackWaitView.swift:60,150` — Aloha's mark follows Jack's rule instead). 30 frames a second and a
+/// few dozen dots: next to nothing. (The `dotTile` shader's numbers — radius 0.12 to 0.36 of the pitch,
+/// opacity 0.2 to 1, fading to the round rim, halo 0.25 — drawn on a Canvas here; the tuning scales pitch,
+/// noise, dot size and glow by its ratio to the pattern's defaults, so an untuned pattern draws as before.)
 struct BreathingDots: View {
     var size: CGFloat = 18
     /// The dots' colour; by default white in Dark Mode and near-black in light.
     var color: Color? = nil
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(DotPattern.key) private var patternRaw = DotPattern.standard.rawValue
+    @AppStorage(DotTuning.key) private var tunings = ""
     @State private var clock = Date()
 
     var body: some View {
@@ -584,12 +612,20 @@ struct BreathingDots: View {
     }
 
     @ViewBuilder private var dots: some View {
+        let pattern = DotPattern(rawValue: patternRaw) ?? .standard
+        let tuning = DotTuning.saved(pattern, in: tunings)
         // About six dots across, and one noise cell to a little more than the mark, so it shows a patch or two at once.
-        let grid = HeroDotGrid(box: CGSize(width: size, height: size), pitch: Float(size) / 5.5, noiseScale: Float(size) * 0.55)
+        let pitch = min(max(Float(size) / 5.5 * Float(tuning.pitch / Double(pattern.pitch)), Float(size) / 8), Float(size) / 3.5)
+        let noiseScale = Float(size) * 0.55 * Float(tuning.noiseScale / Double(pattern.noiseScale))
+        let grid = HeroDotGrid(box: CGSize(width: size, height: size), pitch: pitch, noiseScale: noiseScale)
         let ink = color ?? (colorScheme == .dark ? .white : Color(white: 0.1))
+        let dotScale = Float(tuning.dotSize / Double(pattern.dotSize))
+        let haloScale = Float(tuning.dotGlow / Double(HeroCoverLook.dotGlow))
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-            let time = reduceMotion ? 0 : Float(context.date.timeIntervalSince(clock) * 2.2)
-            let levels = grid.values(time: time, low: 0.36, high: 0.64)
+            // A still pattern with Reduce Motion: a moment in, where every pattern has something to show
+            // (as `BreathingField`).
+            let time = reduceMotion ? 2.4 : Float(context.date.timeIntervalSince(clock) * 2.2 * tuning.breathing)
+            let levels = grid.levels(pattern, time: time)
             Canvas { ctx, _ in
                 let pitch = CGFloat(grid.pitch)
                 let mid = CGPoint(x: size / 2, y: size / 2)
@@ -602,7 +638,7 @@ struct BreathingDots: View {
                         let cy = CGFloat(grid.originY + Float(row) * grid.pitch)
                         let within = 1 - HeroDotGrid.smoothstep(Float(0.5 * rim), Float(rim), Float(hypot(cx - mid.x, cy - mid.y)))
                         guard within > 0 else { continue }
-                        let haloAlpha = Double(0.25 * v * v * within)
+                        let haloAlpha = Double(0.25 * haloScale * v * v * within)
                         if haloAlpha > 0.003 {
                             let radius = 0.9 * pitch
                             let stops: [Gradient.Stop] = [
@@ -614,7 +650,7 @@ struct BreathingDots: View {
                             ctx.fill(Path(ellipseIn: CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)),
                                      with: .radialGradient(Gradient(stops: stops), center: CGPoint(x: cx, y: cy), startRadius: 0, endRadius: radius))
                         }
-                        let radius = CGFloat((0.12 + 0.24 * v) * grid.pitch)
+                        let radius = CGFloat(min(0.48, (0.12 + 0.24 * v) * dotScale) * grid.pitch)
                         let alpha = Double((0.2 + 0.8 * v) * within)
                         ctx.fill(Path(ellipseIn: CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)),
                                  with: .color(ink.opacity(alpha)))

@@ -277,7 +277,7 @@ struct SettingsActionLabel: View {
                               titleColor: titleColor)
                 .lineLimit(1).layoutPriority(1)
             Spacer(minLength: 0)
-            if busy { ProgressView().controlSize(.small) }
+            if busy { AlohaLoadingMark(size: 18) }
             else if let value { Text(value).lineLimit(1).foregroundStyle(.secondary) }
         }
         .contentShape(Rectangle())
@@ -1492,7 +1492,7 @@ struct SettingsView: View {
             }
             if subscription.displayListing.channels.isEmpty,
                subscription.pluginChannelsLoading {
-                ProgressView()
+                AlohaLoadingMark(size: 28)
             }
             // Yingxia `MusicSettingsView` (`MusicPlayerViews.swift:620-626`): the key fields are
             // separate rows after all the toggles, not one field under each toggle.
@@ -2441,7 +2441,7 @@ struct AlohaStorageDetailView: View {
                 }
                 capacityBar(snapshot)
             } else if model.isLoading {
-                HStack { ProgressView(); Text(L.string("storage.calculating")).foregroundStyle(.secondary) }
+                HStack { AlohaLoadingMark(size: 28); Text(L.string("storage.calculating")).foregroundStyle(.secondary) }
             } else {
                 Text(L.string("storage.capacityUnavailable")).foregroundStyle(.secondary)
             }
@@ -2521,7 +2521,7 @@ struct AlohaStorageDetailView: View {
             }
             if item.isDeletable {
                 if model.clearing == item {
-                    ProgressView().controlSize(.small)
+                    AlohaLoadingMark(size: 18)
                 } else {
                     Button(L.string("storage.delete"), role: .destructive) { pendingDeletion = item }
                         .buttonStyle(.borderless)
@@ -3120,7 +3120,7 @@ struct AlohaICloudSyncView: View {
                 SettingsFormLabel(symbol: symbol, tint: .blue,
                                   title: L.string(title), titleColor: accent)
                 Spacer()
-                if sync.manualActivity == activity { ProgressView().controlSize(.small) }
+                if sync.manualActivity == activity { AlohaLoadingMark(size: 18) }
             }
             .contentShape(Rectangle())
         }
@@ -3835,7 +3835,7 @@ struct AlohaSubscriptionImportView: View {
                             Spacer(minLength: 0)
                             if let progress {
                                 Text("\(progress + 1) / \(items.count)").foregroundStyle(.secondary)
-                                ProgressView().controlSize(.small)
+                                AlohaLoadingMark(size: 18)
                             }
                         }
                         .contentShape(Rectangle())
@@ -6343,7 +6343,7 @@ private struct AlohaOwnFolderPage: View {
                     }
                     if files == nil {
                         HStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
+                            AlohaLoadingMark(size: 18)
                             Text(L.string("own.indexing").replacingOccurrences(
                                 of: "%lld", with: "0"))
                                 .foregroundStyle(.secondary)
@@ -6799,7 +6799,7 @@ struct AlohaAddSourceSheet: View {
                     }
                     Button(action: add) {
                         HStack(spacing: 8) {
-                            if adding { ProgressView().controlSize(.small) }
+                            if adding { AlohaLoadingMark(size: 18) }
                             Text(adding ? L.string("sources.add.importing") : L.string("sources.add.confirm"))
                         }
                         .frame(maxWidth: .infinity)
@@ -7272,7 +7272,7 @@ struct AlohaOfficialSourcePage: View {
                     if subscription.pluginChannelsLoading {
                         HStack {
                             Spacer()
-                            ProgressView()
+                            AlohaLoadingMark(size: 28)
                             Spacer()
                         }
                         .padding(.vertical, 18)
@@ -8065,7 +8065,7 @@ struct AlohaUpdaterSheet: View {
         VStack(spacing: 22) {
             switch updater.phase {
             case .checking:
-                ProgressView()
+                AlohaLoadingMark(size: 28)
                 Text(L.string("about.update.checking")).foregroundStyle(.secondary)
             case .upToDate:
                 Image(systemName: "checkmark.circle.fill")

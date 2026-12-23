@@ -189,7 +189,7 @@ struct MusicServerEditor: View {
                     } label: {
                         HStack {
                             Text(draft.editing == nil ? L.string("own.connect") : L.string("own.save"))
-                            if draft.busy { Spacer(); ProgressView().controlSize(.small) }
+                            if draft.busy { Spacer(); AlohaLoadingMark(size: 18) }
                         }
                     }
                     .disabled(!draft.canSave)

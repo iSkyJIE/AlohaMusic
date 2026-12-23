@@ -456,13 +456,13 @@ struct MusicArtistView: View {
 
             // Yingxia `MusicArtistView` (`MusicView.swift:785-793`):
             // while the search runs and nothing is in yet, a bare
-            // spinner, full width, 60 above and below; when it
+            // spinner (Aloha: the Settings loading mark), full width, 60 above and below; when it
             // fails, an error state with retry; when it ends
             // empty, "No Matching Songs" under the `music.mic`
             // symbol. The retry re-runs the whole load.
             if isLoading, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
                 Section {
-                    ProgressView()
+                    AlohaLoadingMark(size: 28)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 60)
                         .listRowBackground(Color.clear)

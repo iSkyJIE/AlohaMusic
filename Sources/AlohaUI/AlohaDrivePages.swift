@@ -485,13 +485,13 @@ struct AlohaDriveWebSignInView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if saving {
-                        HStack(spacing: 10) { ProgressView(); Text(L.string("drive.signingIn")) }
+                        HStack(spacing: 10) { AlohaLoadingMark(size: 28); Text(L.string("drive.signingIn")) }
                             .padding(.horizontal, 18).padding(.vertical, 12)
                             .background(.regularMaterial, in: Capsule())
                     }
                 }
                 .overlay(alignment: .top) {
-                    if loading && !saving { ProgressView().padding(12) }
+                    if loading && !saving { AlohaLoadingMark(size: 28).padding(12) }
                 }
             if provider.qrDrive != nil {
                 Button { showsCode = true } label: {
@@ -732,7 +732,7 @@ struct AlohaDriveQRSignIn: View {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.largeTitle).foregroundStyle(.black.opacity(0.5))
                     } else {
-                        ProgressView().tint(.black)
+                        AlohaLoadingMark(size: 28, color: .black)
                     }
                 }
                 .accessibilityLabel(L.string("drive.signInCode"))
@@ -742,7 +742,7 @@ struct AlohaDriveQRSignIn: View {
                     .padding(28).opacity(expired ? 0.15 : 1)
                     .accessibilityLabel(L.string("drive.signInCode"))
             } else if error == nil {
-                ProgressView().tint(.black)
+                AlohaLoadingMark(size: 28, color: .black)
             }
             if expired {
                 Image(systemName: "arrow.clockwise")
@@ -761,7 +761,7 @@ struct AlohaDriveQRSignIn: View {
                 .foregroundStyle(.secondary)
         } else if login != nil {
             HStack(spacing: 12) {
-                ProgressView()
+                AlohaLoadingMark(size: 28)
                 Text(L.string("drive.waitingScan")).foregroundStyle(.secondary)
             }
         }
@@ -923,7 +923,7 @@ struct AlohaXunleiSignInView: View {
                         ZStack {
                             Text(challenge == nil ? L.string("drive.sendCode") : L.string("drive.signIn"))
                                 .opacity(busy ? 0 : 1)
-                            if busy { ProgressView() }
+                            if busy { AlohaLoadingMark(size: 28) }
                         }
                         .font(.headline).frame(maxWidth: .infinity)
                     }
@@ -1208,7 +1208,7 @@ struct AlohaDriveFolderView: View {
         .scrollContentBackground(.hidden)
         .overlay {
             if files == nil, failure == nil {
-                ProgressView().controlSize(.large)
+                AlohaLoadingMark(size: 44)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { kindTabs }
@@ -1695,7 +1695,7 @@ struct AlohaAListServerForm: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if checking {
-                        ProgressView()
+                        AlohaLoadingMark(size: 28)
                     } else {
                         Button(L.string("drive.save")) { Task { await save() } }
                             .disabled(!canSave)
@@ -1893,7 +1893,7 @@ private struct AlohaPlexLinkWaiting: View {
     let text: String
     var body: some View {
         HStack(spacing: 12) {
-            ProgressView()
+            AlohaLoadingMark(size: 28)
             Text(text).foregroundStyle(.secondary)
         }
         .padding(.vertical, 8)

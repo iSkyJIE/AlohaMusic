@@ -3929,26 +3929,19 @@ private struct AlohaExplorePressReader: ButtonStyle {
 
 /// Page loading on 推荐/探索： Aloha's loading animation
 /// (Jack 2026-12-14), not the system spinner — the
-/// breathing dots (Yingxia `BreathingDots`, HeroDots.swift)
-/// in the colour theme's accent, Classic style keeping a
-/// spinner tinted the same way (`LoadingStyle.isClassic`,
-/// as the player skins do, MusicPlayerSkins.swift:745-750).
-/// Observes the style key so a Settings change applies at
-/// once.
+/// Settings pattern's breathing dots in the colour
+/// theme's accent, Classic style keeping a spinner
+/// tinted the same way (`AlohaLoadingMark`, HeroDots.swift;
+/// Jack 2026-12-22: use the set pattern).
 private struct AlohaBrowseLoading: View {
     let accent: Color
     var label: String?
     var minHeight: CGFloat = 120
     var small = false
-    @AppStorage(LoadingStyle.key) private var loadingStyle = LoadingStyle.dots.rawValue
 
     var body: some View {
         VStack(spacing: 12) {
-            if LoadingStyle.isClassic {
-                ProgressView().tint(accent)
-            } else {
-                BreathingDots(size: small ? 28 : 44, color: accent)
-            }
+            AlohaLoadingMark(size: small ? 28 : 44, color: accent)
             if let label {
                 Text(label).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -7054,7 +7047,7 @@ struct AlohaPluginArtistSectionPage: View {
                     }
                     .padding(.horizontal, 20)
                     if loadingMore {
-                        ProgressView().frame(maxWidth: .infinity)
+                        AlohaLoadingMark(size: 28).frame(maxWidth: .infinity)
                     } else if let loadError {
                         Button(L.string("coda.loadMoreFailed")) {
                             Task { await loadMore() }
@@ -7839,7 +7832,7 @@ private struct AlohaPluginSongListPage: View {
                 }
                 .padding(.bottom, 24)
                 if isLoading, songs.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+                    AlohaLoadingMark(size: 28).frame(maxWidth: .infinity).padding(.vertical, 60)
                 } else if songs.isEmpty, let error {
                     AlohaExploreErrorState(message: error, accent: highlight) {
                         Task { await reload?() }

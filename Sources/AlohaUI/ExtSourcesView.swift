@@ -44,7 +44,7 @@ struct ExtSourcesSection: View {
                         Task { await addFromURL() }
                     }
                 if isBusy {
-                    ProgressView().controlSize(.small)
+                    AlohaLoadingMark(size: 18)
                 } else {
                     Button(L.string("ext.add")) {
                         Task { await addFromURL() }

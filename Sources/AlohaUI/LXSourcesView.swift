@@ -456,8 +456,7 @@ struct AlohaLXSourcesPageContent: View {
     private func latency(_ source: LXSource) -> some View {
         switch store.latencies[source.id] {
         case .measuring:
-            ProgressView()
-                .controlSize(.mini)
+            AlohaLoadingMark(size: 14)
                 .accessibilityLabel(L.string("lx.latency.measuring"))
         case .measured(let milliseconds):
             Text(verbatim: "\(milliseconds) ms")
@@ -577,7 +576,7 @@ struct AlohaLXAddSheet: View {
                         HStack {
                             Spacer()
                             if isBusy {
-                                ProgressView().controlSize(.small)
+                                AlohaLoadingMark(size: 18)
                             } else {
                                 Text(L.string("lx.add")).fontWeight(.semibold)
                             }

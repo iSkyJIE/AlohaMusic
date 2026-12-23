@@ -570,7 +570,7 @@ struct AlohaListeningReportView: View {
             VStack(alignment: .leading, spacing: 20) {
                 header(report)
                 if !log.isLoaded {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 320)
+                    AlohaLoadingMark(size: 28).frame(maxWidth: .infinity, minHeight: 320)
                 } else if report.isEmpty {
                     // Coda EmptyStateView (Cards.swift:195-217):
                     // icon 40 tertiary, title headline, subtitle
@@ -1166,7 +1166,7 @@ struct AlohaReportShareSheet: View {
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
                             .fill(settings.themePanel.opacity(0.5))
                             .aspectRatio(360.0 / 640.0, contentMode: .fit)
-                            .overlay(ProgressView())
+                            .overlay(AlohaLoadingMark(size: 28))
                     }
                 }.frame(maxWidth: 340, maxHeight: .infinity)
                 if let rendered {

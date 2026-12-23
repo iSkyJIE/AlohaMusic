@@ -996,7 +996,7 @@ struct MusicDownloadsView: View {
                 ZStack {
                     Color.black.opacity(0.18).ignoresSafeArea()
                     HStack(spacing: 12) {
-                        ProgressView()
+                        AlohaLoadingMark(size: 28)
                         Text(L.string("downloads.exportPreparing")).font(.callout)
                     }
                     .padding(.horizontal, 20).padding(.vertical, 14)
@@ -1432,7 +1432,7 @@ private struct MusicDownloadedCollectionView: View {
                     ZStack {
                         Color.black.opacity(0.18).ignoresSafeArea()
                         HStack(spacing: 12) {
-                            ProgressView()
+                            AlohaLoadingMark(size: 28)
                             Text(L.string("downloads.exportPreparing")).font(.callout)
                         }
                         .padding(.horizontal, 20).padding(.vertical, 14)
