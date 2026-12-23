@@ -1,0 +1,38 @@
+name: Bootstrap
+on:
+  push:
+    branches: [dev]
+    paths: [batchR-bootstrap.zip]
+permissions:
+  contents: write
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Unpack batchR
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile, pathlib
+          z = zipfile.ZipFile('batchR-bootstrap.zip')
+          for name in z.namelist():
+              p = pathlib.PurePosixPath(name)
+              assert not p.is_absolute() and '..' not in p.parts, name
+          z.extractall('.')
+          PY
+          rm -f batchR-bootstrap.zip .github/workflows/bootstrap.yml
+          if [ -f .bootstrap-delete.txt ]; then
+            while IFS= read -r f; do
+              [ -n "$f" ] && rm -rf -- "$f"
+            done < .bootstrap-delete.txt
+            rm -f .bootstrap-delete.txt
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Batch R bootstrap"
+          git push origin HEAD:dev
