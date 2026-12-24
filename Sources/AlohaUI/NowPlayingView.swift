@@ -1392,7 +1392,13 @@ struct NowPlayingOpening: View {
     private func startFade() {
         phaseStore.fadeTask?.cancel()
         if phaseStore.fadeStarted == nil { phaseStore.fadeStarted = Date() }
-        let duration = leaveDuration
+        // The reveal clock starts when the cover appears
+        // (below), so a late `landed` must only wait out
+        // what is left of it, not restart the whole reveal
+        // after the zoom (Jack 2026-12-24: every entry sat
+        // on the loading dots, Coda is smooth).
+        let elapsed = phaseStore.fadeStarted.map { Date().timeIntervalSince($0) } ?? 0
+        let duration = max(0, leaveDuration - elapsed)
         phaseStore.fadeTask = Task {
             try? await Task.sleep(for: .seconds(duration))
             if phaseStore.phase == .fading { phaseStore.phase = .open }
@@ -1411,7 +1417,15 @@ struct NowPlayingOpening: View {
     /// sideways Glass/Studio, which show the standard layout
     /// there; Aloha's skins stay themselves sideways, so
     /// they keep the wait.)
-    private var needsWait: Bool { player.presentedStyle != .standard }
+    private var needsWait: Bool {
+        // 沉浸 is the Coda player: Coda builds its cover
+        // directly with no wait layer (IOSMainWindow.swift
+        // :1551-1553 `PlayerChromeCover`), the zoom itself
+        // carries the player. Gating it behind the dots
+        // was the every-entry loading screen Jack reported
+        // 2026-12-24. Standard likewise (above).
+        player.presentedStyle != .standard && player.presentedStyle != .coda
+    }
 
     var body: some View {
         ZStack {
@@ -1427,10 +1441,13 @@ struct NowPlayingOpening: View {
                 ThemeBackdrop(settings: viewModel.settingsStore.settings)
                     .ignoresSafeArea()
             }
-            if !needsWait || phaseStore.phase != .opening {
-                NowPlayingView(player: player, viewModel: viewModel)
-                    .transition(.opacity)
-            }
+            // Built at once under the wait, as Coda builds
+            // its cover: the reveal then opens onto a ready
+            // player instead of serialising zoom -> build
+            // -> reveal. The skins relayout on the live
+            // geometry as the zoom lands.
+            NowPlayingView(player: player, viewModel: viewModel)
+                .transition(.opacity)
             // The wait stays over the player while it
             // leaves, opening by the chosen reveal onto
             // it (Yingxia `PlaybackWaitLayer`); it only
@@ -1459,7 +1476,22 @@ struct NowPlayingOpening: View {
             }
         }
         .onAppear {
-            if phaseStore.phase == .fading { startFade() }
+            // Begin leaving as the cover appears, so the
+            // reveal overlaps the zoom transition instead
+            // of starting only once it has landed (Yingxia
+            // lands early via its display link,
+            // MusicNowPlayingScreen.swift:728-820, which
+            // Aloha removed after the teardown crash; the
+            // overlap recovers that head start safely).
+            // `PresentationLanded` remains the backstop.
+            if needsWait && phaseStore.phase == .opening {
+                if reduceMotion || LoadingStyle.isClassic {
+                    withAnimation(.easeOut(duration: 0.25)) { phaseStore.phase = .fading }
+                } else {
+                    phaseStore.phase = .fading
+                }
+                startFade()
+            } else if phaseStore.phase == .fading { startFade() }
         }
         .onDisappear { phaseStore.fadeTask?.cancel() }
         .onAppear {
@@ -2629,12 +2661,12 @@ struct NowPlayingMoreMenu: View, Equatable {
                 .frame(width: 34, height: 34)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         case .studio:
-            // 56pt tap area over the whole frame (Jack
-            // 2026-12-23: studio's top row enlarged, the
-            // whole 44pt knob answers, not just the dots).
-            Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-                .frame(width: 44, height: 44)
-                .frame(width: 56, height: 56).contentShape(Rectangle())
+            // Original size (Jack 2026-12-23: enlarged top
+            // row too big); whole 44pt frame still answers,
+            // not just the dots.
+            Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
+                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         case .turntable:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 40, height: 40)
