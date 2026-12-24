@@ -1,0 +1,33 @@
+name: Bootstrap batchBX
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap-batchBX.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - name: Apply batchBX payload
+        run: |
+          set -euo pipefail
+          test -f batchBX-bootstrap.zip
+          rm -rf .bootstrap-tmp && mkdir .bootstrap-tmp
+          unzip -o batchBX-bootstrap.zip -d .bootstrap-tmp
+          PAYLOAD=$(find .bootstrap-tmp -maxdepth 2 -name payload -type d | head -n1)
+          if [ -n "$PAYLOAD" ]; then
+            cp -R "$PAYLOAD"/. .
+          else
+            rm -rf .bootstrap-tmp/.github
+            cp -R .bootstrap-tmp/. .
+          fi
+          rm -rf .bootstrap-tmp batchBX-bootstrap.zip .github/workflows/bootstrap-batchBX.yml .github/workflows/bootstrap.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(batchBX): apply payload (browser upload)"
+          git push origin dev
