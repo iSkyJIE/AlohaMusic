@@ -46,6 +46,7 @@
 // is deliberately 2D.
 
 import SwiftUI
+import Combine
 import UIKit
 import AVKit
 import AVFoundation
@@ -192,11 +193,25 @@ struct MusicSkinLyrics: View {
     var empty: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
+    // LyricsStore is an ObservableObject nested in the
+    // @Observable player, so reading it here does not
+    // subscribe this view: lyrics arriving after the skin
+    // opened never redrew until a page switch rebuilt it
+    // (Jack 2026-12-23 studio). Subscribe explicitly.
+    @State private var lyricsTick = 0
 
     var body: some View {
+        content
+            .onReceive(player.lyricsStore?.objectWillChange ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in
+                lyricsTick += 1
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         // The listener's face, size, spacing and colours; each
         // is the style's own by default (Yingxia `:383-384`).
         let look = LyricsLook.shared
+        _ = lyricsTick
         if let store = player.lyricsStore,
            let lyrics = store.lyrics, !lyrics.lines.isEmpty {
             // Unsynced lyrics have no current line to follow.
@@ -1052,6 +1067,7 @@ struct StudioSkinView: View {
     /// `NowPlayingMoreMenu` for the mechanism).
     let menu: NowPlayingMoreMenu
     @State private var showingQueue = false
+    @State private var lyricsTick = 0
     @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
     @Environment(\.duoCorner) private var duoCorner
     /// The system volume, after Yingxia's `MusicStudioPhone`
@@ -1118,6 +1134,7 @@ struct StudioSkinView: View {
         .background { StudioBackdropView() }
         .background { MusicVolumeSlider.HiddenVolumeView(system: system).frame(width: 1, height: 1).opacity(0.01) }
         .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { level = Double($0) }
+        .onReceive(player.lyricsStore?.objectWillChange ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in lyricsTick += 1 }
         // No forced light (Yingxia 1.8.52,
         // `MusicStudioSkin.swift:866-868`): Studio follows
         // the appearance, and the root no longer forces dark
@@ -1422,6 +1439,7 @@ struct StudioSkinView: View {
     // MARK: Mode cards
 
     private var hasTranslation: Bool {
+        _ = lyricsTick
         player.lyricsStore?.lyrics?.lines.contains { line in
             guard let translation = line.translation else { return false }
             return !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
