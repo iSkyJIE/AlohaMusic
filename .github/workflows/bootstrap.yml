@@ -11,13 +11,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { ref: dev, fetch-depth: 0 }
-      - name: Unpack inner workflow
+      - name: Apply batchAV payload
         run: |
           set -e
-          unzip -o batchAV-bootstrap.zip '.github/workflows/bootstrap.yml' -d /tmp/inner
-          cp /tmp/inner/.github/workflows/bootstrap.yml .github/workflows/bootstrap.yml
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add .github/workflows/bootstrap.yml
-          git commit -m "bootstrap-batchAV: unpack inner workflow" || echo "nothing to commit"
+          unzip -p batchAV-bootstrap.zip '.github/workflows/bootstrap.yml' > /tmp/inner.yml
+          MSG=$(grep -m1 'git commit -m' /tmp/inner.yml | sed -E 's/.*git commit -m "([^"]+)".*/\1/')
+          NAME=$(grep -m1 'git config user.name' /tmp/inner.yml | sed -E 's/.*git config user.name //; s/"//g')
+          EMAIL=$(grep -m1 'git config user.email' /tmp/inner.yml | sed -E 's/.*git config user.email //; s/"//g')
+          echo "MSG=$MSG"
+          echo "NAME=$NAME"
+          echo "EMAIL=$EMAIL"
+          unzip -o batchAV-bootstrap.zip
+          rm -f batchAV-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "$NAME"
+          git config user.email "$EMAIL"
+          git add -A
+          git status --short
+          git commit -m "$MSG"
           git push origin dev
