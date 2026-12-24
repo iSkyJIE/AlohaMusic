@@ -1,0 +1,40 @@
+name: Bootstrap batchBR
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap-batchBR.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Apply batchBR payload
+        run: |
+          set -euo pipefail
+          test -f batchBR-bootstrap.zip
+          rm -rf /tmp/bootstrap /tmp/payload
+          mkdir -p /tmp/bootstrap /tmp/payload
+          unzip -q batchBR-bootstrap.zip -d /tmp/bootstrap
+          echo 'Bootstrap contents:'; find /tmp/bootstrap | sort | head -n 200
+          if [ -f /tmp/bootstrap/.github/workflows/bootstrap.yml ]; then echo '--- inner ---'; cat /tmp/bootstrap/.github/workflows/bootstrap.yml; echo '--- end ---'; fi
+          inner=$(find /tmp/bootstrap -type f -name '*.zip' | head -n 1)
+          if [ -n "$inner" ]; then unzip -q "$inner" -d /tmp/payload; else cp -a /tmp/bootstrap/. /tmp/payload/; fi
+          echo 'Payload contents:'; find /tmp/payload | sort | head -n 300
+          root=''
+          for d in Sources App Widgets Resources Tests Aloha.xcodeproj; do root=$(find /tmp/payload -maxdepth 4 -type d -name "$d" | head -n 1); if [ -n "$root" ]; then break; fi; done
+          if [ -n "$root" ]; then src=$(dirname "$root"); else src=/tmp/payload; count=$(find /tmp/payload -mindepth 1 -maxdepth 1 -type d | wc -l); if [ "$count" -eq 1 ]; then src=$(find /tmp/payload -mindepth 1 -maxdepth 1 -type d); fi; fi
+          echo "Payload root: $src"
+          rsync -a --exclude '.git' --exclude '.github/workflows/bootstrap.yml' "$src"/ ./
+          rm -f batchBR-bootstrap.zip .github/workflows/bootstrap-batchBR.yml .github/workflows/bootstrap.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A; git status --short
+          if git diff --cached --quiet; then echo 'No changes'; exit 1; fi
+          msg=$(find /tmp/payload -name 'COMMIT_MSG.txt' -type f | head -n 1)
+          if [ -n "$msg" ]; then cp "$msg" /tmp/COMMIT_MSG.txt; git rm --cached -q COMMIT_MSG.txt 2>/dev/null || true; rm -f COMMIT_MSG.txt; git add -A; git commit -F /tmp/COMMIT_MSG.txt; else git commit -m 'feat(batchBR): apply payload'; fi
+          git push origin HEAD:dev
