@@ -20,12 +20,28 @@ jobs:
           rm -rf /tmp/bootstrap /tmp/payload
           mkdir -p /tmp/bootstrap /tmp/payload
           unzip -q batchBJ-bootstrap.zip -d /tmp/bootstrap
+          echo 'Bootstrap contents:'
+          find /tmp/bootstrap | sort | head -n 200
           inner=$(find /tmp/bootstrap -type f -name '*.zip' | head -n 1)
-          test -n "$inner"
-          unzip -q "$inner" -d /tmp/payload
-          root=$(find /tmp/payload -maxdepth 2 -type d -name Sources | head -n 1)
-          test -n "$root"
-          src=$(dirname "$root")
+          if [ -n "$inner" ]; then
+            unzip -q "$inner" -d /tmp/payload
+          else
+            cp -a /tmp/bootstrap/. /tmp/payload/
+          fi
+          echo 'Payload contents:'
+          find /tmp/payload | sort | head -n 300
+          root=''
+          for d in Sources App Widgets Resources Tests Aloha.xcodeproj; do
+            root=$(find /tmp/payload -maxdepth 4 -type d -name "$d" | head -n 1)
+            if [ -n "$root" ]; then break; fi
+          done
+          if [ -n "$root" ]; then
+            src=$(dirname "$root")
+          else
+            src=/tmp/payload
+            count=$(find /tmp/payload -mindepth 1 -maxdepth 1 -type d | wc -l)
+            if [ "$count" -eq 1 ]; then src=$(find /tmp/payload -mindepth 1 -maxdepth 1 -type d); fi
+          fi
           echo "Payload root: $src"
           find "$src" -maxdepth 2 -type f | sort | head -n 100
           rsync -a --exclude '.git' "$src"/ ./
