@@ -1161,6 +1161,13 @@ struct StudioSkinView: View {
         // song title/artist. The rest keeps Yingxia's
         // scaled design; a 52pt spacer holds its place.
         let topInset = max(0, (size.height - Self.designHeight * scale) / 2)
+        // Waveform card lengthened to match the full-width
+        // header (Jack 2026-12-23): inside the scaled 390
+        // design column it sat narrow with blank sides on
+        // Duo outer portrait. Negative padding widens it
+        // past the design column to 16pt window margins;
+        // the rest of the design is unchanged.
+        let waveExtra = max(0, (size.width - 32) / scale - 358)
         return AnyView(ZStack(alignment: .top) {
             VStack(spacing: 0) {
                 Color.clear.frame(height: 52)
@@ -1170,6 +1177,7 @@ struct StudioSkinView: View {
                     .padding(.top, 12)
                 StudioWaveformView(player: player)
                     .frame(height: 178)
+                    .padding(.horizontal, -waveExtra / 2)
                     .padding(.top, 8)
                 transport
                     .padding(.top, 14)
@@ -1212,9 +1220,14 @@ struct StudioSkinView: View {
             .padding(.top, 10)
             timeRow(size: 72)
                 .padding(.top, 16)
+            // Lengthened to match the header/deck row
+            // (Jack 2026-12-23): 16pt margins like the top
+            // row instead of the column's 28, and a taller
+            // lyric/wave area inside the leftover height.
             StudioWaveformView(player: player, lyricSize: 16, currentLyricSize: 20,
-                               lyricHeight: 88, waveMinHeight: 56)
+                               lyricHeight: 104, waveMinHeight: 72)
                 .frame(maxHeight: .infinity)
+                .padding(.horizontal, -12)
                 .padding(.top, 12)
             transport
                 .padding(.top, 18)
