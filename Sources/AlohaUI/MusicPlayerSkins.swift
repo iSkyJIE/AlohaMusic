@@ -202,7 +202,7 @@ struct MusicSkinLyrics: View {
 
     var body: some View {
         content
-            .onReceive(player.lyricsStore?.objectWillChange ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in
+            .onReceive(player.lyricsStore?.objectWillChange.eraseToAnyPublisher() ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in
                 lyricsTick += 1
             }
     }
@@ -211,7 +211,7 @@ struct MusicSkinLyrics: View {
         // The listener's face, size, spacing and colours; each
         // is the style's own by default (Yingxia `:383-384`).
         let look = LyricsLook.shared
-        _ = lyricsTick
+        let _ = lyricsTick
         if let store = player.lyricsStore,
            let lyrics = store.lyrics, !lyrics.lines.isEmpty {
             // Unsynced lyrics have no current line to follow.
@@ -1149,7 +1149,7 @@ struct StudioSkinView: View {
         .background { StudioBackdropView() }
         .background { MusicVolumeSlider.HiddenVolumeView(system: system).frame(width: 1, height: 1).opacity(0.01) }
         .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { level = Double($0) }
-        .onReceive(player.lyricsStore?.objectWillChange ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in lyricsTick += 1 }
+        .onReceive(player.lyricsStore?.objectWillChange.eraseToAnyPublisher() ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in lyricsTick += 1 }
         // No forced light (Yingxia 1.8.52,
         // `MusicStudioSkin.swift:866-868`): Studio follows
         // the appearance, and the root no longer forces dark
