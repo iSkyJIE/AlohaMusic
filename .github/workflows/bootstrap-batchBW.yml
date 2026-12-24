@@ -19,9 +19,13 @@ jobs:
           rm -rf .bootstrap-tmp && mkdir .bootstrap-tmp
           unzip -o batchBW-bootstrap.zip -d .bootstrap-tmp
           PAYLOAD=$(find .bootstrap-tmp -maxdepth 2 -name payload -type d | head -n1)
-          test -n "$PAYLOAD"
-          cp -R "$PAYLOAD"/. .
-          rm -rf .bootstrap-tmp batchBW-bootstrap.zip .github/workflows/bootstrap-batchBW.yml
+          if [ -n "$PAYLOAD" ]; then
+            cp -R "$PAYLOAD"/. .
+          else
+            rm -rf .bootstrap-tmp/.github
+            cp -R .bootstrap-tmp/. .
+          fi
+          rm -rf .bootstrap-tmp batchBW-bootstrap.zip .github/workflows/bootstrap-batchBW.yml .github/workflows/bootstrap.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
