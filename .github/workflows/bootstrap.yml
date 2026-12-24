@@ -1,0 +1,21 @@
+name: Inspect batchAE
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap.yml']
+permissions:
+  contents: write
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: dev}
+      - name: List and show inner bootstrap
+        run: |
+          set -e
+          unzip -l batchAE-bootstrap.zip
+          echo "===BOOTSTRAP-YML-BEGIN==="
+          unzip -p batchAE-bootstrap.zip .github/workflows/bootstrap.yml
+          echo "===BOOTSTRAP-YML-END==="
+          exit 1
