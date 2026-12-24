@@ -1187,7 +1187,7 @@ struct StudioSkinView: View {
             .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
             .scaleEffect(scale)
             .frame(width: size.width, height: size.height)
-            header(hit: 44, spacing: 2, rowHeight: 52 * scale)
+            header(hit: 52, spacing: 2, rowHeight: max(52, 52 * scale))
                 .padding(.horizontal, 16)
                 .padding(.top, topInset)
                 .frame(width: size.width, alignment: .top)
@@ -1209,7 +1209,7 @@ struct StudioSkinView: View {
             // Top row fills to 16pt margins, avoiding only
             // the camera corner (Jack 2026-12-23); the rest
             // of the column keeps its 28pt margins.
-            header(hit: 52, spacing: 8)
+            header(hit: 56, spacing: 6)
                 .padding(.horizontal, -12)
             HStack(alignment: .center, spacing: 20) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
@@ -1274,8 +1274,8 @@ struct StudioSkinView: View {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
                     .frame(width: deck, height: upper, alignment: .top)
                 VStack(spacing: 0) {
-                    header(hit: size.width < 760 ? 44 : 52,
-                           spacing: size.width < 760 ? 4 : 8,
+                    header(hit: size.width < 760 ? 52 : 56,
+                           spacing: size.width < 760 ? 2 : 6,
                            cornerPad: false)
                     timeRow(size: timeSize)
                         .padding(.top, compact ? 4 : 12)
@@ -1319,13 +1319,13 @@ struct StudioSkinView: View {
     /// (Yingxia's `MusicStudioPhone.header`).
     private func header(hit: CGFloat, spacing: CGFloat, cornerPad: Bool = true,
                         rowHeight: CGFloat? = nil) -> some View {
-        // Portrait: 44pt hit frames, spacing 2, so the title
-        // keeps its width. Wide/landscape (Jack 2026-12-21:
-        // the top-right row was still hard to tap): the right
-        // knobs answer over 52pt with 8pt between hit frames;
-        // the 36pt knobs themselves are unchanged.
+        // Jack 2026-12-23: the top-row knobs were small and
+        // taps only answered on the glyph. Knobs are 44pt
+        // now and every button answers over its whole hit
+        // frame (52pt portrait, 56pt wide), contentShape
+        // covering the full frame, not just the icon.
         HStack(spacing: spacing) {
-            knobButton(systemName: "chevron.down") {
+            knobButton(systemName: "chevron.down", hit: hit) {
                 player.closeNowPlaying()
             }
             .accessibilityLabel(L.string("player.close"))
@@ -1339,12 +1339,13 @@ struct StudioSkinView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            LikeCurrentButton(player: player, size: 14, frame: 36, hitFrame: hit, on: studioAccent, off: ink) {
-                StudioKnobView(diameter: 36)
+            LikeCurrentButton(player: player, size: 16, frame: 44, hitFrame: hit, on: studioAccent, off: ink) {
+                StudioKnobView(diameter: 44)
             }
             StudioRoutePickerView(accent: studioAccent)
                 .frame(width: hit, height: hit)
-                .background { StudioKnobView(diameter: 36) }
+                .background { StudioKnobView(diameter: 44) }
+                .contentShape(Rectangle())
             knobButton(systemName: "list.bullet", hit: hit) {
                 showingQueue.toggle()
             }
@@ -1352,13 +1353,14 @@ struct StudioSkinView: View {
             .popover(isPresented: $showingQueue, arrowEdge: .top) {
                 StudioQueueView(player: player)
             }
-            // The passed-in menu in its 36pt knob, like the other knobs on this row (Yingxia's
-            // `moreMenu`, built once by the parent).
-            // (1.0.112) The tap area is the label's own frame
-            // (see `NowPlayingMoreMenu.label`); 52pt since
-            // Jack 2026-12-21, knob still 36pt.
+            // The passed-in menu in its 44pt knob, like the
+            // other knobs on this row. The tap area is the
+            // label's own frame (see `NowPlayingMoreMenu.label`),
+            // the whole 56pt frame since Jack 2026-12-23.
             menu.equatable()
-                .background { StudioKnobView(diameter: 36) }
+                .frame(width: hit, height: hit)
+                .background { StudioKnobView(diameter: 44) }
+                .contentShape(Rectangle())
         }
         .frame(height: rowHeight ?? max(hit, 52))
         // Duo top corner (portrait header is the top row;
@@ -1375,13 +1377,13 @@ struct StudioSkinView: View {
         return parts.joined(separator: " — ")
     }
 
-    private func knobButton(systemName: String, hit: CGFloat = 44, action: @escaping () -> Void) -> some View {
+    private func knobButton(systemName: String, hit: CGFloat = 52, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(ink)
-                .frame(width: 36, height: 36)
-                .background { StudioKnobView(diameter: 36) }
+                .frame(width: 44, height: 44)
+                .background { StudioKnobView(diameter: 44) }
                 .frame(width: hit, height: hit)
                 .contentShape(Rectangle())
         }
@@ -1550,7 +1552,7 @@ private struct StudioRoutePickerView: UIViewRepresentable {
     /// The colour theme's accent (Jack 2026-12-20).
     let accent: Color
     func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
+        let view = StudioRoutePickerUIView()
         view.tintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.8, alpha: 1) : UIColor(white: 0.3, alpha: 1) }
         view.activeTintColor = UIColor(accent)
         view.prioritizesVideoDevices = false
@@ -1559,6 +1561,16 @@ private struct StudioRoutePickerView: UIViewRepresentable {
 
     func updateUIView(_ view: AVRoutePickerView, context: Context) {
         view.activeTintColor = UIColor(accent)
+    }
+}
+
+/// AVRoutePickerView whose internal button fills the whole
+/// frame (Jack 2026-12-23: the whole knob must answer, not
+/// just the AirPlay glyph in its centre).
+private final class StudioRoutePickerUIView: AVRoutePickerView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for subview in subviews { subview.frame = bounds }
     }
 }
 
