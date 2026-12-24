@@ -4005,24 +4005,20 @@ struct AlohaMiniSwipe: ViewModifier {
                 // left, the leading edge stays put and
                 // the bar contracts toward it; swipe
                 // right, the trailing edge stays put.
-                // Self-drawn forms keep the transparent
-                // full-width frame that anchors the
-                // shrinking glass. In the system tab
-                // accessory slot that frame hid the
-                // narrowing from the system, so its
-                // glass stayed full width while the
-                // content slid inside it (Jack dev499
-                // videos); there the frame is dropped
-                // so the content truly narrows and the
-                // system glass can follow if it sizes
-                // to content. Whether it does, and
-                // whether it then centres the capsule
-                // (moving the anchored edge by half the
-                // drag) instead of anchoring it, is
-                // unverified until Jack's device shows
-                // it — this is that test.
+                // The transparent full-width frame does
+                // the anchoring in every form, accessory
+                // slot included. Dropping it there to
+                // test whether the system glass follows
+                // the narrowing content failed on device
+                // (Jack dev507): the glass still did not
+                // shrink, and without the frame the
+                // system centred the content, so it
+                // contracted toward the middle with no
+                // direction. Anchoring restored; the
+                // system glass not following is the
+                // known slot gap.
                 .modifier(AlohaMiniAnchorFrame(
-                    enabled: !inAccessory,
+                    enabled: true,
                     alignment: alignment))
                 .onChange(of: orientation.isLandscape) { _ in
                     state.clearOpenSuppression()
