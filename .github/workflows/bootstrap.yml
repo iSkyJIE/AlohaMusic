@@ -1,21 +1,25 @@
-name: Inspect batchAE
+name: Bootstrap
 on:
+  workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['.github/workflows/bootstrap.yml']
+    paths: ['batchAE-bootstrap.zip', '.github/workflows/bootstrap.yml']
 permissions:
   contents: write
 jobs:
-  inspect:
+  apply:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: {ref: dev}
-      - name: List and show inner bootstrap
+        with:
+          ref: dev
+      - name: Apply batchAE
         run: |
           set -e
-          unzip -l batchAE-bootstrap.zip
-          echo "===BOOTSTRAP-YML-BEGIN==="
-          unzip -p batchAE-bootstrap.zip .github/workflows/bootstrap.yml
-          echo "===BOOTSTRAP-YML-END==="
-          exit 1
+          unzip -o batchAE-bootstrap.zip
+          rm -f batchAE-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -A
+          git commit -m "MiniAnchorBack"
+          git push origin dev
