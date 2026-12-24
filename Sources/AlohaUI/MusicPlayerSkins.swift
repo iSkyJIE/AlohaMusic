@@ -1264,11 +1264,23 @@ struct StudioSkinView: View {
                        size.height * 0.36)
         return VStack(spacing: 0) {
             header(hit: 44, spacing: 2)
+            // Deck left edge flush with the waveform card
+            // below (Jack 2026-12-23 screenshot: the row
+            // was centred in the column when the deck hit
+            // its height cap, so the deck sat ~16pt
+            // inside the card's left edge). Full-width
+            // leading row; the spacer pushes the cards
+            // flush with the card's right edge. Their
+            // switches sit above the text on the left
+            // (switchAboveText), clear of the Duo time
+            // column overlaying the top card's right.
             HStack(alignment: .center, spacing: 12) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
-                modesStack
+                Spacer(minLength: 0)
+                modesStack(switchAboveText: true)
                     .frame(width: cardsWidth)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 6)
             timeRow(size: 50)
                 .padding(.top, 8)
@@ -1303,7 +1315,7 @@ struct StudioSkinView: View {
                 .padding(.horizontal, -12)
             HStack(alignment: .center, spacing: 20) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
-                modesStack
+                modesStack()
                     .frame(width: cardsWidth)
             }
             .padding(.top, 10)
@@ -1595,7 +1607,7 @@ struct StudioSkinView: View {
     /// cards with theme-accent switches (Yingxia's
     /// `MusicStudioPhone.modes`).
     private var modes: some View {
-        HStack(spacing: 10) { modeCards }
+        HStack(spacing: 10) { modeCards() }
         // Duo bottom corner: mode cards clear the camera.
         .padding(.leading, duoCorner.bottomLeadingInset)
         .padding(.trailing, duoCorner.bottomTrailingInset)
@@ -1603,18 +1615,20 @@ struct StudioSkinView: View {
 
     /// The same cards stacked, for beside the deck in wide
     /// portrait (Jack 2026-12-23).
-    private var modesStack: some View {
-        VStack(spacing: 10) { modeCards }
+    private func modesStack(switchAboveText: Bool = false) -> some View {
+        VStack(spacing: 10) { modeCards(switchAboveText: switchAboveText) }
     }
 
     @ViewBuilder
-    private var modeCards: some View {
+    private func modeCards(switchAboveText: Bool = false) -> some View {
             modeCard(symbol: "shuffle", title: L.string("nowplaying.shuffle"), on: player.queue?.isShuffling == true,
                      detail: player.upNextTracks.first?.track.title ?? L.string("nowplaying.upNext.empty"),
-                     enabled: (player.queue?.tracks.count ?? 0) > 1) { player.toggleShuffle() }
+                     enabled: (player.queue?.tracks.count ?? 0) > 1,
+                     switchAboveText: switchAboveText) { player.toggleShuffle() }
             modeCard(symbol: repeatSymbol, title: L.string("nowplaying.menu.repeat"), on: player.queue?.repeatMode != .off,
                      detail: repeatModeText,
-                     enabled: true) { player.cycleRepeatMode() }
+                     enabled: true,
+                     switchAboveText: switchAboveText) { player.cycleRepeatMode() }
     }
 
     private var repeatSymbol: String {
@@ -1632,9 +1646,17 @@ struct StudioSkinView: View {
     /// A small card: a pill naming the mode and its theme-accent
     /// switch, then what it means now (Yingxia's
     /// `MusicStudioPhone.mode`).
-    private func modeCard(symbol: String, title: String, on: Bool, detail: String, enabled: Bool, toggle: @escaping () -> Void) -> some View {
+    private func modeCard(symbol: String, title: String, on: Bool, detail: String, enabled: Bool,
+                          switchAboveText: Bool = false, toggle: @escaping () -> Void) -> some View {
+        // Duo outer portrait (Jack 2026-12-23): the switch
+        // sits above the text on the left, not at the
+        // card's top-right where the Duo time column
+        // overlays the top card and covered it.
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
+            if switchAboveText {
+                StudioSwitchView(on: on, accent: studioAccent, action: toggle)
+                    .disabled(!enabled)
+                    .accessibilityLabel(title)
                 Label(title, systemImage: symbol)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(StudioPalette.pillLabel)
@@ -1645,10 +1667,23 @@ struct StudioSkinView: View {
                         Capsule().fill(StudioPalette.pill)
                             .overlay { Capsule().strokeBorder(StudioPalette.pillStroke, lineWidth: 0.5) }
                     }
-                Spacer(minLength: 0)
-                StudioSwitchView(on: on, accent: studioAccent, action: toggle)
-                    .disabled(!enabled)
-                    .accessibilityLabel(title)
+            } else {
+                HStack(spacing: 4) {
+                    Label(title, systemImage: symbol)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(StudioPalette.pillLabel)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background {
+                            Capsule().fill(StudioPalette.pill)
+                                .overlay { Capsule().strokeBorder(StudioPalette.pillStroke, lineWidth: 0.5) }
+                        }
+                    Spacer(minLength: 0)
+                    StudioSwitchView(on: on, accent: studioAccent, action: toggle)
+                        .disabled(!enabled)
+                        .accessibilityLabel(title)
+                }
             }
             Text(detail)
                 .font(.system(size: 15, weight: .semibold))
