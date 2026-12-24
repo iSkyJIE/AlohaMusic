@@ -265,16 +265,30 @@ final class LyricsStore: ObservableObject {
         excluding excluded: Set<String> = []
     ) async -> Lyrics {
         guard !chosen.hasTranslation, chosen.synced else { return chosen }
-        for provider in lyricProviders(for: track) where !excluded.contains(provider) {
-            guard let donor = await pluginLyrics(provider: provider, for: track),
-                  donor.hasTranslation else { continue }
-            let merged = chosen.mergingTranslation(from: donor)
-            // A donor whose line times do not line up with the
-            // chosen lyric lends nothing; keep looking rather
-            // than swapping the sung lyric wholesale.
-            if merged.hasTranslation { return merged }
+        // Providers are asked in parallel (LyricsFast): asking
+        // serially made the translation wait on every slow
+        // provider ahead of the one that has it — one plugin
+        // call may take its full 20 s timeout. The first donor
+        // whose line times line up wins; the rest are cancelled.
+        let providers = lyricProviders(for: track).filter { !excluded.contains($0) }
+        guard !providers.isEmpty else { return chosen }
+        return await withTaskGroup(of: Lyrics?.self) { group in
+            for provider in providers {
+                group.addTask { await pluginLyrics(provider: provider, for: track) }
+            }
+            for await donor in group {
+                guard let donor, donor.hasTranslation else { continue }
+                let merged = chosen.mergingTranslation(from: donor)
+                // A donor whose line times do not line up with
+                // the chosen lyric lends nothing; keep looking
+                // rather than swapping the sung lyric wholesale.
+                if merged.hasTranslation {
+                    group.cancelAll()
+                    return merged
+                }
+            }
+            return chosen
         }
-        return chosen
     }
 
     /// Lyrics from platform plugins (Coda AlternativeLyricsAPI:
@@ -288,14 +302,49 @@ final class LyricsStore: ObservableObject {
     static func pluginLyrics(
         for track: PlaylistTrack
     ) async -> (lyrics: Lyrics, provider: String)? {
-        var fallback: (lyrics: Lyrics, provider: String)?
-        for provider in lyricProviders(for: track) {
-            if let lyrics = await pluginLyrics(provider: provider, for: track) {
-                if lyrics.hasRealWordTimings { return (lyrics, provider) }
-                if fallback == nil { fallback = (lyrics, provider) }
+        // Providers race in parallel (LyricsFast). Serially,
+        // every provider ahead of the answer cost a search plus
+        // a lyric call — each allowed its full 20 s plugin
+        // timeout — and a plain fallback still waited for every
+        // remaining provider in case one had real word timings,
+        // so lyrics could take a minute or never arrive. Now a
+        // real-word lyric wins the moment it lands; a plain one
+        // gives the others a short grace to beat it, then shows.
+        let providers = lyricProviders(for: track)
+        guard !providers.isEmpty else { return nil }
+        return await withTaskGroup(of: (String, Lyrics?).self) { group in
+            for provider in providers {
+                group.addTask { (provider, await pluginLyrics(provider: provider, for: track)) }
             }
+            var fallback: (lyrics: Lyrics, provider: String)?
+            var graceArmed = false
+            for await (provider, found) in group {
+                // The empty provider is the grace timer.
+                if provider.isEmpty {
+                    if let fallback {
+                        group.cancelAll()
+                        return fallback
+                    }
+                    continue
+                }
+                guard let found else { continue }
+                if found.hasRealWordTimings {
+                    group.cancelAll()
+                    return (found, provider)
+                }
+                if fallback == nil {
+                    fallback = (found, provider)
+                    if !graceArmed {
+                        graceArmed = true
+                        group.addTask {
+                            try? await Task.sleep(for: .milliseconds(1200))
+                            return ("", nil)
+                        }
+                    }
+                }
+            }
+            return fallback
         }
-        return fallback
     }
 
     /// Lyric providers in asking order: the track's own plugin
@@ -366,13 +415,24 @@ final class LyricsStore: ObservableObject {
     /// (Yingxia `MusicLyricsChoice.offset(for:)`).
     func load(for track: PlaylistTrack?) async {
         let key = track.map { LyricsMirrorStore.trackKey($0) }
-        guard key != loadedTrackKey else { return }
+        // Same track already loaded (or still loading): nothing
+        // to do. Same track whose last load found nothing:
+        // retry — a plugin that was not ready yet, or a network
+        // blip on the first play, must not leave the song
+        // lyric-less until another song plays (LyricsFast).
+        if key == loadedTrackKey, lyrics != nil || isLoading { return }
         loadedTrackKey = key
         timeOffset = key.map { Self.savedTimeOffset(for: $0) } ?? 0
         pickedCandidate = nil
         hasImportedLyrics = false
         lyrics = nil
+        isLoading = track != nil
         guard let track else { return }
+        // A slow load for a song the listener has already left
+        // must not overwrite the current song's lyric when it
+        // finally lands (LyricsFast): every assignment below
+        // checks the store is still on this track.
+        func stillCurrent() -> Bool { loadedTrackKey == key }
         // (1.0.102) A picked or imported lyric comes first, even
         // before a saved song's own — Yingxia `loadLyrics`
         // (`App/MusicPlaybackSession.swift:1126-1130`): the chosen
@@ -381,11 +441,13 @@ final class LyricsStore: ObservableObject {
         // automatic lyric (`chosenLyrics` returns nil).
         let loader = loader()
         if let mirrored = await loader.mirror.lyrics(for: track) {
+            guard stillCurrent() else { return }
             lyrics = mirrored
             isLoading = false
             return
         }
         if let importedStore, let imported = await importedStore.lyrics(for: track) {
+            guard stillCurrent() else { return }
             hasImportedLyrics = true
             lyrics = imported
             isLoading = false
@@ -394,11 +456,12 @@ final class LyricsStore: ObservableObject {
         if let choice = choice(for: track) {
             pickedCandidate = choice
             if let picked = try? await loader.lyricFetch(choice.platform, choice.songID) {
+                guard stillCurrent() else { return }
                 lyrics = picked
                 isLoading = false
                 return
             }
-            pickedCandidate = nil
+            if stillCurrent() { pickedCandidate = nil }
         }
         // (1.0.81) A cached song's own lyric shows at once —
         // Yingxia `loadLyrics`
@@ -415,41 +478,53 @@ final class LyricsStore: ObservableObject {
         // offline both return nil and the saved lyric stays on
         // screen.
         if let saved = savedLyrics?(track) {
+            guard stillCurrent() else { return }
             lyrics = saved
-            if let mirrored = await loader.mirror.lyrics(for: track) {
-                lyrics = mirrored
-            } else if let ttml = loader.ttml, let online = await ttml.lyrics(for: track) {
-                lyrics = online
-            }
-            if let current = lyrics {
-                let upgraded = await Self.upgradingWordTimings(current, for: track)
-                if isLoaded(track) { lyrics = upgraded }
-            }
             isLoading = false
+            if let mirrored = await loader.mirror.lyrics(for: track) {
+                if stillCurrent() { lyrics = mirrored }
+            } else if let ttml = loader.ttml, let online = await ttml.lyrics(for: track) {
+                if stillCurrent() { lyrics = online }
+            }
+            if stillCurrent(), let current = lyrics {
+                let upgraded = await Self.upgradingWordTimings(current, for: track)
+                if stillCurrent() { lyrics = upgraded }
+            }
             return
         }
-        isLoading = true
-        // The chosen lyric shows as soon as it arrives; when it
-        // carries no translation, other plugin providers are
-        // asked for one and the merged lyric replaces it in
-        // place (the translation button appears then). Mirror /
-        // imported / picked / saved lyrics returned above and
-        // are never enriched. A track change during the donor
-        // search drops the result (`isLoaded`).
+        // Show first, upgrade after (LyricsFast): the lyric the
+        // loader found goes on screen at once; real-word-timing
+        // upgrade and translation enrichment replace it in
+        // place when they land. Before, the upgrade — asking
+        // every plugin provider — ran before the first
+        // assignment, so a fast lyric still waited on the
+        // slowest provider. Mirror / imported / picked / saved
+        // lyrics returned above and are never enriched. A track
+        // change during any of this drops the result.
         if let loaded0 = await loader.load(track: track) {
-            let loaded = await Self.upgradingWordTimings(loaded0, for: track)
-            lyrics = loaded
-            if !loaded.isMirrored {
-                let enriched = await Self.enrichingTranslation(loaded, for: track)
-                if enriched != loaded, isLoaded(track) { lyrics = enriched }
+            guard stillCurrent() else { return }
+            lyrics = loaded0
+            isLoading = false
+            var current = loaded0
+            let upgraded = await Self.upgradingWordTimings(current, for: track)
+            guard stillCurrent() else { return }
+            if upgraded != current {
+                lyrics = upgraded
+                current = upgraded
             }
-        } else if lyrics == nil, let found = await Self.pluginLyrics(for: track) {
+            if !current.isMirrored {
+                let enriched = await Self.enrichingTranslation(current, for: track)
+                if enriched != current, stillCurrent() { lyrics = enriched }
+            }
+        } else if stillCurrent(), let found = await Self.pluginLyrics(for: track) {
+            guard stillCurrent() else { return }
             lyrics = found.lyrics
+            isLoading = false
             let enriched = await Self.enrichingTranslation(
                 found.lyrics, for: track, excluding: [found.provider])
-            if enriched != found.lyrics, isLoaded(track) { lyrics = enriched }
+            if enriched != found.lyrics, stillCurrent() { lyrics = enriched }
         }
-        isLoading = false
+        if stillCurrent() { isLoading = false }
     }
 
     /// Whether `track` is the track this store loaded — a pick or
