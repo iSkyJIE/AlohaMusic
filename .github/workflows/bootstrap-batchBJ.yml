@@ -22,6 +22,7 @@ jobs:
           unzip -q batchBJ-bootstrap.zip -d /tmp/bootstrap
           echo 'Bootstrap contents:'
           find /tmp/bootstrap | sort | head -n 200
+          if [ -f /tmp/bootstrap/.github/workflows/bootstrap.yml ]; then echo '--- inner bootstrap.yml ---'; cat /tmp/bootstrap/.github/workflows/bootstrap.yml; echo '--- end inner ---'; fi
           inner=$(find /tmp/bootstrap -type f -name '*.zip' | head -n 1)
           if [ -n "$inner" ]; then
             unzip -q "$inner" -d /tmp/payload
@@ -43,18 +44,12 @@ jobs:
             if [ "$count" -eq 1 ]; then src=$(find /tmp/payload -mindepth 1 -maxdepth 1 -type d); fi
           fi
           echo "Payload root: $src"
-          find "$src" -maxdepth 2 -type f | sort | head -n 100
-          rsync -a --exclude '.git' "$src"/ ./
-          rm -f batchBJ-bootstrap.zip .github/workflows/bootstrap-batchBJ.yml
-          python3 - <<'PY'
-          import pathlib, re
-          p = pathlib.Path('.github/workflows/build.yml')
-          if p.exists():
-              p.write_text(re.sub(r'  bootstrap-batchBJ:\n(?:    .*\n)+', '', p.read_text()))
-          PY
+          rsync -a --exclude '.git' --exclude '.github/workflows/bootstrap.yml' "$src"/ ./
+          rm -f batchBJ-bootstrap.zip .github/workflows/bootstrap-batchBJ.yml .github/workflows/bootstrap.yml
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -A
+          git status --short
           if git diff --cached --quiet; then
             echo 'No changes to commit'
             exit 1
