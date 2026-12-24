@@ -905,7 +905,8 @@ struct LyricsTranslationButton: View {
     var ink: Color = .white
     var frame: CGFloat = 38
     /// Jack 2026-12-23: vinyl places it beside shuffle/repeat,
-    /// which have no plate — no background there either.
+    /// which have no plate — no background there either; studio
+    /// card corner likewise, position right, no circle (same day).
     var plate: Bool = true
     @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
     private var hasTranslation: Bool {
@@ -1168,6 +1169,34 @@ struct StudioSkinView: View {
         if size.width >= 560 {
             return AnyView(widePortraitContent(size))
         }
+        // Duo outer portrait (466x678, Jack 2026-12-23):
+        // deck left, Shuffle / Repeat cards stacked on its
+        // right like inner portrait, waveform taller.
+        // Slab phones / iPad keep Yingxia's design below.
+        // Gate on the WINDOW, not this GeometryReader:
+        // the reader's size is safe-area reduced (status
+        // column / home indicator), so on device it can
+        // fall outside 430...500 x 600...730 and the old
+        // scaled design showed instead — Jack's 531
+        // screenshot: big top knobs, cards below, circled
+        // translation button, time off the card edge
+        // (2026-12-23). Window outer is 466x678 in either
+        // orientation (same test as DuoCameraFill.isDuo);
+        // the proxy fallback is widened to the outer
+        // aspect (~0.69; slab phones are ~0.46, iPads are
+        // wider than 520 here) for hosts that report no
+        // key window.
+        let window = UIApplication.shared.appWindowScene?
+            .keyWindow?.bounds.size ?? .zero
+        let windowOuter = UIDevice.current.userInterfaceIdiom == .phone
+            && (430...500).contains(min(window.width, window.height))
+            && (600...730).contains(max(window.width, window.height))
+        let proxyOuter = (400...520).contains(size.width)
+            && size.height > size.width
+            && (0.58...0.82).contains(size.width / size.height)
+        if windowOuter || proxyOuter {
+            return AnyView(outerPortraitContent(size))
+        }
         let scale = min(1.15, size.width / Self.designWidth, size.height / Self.designHeight)
         // Header eats the full window width, avoiding only
         // the camera corner (Jack 2026-12-23): inside the
@@ -1188,7 +1217,21 @@ struct StudioSkinView: View {
                 Color.clear.frame(height: 52)
                 StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
                     .padding(.top, 6)
+                // Time row widened with the waveform card
+                // below (Jack 2026-12-23: the time did not
+                // line up with the card — the card was
+                // widened to 16pt window margins while the
+                // time stayed in the scaled design column).
+                // Same negative padding, so the time's left
+                // edge and the next-song line's right edge
+                // align with the card's edges.
+                // Explicit width, not negative padding: the
+                // padded row kept its design-column width
+                // on device while the card widened (Jack
+                // 2026-12-23 screenshot), so the time sat
+                // ~80pt inside the card's left edge.
                 timeRow()
+                    .frame(width: 358 + waveExtra)
                     .padding(.top, 12)
                 StudioWaveformView(player: player)
                     .frame(height: 178)
@@ -1203,11 +1246,42 @@ struct StudioSkinView: View {
             .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
             .scaleEffect(scale)
             .frame(width: size.width, height: size.height)
-            header(hit: 52, spacing: 2, rowHeight: max(52, 52 * scale))
+            header(hit: 44, spacing: 2, rowHeight: max(44, 52 * scale))
                 .padding(.horizontal, 16)
                 .padding(.top, topInset)
                 .frame(width: size.width, alignment: .top)
         })
+    }
+
+    /// Duo outer portrait (Jack 2026-12-23): real points,
+    /// deck shifted left with the two mode cards stacked
+    /// on its right (not below), waveform card taller
+    /// with lyrics a touch larger (14/17 vs Yingxia
+    /// 13/16). Header keeps original knob size.
+    private func outerPortraitContent(_ size: CGSize) -> some View {
+        let cardsWidth: CGFloat = 158
+        let deck = min(size.width - 32 - 12 - cardsWidth,
+                       size.height * 0.36)
+        return VStack(spacing: 0) {
+            header(hit: 44, spacing: 2)
+            HStack(alignment: .center, spacing: 12) {
+                StudioTurntableView(player: player, volume: volumeBinding, side: deck)
+                modesStack
+                    .frame(width: cardsWidth)
+            }
+            .padding(.top, 6)
+            timeRow(size: 50)
+                .padding(.top, 8)
+            StudioWaveformView(player: player, lyricSize: 14, currentLyricSize: 17,
+                               lyricHeight: 84, waveMinHeight: 64)
+                .frame(maxHeight: .infinity)
+                .padding(.top, 8)
+            transport
+                .padding(.top, 12)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(width: size.width, height: size.height)
     }
 
     /// Duo inner portrait: fill width and height. Deck
@@ -1225,7 +1299,7 @@ struct StudioSkinView: View {
             // Top row fills to 16pt margins, avoiding only
             // the camera corner (Jack 2026-12-23); the rest
             // of the column keeps its 28pt margins.
-            header(hit: 56, spacing: 6)
+            header(hit: 52, spacing: 6)
                 .padding(.horizontal, -12)
             HStack(alignment: .center, spacing: 20) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
@@ -1233,7 +1307,11 @@ struct StudioSkinView: View {
                     .frame(width: cardsWidth)
             }
             .padding(.top, 10)
+            // Same 16pt margins as the waveform card
+            // below (Jack 2026-12-23: time aligned with
+            // the card, not the column's 28pt margins).
             timeRow(size: 72)
+                .padding(.horizontal, -12)
                 .padding(.top, 16)
             // Lengthened to match the header/deck row
             // (Jack 2026-12-23): 16pt margins like the top
@@ -1307,7 +1385,7 @@ struct StudioSkinView: View {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
                     .frame(width: deck, height: upper, alignment: .top)
                 VStack(spacing: 0) {
-                    header(hit: size.width < 760 ? 52 : 56,
+                    header(hit: size.width < 760 ? 44 : 52,
                            spacing: innerDuoLandscape ? 2
                                : (size.width < 760 ? 2 : 6),
                            cornerPad: false,
@@ -1355,11 +1433,11 @@ struct StudioSkinView: View {
     private func header(hit: CGFloat, spacing: CGFloat, cornerPad: Bool = true,
                         rowHeight: CGFloat? = nil,
                         trailingPad: CGFloat = 0) -> some View {
-        // Jack 2026-12-23: the top-row knobs were small and
-        // taps only answered on the glyph. Knobs are 44pt
-        // now and every button answers over its whole hit
-        // frame (52pt portrait, 56pt wide), contentShape
-        // covering the full frame, not just the icon.
+        // Original knob size (Jack 2026-12-23: the enlarged
+        // 44pt top row was too big, back to 36pt knobs /
+        // 14pt glyphs); every button still answers over
+        // its whole hit frame, contentShape covering the
+        // full frame, not just the icon.
         HStack(spacing: spacing) {
             knobButton(systemName: "chevron.down", hit: hit) {
                 player.closeNowPlaying()
@@ -1375,12 +1453,12 @@ struct StudioSkinView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            LikeCurrentButton(player: player, size: 16, frame: 44, hitFrame: hit, on: studioAccent, off: ink) {
-                StudioKnobView(diameter: 44)
+            LikeCurrentButton(player: player, size: 14, frame: 36, hitFrame: hit, on: studioAccent, off: ink) {
+                StudioKnobView(diameter: 36)
             }
             StudioRoutePickerView(accent: studioAccent)
                 .frame(width: hit, height: hit)
-                .background { StudioKnobView(diameter: 44) }
+                .background { StudioKnobView(diameter: 36) }
                 .contentShape(Rectangle())
             knobButton(systemName: "list.bullet", hit: hit) {
                 showingQueue.toggle()
@@ -1389,16 +1467,15 @@ struct StudioSkinView: View {
             .popover(isPresented: $showingQueue, arrowEdge: .top) {
                 StudioQueueView(player: player)
             }
-            // The passed-in menu in its 44pt knob, like the
+            // The passed-in menu in its 36pt knob, like the
             // other knobs on this row. The tap area is the
-            // label's own frame (see `NowPlayingMoreMenu.label`),
-            // the whole 56pt frame since Jack 2026-12-23.
+            // label's own frame (see `NowPlayingMoreMenu.label`).
             menu.equatable()
                 .frame(width: hit, height: hit)
-                .background { StudioKnobView(diameter: 44) }
+                .background { StudioKnobView(diameter: 36) }
                 .contentShape(Rectangle())
         }
-        .frame(height: rowHeight ?? max(hit, 52))
+        .frame(height: rowHeight ?? max(hit, 44))
         // Duo top corner (portrait header is the top row;
         // the wide header sits in the right column and
         // passes cornerPad: false).
@@ -1414,13 +1491,13 @@ struct StudioSkinView: View {
         return parts.joined(separator: " — ")
     }
 
-    private func knobButton(systemName: String, hit: CGFloat = 52, action: @escaping () -> Void) -> some View {
+    private func knobButton(systemName: String, hit: CGFloat = 44, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(ink)
-                .frame(width: 44, height: 44)
-                .background { StudioKnobView(diameter: 44) }
+                .frame(width: 36, height: 36)
+                .background { StudioKnobView(diameter: 36) }
                 .frame(width: hit, height: hit)
                 .contentShape(Rectangle())
         }
@@ -1822,7 +1899,7 @@ private struct StudioWaveformView: View {
         // the third mode card; same shared toggle, only
         // when the lyrics carry a translation.
         .overlay(alignment: .topTrailing) {
-            LyricsTranslationButton(player: player, ink: StudioPalette.ink, frame: 36)
+            LyricsTranslationButton(player: player, ink: StudioPalette.ink, frame: 36, plate: false)
                 .padding(.top, 8)
                 .padding(.trailing, 8)
         }
@@ -2465,7 +2542,7 @@ struct TurntableSkinView: View {
                 // disc, never a crash.
                 if let stage = director.stage {
                     TurntableStageView(director: director, stage: stage, active: live, pace: director.pace,
-                                       browsing: panelState == "records",
+                                       browsing: director.browsing,
                                        recordsPerPoint: 1.0 / Double(max(40, size.height * (wide ? 0.11 : 0.08))),
                                        scroll: { director.scroll(by: $0) },
                                        endScroll: { director.endScroll(velocity: $0) },
@@ -2477,7 +2554,9 @@ struct TurntableSkinView: View {
                     Text(L.string("turntable.load.failed"))
                         .foregroundStyle(.secondary)
                 }
-                caption(screen: duo ? size : screen, insets: duo ? EdgeInsets() : captionInsets, wide: wide)
+                if panelState == "records" {
+                    caption(screen: duo ? size : screen, insets: duo ? EdgeInsets() : captionInsets, wide: wide)
+                }
                 if panelState == "lyrics" && !wide {
                     lyricsOverlay(top: topInset, bottom: bottomInset)
                 }
@@ -2564,6 +2643,17 @@ struct TurntableSkinView: View {
                 TurntableStageSync(player: player, director: director, size: duo ? size : screen,
                                    top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
                                    bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
+            }
+            // Jack 2026-12-23: records toggle stopped
+            // hiding/showing the shelf and cover swipes
+            // orbited the deck — panel change must reach
+            // the stage directly, not only via the sync
+            // view's onChange in the background.
+            .onChange(of: panelState) { _, panel in
+                director.sync(player, size: duo ? size : screen,
+                              top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                              bottom: wide ? 74 : max(bottomInset, 266), panel: panel)
+                director.resume()
             }
             // Foreground return (Jack 2026-12-21: opening
             // another app and coming back displaced the
