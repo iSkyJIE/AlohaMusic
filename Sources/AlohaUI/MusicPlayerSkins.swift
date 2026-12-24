@@ -192,13 +192,13 @@ struct MusicSkinLyrics: View {
     var dim: Color
     var empty: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
     // LyricsStore is an ObservableObject nested in the
     // @Observable player, so reading it here does not
     // subscribe this view: lyrics arriving after the skin
     // opened never redrew until a page switch rebuilt it
     // (Jack 2026-12-23 studio). Subscribe explicitly.
     @State private var lyricsTick = 0
+    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
 
     var body: some View {
         content
@@ -1068,7 +1068,6 @@ struct StudioSkinView: View {
     let menu: NowPlayingMoreMenu
     @State private var showingQueue = false
     @State private var lyricsTick = 0
-    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
     @Environment(\.duoCorner) private var duoCorner
     /// The system volume, after Yingxia's `MusicStudioPhone`
     /// verbatim: a `@State` level plus the shared hidden
@@ -1201,7 +1200,7 @@ struct StudioSkinView: View {
     private func widePortraitContent(_ size: CGSize) -> some View {
         // Mode cards beside the deck, not below (Jack
         // 2026-12-23): the deck takes the left, Shuffle /
-        // Repeat (and translation when present) stack in a
+        // Repeat stack in a
         // column on its right; waveform and transport fill
         // the space the bottom cards used to take.
         let cardsWidth = min(280, max(220, (size.width - 56) * 0.34))
@@ -1476,14 +1475,6 @@ struct StudioSkinView: View {
 
     // MARK: Mode cards
 
-    private var hasTranslation: Bool {
-        _ = lyricsTick
-        player.lyricsStore?.lyrics?.lines.contains { line in
-            guard let translation = line.translation else { return false }
-            return !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        } == true
-    }
-
     /// Shuffle, with the next song, and Repeat, as two small
     /// cards with theme-accent switches (Yingxia's
     /// `MusicStudioPhone.modes`).
@@ -1508,12 +1499,6 @@ struct StudioSkinView: View {
             modeCard(symbol: repeatSymbol, title: L.string("nowplaying.menu.repeat"), on: player.queue?.repeatMode != .off,
                      detail: repeatModeText,
                      enabled: true) { player.cycleRepeatMode() }
-            if hasTranslation {
-                modeCard(symbol: "translate", title: L.string("coda.player.lyricsTranslation"),
-                         on: showLyricsTranslation,
-                         detail: L.string(showLyricsTranslation ? "coda.player.shown" : "coda.player.hidden"),
-                         enabled: true) { showLyricsTranslation.toggle() }
-            }
     }
 
     private var repeatSymbol: String {
@@ -1756,6 +1741,11 @@ private struct StudioWaveformView: View {
             MusicSkinLyrics(player: player, lines: 2, before: 1, size: lyricSize, currentSize: currentLyricSize,
                             lit: StudioPalette.ink, dim: StudioPalette.grey,
                             empty: player.currentTrack?.album ?? L.string("lyrics.none"))
+                // Reserve the card's top-right corner for the
+                // A/文 toggle (Jack 2026-12-23) so lyric text
+                // never runs under it; the button itself only
+                // appears when the lyrics carry a translation.
+                .padding(.trailing, hasTranslation ? 44 : 0)
                 .frame(height: lyricHeight, alignment: .top)
                 .clipped()
             GeometryReader { proxy in
@@ -1778,6 +1768,22 @@ private struct StudioWaveformView: View {
         }
         .padding(14)
         .background { StudioCardView(radius: 26) }
+        // Lyrics translation A/文 inside the card's
+        // top-right corner (Jack 2026-12-23), replacing
+        // the third mode card; same shared toggle, only
+        // when the lyrics carry a translation.
+        .overlay(alignment: .topTrailing) {
+            LyricsTranslationButton(player: player, ink: StudioPalette.ink, frame: 36)
+                .padding(.top, 8)
+                .padding(.trailing, 8)
+        }
+    }
+
+    private var hasTranslation: Bool {
+        player.lyricsStore?.lyrics?.lines.contains { line in
+            guard let translation = line.translation else { return false }
+            return !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } == true
     }
 
     /// Dots in a band about the middle row, shaped by a
