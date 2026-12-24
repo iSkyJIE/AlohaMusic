@@ -1621,7 +1621,7 @@
 "settings.loading.style.classic" = "クラシック";
 "settings.loading.styleNote" = "クラシック：以前のスピナーを使います（プレーヤーとカバー読み込み時）。";
 "settings.loading.pattern" = "パターン";
-"settings.loading.patternNote" = "曲の準備中にプレーヤーに表示されます。";
+"settings.loading.patternNote" = "曲の準備中にプレーヤーに表示されます。その後、プレーヤーがドットを通して現れます。";
 "settings.loading.tuningNote" = "パターンごとに値が保存されます。";
 "settings.loading.reset" = "リセット";
 "settings.loading.pattern.ripple" = "波紋";
@@ -1633,6 +1633,18 @@
 "settings.loading.pattern.plasma" = "プラズマ";
 "settings.loading.pattern.lightBand" = "光の帯";
 "settings.loading.pattern.snowflakes" = "雪の結晶";
+"settings.loading.reveal" = "表示のしかた";
+"settings.loading.reveal.matching" = "パターンに合わせる";
+"settings.loading.revealNote" = "プレーヤーの現れ方です。「パターンに合わせる」では、各パターンの下に書かれたものを使います。";
+"settings.loading.reveal.lens" = "魚眼";
+"settings.loading.reveal.halftone" = "網点";
+"settings.loading.reveal.unzip" = "ジッパー";
+"settings.loading.reveal.denoise" = "ノイズ除去";
+"settings.loading.reveal.spiralWipe" = "渦巻きワイプ";
+"settings.loading.reveal.dissolve" = "ディゾルブ";
+"settings.loading.reveal.interference" = "干渉";
+"settings.loading.reveal.stream" = "ストリーム";
+"settings.loading.reveal.cellBloom" = "セルの開花";
 "settings.loading.knob.breathing" = "呼吸の速さ";
 "settings.loading.knob.revealTime" = "表示時間";
 "settings.loading.knob.pitch" = "ドットの間隔";

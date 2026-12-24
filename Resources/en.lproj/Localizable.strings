@@ -1648,7 +1648,7 @@
 "settings.loading.style.classic" = "Classic";
 "settings.loading.styleNote" = "Classic: the spinners from before, in the player and while covers load.";
 "settings.loading.pattern" = "Pattern";
-"settings.loading.patternNote" = "Shown in the player while a song gets ready.";
+"settings.loading.patternNote" = "Shown in the player while a song gets ready. The player then comes in through the dots.";
 "settings.loading.tuningNote" = "Each pattern keeps its own values.";
 "settings.loading.reset" = "Reset";
 "settings.loading.pattern.ripple" = "Ripple";
@@ -1660,6 +1660,18 @@
 "settings.loading.pattern.plasma" = "Plasma";
 "settings.loading.pattern.lightBand" = "Light Band";
 "settings.loading.pattern.snowflakes" = "Snowflakes";
+"settings.loading.reveal" = "Reveal";
+"settings.loading.reveal.matching" = "Matching Pattern";
+"settings.loading.revealNote" = "How the player comes in. Matching Pattern uses the one named under each pattern.";
+"settings.loading.reveal.lens" = "Lens";
+"settings.loading.reveal.halftone" = "Halftone";
+"settings.loading.reveal.unzip" = "Unzip";
+"settings.loading.reveal.denoise" = "Denoise";
+"settings.loading.reveal.spiralWipe" = "Spiral Wipe";
+"settings.loading.reveal.dissolve" = "Dissolve";
+"settings.loading.reveal.interference" = "Interference";
+"settings.loading.reveal.stream" = "Stream";
+"settings.loading.reveal.cellBloom" = "Cell Bloom";
 "settings.loading.knob.breathing" = "Breathing";
 "settings.loading.knob.revealTime" = "Reveal Time";
 "settings.loading.knob.pitch" = "Dot Spacing";

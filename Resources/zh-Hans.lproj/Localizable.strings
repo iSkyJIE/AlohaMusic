@@ -1648,7 +1648,7 @@
 "settings.loading.style.classic" = "经典";
 "settings.loading.styleNote" = "经典：使用以前的加载圈，包括播放器和封面加载时。";
 "settings.loading.pattern" = "图案";
-"settings.loading.patternNote" = "歌曲准备期间显示在播放器中。";
+"settings.loading.patternNote" = "歌曲准备期间显示在播放器中，随后播放器透过圆点出现。";
 "settings.loading.tuningNote" = "每种图案各自保存这些数值。";
 "settings.loading.reset" = "重置";
 "settings.loading.pattern.ripple" = "涟漪";
@@ -1660,6 +1660,18 @@
 "settings.loading.pattern.plasma" = "等离子";
 "settings.loading.pattern.lightBand" = "光带";
 "settings.loading.pattern.snowflakes" = "雪花";
+"settings.loading.reveal" = "出现方式";
+"settings.loading.reveal.matching" = "跟随图案";
+"settings.loading.revealNote" = "播放器出现的方式。“跟随图案”使用每个图案下标注的方式。";
+"settings.loading.reveal.lens" = "鱼眼";
+"settings.loading.reveal.halftone" = "网点";
+"settings.loading.reveal.unzip" = "拉链";
+"settings.loading.reveal.denoise" = "降噪";
+"settings.loading.reveal.spiralWipe" = "螺旋擦除";
+"settings.loading.reveal.dissolve" = "溶解";
+"settings.loading.reveal.interference" = "干涉";
+"settings.loading.reveal.stream" = "逐行";
+"settings.loading.reveal.cellBloom" = "细胞绽放";
 "settings.loading.knob.breathing" = "呼吸速度";
 "settings.loading.knob.revealTime" = "显现时长";
 "settings.loading.knob.pitch" = "圆点间距";

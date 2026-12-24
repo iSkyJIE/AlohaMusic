@@ -69,6 +69,21 @@ enum DotPattern: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The reveal that suits it (Yingxia DotPatterns.swift:33-45).
+    var reveal: DotReveal {
+        switch self {
+        case .ripple: .lens
+        case .breath: .halftone
+        case .helix: .unzip
+        case .grain: .denoise
+        case .spiral: .spiralWipe
+        case .smoke: .dissolve
+        case .plasma: .interference
+        case .lightBand: .stream
+        case .snowflakes: .cellBloom
+        }
+    }
+
     // Each pattern's own defaults from the design.
     var pitch: Float {
         switch self {
@@ -107,6 +122,42 @@ enum DotPattern: String, CaseIterable, Identifiable, Sendable {
         case .lightBand: 1.3
         case .spiral: 1.5
         case .helix: 1.4
+        }
+    }
+}
+
+/// How the player comes in through the dots (Yingxia
+/// DotPatterns.swift:91-117, `DotReveal`): nine reveals,
+/// each pattern's own unless one is chosen in Settings
+/// (empty choice = Matching Pattern). Yingxia opens its
+/// waiting layer onto the video with the `dotLeave`
+/// shader (HeroCover.metal:180-285); Aloha draws the
+/// same opening shapes as a Canvas mask (`DotLeaveMask`
+/// below), the rasterizer adaptation this file already
+/// makes for the dots themselves.
+enum DotReveal: String, CaseIterable, Identifiable, Sendable {
+    case lens, halftone, unzip, denoise, spiralWipe, dissolve, interference, stream, cellBloom
+
+    /// Empty: the pattern's own (`DotPattern.reveal`).
+    static let key = "player.loadingReveal"
+    static func current(for pattern: DotPattern, choice: String) -> DotReveal { DotReveal(rawValue: choice) ?? pattern.reveal }
+    static func current(for pattern: DotPattern) -> DotReveal {
+        DotReveal(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? pattern.reveal
+    }
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .lens: L.string("settings.loading.reveal.lens")
+        case .halftone: L.string("settings.loading.reveal.halftone")
+        case .unzip: L.string("settings.loading.reveal.unzip")
+        case .denoise: L.string("settings.loading.reveal.denoise")
+        case .spiralWipe: L.string("settings.loading.reveal.spiralWipe")
+        case .dissolve: L.string("settings.loading.reveal.dissolve")
+        case .interference: L.string("settings.loading.reveal.interference")
+        case .stream: L.string("settings.loading.reveal.stream")
+        case .cellBloom: L.string("settings.loading.reveal.cellBloom")
         }
     }
 }
@@ -743,5 +794,184 @@ struct TurntableDots: View {
         .opacity(0.16)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The wait layer leaving as the player comes in through
+/// the dots: a mask that is opaque where the reveal has
+/// not opened yet. The opening shapes are Yingxia's
+/// `dotLeave` (HeroCover.metal:180-285) worked out per
+/// sample cell on the CPU — the same formulas, sampled
+/// at half the dot pitch instead of per pixel, as this
+/// file draws the dots on a Canvas instead of the
+/// shader. The shader's thin white front line and the
+/// Halftone/Denoise/Cell Bloom ring glow are not drawn
+/// (stated gap). `progress` is plain time 0...1; the
+/// eased curve is Yingxia's (HeroCover.swift:57-69,
+/// cubic-bezier(0.16, 1, 0.3, 1), applied in
+/// DotPatterns.swift:452).
+struct DotLeaveMask: View {
+    let progress: Double
+    let reveal: DotReveal
+    let tuning: DotTuning
+
+    var body: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+            let r = Float(Self.ease(progress))
+            guard r > 0 else { return }
+            let frame = Float(DotTuning.frameScale(size.width))
+            let pitch = Float(tuning.pitch) * frame
+            let scale = Float(tuning.noiseScale) * frame
+            let seconds = Float(progress * tuning.revealTime)
+            context.blendMode = .destinationOut
+            if reveal == .halftone {
+                // A hole grows in every dot's cell until
+                // they meet (HeroCover.metal:198-204).
+                var y: Float = 0
+                while y < Float(size.height) {
+                    var x: Float = 0
+                    while x < Float(size.width) {
+                        let cellX = (x / pitch).rounded(.down), cellY = (y / pitch).rounded(.down)
+                        let radius = min(max(1.25 * r - 0.15 * Self.hash(cellX, cellY), 0), 1) * 0.75 * pitch
+                        if radius > 0 {
+                            let c = CGPoint(x: CGFloat((cellX + 0.5) * pitch), y: CGFloat((cellY + 0.5) * pitch))
+                            context.fill(Path(ellipseIn: CGRect(x: c.x - CGFloat(radius), y: c.y - CGFloat(radius),
+                                                                width: CGFloat(radius) * 2, height: CGFloat(radius) * 2)),
+                                         with: .color(.white))
+                        }
+                        x += pitch
+                    }
+                    y += pitch
+                }
+                return
+            }
+            let step = max(4, pitch / 2)
+            var y: Float = 0
+            while y < Float(size.height) {
+                var x: Float = 0
+                while x < Float(size.width) {
+                    let open = Self.open(reveal, x: x + step / 2, y: y + step / 2, size: size,
+                                         r: r, seconds: seconds, pitch: pitch, scale: scale)
+                    if open > 0.003 {
+                        context.fill(Path(CGRect(x: CGFloat(x), y: CGFloat(y),
+                                                 width: CGFloat(step) + 0.5, height: CGFloat(step) + 0.5)),
+                                     with: .color(.white.opacity(Double(min(open, 1)))))
+                    }
+                    x += step
+                }
+                y += step
+            }
+        }
+    }
+
+    /// How open the reveal is at a point, 0...1
+    /// (HeroCover.metal:189-270, one case per reveal).
+    private static func open(_ reveal: DotReveal, x: Float, y: Float, size: CGSize,
+                             r: Float, seconds: Float, pitch: Float, scale: Float) -> Float {
+        let w = Float(size.width), h = Float(size.height)
+        let midX = w / 2, midY = h / 2
+        let halfDiagonal = hypotf(midX, midY)
+        let awayX = x - midX, awayY = y - midY
+        let distanceOut = hypotf(awayX, awayY)
+        func smooth(_ a: Float, _ b: Float, _ v: Float) -> Float { HeroDotGrid.smoothstep(a, b, v) }
+        switch reveal {
+        case .lens:
+            // A circle grows from the centre to cover the box.
+            return smooth(-1.5, 1.5, (1.3 * r - 0.1) * halfDiagonal - distanceOut)
+        case .halftone:
+            return 0 // drawn as circles above
+        case .unzip:
+            // Opens from the middle outward, edges waving
+            // with the helix until they settle straight.
+            let unit = h / 306
+            let limit = r * (midY + 30 * unit) + 22 * unit * sinf(x / (44 * unit) - 1.8 * seconds) * (1 - r)
+            return smooth(-1.5, 1.5, limit - abs(y - midY))
+        case .denoise:
+            // The layer thins out under grain that
+            // refreshes 24 times a second.
+            let grain = hash((x / 1.5).rounded(.down) + (seconds * 24).rounded(.down) * 17,
+                             (y / 1.5).rounded(.down) + (seconds * 24).rounded(.down) * 31) - 0.5
+            return min(max(r + grain * 0.9 * (1 - r) * (1 - r), 0), 1)
+        case .spiralWipe:
+            // One arm sweeps out from the centre.
+            var turn = atan2f(awayY, awayX) / 6.2831853 + 1
+            turn -= turn.rounded(.down)
+            let key = 0.72 * distanceOut / halfDiagonal + 0.28 * turn
+            return smooth(-1.5, 1.5, (1.12 * r - 0.06 - key) * halfDiagonal)
+        case .dissolve:
+            // A smooth two-octave noise map opening where
+            // it is below the threshold.
+            let qx = x / (h * 0.22), qy = y / (h * 0.22)
+            let n = 0.65 * noise(qx, qy) + 0.35 * noise(qx * 2 + 7.3, qy * 2 + 7.3)
+            return smooth(-0.03, 0.03, 1.3 * r - 0.15 - n)
+        case .interference:
+            // The four-sine sum as a threshold map, still moving.
+            let qx = x / scale, qy = y / scale, rr = distanceOut / scale
+            let sum = sinf(2.6 * qx + 0.9 * seconds) + sinf(3.1 * qy - 1.1 * seconds)
+                + sinf(2.2 * (qx + qy) + 0.7 * seconds) + sinf(4.4 * rr - 1.5 * seconds)
+            return smooth(-0.02, 0.02, 1.25 * r - 0.1 - (0.5 + 0.125 * sum))
+        case .stream:
+            // Rows arrive from the top; the band just
+            // above the front breaks up in blocks.
+            let line = (1.22 * r - 0.06) * h
+            let band = 0.16 * h
+            let front = line - y
+            if front <= 0 { return 0 }
+            if front >= band { return 1 }
+            let depth = front / band
+            let block = 16 + (2 - 16) * depth
+            return hash((x / block).rounded(.down) + block, (y / block).rounded(.down) + block) >= 1 - depth ? 1 : 0
+        case .cellBloom:
+            // Voronoi cells about a fifth of the height,
+            // each opening as a circle from its seed at
+            // its own moment.
+            let cellSize = h / 5
+            let gx = (x / cellSize).rounded(.down), gy = (y / cellSize).rounded(.down)
+            var best: Float = 1e9, seedCellX = gx, seedCellY = gy
+            for dy in -1...1 {
+                for dx in -1...1 {
+                    let cx = gx + Float(dx), cy = gy + Float(dy)
+                    let seedX = (cx + hash(cx, cy)) * cellSize
+                    let seedY = (cy + hash(cx + 3.7, cy + 3.7)) * cellSize
+                    let d = hypotf(x - seedX, y - seedY)
+                    if d < best { best = d; seedCellX = cx; seedCellY = cy }
+                }
+            }
+            let start = 0.55 * hash(seedCellX + 9.1, seedCellY + 9.1)
+            let radius = min(max((r - start) / (1 - start), 0), 1) * cellSize * 1.3
+            return smooth(-1.5, 1.5, radius - best)
+        }
+    }
+
+    /// The shader's hash (HeroCover.metal:168), on the
+    /// CPU lattice hash this file already uses.
+    private static func hash(_ x: Float, _ y: Float) -> Float {
+        HeroNoise.lattice(Int32(x.rounded()), Int32(y.rounded()), 41)
+    }
+
+    /// The shader's value noise (HeroCover.metal:169-173).
+    private static func noise(_ x: Float, _ y: Float) -> Float {
+        let ix = x.rounded(.down), iy = y.rounded(.down)
+        var fx = x - ix, fy = y - iy
+        fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy)
+        let a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1)
+        return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy
+    }
+
+    /// cubic-bezier(0.16, 1, 0.3, 1): fast in, a long
+    /// settle (HeroCover.swift:57-69).
+    static func ease(_ x: Double) -> Double {
+        let x = min(max(x, 0), 1)
+        func curve(_ s: Double, _ a: Double, _ b: Double) -> Double {
+            let u = 1 - s
+            return 3 * a * s * u * u + 3 * b * s * s * u + s * s * s
+        }
+        var low = 0.0, high = 1.0
+        for _ in 0..<24 {
+            let mid = (low + high) / 2
+            if curve(mid, 0.16, 0.3) < x { low = mid } else { high = mid }
+        }
+        return curve((low + high) / 2, 1, 1)
     }
 }

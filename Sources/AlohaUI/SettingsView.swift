@@ -8010,17 +8010,21 @@ struct AlohaRecommendedChannelPage: View {
 }
 
 /// Yingxia `LoadingAnimationSettingsView`
-/// (App/DotPatterns.swift:530-670), iOS form: Style picker,
+/// (App/DotPatterns.swift:528-670), iOS form: Style picker,
 /// the nine patterns as live previews (tile 100x66, shrink
-/// 0.4, grid adaptive spacing 12/14), tuning sliders per
-/// pattern with Reset. Reveal picker omitted: Aloha's wait
-/// field has no video reveal to choose (HeroDots header) —
-/// stated gap, no dead row. Pattern choice/tuning/style are
+/// 0.4, grid adaptive spacing 12/14, each under its own
+/// reveal's name), the Reveal picker (Matching Pattern or
+/// one of the nine, DotPatterns.swift:597-615), tuning
+/// sliders per pattern with Reset under
+/// "pattern · reveal" (DotPatterns.swift:616-617). All
 /// live: `NowPlayingWait` reads `DotPattern.current`,
-/// `DotTuning.current` and `LoadingStyle.isClassic`.
+/// `DotTuning.current` and `LoadingStyle.isClassic`, and
+/// the opening wait leaves by `DotReveal.current`
+/// (`DotLeaveMask`, HeroDots.swift).
 struct AlohaLoadingAnimationView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @AppStorage(DotPattern.key) private var pattern = DotPattern.standard.rawValue
+    @AppStorage(DotReveal.key) private var reveal = ""
     @AppStorage(DotTuning.key) private var tunings = ""
     @AppStorage(LoadingStyle.key) private var style = LoadingStyle.dots.rawValue
 
@@ -8060,6 +8064,20 @@ struct AlohaLoadingAnimationView: View {
                         Text(L.string("settings.loading.patternNote"))
                     }
                     Section {
+                        Picker(selection: $reveal) {
+                            Text(L.string("settings.loading.reveal.matching")).tag("")
+                            ForEach(DotReveal.allCases) { Text($0.title).tag($0.rawValue) }
+                        } label: {
+                            SettingsFormLabel(symbol: "sparkles", tint: .indigo,
+                                              title: L.string("settings.loading.reveal"))
+                        }
+                        .accessibilityIdentifier("settings.loadingReveal")
+                    } header: {
+                        Text(L.string("settings.loading.reveal"))
+                    } footer: {
+                        Text(L.string("settings.loading.revealNote"))
+                    }
+                    Section {
                         ForEach(DotTuning.Knob.allCases) { knob in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
@@ -8079,7 +8097,7 @@ struct AlohaLoadingAnimationView: View {
                             .accessibilityIdentifier("settings.loadingTuning.reset")
                         }
                     } header: {
-                        Text(chosen.title)
+                        Text(chosen.title + " · " + DotReveal.current(for: chosen, choice: reveal).title)
                     } footer: {
                         Text(L.string("settings.loading.tuningNote"))
                     }
@@ -8120,7 +8138,10 @@ struct AlohaLoadingAnimationView: View {
                         .foregroundStyle(.black, .white).padding(6)
                 }
             }
-            Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(item.reveal.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
         .frame(minWidth: Self.tile.width)
         .contentShape(Rectangle())

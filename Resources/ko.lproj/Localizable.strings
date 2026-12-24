@@ -1621,7 +1621,7 @@
 "settings.loading.style.classic" = "클래식";
 "settings.loading.styleNote" = "클래식: 이전 스피너를 사용합니다(플레이어와 커버 로딩 시).";
 "settings.loading.pattern" = "패턴";
-"settings.loading.patternNote" = "곡을 준비하는 동안 플레이어에 표시됩니다.";
+"settings.loading.patternNote" = "곡을 준비하는 동안 플레이어에 표시됩니다. 이후 플레이어가 점을 통해 나타납니다.";
 "settings.loading.tuningNote" = "패턴마다 값이 따로 저장됩니다.";
 "settings.loading.reset" = "재설정";
 "settings.loading.pattern.ripple" = "물결";
@@ -1633,6 +1633,18 @@
 "settings.loading.pattern.plasma" = "플라스마";
 "settings.loading.pattern.lightBand" = "빛의 띠";
 "settings.loading.pattern.snowflakes" = "눈송이";
+"settings.loading.reveal" = "나타나는 방식";
+"settings.loading.reveal.matching" = "패턴에 맞춤";
+"settings.loading.revealNote" = "플레이어가 나타나는 방식입니다. ‘패턴에 맞춤’은 각 패턴 아래에 적힌 방식을 사용합니다.";
+"settings.loading.reveal.lens" = "어안";
+"settings.loading.reveal.halftone" = "망점";
+"settings.loading.reveal.unzip" = "지퍼";
+"settings.loading.reveal.denoise" = "노이즈 제거";
+"settings.loading.reveal.spiralWipe" = "나선 와이프";
+"settings.loading.reveal.dissolve" = "디졸브";
+"settings.loading.reveal.interference" = "간섭";
+"settings.loading.reveal.stream" = "스트림";
+"settings.loading.reveal.cellBloom" = "셀 개화";
 "settings.loading.knob.breathing" = "호흡 속도";
 "settings.loading.knob.revealTime" = "표시 시간";
 "settings.loading.knob.pitch" = "점 간격";

@@ -1350,6 +1350,7 @@ struct NowPlayingOpening: View {
     /// bypass it, so the state ownership is the adaptation.
     @StateObject private var phaseStore = PhaseStore()
     @StateObject private var averageColor = CoverAverageColor()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The dots alone, then the player fading in over them,
     /// then the player alone (the spinner and its clock gone).
     /// Internal (not private): `PhaseStore.phase` is an internal
@@ -1364,6 +1365,20 @@ struct NowPlayingOpening: View {
     final class PhaseStore: ObservableObject {
         @Published var phase = Phase.opening
         var fadeTask: Task<Void, Never>?
+        /// When the wait began leaving, for the reveal's
+        /// clock (`DotLeaveMask`).
+        var fadeStarted: Date?
+    }
+
+    /// How long the wait takes to leave: Classic (and
+    /// Reduce Motion) fades in 0.25s as before; the dots
+    /// open by the chosen reveal over the pattern's
+    /// reveal time (Yingxia `PlaybackWaitLayer`,
+    /// DotPatterns.swift:474-526: Classic/reduce-motion
+    /// opacity, else `DotLeave` for `DotLeave.seconds`).
+    private var leaveDuration: TimeInterval {
+        if reduceMotion || LoadingStyle.isClassic { return 0.25 }
+        return DotTuning.current(.current).revealTime
     }
 
     /// (Re)starts the 0.25s fade clock. A re-land while the
@@ -1376,8 +1391,10 @@ struct NowPlayingOpening: View {
     /// stuck in the middle).
     private func startFade() {
         phaseStore.fadeTask?.cancel()
+        if phaseStore.fadeStarted == nil { phaseStore.fadeStarted = Date() }
+        let duration = leaveDuration
         phaseStore.fadeTask = Task {
-            try? await Task.sleep(for: .seconds(0.25))
+            try? await Task.sleep(for: .seconds(duration))
             if phaseStore.phase == .fading { phaseStore.phase = .open }
         }
     }
@@ -1410,19 +1427,33 @@ struct NowPlayingOpening: View {
                 ThemeBackdrop(settings: viewModel.settingsStore.settings)
                     .ignoresSafeArea()
             }
-            if needsWait && phaseStore.phase != .open {
-                NowPlayingWait(player: player, tint: averageColor.color, settings: viewModel.settingsStore.settings)
-            }
             if !needsWait || phaseStore.phase != .opening {
                 NowPlayingView(player: player, viewModel: viewModel)
                     .transition(.opacity)
+            }
+            // The wait stays over the player while it
+            // leaves, opening by the chosen reveal onto
+            // it (Yingxia `PlaybackWaitLayer`); it only
+            // takes touches while still opening.
+            if needsWait && phaseStore.phase != .open {
+                NowPlayingWait(player: player, tint: averageColor.color, settings: viewModel.settingsStore.settings,
+                               leavingSince: phaseStore.phase == .fading ? phaseStore.fadeStarted : nil,
+                               leaveDuration: leaveDuration)
+                    .allowsHitTesting(phaseStore.phase == .opening)
             }
         }
         .background {
             PresentationLanded {
                 guard phaseStore.phase != .open else { return }
                 if phaseStore.phase == .opening {
-                    withAnimation(.easeOut(duration: 0.25)) { phaseStore.phase = .fading }
+                    // Classic fades the player in; the dots
+                    // reveal it through the opening wait, so
+                    // the player itself does not fade.
+                    if reduceMotion || LoadingStyle.isClassic {
+                        withAnimation(.easeOut(duration: 0.25)) { phaseStore.phase = .fading }
+                    } else {
+                        phaseStore.phase = .fading
+                    }
                 }
                 startFade()
             }
@@ -1450,13 +1481,40 @@ private struct NowPlayingWait: View {
     let player: PlayerViewModel
     let tint: Color
     let settings: PluginSettings
+    /// When the wait began leaving, nil while it is
+    /// still the opening wait.
+    var leavingSince: Date? = nil
+    var leaveDuration: TimeInterval = 0.25
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Studio's ground is light only in the light appearance
     /// (Yingxia 1.8.52, `MusicNowPlayingScreen.swift:789-816`).
     private var light: Bool { player.presentedStyle == .studio && StudioAppearance.resolved(settings: settings) == .light }
 
     var body: some View {
+        // Leaving: Classic/reduce-motion fades, the dots
+        // open by the chosen reveal (Yingxia
+        // `PlaybackWaitLayer`, DotPatterns.swift:495-505).
+        if let leavingSince {
+            TimelineView(.animation) { context in
+                let progress = min(1, context.date.timeIntervalSince(leavingSince) / max(leaveDuration, 0.01))
+                if reduceMotion || LoadingStyle.isClassic {
+                    wait.opacity(1 - progress)
+                } else {
+                    let pattern = DotPattern.current
+                    wait.mask {
+                        DotLeaveMask(progress: progress, reveal: .current(for: pattern),
+                                     tuning: .current(pattern))
+                    }
+                }
+            }
+        } else {
+            wait
+        }
+    }
+
+    private var wait: some View {
         ZStack {
             ground.ignoresSafeArea()
             if LoadingStyle.isClassic {
