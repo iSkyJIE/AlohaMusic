@@ -690,6 +690,16 @@ struct CodaPlayerSkinView: View {
         return AlohaFluidBackground(artwork: artworkImage,
                              artworkKey: player.currentCoverURL?.absoluteString,
                              colors: colors, playing: player.isPlaying)
+            // Coda backdrop follows the app appearance, not
+            // the player's forced dark chrome
+            // (NowPlayingView.swift:216-218
+            // backgroundColorScheme, IOSMainWindow.swift:
+            // 826-828 resolvedColorScheme): light appearance
+            // keeps the bright grading (darkness 0), dark
+            // appearance the dark grading. Aloha resolves
+            // the same way as Studio (StudioAppearance).
+            .environment(\.colorScheme,
+                         StudioAppearance.resolved(settings: player.themeSettings))
             .ignoresSafeArea()
             .task(id: player.currentCoverURL) { await loadArtwork() }
             // Music-reactive bands only while this skin is on
@@ -733,10 +743,15 @@ struct CodaPlayerSkinView: View {
         let isNarrow = size.width < 600
         let inset: CGFloat = isNarrow ? 24 : min(32, size.width * 0.04)
         let width = max(0, min(size.width - inset * 2, 960))
-        // Jack 2026-12-21: portrait fills the width — header,
-        // lyrics and controls share one width, no 420 cap
-        // leaving the right side empty on Duo inner portrait.
-        let controlsWidth = width
+        // Coda portraitControlsWidth (NowPlayingView.swift:
+        // 688-691): phone controls are min(width - 16, 420),
+        // header/panel share that width (:436,494); iPad
+        // takes the full width. Duo inner portrait is
+        // phone-idiom but wide — Jack 2026-12-21: it fills
+        // the width, no 420 cap leaving the right empty —
+        // so the Coda cap applies only in the narrow form.
+        let controlsWidth = isNarrow
+            ? max(0, min(width - 16, 420)) : width
         let metrics = Metrics(width: controlsWidth)
         let lyricsVisible = !showsArtwork && lyricsEntrancePresented
         // The page behind the artwork stays mounted during the
@@ -1550,25 +1565,24 @@ struct CodaPlayerSkinView: View {
     // MARK: Controls
 
     private struct Metrics {
-        // Jack 2026-12-21: not smaller — move the stack
-        // down by tightening only the gaps between rows.
-        // Row heights and scale stay at the Coda metrics
-        // (progress 52, transport 82, volume 32, utility
-        // 50); gaps 24/36/4 become 8/12/2, so the
-        // bottom-anchored stack starts lower (236*scale,
-        // was 280*scale) with glyphs unchanged.
+        // Coda ControlMetrics verbatim (NowPlayingView.swift:
+        // 281-295): scale from the controls width, rows
+        // 52/82/32/50, gaps 24/36/4, total 280*scale. The
+        // tightened 8/12/2 gaps (Jack 2026-12-21 move-down)
+        // are superseded by his 2026-12-23 align-to-Coda:
+        // controls sat larger and higher than Coda's.
         let scale: CGFloat
         init(width: CGFloat) { scale = min(1.15, max(0.95, width / 356)) }
         init(scale: CGFloat) { self.scale = scale }
         var progressHeight: CGFloat { 52 * scale }
-        var progressGap: CGFloat { 8 * scale }
+        var progressGap: CGFloat { 24 * scale }
         var transportHeight: CGFloat { 82 * scale }
-        var transportGap: CGFloat { 12 * scale }
+        var transportGap: CGFloat { 36 * scale }
         var volumeHeight: CGFloat { 32 * scale }
-        var utilityGap: CGFloat { 2 * scale }
+        var utilityGap: CGFloat { 4 * scale }
         var utilityHeight: CGFloat { 50 * scale }
         var trackHeight: CGFloat { 7 * scale }
-        var totalHeight: CGFloat { 236 * scale }
+        var totalHeight: CGFloat { 280 * scale }
     }
 
     private func controls(width: CGFloat, metrics: Metrics,
@@ -1733,9 +1747,11 @@ struct CodaPlayerSkinView: View {
     /// none of; at the queue ends the actions are no-ops.
     private func transport(width: CGFloat, height: CGFloat,
                            maxGlyphScale: CGFloat = 1) -> some View {
-        // Glyph size unchanged (Jack 2026-12-21: move
-        // down, do not shrink).
-        let glyph = min(1.45, max(maxGlyphScale, width / 340))
+        // Coda glyphScale (PlayerBar.swift:987):
+        // min(maxGlyphScale, width / 280) — portrait
+        // maxGlyphScale is 1, so glyphs never grow past
+        // 17/28/40; the split player passes its plan scale.
+        let glyph = min(maxGlyphScale, width / 280)
         return HStack(spacing: 0) {
             transportButton(icon: "shuffle", label: L.string("nowplaying.shuffle"),
                             size: 17 * glyph, width: width / 5, height: height,
@@ -8464,11 +8480,12 @@ final class AlohaFluidNativeView: UIView {
         if surface?.frame != bounds { surface?.frame = bounds }
         CATransaction.commit()
         guard let surface, bounds.width > 0, bounds.height > 0 else { return }
-        // Heat (Jack 2026-12-19): the fluid background is a
-        // blurred wash — 640 on the long side is
-        // indistinguishable from 960 and renders 2.25x fewer
-        // Metal pixels at 30 fps while the player is open.
-        let limit: CGFloat = ProcessInfo.processInfo.isLowPowerModeEnabled ? 480 : 640
+        // Coda drawable cap (NowPlayingFluidBackground.swift:
+        // 719): 960 on the long side, 640 in Low Power.
+        // The 640/480 heat cap (2026-12-19) softened the
+        // field's detail against Coda (Jack 2026-12-23:
+        // dynamic background less accurate); restored.
+        let limit: CGFloat = ProcessInfo.processInfo.isLowPowerModeEnabled ? 640 : 960
         let fit = min(1, limit / max(bounds.width, bounds.height))
         let size = CGSize(width: max(1, (bounds.width * fit).rounded()),
                           height: max(1, (bounds.height * fit).rounded()))
