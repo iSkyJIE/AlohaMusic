@@ -1,0 +1,29 @@
+name: bootstrap-batchBD
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap-batchBD.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Apply batchBD
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/b && mkdir -p /tmp/b
+          unzip -o batchBD-bootstrap.zip -d /tmp/b
+          python3 /tmp/b/patch.py
+          unzip -o /tmp/b/newfiles.zip -d .
+          rm -f batchBD-bootstrap.zip .github/workflows/bootstrap-batchBD.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -F /tmp/b/commit.txt
+          git push origin dev
