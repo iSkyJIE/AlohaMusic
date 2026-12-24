@@ -873,6 +873,9 @@ struct LyricsTranslationButton: View {
     let player: PlayerViewModel
     var ink: Color = .white
     var frame: CGFloat = 38
+    /// Jack 2026-12-23: vinyl places it beside shuffle/repeat,
+    /// which have no plate — no background there either.
+    var plate: Bool = true
     @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
     private var hasTranslation: Bool {
         player.lyricsStore?.lyrics?.lines.contains { line in
@@ -887,7 +890,7 @@ struct LyricsTranslationButton: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(ink.opacity(showLyricsTranslation ? 1 : 0.55))
                     .frame(width: frame, height: frame)
-                    .background(ink.opacity(showLyricsTranslation ? 0.16 : 0), in: Circle())
+                    .background(ink.opacity(plate && showLyricsTranslation ? 0.16 : 0), in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -2753,7 +2756,7 @@ struct TurntableSkinView: View {
                     .frame(width: 36, height: 36)
                     .accessibilityLabel(L.string("nowplaying.airPlay"))
                 Spacer()
-                LyricsTranslationButton(player: player, ink: .white, frame: 36)
+                LyricsTranslationButton(player: player, ink: .white, frame: 36, plate: false)
                 shuffleButton
                 repeatButton
             }
@@ -2805,7 +2808,7 @@ struct TurntableSkinView: View {
                 .layoutPriority(1)
                 .padding(.top, 14)
             LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55))
-            LyricsTranslationButton(player: player, ink: .white, frame: 36)
+            LyricsTranslationButton(player: player, ink: .white, frame: 36, plate: false)
             shuffleButton
             repeatButton
             TurntableRoutePicker()
