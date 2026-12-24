@@ -1081,7 +1081,8 @@ struct CodaPlayerSkinView: View {
 
     /// iPad split (iPadRegularLayout, :825-860): cover and
     /// controls solved together by the column plan; controls
-    /// always visible, panel flush, annotation footer right.
+    /// always visible, panel flush, annotation at the
+    /// lyrics' bottom-trailing corner.
     private func iPadRegularLayout(size: CGSize) -> some View {
         let plan = AlohaSplitColumnPlan(size: size,
                                         metadataHeight: metadataHeight)
@@ -1093,19 +1094,32 @@ struct CodaPlayerSkinView: View {
                 panelContent(page: panel, animated: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: .topLeading)
+                    // Jack 2026-12-23: the immersive lyrics
+                    // translation button sits at the lyrics'
+                    // bottom-trailing corner, as in portrait
+                    // (Coda NowPlayingView.swift:476-488
+                    // bottomTrailing overlay), not in a
+                    // footer row under the panel (Coda split
+                    // footer, :895-901).
+                    .overlay(alignment: .bottomTrailing) {
+                        if panel == .lyrics {
+                            annotationButtons(vertical: true)
+                                .padding(.trailing,
+                                         duoCorner.bottomTrailingInset)
+                        }
+                    }
                 HStack(spacing: 8) {
                     if !plan.showsLeftFooter {
                         // Compact landscape: the left column has
                         // no room for its footer, so the device
-                        // and panel buttons sit in this footer
-                        // beside the annotation buttons.
+                        // and panel buttons sit in this footer.
                         AlohaPlaybackDeviceButton()
                         panelButtons(allowsArtwork: false, split: true)
                     }
                     Spacer(minLength: 0)
-                    annotationButtons(vertical: false)
                 }
-                .frame(height: hasLyricsTranslation ? plan.footerHeight : 0, alignment: .bottom)
+                .frame(height: plan.showsLeftFooter ? 0 : plan.footerHeight,
+                       alignment: .bottom)
                 // Duo bottom corner: footer buttons clear it.
                 .padding(.trailing, duoCorner.bottomTrailingInset)
                 .accessibilityElement(children: .contain)
@@ -1200,8 +1214,8 @@ struct CodaPlayerSkinView: View {
 
     /// Lyrics annotation buttons (:1023-1063): translation
     /// only when the lyrics carry one; romaji has no Aloha
-    /// data and is omitted. Vertical overlay on phone
-    /// landscape, horizontal footer row on iPad.
+    /// data and is omitted. Bottom-trailing overlay on the
+    /// lyrics panel in every form.
     @ViewBuilder
     private func annotationButtons(vertical: Bool) -> some View {
         let content = Group {
@@ -8839,7 +8853,10 @@ struct AlohaSourcePickerSheet: View {
         var order: [String] = []
         for row in player.customSourceSections.flatMap(\.rows)
         where queriedCustom[row.id] == nil
-            && !queryingCustom.contains(row.id) {
+            && !queryingCustom.contains(row.id)
+            // The playing row is seeded from playback
+            // above; never re-ask it (Jack 2026-12-23).
+            && !isPlayingCustomRow(row) {
             let key = "\(row.provider)|\(row.platform.rawValue)"
             if groups[key] == nil { order.append(key) }
             groups[key, default: []].append(row)
@@ -8869,6 +8886,13 @@ struct AlohaSourcePickerSheet: View {
     /// failed shows its reason and can be asked again.
     @MainActor
     private func askCustomRow(_ row: PlayerViewModel.CustomSourceRow) async {
+        // The playing row's seed is playback's own
+        // answer; a query never overwrites it, not
+        // even by tapping the row (Jack 2026-12-23).
+        if isPlayingCustomRow(row),
+           queriedCustom[row.id]?.hasPrefix("ok:") == true {
+            return
+        }
         queryingCustom.insert(row.id)
         do {
             let answer = try await player.queryCustomRow(row)
@@ -8876,10 +8900,16 @@ struct AlohaSourcePickerSheet: View {
                 + "\u{1}" + answer.detail
                 + "\u{1}" + answer.heldTitle
         } catch {
-            // The one error entry (L.errorText): a core
-            // SourceError follows the interface language,
-            // never its English errorDescription.
-            queriedCustom[row.id] = "err:" + L.errorText(error)
+            // A failed re-ask never replaces the playing
+            // row's seed with 本次查询失败 beside
+            // 正在播放 (Jack 2026-12-23).
+            if !(isPlayingCustomRow(row)
+                 && queriedCustom[row.id]?.hasPrefix("ok:") == true) {
+                // The one error entry (L.errorText): a core
+                // SourceError follows the interface language,
+                // never its English errorDescription.
+                queriedCustom[row.id] = "err:" + L.errorText(error)
+            }
         }
         queryingCustom.remove(row.id)
     }
@@ -9005,14 +9035,23 @@ struct AlohaSourcePickerSheet: View {
             return L.string("coda.sourcePicker.notQueried")
         }
         if answer.hasPrefix("err:") {
-            let reason = String(answer.dropFirst(4))
-            // The playing row stays visible as such even
-            // when its own check failed (Coda :118-124:
-            // 正在播放 · 本次查询：reason).
-            return isCurrent
-                ? String(format: L.string(
-                    "coda.sourcePicker.playingQuery"), reason)
-                : reason
+            // The playing row never shows a query
+            // failure: playback is its answer, seeded
+            // above, and a failed re-ask must not
+            // contradict 当前行 (Jack 2026-12-23:
+            // 网易 · 母带 playing, 网易 rows all
+            // 限制请求）. Show the playing tier.
+            if isCurrent {
+                var detail = (player.currentQualityLevel
+                    ?? row.level).title
+                if let kbps = player.currentMeasuredBitrateKbps {
+                    detail += " · "
+                        + L.string("coda.sourcePicker.approx")
+                        + "\(kbps) kbps"
+                }
+                return detail
+            }
+            return String(answer.dropFirst(4))
         }
         // Coda detail (:146-167), formatted where the
         // probe data is (queryCustomRow): 档名 · 约kbps
@@ -9634,19 +9673,36 @@ struct AlohaSourcePickerSheet: View {
               attempt.platform == row.platform,
               case .succeeded(let format) = attempt.outcome
         else { return false }
-        if let token = format.flatMap(LXQuality.init(rawValue:)) {
-            return row.quality == token
-        }
-        guard let level = player.currentQualityLevel else {
-            return false
-        }
-        let sameTier = player.customSourceSections
+        let siblings = player.customSourceSections
             .flatMap(\.rows).filter {
                 $0.provider == row.provider
                     && $0.platform == row.platform
-                    && $0.level == level
             }
-        return sameTier.count == 1 && row.level == level
+        if let token = format.flatMap(LXQuality.init(rawValue:)),
+           siblings.contains(where: { $0.quality == token }) {
+            return row.quality == token
+        }
+        // The claim names a tier the script never
+        // declared a row for — a 母带 stream from a
+        // source whose rows top out at Hi-Res (安妮
+        // 独家音源， Jack 2026-12-23: 当前行 网易 ·
+        // 母带 · 1492 kbps, every 网易 row below
+        // 限制请求 because no row was seeded as
+        // playing and all were re-asked). Playback
+        // itself is that source+platform's answer, so
+        // its highest row at or below the playing
+        // tier carries the seed and the check; a
+        // query must never overwrite it.
+        guard let level = player.currentQualityLevel else {
+            return false
+        }
+        let atOrBelow = siblings.filter {
+            $0.level.codaRank <= level.codaRank
+        }
+        guard let top = atOrBelow.map(\.level.codaRank).max()
+        else { return false }
+        return atOrBelow.first { $0.level.codaRank == top }?.id
+            == row.id
     }
 
     /// The playing channel before tier dedupe.
