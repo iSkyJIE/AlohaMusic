@@ -2221,60 +2221,246 @@ struct UpNextPanelView: View {
 
 // MARK: - Song info sheet
 
-/// The "歌曲信息" sheet from the "..." menu: title / artist /
-/// album / duration / source / audio quality, read-only.
+/// The "歌曲信息" sheet from the "..." menu, whole page
+/// redone on Yingxia's layout (Jack 2026-12-24: 歌曲信息页
+/// 没有按映匣的布局): cover header card, audio-spec tile
+/// grid + status tiles, track-details and source sections
+/// (`MusicSongInfoView.swift:12-176`). Card fills are the
+/// theme glass veil over the theme canvas instead of
+/// Yingxia's `.quaternary` (Jack 2026-12-24, menu pages
+/// use the colour theme); every dimension, spacing, font
+/// and symbol is Yingxia's.
 struct SongInfoSheet: View {
     let player: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
 
+    private let columns = [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)]
+
     var body: some View {
+        let track = player.currentTrack
+        let probe = player.songInfoProbe
+        let format = probe?.format
+
         NavigationStack {
-            List {
-                Group {
-                if let track = player.currentTrack {
-                    infoRow(L.string("nowplaying.info.title"), value: track.title)
-                    if let artist = track.displayArtist {
-                        infoRow(L.string("nowplaying.info.artist"), value: artist)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    trackHeader(track)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        sectionHeading("nowplaying.info.audioDetails", symbol: "waveform")
+                        LazyVGrid(columns: columns, spacing: 10) {
+                            specTile("nowplaying.info.audioFormat", value: format?.codec.name, symbol: "waveform")
+                            specTile("nowplaying.info.fileSize", value: fileSize(probe?.byteLength), symbol: "externaldrive")
+                            specTile("nowplaying.info.sampleRate", value: sampleRate(format?.sampleRate), symbol: "waveform")
+                            if format?.isLossless == true {
+                                specTile("nowplaying.info.bitDepth", value: format?.bitDepth.map { "\($0)-bit" }, symbol: "number")
+                            } else {
+                                specTile("nowplaying.info.bitrate", value: format?.bitrate.map { "\($0) kbps" }, symbol: "number")
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            statusTile("nowplaying.info.completeness", value: completeness(probe?.completeness), symbol: "checkmark.seal")
+                            statusTile("nowplaying.info.lossyFallback",
+                                       value: player.songInfoHasSelection
+                                           ? L.string(player.currentDegraded ? "nowplaying.info.yes" : "nowplaying.info.no")
+                                           : nil,
+                                       symbol: "waveform")
+                        }
                     }
-                    if let album = track.album {
-                        infoRow(L.string("nowplaying.info.album"), value: album)
+
+                    detailSection("nowplaying.info.trackDetails", symbol: "music.note.list") {
+                        detailRow("nowplaying.info.album", value: track?.album, symbol: "square.stack")
+                        Divider().padding(.leading, 32)
+                        detailRow("nowplaying.info.duration", value: duration(track: track, probe: probe), symbol: "clock")
                     }
-                    if let duration = track.durationSeconds {
-                        infoRow(L.string("nowplaying.info.duration"), value: formatTime(duration))
-                    }
-                    infoRow(L.string("nowplaying.info.source"), value: sourceCredit)
-                    if let quality = player.audioSourceLabel {
-                        infoRow(L.string("nowplaying.info.quality"), value: quality)
+
+                    detailSection("nowplaying.info.source", symbol: "antenna.radiowaves.left.and.right") {
+                        detailRow("nowplaying.info.source", value: player.songInfoSourceName ?? sourceCredit, symbol: "antenna.radiowaves.left.and.right")
+                        if let credit = player.currentChannelCredit {
+                            Divider().padding(.leading, 32)
+                            detailRow("nowplaying.info.sourceCredit", value: credit, symbol: "quote.bubble")
+                        }
                     }
                 }
-                }
-                .settingsGlassRows(store: player.themeSettingsStore)
+                .padding(20)
+                .frame(maxWidth: 620, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
+            .scrollIndicators(.hidden)
             // Whole page in the colour theme (Jack
-            // 2026-12-24): glass rows on the theme canvas
-            // + glow, theme accent tint — the settings
-            // pages' construction, not the system list.
+            // 2026-12-24): theme canvas + glow under the
+            // Yingxia layout, as the settings pages.
             .settingsGlassPage(store: player.themeSettingsStore)
             .navigationTitle(L.string("nowplaying.menu.songInfo"))
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L.string("lyrics.cancel")) { dismiss() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(L.string("nowplaying.info.close"))
                 }
             }
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
-    private func infoRow(_ label: String, value: String) -> some View {
-        HStack {
-            Text(label)
+    private func trackHeader(_ track: PlaylistTrack?) -> some View {
+        HStack(spacing: 15) {
+            // Yingxia `MusicArtwork(url:size: 72)`
+            // (`MusicSongInfoView.swift:79`): square box,
+            // radius size * 0.12 (`MusicMiniPlayer.swift:33`).
+            Group {
+                if let cover = track?.coverURL {
+                    SavedCoverImage(remote: cover, local: player.currentLocalCoverURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.secondary.opacity(0.2)
+                    }
+                } else {
+                    Image(systemName: "music.note")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.secondary.opacity(0.2))
+                }
+            }
+            .frame(width: 72, height: 72)
+            .clipShape(RoundedRectangle(cornerRadius: 72 * 0.12, style: .continuous))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(display(track?.title))
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(display(track?.displayArtist))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background { SettingsGlassRowView(onGlow: true) }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func sectionHeading(_ title: String, symbol: String) -> some View {
+        Label(L.string(title), systemImage: symbol)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 2)
+    }
+
+    private func specTile(_ title: String, value: String?, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.secondary)
-            Spacer()
-            Text(value)
-                .multilineTextAlignment(.trailing)
+            Text(L.string(title))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(display(value))
+                .font(.body.weight(.semibold))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+        .padding(12)
+        .background { SettingsGlassRowView(onGlow: true) }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func statusTile(_ title: String, value: String?, symbol: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L.string(title))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(display(value))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .padding(.horizontal, 12)
+        .background { SettingsGlassRowView(onGlow: true) }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func detailSection<Content: View>(
+        _ title: String,
+        symbol: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeading(title, symbol: symbol)
+            VStack(spacing: 0, content: content)
+                .padding(.horizontal, 13)
+                .background { SettingsGlassRowView(onGlow: true) }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 
+    private func detailRow(_ title: String, value: String?, symbol: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+            Text(L.string(title))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 12)
+            Text(display(value))
+                .font(.callout.weight(.medium))
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.vertical, 9)
+    }
+
+    private func display(_ value: String?) -> String {
+        value.flatMap { $0.isEmpty ? nil : $0 } ?? L.string("nowplaying.info.unavailable")
+    }
+
+    private func fileSize(_ bytes: Int?) -> String? {
+        guard let bytes, bytes > 0 else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private func sampleRate(_ rate: Int?) -> String? {
+        guard let rate, rate > 0 else { return nil }
+        let khz = Double(rate) / 1000
+        return khz.formatted(.number.precision(.fractionLength(0...2))) + " kHz"
+    }
+
+    private func duration(track: PlaylistTrack?, probe: MusicProbeResult?) -> String? {
+        guard let seconds = probe?.duration ?? track?.durationSeconds,
+              seconds.isFinite, seconds > 0 else { return nil }
+        return formatTime(seconds)
+    }
+
+    private func completeness(_ value: MusicCompleteness?) -> String? {
+        guard let value else { return nil }
+        return switch value {
+        case .complete: L.string("nowplaying.info.complete")
+        case .preview: L.string("nowplaying.info.preview")
+        case .unknown: L.string("nowplaying.info.unknown")
+        }
+    }
+
+    /// Aloha has no candidate name for YouTube / plugin
+    /// playback (Yingxia `selection.candidate.name`,
+    /// `MusicSongInfoView.swift:48`): the upstream label
+    /// (`songInfoSourceName`) stands in when there is one,
+    /// else the platform the track came from.
     private var sourceCredit: String {
         guard let track = player.currentTrack else { return "YouTube" }
         switch track.effectiveSource {

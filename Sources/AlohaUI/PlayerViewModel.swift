@@ -368,6 +368,23 @@ public final class PlayerViewModel {
     /// store so a theme pick recolours them at once — the
     /// explicit threading settings pages use (1.0.128).
     var themeSettingsStore: PluginSettingsStore? { settingsStore }
+    /// The song-info sheet's probe (Yingxia
+    /// `MusicSongInfoView` reads `music.selection.probe`,
+    /// `MusicSongInfoView.swift:15-16`): format, file size,
+    /// duration and completeness of the stream now playing.
+    /// Nil for YouTube / plugin playback with no probe —
+    /// the sheet shows Unavailable, as Yingxia does with
+    /// no selection.
+    var songInfoProbe: MusicProbeResult? { currentProbe }
+    /// The song-info sheet's Source value (Yingxia
+    /// `selection.candidate.name`,
+    /// `MusicSongInfoView.swift:48`): the upstream that
+    /// served the stream, when a channel served it.
+    var songInfoSourceName: String? { resolvedChannelLabel }
+    /// Whether a sourced selection is playing, for the
+    /// sheet's Lossy fallback tile (Yingxia shows it only
+    /// with a selection, `MusicSongInfoView.swift:37`).
+    var songInfoHasSelection: Bool { currentProbe != nil || currentResolved != nil }
     /// The whole theme settings, for the pages that observe this
     /// view model instead of the home view model (the downloads
     /// page paints its canvas from it). (1.0.45) A tracked
