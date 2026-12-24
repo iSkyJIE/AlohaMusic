@@ -894,8 +894,11 @@ struct CodaPlayerSkinView: View {
                 artworkPageFrame = frame
             }
         }
-        .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 64 : 34)
-        .padding(.bottom, 8)
+        // Coda portraitLayoutContent (NowPlayingView.swift:
+        // 431-537) adds no top/bottom padding inside the
+        // safe-area GeometryReader (:85-109). Aloha's extra
+        // 34 + 8 shrank the cover by 42pt and lifted the
+        // controls (Jack 2026-12-24); removed to match.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .onAppear {
