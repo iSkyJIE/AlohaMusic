@@ -743,6 +743,17 @@ struct NowPlayingView: View {
         Group {
             SeekBar(player: player)
                 .padding(.top, compact ? 2 : 16)
+                // Jack 2026-12-23: in the standard lyrics
+                // panel the translation button sits above
+                // the scrubber's trailing end, like the
+                // immersive player's annotation button over
+                // its controls, not in the bottom bar.
+                .overlay(alignment: .topTrailing) {
+                    if effectivePanel == .lyrics {
+                        LyricsTranslationButton(player: player, ink: .white, frame: 38)
+                            .offset(y: -44)
+                    }
+                }
             if effectivePanel == .lyrics {
                 // The format badge under the scrubber while lyrics are up, its row reserved while the
                 // format is unavailable so the controls stay put (Yingxia :291-303, d5239f46e).
@@ -1175,8 +1186,6 @@ struct NowPlayingView: View {
             shuffleButton.modifier(MusicBarStepAside(hidden: panel == .upNext))
             Spacer()
             bottomBarToggle(.lyrics, symbol: "quote.bubble", label: L.string("lyrics.title"))
-            Spacer()
-            LyricsTranslationButton(player: player, ink: .white, frame: 44)
             Spacer()
             AirPlayButton().frame(width: 44, height: 44)
                 .accessibilityLabel(L.string("nowplaying.airPlay"))
