@@ -1272,8 +1272,14 @@ struct StudioSkinView: View {
     /// with lyrics a touch larger (14/17 vs Yingxia
     /// 13/16). Header keeps original knob size.
     private func outerPortraitContent(_ size: CGSize) -> some View {
-        let cardsWidth: CGFloat = 158
-        let deck = min(size.width - 32 - 12 - cardsWidth,
+        // Cards shorter and shifted left toward the deck
+        // (Jack 2026-12-24 screenshot): 158 wide flush
+        // with the right edge ran under the Duo time
+        // column. 140 wide starting 12pt right of the
+        // deck leaves the time column clear; the deck
+        // keeps its size and left edge.
+        let cardsWidth: CGFloat = 140
+        let deck = min(size.width - 32 - 12 - 158,
                        size.height * 0.36)
         return VStack(spacing: 0) {
             header(hit: 44, spacing: 2)
@@ -1282,16 +1288,15 @@ struct StudioSkinView: View {
             // was centred in the column when the deck hit
             // its height cap, so the deck sat ~16pt
             // inside the card's left edge). Full-width
-            // leading row; the spacer pushes the cards
-            // flush with the card's right edge. Their
-            // switches sit above the text on the left
-            // (switchAboveText), clear of the Duo time
-            // column overlaying the top card's right.
+            // leading row. Their switches sit above the
+            // text on the left (switchAboveText), clear
+            // of the Duo time column overlaying the top
+            // card's right.
             HStack(alignment: .center, spacing: 12) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
-                Spacer(minLength: 0)
                 modesStack(switchAboveText: true)
                     .frame(width: cardsWidth)
+                Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 6)
