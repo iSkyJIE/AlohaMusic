@@ -1171,6 +1171,9 @@ struct SettingsView: View {
                 // 音源优选 -> AutoMix -> 声音 -> 播放器样式.
                 AlohaAutoMixEntrySection(settingsStore: settingsStore)
                 music140SoundSection
+                // Jack 2026-12-24: Coda motion cover above
+                // player style in the playback card.
+                motionCoverSection
                 // Jack 2026-12-18: player style duplicated from
                 // music settings into the project settings
                 // General -> Playback card; same section, same
@@ -1415,6 +1418,29 @@ struct SettingsView: View {
     }
 
     // MARK: - 2. Player style
+
+    @AppStorage("aloha.motionCoverEnabled") private var motionCoverEnabled = false
+
+    /// Coda SettingsView experimental motion cover
+    /// (0.1.7): toggle + detail + footer, phone only in
+    /// Coda; Aloha keeps the row, video shows in the
+    /// immersive portrait large artwork.
+    private var motionCoverSection: some View {
+        Section {
+            Toggle(isOn: $motionCoverEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.string("settings.motionCover.title"))
+                    Text(L.string("settings.motionCover.detail"))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("settings.motionCover")
+        } header: {
+            Text(L.string("settings.experimental"))
+        } footer: {
+            Text(L.string("settings.motionCover.note"))
+        }
+    }
 
     private var playerStyleSection: some View {
         Section {

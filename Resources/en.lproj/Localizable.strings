@@ -2271,3 +2271,8 @@
 "source.error.connectionLost" = "Network connection lost";
 "source.error.badCertificate" = "Invalid server certificate";
 "source.error.badResponse" = "Bad server response";
+
+"settings.motionCover.title" = "Animated Artwork";
+"settings.motionCover.detail" = "Match animated artwork on the Apple Music web by song, artist and album, shown full-screen in the player's large artwork";
+"settings.motionCover.note" = "Each album video is about 10 MB, downloaded once, and not downloaded in Low Data Mode. Still artwork shows when no match is found.";
+"settings.experimental" = "Experimental";

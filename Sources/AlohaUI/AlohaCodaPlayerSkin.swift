@@ -239,6 +239,8 @@ struct CodaPlayerSkinView: View {
     /// Coda's translation switch (SettingsManager
     /// `settings.showLyricsTranslation`, default true).
     @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
+    @AppStorage("aloha.motionCoverEnabled") private var motionCoverEnabled = false
+    @StateObject private var motionCover = AlohaMotionCoverModel()
     /// Jack 2026-12-22: immersive controls follow the shared
     /// lyrics auto-hide switch + selectable seconds (default 3s,
     /// Coda NowPlayingView.swift:394-429); tap blank space still
@@ -852,6 +854,10 @@ struct CodaPlayerSkinView: View {
             if showsArtwork { registerActivity() } else { restartIdleTimer() }
         }
         .accessibilityIdentifier("portraitNowPlaying")
+        .task(id: "\(motionCoverEnabled)|\(player.currentTrack?.videoId ?? "")") {
+            guard motionCoverEnabled else { return }
+            await motionCover.load(player.currentTrack)
+        }
         .onChange(of: showsArtwork) { expanded in
             artworkWasShown = expanded
             if !expanded { portraitPageBehindArtwork = panel }
@@ -907,11 +913,17 @@ struct CodaPlayerSkinView: View {
             let pausedInset = expanded && !player.isPlaying
                 ? frame.width * (1 - 0.74) / 2 : 0
             let displayed = frame.insetBy(dx: pausedInset, dy: pausedInset)
+            ZStack {
             AlohaCodaPortraitArtwork(image: artworkImage,
                                      coverURL: player.currentCoverURL,
                                      localCoverURL: player.currentLocalCoverURL,
                                      isArtworkPage: expanded,
                                      isPlaying: player.isPlaying)
+            if expanded, motionCoverEnabled, let motionURL = motionCover.url {
+                AlohaMotionCoverView(url: motionURL, playing: player.isPlaying)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            }
                 .frame(width: displayed.width, height: displayed.height)
                 .position(x: displayed.midX, y: displayed.midY)
                 .animation(CodaPageMotion.artwork(reduced: reduceMotion),

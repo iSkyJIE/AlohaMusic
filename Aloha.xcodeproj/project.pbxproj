@@ -164,6 +164,7 @@
 		200000000000000000000855 /* SongCachePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000855 /* SongCachePlayback.swift */; };
 		200000000000000000000856 /* AlohaPodcasts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000856 /* AlohaPodcasts.swift */; };
 		200000000000000000000857 /* AlohaMusicVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000857 /* AlohaMusicVideos.swift */; };
+		200000000000000000000858 /* AlohaMotionCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000858 /* AlohaMotionCover.swift */; };
 		200000000000000000000020 /* GnoixPluginKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 300000000000000000000020 /* GnoixPluginKit.framework */; };
 		200000000000000000000021 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000000C00 /* VinylBase.heic in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.heic */; };
@@ -337,6 +338,7 @@
 		200000000000000000002098 /* SongCachePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000855 /* SongCachePlayback.swift */; };
 		200000000000000000002099 /* AlohaPodcasts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000856 /* AlohaPodcasts.swift */; };
 		20000000000000000000209A /* AlohaMusicVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000857 /* AlohaMusicVideos.swift */; };
+		20000000000000000000209B /* AlohaMotionCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000858 /* AlohaMotionCover.swift */; };
 		200000000000000000002F00 /* MusicSound.c in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000400 /* MusicSound.c */; };
 		200000000000000000002F01 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000021 /* Localizable.strings */; };
 		200000000000000000002F10 /* VinylBase.heic in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000C00 /* VinylBase.heic */; };
@@ -520,6 +522,7 @@
 		300000000000000000000855 /* SongCachePlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongCachePlayback.swift; sourceTree = "<group>"; };
 		300000000000000000000856 /* AlohaPodcasts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaPodcasts.swift; sourceTree = "<group>"; };
 		300000000000000000000857 /* AlohaMusicVideos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaMusicVideos.swift; sourceTree = "<group>"; };
+		300000000000000000000858 /* AlohaMotionCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlohaMotionCover.swift; sourceTree = "<group>"; };
 		300000000000000000000022 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		300000000000000000000030 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
@@ -802,7 +805,8 @@
 				300000000000000000000854 /* AlohaLiquidGlassTabBar.swift */,
 				300000000000000000000855 /* SongCachePlayback.swift */,
 				300000000000000000000856 /* AlohaPodcasts.swift */,
-				300000000000000000000857 /* AlohaMusicVideos.swift */
+				300000000000000000000857 /* AlohaMusicVideos.swift */,
+				300000000000000000000858 /* AlohaMotionCover.swift */
 			);
 			path = AlohaUI;
 			sourceTree = "<group>";
@@ -1225,6 +1229,7 @@
 				200000000000000000000855 /* SongCachePlayback.swift in Sources */,
 				200000000000000000000856 /* AlohaPodcasts.swift in Sources */,
 				200000000000000000000857 /* AlohaMusicVideos.swift in Sources */,
+				200000000000000000000858 /* AlohaMotionCover.swift in Sources */,
 				200000000000000000000400 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1393,6 +1398,7 @@
 				200000000000000000002098 /* SongCachePlayback.swift in Sources */,
 				200000000000000000002099 /* AlohaPodcasts.swift in Sources */,
 				20000000000000000000209A /* AlohaMusicVideos.swift in Sources */,
+				20000000000000000000209B /* AlohaMotionCover.swift in Sources */,
 				200000000000000000002F00 /* MusicSound.c in Sources */
 			);
 			runOnlyForDeploymentPostprocessing = 0;

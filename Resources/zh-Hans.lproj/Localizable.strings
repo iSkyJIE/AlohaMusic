@@ -2271,3 +2271,8 @@
 "source.error.connectionLost" = "网络连接中断";
 "source.error.badCertificate" = "服务器证书无效";
 "source.error.badResponse" = "服务器响应异常";
+
+"settings.motionCover.title" = "动态封面";
+"settings.motionCover.detail" = "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示";
+"settings.motionCover.note" = "每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。";
+"settings.experimental" = "实验性功能";
