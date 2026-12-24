@@ -1,0 +1,31 @@
+name: Bootstrap batchAW
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Apply batchAW
+        run: |
+          set -euo pipefail
+          test -f batchAW-bootstrap.zip
+          rm -rf /tmp/batchAW && mkdir -p /tmp/batchAW
+          unzip -o batchAW-bootstrap.zip -d /tmp/batchAW
+          test -f /tmp/batchAW/apply.sh
+          bash /tmp/batchAW/apply.sh
+          rm -f batchAW-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 1; fi
+          MSG=$(cat /tmp/batchAW/commit-message.txt 2>/dev/null || echo "Apply batchAW")
+          git commit -m "$MSG"
+          git push origin dev
