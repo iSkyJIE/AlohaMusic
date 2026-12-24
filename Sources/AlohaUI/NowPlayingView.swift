@@ -749,7 +749,12 @@ struct NowPlayingView: View {
                 // immersive player's annotation button over
                 // its controls, not in the bottom bar.
                 .overlay(alignment: .topTrailing) {
-                    if effectivePanel == .lyrics {
+                    // Landscape: the header row sits directly
+                    // above the scrubber, so this overlay landed
+                    // on the "..." menu (Jack 2026-12-23
+                    // screenshot); sideways the button lives in
+                    // the header row instead (see header).
+                    if effectivePanel == .lyrics && !compact {
                         LyricsTranslationButton(player: player, ink: .white, frame: 38)
                             .offset(y: -44)
                     }
@@ -1014,6 +1019,14 @@ struct NowPlayingView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Landscape standard: translation button in the
+            // header row, left of the heart, so it cannot
+            // overlap the "..." menu above the scrubber
+            // (Jack 2026-12-23); portrait keeps it above the
+            // scrubber's trailing end. Only while lyrics show.
+            if sideways && effectivePanel == .lyrics {
+                LyricsTranslationButton(player: player, ink: .white, frame: 38)
+            }
             Button {
                 player.toggleLikeCurrentTrack()
             } label: {
