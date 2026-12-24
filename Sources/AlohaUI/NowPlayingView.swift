@@ -372,7 +372,18 @@ struct NowPlayingView: View {
         // lyrics editor, lyrics timing, channels) live on
         // this view as `menuSheet`, as on Yingxia's screen.
         DuoCameraFill { corner in content(corner: corner) }
+        // Studio colour isolation (Jack 2026-12-23): the
+        // skin scheme/foreground belong to the player page
+        // only, applied BEFORE the sheet. After the sheet
+        // they wrapped the menu pages too — Studio light
+        // scheme + white foreground made every … menu page
+        // white-on-white.
+        .preferredColorScheme(player.presentedStyle == .studio
+            ? StudioAppearance.resolved(settings: viewModel.settingsStore.settings)
+            : .dark)
+        .foregroundStyle(player.presentedStyle == .studio ? Color.primary : Color.white)
         .sheet(item: $menuSheet) { sheet in
+            Group {
             switch sheet {
             case .songInfo:
                 SongInfoSheet(player: player)
@@ -409,16 +420,12 @@ struct NowPlayingView: View {
                         }
                 }
             }
+            }
+            // Menu pages follow the app appearance, never
+            // the skin's (Studio isolation above).
+            .preferredColorScheme(StudioAppearance.resolved(settings: viewModel.settingsStore.settings))
+            .foregroundStyle(.primary)
         }
-        // Studio follows the appearance (Yingxia 1.8.52,
-        // `MusicNowPlayingScreen.swift:39-42`: the forced
-        // `.light` is gone); the other skins stay dark.
-        // Explicit, not nil: nil left the cover's traits
-        // dark after a style switch (Jack 2026-12-20).
-        .preferredColorScheme(player.presentedStyle == .studio
-            ? StudioAppearance.resolved(settings: viewModel.settingsStore.settings)
-            : .dark)
-        .foregroundStyle(.white)
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
         .onAppear {
             averageColor.load(url: player.currentCoverURL)
