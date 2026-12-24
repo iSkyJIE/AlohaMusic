@@ -1,0 +1,74 @@
+name: Bootstrap batchBI
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap-batchBI.yml']
+permissions:
+  contents: write
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Extract payload and run inner bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f batchBI-bootstrap.zip
+          rm -rf /tmp/b && mkdir -p /tmp/b
+          unzip -o batchBI-bootstrap.zip -d /tmp/b
+          ls -la /tmp/b
+          INNER=$(find /tmp/b -path '*/.github/workflows/bootstrap.yml' | head -1)
+          test -n "$INNER"
+          cp -a /tmp/b/. .
+          ls -la .github/workflows/
+          python3 - "$INNER" <<'PY'
+          import sys, re, pathlib
+          text=pathlib.Path(sys.argv[1]).read_text()
+          blocks=[]
+          lines=text.splitlines()
+          i=0
+          while i < len(lines):
+              m=re.match(r'^(\s*)run:\s*\|\s*$', lines[i])
+              if m:
+                  indent=len(m.group(1))
+                  i+=1
+                  buf=[]
+                  while i < len(lines):
+                      line=lines[i]
+                      if line.strip()=='' :
+                          buf.append(''); i+=1; continue
+                      cur=len(line)-len(line.lstrip(' '))
+                      if cur<=indent: break
+                      buf.append(line[indent+2:] if len(line)>indent+2 else ''); i+=1
+                  blocks.append('\n'.join(buf))
+                  continue
+              m2=re.match(r'^(\s*)run:\s+(.+)$', lines[i])
+              if m2:
+                  blocks.append(m2.group(2))
+              i+=1
+          pathlib.Path('/tmp/inner.sh').write_text('\n\n'.join(blocks)+'\n')
+          print('extracted',len(blocks),'run blocks')
+          PY
+          cat /tmp/inner.sh
+          bash -e /tmp/inner.sh
+      - name: Cleanup leftover bootstrap files if inner did not
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin dev
+          git checkout dev
+          git pull --ff-only origin dev || true
+          rm -f batchBI-bootstrap.zip .github/workflows/bootstrap.yml .github/workflows/bootstrap-batchBI.yml
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m 'chore: cleanup batchBI bootstrap'
+            git push origin dev
+          else
+            echo 'nothing to cleanup'
+          fi
