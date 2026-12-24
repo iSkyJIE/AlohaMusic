@@ -1665,7 +1665,14 @@ public final class PlayerViewModel {
     public func togglePlayPause() {
         if player.timeControlStatus == .playing {
             pause()
-        } else {
+        } else if !isResolving {
+            // While a load is resolving there is no item to
+            // resume yet; `resume()` would launch a second
+            // load over the in-flight one (the mini bar shows
+            // the loading mark instead of play in this state,
+            // but the compact capsule and remote commands can
+            // still reach here — Jack 2026-12-24: tapping the
+            // mini bar while a song was loading crashed).
             resume()
         }
     }
@@ -2018,6 +2025,8 @@ public final class PlayerViewModel {
         playGeneration += 1
         loadTask?.cancel()
         loadTask = nil
+        pendingOpenTask?.cancel()
+        pendingOpenTask = nil
         isResolving = false
         cancelStartWatch()
         itemStatusObservation = nil
@@ -5511,11 +5520,48 @@ public final class PlayerViewModel {
         settingsStore?.settings.glassTint(dark: scheme == .dark) ?? 1.0
     }
 
+    /// A mini-bar tap that arrived while the song was still
+    /// loading, waiting for the load to settle before the
+    /// player is presented (see `openNowPlaying`).
+    @ObservationIgnored private var pendingOpenTask: Task<Void, Never>?
+
     /// Open the full-screen Now Playing view. All four styles
     /// are free (1.0.10: no Pro trial, no counting, no refusal).
+    ///
+    /// While the current song is still loading, presentation
+    /// waits for the load to settle first (Jack 2026-12-24:
+    /// tapping the mini bar while a song was loading crashed
+    /// at once). Building the full player — skin, fluid
+    /// backdrop, motion cover, lyrics column — over a load
+    /// that has not mounted an item yet, inside the zoom
+    /// transition from a mini bar whose own content is about
+    /// to flip from the loading mark to transport, is the
+    /// crash path; the tap is kept, not dropped, and the
+    /// player opens as soon as the song lands (or fails).
+    /// A load that never settles must not swallow the tap
+    /// forever, so the wait is capped.
     public func openNowPlaying() {
         presentedStyle = settingsStore?.settings.playerStyle ?? .standard
-        nowPlayingPresented = true
+        guard !nowPlayingPresented else { return }
+        guard isResolving || stagedRun != nil else {
+            nowPlayingPresented = true
+            return
+        }
+        guard pendingOpenTask == nil else { return }
+        pendingOpenTask = Task { @MainActor [weak self] in
+            defer { self?.pendingOpenTask = nil }
+            let deadline = Date().addingTimeInterval(30)
+            while let self, self.currentTrack != nil,
+                  self.isResolving || self.stagedRun != nil,
+                  Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+            }
+            guard let self, self.currentTrack != nil,
+                  !self.nowPlayingPresented else { return }
+            self.presentedStyle = self.settingsStore?.settings.playerStyle ?? .standard
+            self.nowPlayingPresented = true
+        }
     }
 
     /// Switch the Now Playing style: from the settings Picker,

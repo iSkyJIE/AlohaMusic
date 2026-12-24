@@ -3077,9 +3077,17 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         HStack(spacing: 0) {
             transport("backward.fill", label: L.string("player.previous"),
                       size: 17, width: 32) { player.previousTrack() }
-            transport(player.isPlaying ? "pause.fill" : "play.fill",
-                      label: L.string(player.isPlaying ? "player.pause" : "player.play"),
-                      size: 19, width: 32) { player.togglePlayPause() }
+            // Loading mark while resolving, as every other
+            // mini form shows: this compact row kept a live
+            // play button over an unmounted load, and tapping
+            // it launched a second load (Jack 2026-12-24).
+            if player.isResolving, !player.isPlaying {
+                AlohaLoadingMark(size: 28, color: .primary).frame(width: 32, height: 36)
+            } else {
+                transport(player.isPlaying ? "pause.fill" : "play.fill",
+                          label: L.string(player.isPlaying ? "player.pause" : "player.play"),
+                          size: 19, width: 32) { player.togglePlayPause() }
+            }
             transport("forward.fill", label: L.string("player.next"),
                       size: 17, width: 32) { player.nextTrack() }
         }
