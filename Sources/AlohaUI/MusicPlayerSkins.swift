@@ -1269,14 +1269,33 @@ struct StudioSkinView: View {
         let rightWidth = max(260, size.width - 40 - 28 - deck)
         let timeSize = compact ? 58 * fontScale
             : min(96, max(58 * fontScale, size.height * 0.11))
+        // Duo inner landscape (Jack 2026-12-23 screenshot):
+        // the status/time column overlays the top-right
+        // and covered the header's ... knob, because the
+        // wide header passed cornerPad: false and took no
+        // trailing avoidance. Inner = phone idiom with
+        // short side over 520 (same threshold as
+        // DuoCornerAvoidance.isDuo; outer landscape is
+        // 466 tall, slab phones under 430, iPads excluded
+        // by idiom), so only Duo inner landscape shifts:
+        // the four right knobs tighten (spacing 6 -> 2)
+        // and the row ends 64pt clear of the right edge,
+        // left of the time column. The reported corner
+        // inset wins when it is larger.
+        let innerDuoLandscape = UIDevice.current.userInterfaceIdiom == .phone
+            && size.height > 520
+        let headerTrailingPad = innerDuoLandscape
+            ? max(64, duoCorner.topTrailingInset) : 0
         return VStack(spacing: 14) {
             HStack(alignment: .top, spacing: 28) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
                     .frame(width: deck, height: upper, alignment: .top)
                 VStack(spacing: 0) {
                     header(hit: size.width < 760 ? 52 : 56,
-                           spacing: size.width < 760 ? 2 : 6,
-                           cornerPad: false)
+                           spacing: innerDuoLandscape ? 2
+                               : (size.width < 760 ? 2 : 6),
+                           cornerPad: false,
+                           trailingPad: headerTrailingPad)
                     timeRow(size: timeSize)
                         .padding(.top, compact ? 4 : 12)
                     StudioWaveformView(player: player,
@@ -1318,7 +1337,8 @@ struct StudioSkinView: View {
     /// Close, the song, AirPlay, Up Next and the song's menu
     /// (Yingxia's `MusicStudioPhone.header`).
     private func header(hit: CGFloat, spacing: CGFloat, cornerPad: Bool = true,
-                        rowHeight: CGFloat? = nil) -> some View {
+                        rowHeight: CGFloat? = nil,
+                        trailingPad: CGFloat = 0) -> some View {
         // Jack 2026-12-23: the top-row knobs were small and
         // taps only answered on the glyph. Knobs are 44pt
         // now and every button answers over its whole hit
@@ -1367,7 +1387,8 @@ struct StudioSkinView: View {
         // the wide header sits in the right column and
         // passes cornerPad: false).
         .padding(.leading, cornerPad ? duoCorner.topLeadingInset : 0)
-        .padding(.trailing, cornerPad ? duoCorner.topTrailingInset : 0)
+        .padding(.trailing, (cornerPad ? duoCorner.topTrailingInset : 0)
+                 + trailingPad)
     }
 
     private var studioSubtitle: String {
