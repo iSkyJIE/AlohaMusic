@@ -2756,7 +2756,11 @@ struct TurntableSkinView: View {
                     .frame(width: 36, height: 36)
                     .accessibilityLabel(L.string("nowplaying.airPlay"))
                 Spacer()
-                LyricsTranslationButton(player: player, ink: .white, frame: 36, plate: false)
+                // Jack 2026-12-23: translation button only
+                // while lyrics are open.
+                if panelState == "lyrics" {
+                    LyricsTranslationButton(player: player, ink: .white, frame: 36, plate: false)
+                }
                 shuffleButton
                 repeatButton
             }
@@ -2808,7 +2812,9 @@ struct TurntableSkinView: View {
                 .layoutPriority(1)
                 .padding(.top, 14)
             LikeCurrentButton(player: player, size: 16, frame: 36, off: .white.opacity(0.55))
-            LyricsTranslationButton(player: player, ink: .white, frame: 36, plate: false)
+            if panelState == "lyrics" {
+                LyricsTranslationButton(player: player, ink: .white, frame: 36, plate: false)
+            }
             shuffleButton
             repeatButton
             TurntableRoutePicker()

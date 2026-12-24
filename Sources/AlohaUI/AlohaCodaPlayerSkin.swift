@@ -768,7 +768,9 @@ struct CodaPlayerSkinView: View {
                     // floating controls and collapsing with them
                     // (NowPlayingView.swift:440-453).
                     .overlay(alignment: .bottomTrailing) {
-                        if panel == .lyrics {
+                        // Jack 2026-12-23: only while lyrics
+                        // are open, not over the artwork.
+                        if panel == .lyrics && !showsArtwork {
                             annotationButtons(vertical: true)
                                 .offset(y: controlsCollapsed ? 64 : -controlsHeight)
                                 .scaleEffect(controlsCollapsed ? 0.82 : 1)
