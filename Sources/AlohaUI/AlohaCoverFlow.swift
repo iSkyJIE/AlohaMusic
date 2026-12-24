@@ -3892,14 +3892,30 @@ final class AlohaMiniSwipeState: ObservableObject {
     private init() {}
 }
 
+/// Transparent full-width frame anchoring the
+/// shrinking bar to the swipe-side edge. Only for
+/// self-drawn forms; in the system accessory slot it
+/// hid the content narrowing from the system glass.
+private struct AlohaMiniAnchorFrame: ViewModifier {
+    let enabled: Bool
+    let alignment: Alignment
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            content.frame(maxWidth: .infinity, alignment: alignment)
+        } else {
+            content
+        }
+    }
+}
+
 struct AlohaMiniSwipe: ViewModifier {
     let player: PlayerViewModel
     let height: CGFloat
     let coverSize: CGFloat
     /// In the iOS 26 tab accessory slot the system owns
-    /// a full-width glass capsule that cannot shrink
-    /// (Jack dev492 screenshot: cover parked, empty
-    /// glass bar still full width). Collapsed there,
+    /// the glass capsule; collapsed, it stayed full
+    /// width (Jack dev492 screenshot: cover parked,
+    /// empty glass bar still full width). Collapsed there,
     /// this draws nothing and the app root disables
     /// the slot and draws `AlohaMiniParkedButton`
     /// itself, outside the slot.
@@ -3983,12 +3999,31 @@ struct AlohaMiniSwipe: ViewModifier {
                         containerWidth = width
                     }
                 }
-                .frame(width: barWidth)
+                .frame(width: barWidth, alignment: alignment)
                 .clipped()
-                // No offset: alignment anchors the edge
-                // toward the swipe (leading when swiping
-                // left, trailing when swiping right).
-                .frame(maxWidth: .infinity, alignment: alignment)
+                // Anchored edge (Jack 2026-12-23): swipe
+                // left, the leading edge stays put and
+                // the bar contracts toward it; swipe
+                // right, the trailing edge stays put.
+                // Self-drawn forms keep the transparent
+                // full-width frame that anchors the
+                // shrinking glass. In the system tab
+                // accessory slot that frame hid the
+                // narrowing from the system, so its
+                // glass stayed full width while the
+                // content slid inside it (Jack dev499
+                // videos); there the frame is dropped
+                // so the content truly narrows and the
+                // system glass can follow if it sizes
+                // to content. Whether it does, and
+                // whether it then centres the capsule
+                // (moving the anchored edge by half the
+                // drag) instead of anchoring it, is
+                // unverified until Jack's device shows
+                // it — this is that test.
+                .modifier(AlohaMiniAnchorFrame(
+                    enabled: !inAccessory,
+                    alignment: alignment))
                 .onChange(of: orientation.isLandscape) { _ in
                     state.clearOpenSuppression()
                     state.dragOffset = 0
