@@ -41,6 +41,11 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
     // strip) and four colours for icons.
     case sunshineBeach = "SunshineBeach", watermelon = "Watermelon", tropical = "Tropical", sunsetSky = "SunsetSky"
     case mintLemonade = "MintLemonade", peachSoda = "PeachSoda", neonNight = "NeonNight", aurora = "Aurora"
+    // Holidays: mixed themes with decorations of their own in Yingxia (FestivalOrnaments), worn by
+    // themselves while the holiday lasts there, and there to pick any time
+    // (App/ColorThemes.swift:44-48). Aloha syncs the three palettes; the festival
+    // decorations/auto-wear system is not ported yet.
+    case christmas = "Christmas", newYear = "NewYear", springFestival = "SpringFestival"
     case custom = "Custom"
 
     static let standard = ColorTheme.classic
@@ -69,6 +74,9 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
         case .peachSoda: L.string("Peach Soda")
         case .neonNight: L.string("Neon Night")
         case .aurora: L.string("Aurora")
+        case .christmas: L.string("Christmas")
+        case .newYear: L.string("New Year")
+        case .springFestival: L.string("Spring Festival")
         case .custom: L.string("Custom")
         }
     }
@@ -249,6 +257,21 @@ struct ThemePalette: Sendable {
                        onStatus: Color(white: 0.06),
                        decor: [rgb(0.36, 0.90, 0.62), rgb(0.66, 0.52, 1.0), rgb(0.22, 0.80, 0.86), rgb(1.0, 0.52, 0.76)],
                        light: rgb(0.10, 0.55, 0.45), dark: rgb(0.45, 0.95, 0.70)),
+        // Pine and holly with gold: a green canvas warming to berry red, a red title bar, a gold strip.
+        .christmas: mixed(canvas: [152, 140, 354], sidebar: [150, 140], title: 354, status: Color(red: 0.95, green: 0.74, blue: 0.28),
+                          onStatus: Color(white: 0.06),
+                          decor: [rgb(0.94, 0.26, 0.30), rgb(0.24, 0.74, 0.46), rgb(1.0, 0.80, 0.32), rgb(0.62, 0.86, 1.0)],
+                          light: rgb(0.75, 0.12, 0.17), dark: rgb(1.0, 0.47, 0.47)),
+        // Midnight into violet, lit with champagne gold.
+        .newYear: mixed(canvas: [232, 255, 285], sidebar: [235, 250], title: 228, status: Color(red: 1.0, green: 0.80, blue: 0.36),
+                        onStatus: Color(white: 0.06),
+                        decor: [rgb(1.0, 0.80, 0.32), rgb(1.0, 0.46, 0.70), rgb(0.66, 0.54, 1.0), rgb(0.36, 0.84, 1.0)],
+                        light: rgb(0.70, 0.46, 0.0), dark: rgb(1.0, 0.82, 0.40)),
+        // Lantern red to amber, with gold.
+        .springFestival: mixed(canvas: [356, 8, 30], sidebar: [355, 5], title: 0, status: Color(red: 1.0, green: 0.78, blue: 0.26),
+                               onStatus: Color(white: 0.06),
+                               decor: [rgb(0.96, 0.24, 0.24), rgb(1.0, 0.78, 0.26), rgb(1.0, 0.52, 0.24), rgb(1.0, 0.50, 0.60)],
+                               light: rgb(0.78, 0.10, 0.12), dark: rgb(1.0, 0.78, 0.32)),
         // Neutral greys with no tint, and a near-black canvas.
         .graphite: ThemePalette(accentLight: Color(white: 0.12), accentDark: Color(white: 0.92), onAccentLight: .white, onAccentDark: Color(white: 0.06),
                                 backdropLight: Color(white: 0.965), backdropDark: Color(white: 0.02),
