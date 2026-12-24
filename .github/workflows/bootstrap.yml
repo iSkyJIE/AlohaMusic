@@ -13,22 +13,13 @@ jobs:
         with:
           ref: dev
           fetch-depth: 0
-      - name: Apply batchY payload
+      - name: Inspect batchY payload
         run: |
           set -euo pipefail
-          test -f batchY-bootstrap.zip
           rm -rf .bootstrap-tmp && mkdir .bootstrap-tmp
           unzip -q batchY-bootstrap.zip -d .bootstrap-tmp
-          find .bootstrap-tmp -type f | sort
-          PAYLOAD=$(find .bootstrap-tmp -type f -name '*.zip' | head -1)
-          test -n "$PAYLOAD"
-          SCRIPT=$(find .bootstrap-tmp -type f -name 'apply*.py' | head -1)
-          test -n "$SCRIPT"
-          python3 "$SCRIPT" "$PAYLOAD" .
-          rm -rf .bootstrap-tmp batchY-bootstrap.zip .github/workflows/bootstrap.yml
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git status --short
-          git commit -m "Apply batchY via bootstrap"
-          git push origin HEAD:dev
+          find .bootstrap-tmp -type f -exec wc -c {} +
+          echo '---INNER BOOTSTRAP---'
+          cat .bootstrap-tmp/.github/workflows/bootstrap.yml
+          echo '---END INNER---'
+          exit 1
