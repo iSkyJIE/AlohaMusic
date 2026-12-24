@@ -5799,6 +5799,33 @@ struct AlohaSourcesAccountsView: View {
         return sources.count - grouped
     }
 
+    /// Find field (Yingxia SourceFilterField,
+    /// SearchSourcesEditor.swift:339-361, placed at
+    /// SourcesLibraryView.swift:107): narrows the page
+    /// to matching sections by name.
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(L.string("sources.find"), text: $query)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("settings.diagnostics.clearSearch"))
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .accessibilityIdentifier("sources.find")
+    }
+
     var body: some View {
         // Yingxia overview (SourcesLibraryView.swift:467-490,
         // 1.8.64): find field, header card, recent shelf,
