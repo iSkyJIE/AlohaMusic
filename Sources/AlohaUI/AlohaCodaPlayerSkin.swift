@@ -372,16 +372,42 @@ struct CodaPlayerSkinView: View {
                     // ignoresSafeArea (NowPlayingView.swift:89,921)
                     // but our container clip below cropped it.
                     if portraitLayout {
-                        // Jack 2026-12-21: portrait expands
-                        // right into the Duo side safe-area
-                        // strip (keeps 16pt clear of the
-                        // status column); left edge stays.
+                        // Coda's GeometryReader respects the
+                        // safe area (NowPlayingView.swift:
+                        // 85-109), so its portrait size on
+                        // Duo outer is the window minus the
+                        // status column. Aloha's container
+                        // ignores the horizontal safe area
+                        // (DuoCameraFill), handing portrait()
+                        // the full 466pt: width 418, controls
+                        // 402, scale 1.129, controls 316pt
+                        // tall — progress lifted ~50pt and
+                        // the cover squeezed versus Coda's
+                        // 382/334/318/0.95/266 (Jack
+                        // 2026-12-24, controls creeping
+                        // higher). Narrow portrait therefore
+                        // takes Coda's safe-area size from
+                        // the window insets and centres in
+                        // that region; the backdrop alone
+                        // bleeds full-window. Wide portrait
+                        // keeps Jack 2026-12-21: expands
+                        // right into the side strip, 16pt
+                        // clear of the status column.
+                        let windowInsets = UIApplication.shared
+                            .appWindowScene?.keyWindow?.safeAreaInsets
+                            ?? .zero
                         let reclaim = geo.size.width >= 600
                             ? max(0, geo.safeAreaInsets.trailing - 16) : 0
+                        let safeWidth = geo.size.width >= 600
+                            ? geo.size.width + reclaim
+                            : max(0, geo.size.width
+                                - windowInsets.left - windowInsets.right)
                         portrait(size: CGSize(
-                            width: geo.size.width + reclaim,
+                            width: safeWidth,
                             height: geo.size.height))
-                            .offset(x: reclaim / 2)
+                            .offset(x: geo.size.width >= 600
+                                ? reclaim / 2
+                                : (windowInsets.left - windowInsets.right) / 2)
                     } else {
                         iPadRegularLayout(size: geo.size)
                     }
@@ -779,7 +805,14 @@ struct CodaPlayerSkinView: View {
 
     private func portrait(size: CGSize) -> some View {
         let isNarrow = size.width < 600
-        let inset: CGFloat = isNarrow ? 24 : min(32, size.width * 0.04)
+        // Coda inset (NowPlayingView.swift:433): narrow 24,
+        // wide min(72, width * 0.06). Duo inner portrait
+        // (phone idiom, wide) keeps Jack 2026-12-21 fill:
+        // min(32, width * 0.04).
+        let inset: CGFloat = isNarrow ? 24
+            : UIDevice.current.userInterfaceIdiom == .pad
+                ? min(72, size.width * 0.06)
+                : min(32, size.width * 0.04)
         let width = max(0, min(size.width - inset * 2, 960))
         // Coda portraitControlsWidth (NowPlayingView.swift:
         // 688-691): phone controls are min(width - 16, 420),
@@ -894,11 +927,14 @@ struct CodaPlayerSkinView: View {
                 artworkPageFrame = frame
             }
         }
-        // Coda portraitLayoutContent (NowPlayingView.swift:
-        // 431-537) adds no top/bottom padding inside the
-        // safe-area GeometryReader (:85-109). Aloha's extra
-        // 34 + 8 shrank the cover by 42pt and lifted the
-        // controls (Jack 2026-12-24); removed to match.
+        // Coda portraitLayoutContent padding verbatim
+        // (NowPlayingView.swift:535-536): top 34 phone /
+        // 64 pad, bottom 8, inside the safe-area
+        // GeometryReader (:85-109). Removing it (batchBQ)
+        // was wrong — Coda carries it; the lifted
+        // controls came from the full-window width above.
+        .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 64 : 34)
+        .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .onAppear {
