@@ -833,6 +833,12 @@ struct LyricsPanelView: View {
                             proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.3))
                         }
                     }
+                    .onChange(of: translationShown) { _, _ in
+                        guard let current else { return }
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.3))
+                        }
+                    }
                 }
                 }
             } else {
@@ -1027,6 +1033,19 @@ private struct AlohaSpringLyrics: View {
         .onChange(of: current) { _, index in follow(index) }
         // Kept frames of lines out of sight would be wrong at another size: they are measured again as they show.
         .onChange(of: [size, translationSize, spacing, showsTranslation ? 1 : 0]) { layout.rows = [:] }
+        // Translation toggle changes every row's height; the scroll
+        // offset does not move with it, so the sung line is pushed
+        // off the anchor until later lines follow it back (Jack
+        // 2026-12-23, standard player; the immersive column
+        // re-follows on layout changes, AlohaCodaPlayerSkin
+        // viewport onChange). Re-anchor once rows re-measure.
+        .onChange(of: showsTranslation) { _, _ in
+            guard !browsing, let current else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(80))
+                await reach(current, animated: false)
+            }
+        }
     }
 
     /// The scroll offset that holds line `index` at the anchor, once the line is laid out (Yingxia :195-203).
