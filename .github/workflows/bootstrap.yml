@@ -1,25 +1,33 @@
 name: Bootstrap
 on:
   push:
+    branches: [dev]
     paths: ['.github/workflows/bootstrap.yml']
 permissions:
   contents: write
 jobs:
   apply:
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with: {ref: dev, fetch-depth: 0}
       - name: Apply batchBC
         run: |
-          set -e
-          unzip -o batchBC-bootstrap.zip -d /tmp/b
-          ls -R /tmp/b
-          python3 /tmp/b/apply.py
+          set -euxo pipefail
+          test -f batchBC-bootstrap.zip
+          rm -rf /tmp/bs && mkdir -p /tmp/bs
+          unzip -o batchBC-bootstrap.zip -d /tmp/bs
+          find /tmp/bs -type f | sort
+          if [ -f /tmp/bs/.github/workflows/bootstrap.yml ]; then echo '--- bundled bootstrap.yml ---'; cat /tmp/bs/.github/workflows/bootstrap.yml; echo '--- end bundled ---'; fi
+          if [ -f /tmp/bs/patch.py ]; then python3 /tmp/bs/patch.py; fi
+          if [ -f /tmp/bs/newfiles.zip ]; then unzip -o /tmp/bs/newfiles.zip -d .; fi
+          if [ ! -f /tmp/bs/patch.py ] && [ ! -f /tmp/bs/newfiles.zip ]; then rm -rf /tmp/bs/.github; cp -a /tmp/bs/. .; fi
           rm -f batchBC-bootstrap.zip .github/workflows/bootstrap.yml
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -A
+          git status --short
           git diff --cached --stat
-          git commit -m "feat: batchBC"
-          git push origin dev
+          git commit -m 'feat: batchBC'
+          git push origin HEAD:dev
