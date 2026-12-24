@@ -2248,4 +2248,6 @@
 "settings.motionCover.title" = "움직이는 아트워크";
 "settings.motionCover.detail" = "곡명, 아티스트, 앨범명으로 Apple Music 웹에서 움직이는 아트워크를 찾아 재생 화면의 큰 아트워크에 전체 화면으로 표시합니다";
 "settings.motionCover.note" = "앨범당 동영상은 약 10MB이며 한 번만 다운로드되고 저데이터 모드에서는 다운로드되지 않습니다. 찾지 못하면 정지 아트워크가 표시됩니다.";
+"settings.motionCover.lock.title" = "잠금 화면 움직이는 아트워크";
+"settings.motionCover.lock.detail" = "잠금 화면에 움직이는 아트워크를 전체 화면으로 표시합니다(iOS 26 이상)";
 "settings.experimental" = "실험 기능";

@@ -2275,4 +2275,6 @@
 "settings.motionCover.title" = "Animated Artwork";
 "settings.motionCover.detail" = "Match animated artwork on the Apple Music web by song, artist and album, shown full-screen in the player's large artwork";
 "settings.motionCover.note" = "Each album video is about 10 MB, downloaded once, and not downloaded in Low Data Mode. Still artwork shows when no match is found.";
+"settings.motionCover.lock.title" = "Lock Screen Animated Artwork";
+"settings.motionCover.lock.detail" = "Show the animated artwork full-screen on the Lock Screen (iOS 26 and later)";
 "settings.experimental" = "Experimental";

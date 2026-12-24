@@ -6423,6 +6423,19 @@ public final class PlayerViewModel {
         if let artwork = artworkCache[track.videoId] {
             info[NowPlayingInfoKey.artwork] = artwork
         }
+        // Lock-screen animated artwork (Apple MediaPlayer,
+        // iOS 26): MPMediaItemAnimatedArtwork under the 3:4
+        // key; the system plays it full-screen on the Lock
+        // Screen. Local file only, preview = first frame.
+        if #available(iOS 26.0, *),
+           UserDefaults.standard.bool(forKey: "aloha.motionCoverEnabled"),
+           UserDefaults.standard.object(forKey: "aloha.lockMotionCoverEnabled") as? Bool ?? true,
+           MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+               .contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+            if let animated = lockMotionArtwork(for: track) {
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = animated
+            }
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         lastNowPlayingUpdate = Date()
     }
@@ -7183,6 +7196,47 @@ public final class PlayerViewModel {
             return c.url ?? url
         }
         return url
+    }
+
+    private var lockMotionCache: [String: NSObject] = [:]
+    private var lockMotionPreview: [String: UIImage] = [:]
+    private var lockMotionAttempted: Set<String> = []
+
+    @available(iOS 26.0, *)
+    private func lockMotionArtwork(for track: PlaylistTrack) -> MPMediaItemAnimatedArtwork? {
+        let id = "\(track.artist ?? "")|\(track.album ?? track.title)"
+        if let cached = lockMotionCache[id] as? MPMediaItemAnimatedArtwork {
+            return cached
+        }
+        guard let video = AlohaMotionCoverStore.shared.cached(for: track) else {
+            // Fetch once; when it lands, republish Now Playing.
+            if lockMotionAttempted.insert(id).inserted {
+                Task { [weak self] in
+                    _ = await AlohaMotionCoverStore.shared.video(for: track)
+                    self?.updateNowPlaying()
+                }
+            }
+            return nil
+        }
+        guard let preview = lockMotionPreview[id] else {
+            if lockMotionAttempted.insert("preview|" + id).inserted {
+                Task { [weak self] in
+                    let gen = AVAssetImageGenerator(asset: AVURLAsset(url: video))
+                    gen.maximumSize = CGSize(width: 768, height: 1024)
+                    if let frame = try? await gen.image(at: .zero).image {
+                        self?.lockMotionPreview[id] = UIImage(cgImage: frame)
+                        self?.updateNowPlaying()
+                    }
+                }
+            }
+            return nil
+        }
+        let animated = MPMediaItemAnimatedArtwork(
+            artworkID: id,
+            previewImageRequestHandler: { _ in preview },
+            videoAssetFileURLRequestHandler: { _ in video })
+        lockMotionCache[id] = animated
+        return animated
     }
 
     private func fetchArtwork(for track: PlaylistTrack) {
