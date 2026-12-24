@@ -1,21 +1,24 @@
-name: Inspect batchAG
+name: Bootstrap
 on:
+  workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['.github/workflows/bootstrap.yml']
+    paths: ['batchAG-bootstrap.zip', '.github/workflows/bootstrap.yml']
 permissions:
   contents: write
 jobs:
-  inspect:
+  unpack:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: {ref: dev}
-      - name: List and show inner bootstrap
-        run: |
-          set -e
-          unzip -l batchAG-bootstrap.zip
-          echo "===BOOTSTRAP-YML-BEGIN==="
-          unzip -p batchAG-bootstrap.zip .github/workflows/bootstrap.yml
-          echo "===BOOTSTRAP-YML-END==="
-          exit 1
+        with:
+          ref: dev
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          unzip -o batchAG-bootstrap.zip
+          rm batchAG-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A
+          git commit -m "StudioTopFull"
+          git push
