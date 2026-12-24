@@ -2078,7 +2078,7 @@ final class TurntableStageDirector: ObservableObject {
     /// deck's first frame held everything up. Set by the scene view.
     var warm: ((TurntableStage) async -> Void)?
     /// The shelf state, derived from the panel on every sync (the panel is the source of truth).
-    private var browsing = true
+    var browsing = true
     private var aside = false
 
     /// The record's id in the shelf: a song can be in the queue twice.
