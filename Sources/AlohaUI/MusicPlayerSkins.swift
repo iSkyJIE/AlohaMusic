@@ -1052,6 +1052,7 @@ struct StudioSkinView: View {
     /// `NowPlayingMoreMenu` for the mechanism).
     let menu: NowPlayingMoreMenu
     @State private var showingQueue = false
+    @AppStorage("settings.showLyricsTranslation") private var showLyricsTranslation = true
     @Environment(\.duoCorner) private var duoCorner
     /// The system volume, after Yingxia's `MusicStudioPhone`
     /// verbatim: a `@State` level plus the shared hidden
@@ -1123,10 +1124,20 @@ struct StudioSkinView: View {
         // over it (see NowPlayingView).
     }
 
-    /// Portrait: Yingxia's phone design, unchanged.
+    /// Portrait: Yingxia's phone design, unchanged on
+    /// phone-width windows. Duo inner portrait is far wider
+    /// than the 390 design and the 1.15 scale cap left blank
+    /// sides/bottom (Jack 2026-12-23 screenshot), so wide
+    /// portrait lays out in real points filling the window,
+    /// same Yingxia elements/order (MusicStudioPhone body,
+    /// App/MusicStudioSkin.swift:805-819): header, deck,
+    /// time, waveform card, transport, mode cards.
     private func portraitContent(_ size: CGSize) -> some View {
+        if size.width >= 560 {
+            return AnyView(widePortraitContent(size))
+        }
         let scale = min(1.15, size.width / Self.designWidth, size.height / Self.designHeight)
-        return VStack(spacing: 0) {
+        return AnyView(VStack(spacing: 0) {
             header(hit: 44, spacing: 2)
             StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
                 .padding(.top, 6)
@@ -1143,6 +1154,32 @@ struct StudioSkinView: View {
         .padding(.horizontal, 16)
         .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
         .scaleEffect(scale)
+        .frame(width: size.width, height: size.height)
+        )
+    }
+
+    /// Duo inner portrait: fill width and height. Deck
+    /// grows with the window, waveform takes leftover
+    /// height, mode cards span full width.
+    private func widePortraitContent(_ size: CGSize) -> some View {
+        let deck = min(size.width - 96, size.height * 0.40, 620)
+        return VStack(spacing: 0) {
+            header(hit: 52, spacing: 8)
+            StudioTurntableView(player: player, volume: volumeBinding, side: deck)
+                .padding(.top, 10)
+            timeRow(size: 72)
+                .padding(.top, 16)
+            StudioWaveformView(player: player, lyricSize: 16, currentLyricSize: 20,
+                               lyricHeight: 88, waveMinHeight: 56)
+                .frame(maxHeight: .infinity)
+                .padding(.top, 12)
+            transport
+                .padding(.top, 18)
+            modes
+                .padding(.top, 18)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 18)
         .frame(width: size.width, height: size.height)
     }
 
@@ -1384,6 +1421,13 @@ struct StudioSkinView: View {
 
     // MARK: Mode cards
 
+    private var hasTranslation: Bool {
+        player.lyricsStore?.lyrics?.lines.contains { line in
+            guard let translation = line.translation else { return false }
+            return !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } == true
+    }
+
     /// Shuffle, with the next song, and Repeat, as two small
     /// cards with theme-accent switches (Yingxia's
     /// `MusicStudioPhone.modes`).
@@ -1395,7 +1439,12 @@ struct StudioSkinView: View {
             modeCard(symbol: repeatSymbol, title: L.string("nowplaying.menu.repeat"), on: player.queue?.repeatMode != .off,
                      detail: repeatModeText,
                      enabled: true) { player.cycleRepeatMode() }
-            LyricsTranslationButton(player: player, ink: ink, frame: 44)
+            if hasTranslation {
+                modeCard(symbol: "translate", title: L.string("coda.player.lyricsTranslation"),
+                         on: showLyricsTranslation,
+                         detail: L.string(showLyricsTranslation ? "coda.player.shown" : "coda.player.hidden"),
+                         enabled: true) { showLyricsTranslation.toggle() }
+            }
         }
         // Duo bottom corner: mode cards clear the camera.
         .padding(.leading, duoCorner.bottomLeadingInset)
