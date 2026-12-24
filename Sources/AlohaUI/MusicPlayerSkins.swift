@@ -1277,8 +1277,11 @@ struct StudioSkinView: View {
         // with the right edge ran under the Duo time
         // column. 140 wide starting 12pt right of the
         // deck leaves the time column clear; the deck
-        // keeps its size and left edge.
-        let cardsWidth: CGFloat = 140
+        // keeps its size and left edge. Still too close
+        // to the time column (Jack 2026-12-24 again):
+        // 126 wide starting 8pt right of the deck, so
+        // the cards' right edge moves ~18pt left.
+        let cardsWidth: CGFloat = 126
         let deck = min(size.width - 32 - 12 - 158,
                        size.height * 0.36)
         return VStack(spacing: 0) {
@@ -1292,7 +1295,7 @@ struct StudioSkinView: View {
             // text on the left (switchAboveText), clear
             // of the Duo time column overlaying the top
             // card's right.
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
                 StudioTurntableView(player: player, volume: volumeBinding, side: deck)
                 modesStack(switchAboveText: true)
                     .frame(width: cardsWidth)
