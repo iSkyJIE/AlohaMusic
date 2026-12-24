@@ -1174,6 +1174,7 @@ public final class PlayerViewModel {
             guard let self else { return }
             Task { @MainActor in
                 self.setTickInBackground(true)
+                self.listeningRecorder.checkpoint()
                 self.beginDownloadBackgroundTask()
             }
         }
@@ -1653,6 +1654,12 @@ public final class PlayerViewModel {
         backgroundGrace.release()
         recordHistoryPosition()
         saveResumePoint(force: true)
+        // Listening report: log heard seconds now, not only
+        // every 30 s / on track change (Coda
+        // checkpointPlayback, PlayerService.swift:3011) —
+        // otherwise pausing then opening the report (or the
+        // app being killed) loses the last partial chunk.
+        listeningRecorder.checkpoint()
         updateNowPlaying()
     }
 
@@ -6291,6 +6298,12 @@ public final class PlayerViewModel {
             return
         }
         if queue.repeatMode == .one {
+            // Same track again is a new play in the report
+            // (Coda finish+begin at track end,
+            // PlayerService.swift:2882-2883,2873); without
+            // this, repeat-one merges into one event and
+            // plays undercount.
+            listeningRecorder.finish()
             seek(to: 0)
             player.play()
             isPlaying = true
