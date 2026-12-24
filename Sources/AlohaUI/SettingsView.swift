@@ -5675,7 +5675,8 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
 #endif
 
 
-// MARK: - 来源与账号 (Yingxia SourcesLibraryView, music mapping)
+// MARK: - 来源与账号 (Yingxia SourcesLibraryView overview
+// 1.8.64, music mapping; Jack 2026-12-23 改版)
 //
 // App-first (Jack 2026-12-11 19:25 HST: IPA is the primary
 // product): pushed in the app tab's NavigationStack, aux "+"
@@ -5731,45 +5732,6 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
 //   :214), tried/already-added links left alone, Telegram
 //   links never auto-added.
 
-/// The kinds the library's chips choose between (Yingxia
-/// `LibraryFilter`, SourcesLibraryView.swift:947-987, in
-/// its order). Aloha has the sections for all / drives /
-/// accounts / music; Yingxia's subscriptions / live /
-/// manga / novels have no Aloha section, so no chip is
-/// faked for them.
-private enum AlohaSourceFilter: String, CaseIterable, Identifiable {
-    case all, drives, accounts, music
-    var id: String { rawValue }
-    var titleKey: String {
-        switch self {
-        case .all: "sources.filter.all"
-        case .drives: "sources.filter.drives"
-        case .accounts: "sources.filter.accounts"
-        case .music: "sources.filter.music"
-        }
-    }
-    /// Yingxia `LibraryFilter.symbol` (:962-973).
-    var symbol: String {
-        switch self {
-        case .all: "square.grid.2x2"
-        case .drives: "externaldrive"
-        case .accounts: "person.crop.circle"
-        case .music: "music.note"
-        }
-    }
-    /// The chip's Kubai line glyph (Yingxia
-    /// `LibraryFilter.line`, :975-986); the `l-` artwork is
-    /// copied from Yingxia's Kubai assets.
-    var line: String {
-        switch self {
-        case .all: "l-grid"
-        case .drives: "l-cloud"
-        case .accounts: "l-user-round"
-        case .music: "l-music"
-        }
-    }
-}
-
 struct AlohaSourcesAccountsView: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     @ObservedObject var subscription: CloudMusicSubscription
@@ -5793,21 +5755,7 @@ struct AlohaSourcesAccountsView: View {
     /// + key fields); passed in so rows push the real page.
     let channelsPage: AnyView
     @State private var query = ""
-    @State private var filter: AlohaSourceFilter = .all
     @State private var adding = false
-
-    /// The kinds this library has, in the chips' order
-    /// (Yingxia `filters`, SourcesLibraryView.swift:
-    /// 306-314): Yingxia appends a kind only while its
-    /// section has something in it; Aloha's drives /
-    /// accounts / music sections are always on the page
-    /// (drive tiles, account cards, music kinds), so all
-    /// four kinds always have a chip.
-    private var filters: [AlohaSourceFilter] { AlohaSourceFilter.allCases }
-    /// Yingxia `shows(_:)` (:67).
-    private func shows(_ kind: AlohaSourceFilter) -> Bool {
-        filter == .all || filter == kind
-    }
 
     private var languageCode: String { AppLanguage.resolvedLanguage() }
     private var accent: Color { settingsStore.settings.themeAccent }
@@ -5852,27 +5800,31 @@ struct AlohaSourcesAccountsView: View {
     }
 
     var body: some View {
+        // Yingxia overview (SourcesLibraryView.swift:467-490,
+        // 1.8.64): find field, header card, recent shelf,
+        // Library tiles pushing each part's own page. A query
+        // shows the matching sections instead (Yingxia
+        // SourceSearchMatches :478-479; Aloha's sections
+        // already filter by `matches`). Jack's section order
+        // 2026-12-18 (accounts -> music -> drives -> local)
+        // is the tile order; Manage stays deleted (Jack).
         ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                hero
+            VStack(alignment: .leading, spacing: 16) {
                 searchField
-                // Chips while there are more than two kinds
-                // (Yingxia SourcesLibraryView.swift:168-179).
-                // Section order is Jack's 2026-12-18: accounts
-                // → music → drives → local files; the Manage
-                // section is deleted (little use for music).
-                if filters.count > 2 { chips }
-                // Jack 2026-12-18: accounts/music first,
-                // drives/local files below; Manage deleted.
-                if shows(.accounts) { accountsSection }
-                if shows(.music) { musicSection }
-                if shows(.drives) { AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel, viewModel: viewModel) }
-                if shows(.drives) { localFilesSection }
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    accountsSection()
+                    musicSection()
+                    AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel, viewModel: viewModel)
+                    localFilesSection()
+                } else {
+                    overviewHeader
+                    overviewShelf.padding(.top, 14)
+                    overviewLibrary.padding(.top, 14)
+                }
             }
             .padding(16)
-            .frame(maxWidth: 1240)
+            .frame(maxWidth: 980, alignment: .leading)
             .frame(maxWidth: .infinity)
-            .animation(.smooth(duration: 0.3), value: filter)
         }
         .scrollDismissesKeyboard(.interactively)
         .background {
@@ -5948,104 +5900,338 @@ struct AlohaSourcesAccountsView: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    // LibraryHero plainBody (SourcesLibraryView.swift:1098-1132)
-    private var hero: some View {
-        HStack(spacing: 0) {
-            stat(musicCount + accountCount,
-                 L.string("sources.stat.sources"), symbol: "square.grid.2x2", tint: accent)
-            Divider().frame(height: 40)
-            stat(accountCount, L.string("sources.filter.accounts"),
-                 symbol: "person.crop.circle", tint: settingsStore.settings.themeAmber)
-            Divider().frame(height: 40)
-            stat(musicCount, L.string("sources.filter.music"),
-                 symbol: "music.note", tint: accent)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { librarySurface(radius: 28) }
-    }
+    // OverviewMetrics (SourcesLibraryView.swift:2227-2248):
+    // width 980, gap 16, sectionGap 14, headerRadius 24,
+    // coverRadius 18, tileRadius 20, shelf/tile spacing 12,
+    // cover 168x112 (roomy 212x140), tileMin 150 (206),
+    // tileHeight 116 (128), tileIcon 44 (48). Roomy is the
+    // regular size class (:516-522).
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var roomy: Bool { sizeClass == .regular }
 
-    private func stat(_ value: Int, _ label: String, symbol: String, tint: Color) -> some View {
-        HStack(spacing: 10) {
-            // Two icon styles (Jack 2026-12-14): Kubai
-            // artwork / system symbol via GlyphTile, same
-            // mapping as the rows below.
-            GlyphTile(symbol: KubaiSymbols.artwork(symbol, tint: tint) ?? symbol,
-                      tint: tint, size: 40)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(value)").font(.system(size: 26, weight: .bold, design: .rounded))
-                    .monospacedDigit().contentTransition(.numericText())
-                    .foregroundStyle(accent)
-                Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .layoutPriority(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12).padding(.vertical, 10)
-    }
-
-    // SourceFilterField (SearchSourcesEditor.swift:339-363)
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(L.string("sources.find"), text: $query)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L.string("sources.clear"))
-            }
-        }
-        .font(.callout)
-        .foregroundStyle(accent)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Capsule().fill(Color.primary.opacity(0.06)))
-        .accessibilityIdentifier("sources.find")
-    }
-
-    // filterChips + LibraryChip (SourcesLibraryView.swift:316-341,1414-1432):
-    // the chip's icon is Yingxia's Kubai line glyph
-    // (`LineIcon`, :1723-1739), tinted by the chip.
-    private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(filters) { kind in
-                    Button {
-                        withAnimation(.smooth(duration: 0.3)) { filter = kind }
-                    } label: {
-                        HStack(spacing: 6) {
-                            LineIcon(name: kind.line, size: 16)
-                            Text(L.string(kind.titleKey))
+    // OverviewHeader (:2256-2381): big number, subtitle,
+    // status pill, glass buttons on HeaderCanvas
+    // (:2400-2432, verbatim gradient/rings/vignette).
+    // Aloha mapping: number = music + account sources,
+    // subtitle unit + account count; Browse opens the
+    // Music page, Refresh All reloads the channels.
+    // No per-source health data in Aloha, so the pill
+    // shows only while channels load (stated gap).
+    private var overviewHeader: some View {
+        let total = musicCount + accountCount
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        return VStack(alignment: .leading, spacing: roomy ? 20 : 18) {
+            if total > 0 {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .top, spacing: 12) {
+                        Text(total.formatted())
+                            .font(.system(size: roomy ? 56 : 48, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                        Spacer(minLength: 0)
+                        if subscription.pluginChannelsLoading {
+                            HStack(spacing: 7) {
+                                ProgressView().controlSize(.small).tint(.white)
+                                Text(L.string("sources.overview.updating"))
+                            }
+                            .modifier(AlohaHeaderPill())
+                            .padding(.top, 6)
                         }
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1).fixedSize()
-                            .foregroundStyle(filter == kind ? accent : .secondary)
-                            .padding(.horizontal, 14).frame(height: 36)
-                            .glassSurface(filter == kind
-                                ? .regular.tint(.primary.opacity(0.1)).interactive()
-                                : .regular.interactive(), in: Capsule())
-                            .contentShape(Capsule())
+                    }
+                    Text(L.string("sources.stat.sources") + " · "
+                         + String(format: L.string("sources.overview.accounts"), accountCount))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(2)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L.string("sources.overview.first")).font(.title2.weight(.bold))
+                    Text(L.string("sources.overview.first.note"))
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(spacing: 10) {
+                if total == 0 {
+                    headerButton(L.string("sources.add"), symbol: "plus") { adding = true }
+                } else {
+                    AlohaPreservedSettingsLink(id: "sources-page-music", showsChevron: false) {
+                        overviewPage(title: L.string("sources.filter.music")) { musicSection(ownsPage: true) }
+                    } label: {
+                        headerButtonLabel(L.string("sources.overview.browse"), symbol: "square.grid.2x2")
                     }
                     .buttonStyle(KubaiRowButtonStyle())
-                    .accessibilityAddTraits(filter == kind ? [.isSelected] : [])
-                    .accessibilityIdentifier("sources.filter." + kind.rawValue)
+                    .accessibilityIdentifier("sources.browseAll")
+                }
+                headerButton(L.string("sources.overview.refreshAll"), symbol: "arrow.clockwise") {
+                    Task { await subscription.refresh(); await subscription.loadPluginChannels() }
+                }
+                .disabled(subscription.pluginChannelsLoading)
+            }
+        }
+        .padding(roomy ? 24 : 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(.white)
+        .background { AlohaHeaderCanvas(dark: colorScheme == .dark) }
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.white.opacity(colorScheme == .dark ? 0.12 : 0.22), lineWidth: 1) }
+        .shadow(color: Color(red: 0.16, green: 0.12, blue: 0.46).opacity(colorScheme == .dark ? 0.5 : 0.22), radius: 22, y: 12)
+        .environment(\.colorScheme, .dark)
+        .accessibilityIdentifier("sources.summary")
+    }
+
+    private func headerButtonLabel(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 16).frame(height: 38)
+            .glassSurface(.regular.tint(.white.opacity(0.12)).interactive(), in: Capsule())
+            .contentShape(Capsule())
+    }
+
+    private func headerButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { headerButtonLabel(title, symbol: symbol) }
+            .buttonStyle(KubaiRowButtonStyle())
+    }
+
+    // Recent shelf (overviewSubscriptions :641-702): the
+    // music source kinds as cover cards (Aloha has no
+    // subscriptions; the kinds are its source entries),
+    // See All opens the Music page. Cover per
+    // SubscriptionCover (:2436-2489) + CoverPalette
+    // (:2493-2503, verbatim hash/hues).
+    private struct ShelfKind: Identifiable {
+        let id: String; let title: String; let detail: String
+    }
+    private var shelfKinds: [ShelfKind] {
+        var kinds = [ShelfKind(id: "official-channels", title: L.string("sources.recommended.title"),
+                               detail: recommendedRowValue ?? "")]
+        if let lxSources {
+            kinds.append(ShelfKind(id: "music-lx", title: L.string("lx.title109"),
+                                   detail: lxSources.sources.isEmpty ? ""
+                                       : String(format: L.string("sources.kind.on"),
+                                                lxSources.sources.filter(\.enabled).count)))
+        }
+        if let extSources {
+            kinds.append(ShelfKind(id: "music-extensions", title: L.string("ext.title"),
+                                   detail: extSources.extensions.isEmpty ? ""
+                                       : String(format: L.string("sources.kind.on"),
+                                                extSources.extensions.filter(\.enabled).count)))
+        }
+        if let ownModel {
+            kinds.append(ShelfKind(id: "music-servers", title: L.string("own.serversTitle"),
+                                   detail: ownModel.servers.isEmpty ? ""
+                                       : String(format: L.string("sources.kind.servers"), ownModel.servers.count)))
+            kinds.append(ShelfKind(id: "music-local", title: L.string("music.platform.local"),
+                                   detail: ownModel.localSongs > 0
+                                       ? String(format: L.string("home.tracksCount"), ownModel.localSongs) : ""))
+        }
+        return kinds
+    }
+
+    @ViewBuilder private var overviewShelf: some View {
+        let size = roomy ? CGSize(width: 212, height: 140) : CGSize(width: 168, height: 112)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(L.string("sources.overview.recent")).font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                AlohaPreservedSettingsLink(id: "sources-page-music", showsChevron: false) {
+                    overviewPage(title: L.string("sources.filter.music")) { musicSection(ownsPage: true) }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(String(format: L.string("sources.overview.seeAll"), musicCount))
+                        Image(systemName: "chevron.right").font(.caption.weight(.bold))
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("sources.music.seeAll")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(shelfKinds) { kind in
+                        AlohaPreservedSettingsLink(id: kind.id, showsChevron: false) {
+                            shelfDestination(kind.id)
+                        } label: {
+                            shelfCover(kind, size: size)
+                        }
+                        .buttonStyle(KubaiRowButtonStyle())
+                        .accessibilityIdentifier("sources.shelf." + kind.id)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .scrollClipDisabled()
+            .frame(height: size.height + 12)
+            .padding(.vertical, -6)
+        }
+    }
+
+    @ViewBuilder private func shelfDestination(_ id: String) -> some View {
+        switch id {
+        case "official-channels": channelsPage
+        case "music-lx":
+            if let lxSources {
+                Form { AlohaLXSourcesPageContent(settingsStore: settingsStore, subscription: subscription, store: lxSources) }
+                    .settingsGlassPage(store: settingsStore)
+                    .navigationTitle(L.string("lx.title109")).navigationBarTitleDisplayMode(.inline)
+            }
+        case "music-extensions":
+            if let extSources {
+                Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
+                    .settingsGlassPage(store: settingsStore)
+                    .navigationTitle(L.string("ext.title")).navigationBarTitleDisplayMode(.inline)
+            }
+        case "music-servers":
+            if let ownModel {
+                Form { MusicServersSection(own: ownModel, settingsStore: settingsStore) }
+                    .settingsGlassPage(store: settingsStore)
+                    .navigationTitle(L.string("own.serversTitle")).navigationBarTitleDisplayMode(.inline)
+            }
+        default:
+            if let ownModel {
+                Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
+                    .settingsGlassPage(store: settingsStore)
+                    .navigationTitle(L.string("music.platform.local")).navigationBarTitleDisplayMode(.inline)
+            }
+        }
+    }
+
+    private func shelfCover(_ kind: ShelfKind, size: CGSize) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return ZStack(alignment: .bottomLeading) {
+            LinearGradient(colors: AlohaCoverPalette.colors(for: kind.id),
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Text(kind.title.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "·")
+                .font(.system(size: size.height * 0.92, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white.opacity(0.14))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .offset(x: size.height * 0.06, y: -size.height * 0.18)
+                .accessibilityHidden(true)
+            LinearGradient(colors: [.clear, .black.opacity(0.34)], startPoint: .center, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(kind.title).font(.subheadline.weight(.semibold))
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                if !kind.detail.isEmpty {
+                    HStack(spacing: 5) {
+                        Circle().fill(Color.green).frame(width: 6, height: 6)
+                        Text(kind.detail).lineLimit(1)
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.84))
                 }
             }
-            .padding(.vertical, 8)
+            .foregroundStyle(.white)
+            .padding(12)
         }
-        .padding(.vertical, -8)
+        .frame(width: size.width, height: size.height)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.white.opacity(0.14), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+        .contentShape(shape)
+        .accessibilityElement(children: .combine)
+    }
+
+    // Library tiles (overviewLibrary :714-745, LibraryTile
+    // :2507-2531): each part opens its own page
+    // (pageLibrary :526-545). Icons/tints per SourcesPage
+    // (:2185-2219): accounts k-user-round-indigo, music
+    // k-music-pink, drives k-cloud-blue, local
+    // k-folder-blue. Values per summary (:748-760).
+    private var overviewLibrary: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L.string("sources.overview.library")).font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: roomy ? 206 : 150), spacing: 12)],
+                      spacing: 12) {
+                AlohaPreservedSettingsLink(id: "sources-page-accounts", showsChevron: false) {
+                    overviewPage(title: L.string("sources.filter.accounts")) { accountsSection(ownsPage: true) }
+                } label: {
+                    libraryTile(artwork: "k-user-round-indigo", title: L.string("sources.filter.accounts"),
+                                value: accountCount > 0
+                                    ? String(format: L.string("sources.overview.signedIn"), accountCount) : nil)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.row.accounts")
+                AlohaPreservedSettingsLink(id: "sources-page-music", showsChevron: false) {
+                    overviewPage(title: L.string("sources.filter.music")) { musicSection(ownsPage: true) }
+                } label: {
+                    libraryTile(artwork: "k-music-pink", title: L.string("sources.filter.music"),
+                                value: musicCount > 0 ? "\(musicCount)" : nil)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.row.music")
+                AlohaPreservedSettingsLink(id: "sources-page-drives", showsChevron: false) {
+                    overviewPage(title: L.string("drive.title")) {
+                        AlohaDriveSection(settingsStore: settingsStore, ownModel: ownModel,
+                                          viewModel: viewModel, showsHeader: false)
+                    }
+                } label: {
+                    libraryTile(artwork: "k-cloud-blue", title: L.string("drive.title"), value: nil)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.row.drives")
+                AlohaPreservedSettingsLink(id: "sources-page-local", showsChevron: false) {
+                    overviewPage(title: L.string("sources.local.title")) { localFilesSection(ownsPage: true) }
+                } label: {
+                    libraryTile(artwork: "k-folder-blue", title: L.string("sources.local.title"),
+                                value: (ownModel?.folders.count ?? 0) > 0
+                                    ? "\(ownModel?.folders.count ?? 0)" : nil)
+                }
+                .buttonStyle(KubaiRowButtonStyle())
+                .accessibilityIdentifier("sources.row.local")
+            }
+        }
+    }
+
+    private func libraryTile(artwork: String, title: String, value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GlyphTile(symbol: artwork, tint: .primary, size: roomy ? 48 : 44)
+            Spacer(minLength: 6)
+            Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
+            Text(value ?? " ").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                .monospacedDigit().padding(.top, 2)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: roomy ? 128 : 116, alignment: .topLeading)
+        .background { librarySurface(radius: 20) }
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// A part's own page (pageLibrary :526-545): the
+    /// section without its header, the navigation title
+    /// names it.
+    private func overviewPage<Content: View>(title: String,
+                                             @ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) { content() }
+                .padding(16)
+                .frame(maxWidth: 980, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background {
+            ThemeCanvas(palette: settingsStore.settings.themePalette,
+                        dark: colorScheme == .dark).ignoresSafeArea()
+            SettingsGlowView(settings: settingsStore.settings)
+        }
+        .tint(accent)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     // LibrarySection (SourcesLibraryView.swift:1395-1452)
-    private func section<Content: View>(title: String, count: Int, footer: String? = nil,
+    private func section<Content: View>(title: String, count: Int, footer: String? = nil, ownsPage: Bool = false,
                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            if !ownsPage {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(title).font(.title3.weight(.bold)).foregroundStyle(accent)
                 if count > 0 {
@@ -6056,6 +6242,7 @@ struct AlohaSourcesAccountsView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isHeader)
+            }
             content()
             if let footer {
                 Text(footer).font(.footnote).foregroundStyle(.secondary)
@@ -6102,11 +6289,11 @@ struct AlohaSourcesAccountsView: View {
             }
     }
 
-    private var accountsSection: some View {
+    private func accountsSection(ownsPage: Bool = false) -> some View {
         // Yingxia `accountSection` footer
         // (SourcesLibraryView.swift:618-621), verbatim.
         section(title: L.string("sources.filter.accounts"), count: accountCount,
-                footer: L.string("sources.accounts.footer")) {
+                footer: L.string("sources.accounts.footer"), ownsPage: ownsPage) {
             VStack(alignment: .leading, spacing: 12) {
                 // 账号管理 cards (Coda MusicAccountsSection /
                 // SwitcherCard): one per installed+enabled
@@ -6135,8 +6322,8 @@ struct AlohaSourcesAccountsView: View {
     // (k-sort-indigo, MusicOwnSettings.swift:291) like
     // Yingxia's kind rows; the system icon style draws
     // the kind's symbol (arrow.up.arrow.down, :326).
-    private var musicSection: some View {
-        section(title: L.string("sources.filter.music"), count: musicCount) {
+    private func musicSection(ownsPage: Bool = false) -> some View {
+        section(title: L.string("sources.filter.music"), count: musicCount, ownsPage: ownsPage) {
             LazyVGrid(columns: rowColumns, alignment: .leading, spacing: 12) {
                 if matches(L.string("sources.playOrder.title")) {
                     AlohaPreservedSettingsLink(id: "music-play-order", showsChevron: false) {
@@ -6270,14 +6457,14 @@ struct AlohaSourcesAccountsView: View {
     /// Yingxia's section has none. Search matches the
     /// section and tile titles and folder names, the same
     /// `matches()` the other sections use.
-    @ViewBuilder private var localFilesSection: some View {
+    @ViewBuilder private func localFilesSection(ownsPage: Bool = false) -> some View {
         if matches(L.string("sources.local.title"))
             || matches(L.string("sources.local.onThisDevice"))
             || matches(L.string("sources.local.addFolder"))
             || matches(L.string("sources.local.playFile"))
             || matches(L.string("sources.local.fromPhotos"))
             || (ownModel?.folders.contains(where: { matches($0.name) }) ?? false) {
-            section(title: L.string("sources.local.title"), count: 0) {
+            section(title: L.string("sources.local.title"), count: 0, ownsPage: ownsPage) {
                 AlohaLocalFilesTiles(settingsStore: settingsStore,
                                      ownModel: ownModel,
                                      viewModel: viewModel,
@@ -6286,6 +6473,64 @@ struct AlohaSourcesAccountsView: View {
         }
     }
 
+}
+
+
+/// HeaderPill (SourcesLibraryView.swift:2384-2395).
+private struct AlohaHeaderPill: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.caption.weight(.semibold))
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 10).frame(height: 28)
+            .glassSurface(.regular.tint(.white.opacity(0.08)), in: Capsule())
+    }
+}
+
+/// HeaderCanvas (SourcesLibraryView.swift:2400-2432),
+/// verbatim.
+private struct AlohaHeaderCanvas: View {
+    let dark: Bool
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: dark
+                           ? [Color(red: 0.10, green: 0.11, blue: 0.34), Color(red: 0.21, green: 0.11, blue: 0.42), Color(red: 0.04, green: 0.25, blue: 0.33)]
+                           : [Color(red: 0.25, green: 0.28, blue: 0.76), Color(red: 0.44, green: 0.29, blue: 0.80), Color(red: 0.10, green: 0.50, blue: 0.60)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [Color(red: 0.62, green: 0.42, blue: 1.0).opacity(dark ? 0.50 : 0.55), .clear],
+                           center: UnitPoint(x: 0.92, y: 0.0), startRadius: 0, endRadius: 340)
+            RadialGradient(colors: [Color(red: 0.20, green: 0.80, blue: 0.85).opacity(dark ? 0.38 : 0.45), .clear],
+                           center: UnitPoint(x: 0.0, y: 1.05), startRadius: 0, endRadius: 320)
+            LinearGradient(colors: [.white.opacity(dark ? 0.08 : 0.14), .clear], startPoint: .top, endPoint: .center)
+            GeometryReader { proxy in
+                let side = max(proxy.size.width, proxy.size.height)
+                ZStack {
+                    ForEach(1..<5) { ring in
+                        Circle().stroke(.white.opacity(0.11 - Double(ring) * 0.02), lineWidth: 1)
+                            .frame(width: side * 0.34 * Double(ring), height: side * 0.34 * Double(ring))
+                    }
+                }
+                .position(x: proxy.size.width * 0.94, y: proxy.size.height * 0.02)
+            }
+            .allowsHitTesting(false)
+            RadialGradient(colors: [.clear, .black.opacity(dark ? 0.32 : 0.16)], center: .center, startRadius: 140, endRadius: 560)
+        }
+    }
+}
+
+/// CoverPalette (SourcesLibraryView.swift:2493-2503),
+/// verbatim.
+private enum AlohaCoverPalette {
+    private static let hues: [Double] = [0.58, 0.62, 0.67, 0.72, 0.78, 0.84, 0.92, 0.97, 0.03, 0.07, 0.42, 0.47, 0.52, 0.36]
+    static func colors(for key: String) -> [Color] {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in key.utf8 { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+        let base = hues[Int(hash % UInt64(hues.count))]
+        let nudge = (Double((hash >> 16) % 21) - 10) / 1000
+        let hue = (base + nudge + 1).truncatingRemainder(dividingBy: 1)
+        let deep = (hue + 0.06).truncatingRemainder(dividingBy: 1)
+        return [Color(hue: hue, saturation: 0.48, brightness: 0.72), Color(hue: deep, saturation: 0.62, brightness: 0.42)]
+    }
 }
 
 // MARK: - Local Files (Yingxia SourcesLibraryView)

@@ -869,6 +869,16 @@
 "sources.clear" = "지우기";
 "sources.turnOn" = "켜기";
 "sources.turnOff" = "끄기";
+"sources.overview.recent" = "최근 사용한 소스";
+"sources.overview.library" = "보관함";
+"sources.overview.seeAll" = "모두 보기(%lld)";
+"sources.overview.browse" = "탐색";
+"sources.overview.refreshAll" = "모두 새로 고침";
+"sources.overview.first" = "첫 번째 소스 추가";
+"sources.overview.first.note" = "낙설 소스나 확장 링크를 붙여넣거나 클라우드 드라이브를 연결하세요.";
+"sources.overview.updating" = "업데이트 중…";
+"sources.overview.accounts" = "계정 %lld개";
+"sources.overview.signedIn" = "%lld개 로그인됨";
 "sources.add" = "소스 추가";
 "sources.add.hint" = "%@, LX Music 또는 확장 프로그램 링크를 붙여넣으세요. Aloha가 종류를 판별합니다.";
 "sources.official" = "Aloha 음원";

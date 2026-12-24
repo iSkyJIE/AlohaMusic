@@ -869,6 +869,16 @@
 "sources.clear" = "清除";
 "sources.turnOn" = "開啟";
 "sources.turnOff" = "關閉";
+"sources.overview.recent" = "最近使用的來源";
+"sources.overview.library" = "資料庫";
+"sources.overview.seeAll" = "全部（%lld）";
+"sources.overview.browse" = "瀏覽";
+"sources.overview.refreshAll" = "全部更新";
+"sources.overview.first" = "新增你的第一個來源";
+"sources.overview.first.note" = "貼上洛雪音源或音樂擴充連結，或連接網盤。";
+"sources.overview.updating" = "正在更新…";
+"sources.overview.accounts" = "%lld 個帳戶";
+"sources.overview.signedIn" = "已登入 %lld 個";
 "sources.add" = "加入來源";
 "sources.add.hint" = "貼上%@、洛雪音源或音樂擴充連結，Aloha 會自動辨別。";
 "sources.official" = "Aloha音源";

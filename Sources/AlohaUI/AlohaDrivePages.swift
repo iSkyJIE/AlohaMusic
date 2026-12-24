@@ -68,6 +68,9 @@ struct AlohaDriveSection: View {
     @ObservedObject var settingsStore: PluginSettingsStore
     let ownModel: MusicOwnModel?
     let viewModel: AlohaViewModel?
+    /// Overview page form (Yingxia pageLibrary): the
+    /// navigation title names the section, no header row.
+    var showsHeader = true
 
     @State private var accounts = AlohaDriveAccounts()
     @State private var servers: [AlohaAListServer] = []
@@ -93,6 +96,7 @@ struct AlohaDriveSection: View {
         let shownDrives = hidesSignedOut
             ? providers.filter { $0.isSignedIn(accounts) } : providers
         VStack(alignment: .leading, spacing: 12) {
+            if showsHeader {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(L.string("drive.title")).font(.title3.weight(.bold)).foregroundStyle(accent)
                 if connected > 0 {
@@ -103,6 +107,7 @@ struct AlohaDriveSection: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isHeader)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12, alignment: .top)],
                       alignment: .leading, spacing: 12) {
                 ForEach(shownDrives) { provider in

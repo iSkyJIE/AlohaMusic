@@ -869,6 +869,16 @@
 "sources.clear" = "クリア";
 "sources.turnOn" = "オンにする";
 "sources.turnOff" = "オフにする";
+"sources.overview.recent" = "最近使ったソース";
+"sources.overview.library" = "ライブラリ";
+"sources.overview.seeAll" = "すべて（%lld）";
+"sources.overview.browse" = "ブラウズ";
+"sources.overview.refreshAll" = "すべて更新";
+"sources.overview.first" = "最初のソースを追加";
+"sources.overview.first.note" = "洛雪ソースや拡張のリンクを貼り付けるか、クラウドドライブに接続します。";
+"sources.overview.updating" = "更新中…";
+"sources.overview.accounts" = "アカウント %lld 件";
+"sources.overview.signedIn" = "%lld 件サインイン済み";
 "sources.add" = "ソースを追加";
 "sources.add.hint" = "%@、LX Music、または拡張機能のリンクを貼り付けてください。Aloha が種類を判定します。";
 "sources.official" = "Aloha音源";

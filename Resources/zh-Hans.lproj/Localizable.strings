@@ -893,6 +893,16 @@
 "sources.clear" = "清除";
 "sources.turnOn" = "开启";
 "sources.turnOff" = "关闭";
+"sources.overview.recent" = "最近使用的来源";
+"sources.overview.library" = "资料库";
+"sources.overview.seeAll" = "全部（%lld）";
+"sources.overview.browse" = "浏览";
+"sources.overview.refreshAll" = "全部更新";
+"sources.overview.first" = "添加你的第一个来源";
+"sources.overview.first.note" = "粘贴洛雪音源或音乐扩展链接，或连接网盘。";
+"sources.overview.updating" = "正在更新…";
+"sources.overview.accounts" = "%lld 个账户";
+"sources.overview.signedIn" = "已登录 %lld 个";
 "sources.add" = "添加来源";
 "sources.add.hint" = "粘贴%@、洛雪音源或音乐扩展链接，Aloha 会自动识别。";
 "sources.official" = "Aloha音源";

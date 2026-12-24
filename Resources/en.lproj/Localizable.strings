@@ -893,6 +893,16 @@
 "sources.clear" = "Clear";
 "sources.turnOn" = "Turn On";
 "sources.turnOff" = "Turn Off";
+"sources.overview.recent" = "Recent Sources";
+"sources.overview.library" = "Library";
+"sources.overview.seeAll" = "See All (%lld)";
+"sources.overview.browse" = "Browse";
+"sources.overview.refreshAll" = "Refresh All";
+"sources.overview.first" = "Add Your First Source";
+"sources.overview.first.note" = "Paste a Luoxue or extension link, or connect a cloud drive.";
+"sources.overview.updating" = "Updating…";
+"sources.overview.accounts" = "%lld accounts";
+"sources.overview.signedIn" = "%lld signed in";
 "sources.add" = "Add a Source";
 "sources.add.hint" = "Paste a %@, LX Music, or extension link; Aloha works out what it is.";
 "sources.official" = "Aloha Source";
