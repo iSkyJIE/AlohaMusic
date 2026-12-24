@@ -2,8 +2,7 @@ name: bootstrap-batchY
 on:
   push:
     branches: [dev]
-    paths: ['batchY-bootstrap.zip']
-  workflow_dispatch:
+    paths: ['.github/workflows/bootstrap.yml']
 permissions:
   contents: write
 jobs:
