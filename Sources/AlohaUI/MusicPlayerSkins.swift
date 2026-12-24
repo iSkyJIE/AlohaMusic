@@ -220,7 +220,23 @@ struct MusicSkinLyrics: View {
             // the line being sung sits on top and the unsung
             // lines below it — no already-sung line above,
             // even at the song's end (fewer lines show then).
-            let start = min(max(0, current ?? 0), max(0, lyrics.lines.count - 1))
+            // Show Next Line (Yingxia `MusicLyrics.window`,
+            // `Sources/TVCore/MusicLyricsAppearance.swift:163-170`,
+            // consumed at `App/MusicPlayerSkins.swift:391-392`):
+            // in a two-line view (studio, lines 2 before 1) the
+            // toggle decides the pair — on: the line being sung
+            // and the next; off: the line before and the one
+            // being sung. Without this the studio always showed
+            // current + next and the toggle did nothing there
+            // (Jack 2026-12-23). Wider windows keep current on
+            // top per Jack's 2026-12-21 rule above.
+            let start: Int = {
+                if lines <= 2, !look.showsNextLine, let current {
+                    return min(max(0, current - before),
+                               max(0, lyrics.lines.count - lines))
+                }
+                return min(max(0, current ?? 0), max(0, lyrics.lines.count - 1))
+            }()
             VStack(alignment: .leading, spacing: size * look.scale * 0.6 * look.lineSpacing) {
                 ForEach(start..<min(start + lines, lyrics.lines.count), id: \.self) { index in
                     line(store: store, lyrics.lines[index], now: index == current, synced: lyrics.synced,
