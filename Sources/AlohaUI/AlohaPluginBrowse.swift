@@ -380,6 +380,37 @@ extension AlohaScriptPlatform {
             provider: provider)
     }
 
+    /// YouTube search for both styles （默认/沉浸， Jack
+    /// 2026-12-24: videos that exist on YouTube could not
+    /// be found): the plugin's plain searchSongs merges
+    /// Music-catalog items first and WEB videos after,
+    /// capped at the host's limit, so a full Music page
+    /// pushed every plain video out. Ask the plugin's
+    /// video leg (`video:` prefix) in parallel and
+    /// interleave, deduped, so plain videos always land
+    /// in the first page of either style's search.
+    func searchYouTubeSongs(keyword: String, limit: Int) async throws -> [AlohaPluginSong] {
+        let text = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = text.lowercased()
+        guard !text.isEmpty, !lower.hasPrefix("video:"),
+              !lower.contains("youtube.com"), !lower.contains("youtu.be")
+        else { return try await searchSongs(keyword: keyword, limit: limit) }
+        async let plain = searchSongs(keyword: text, limit: limit)
+        async let videos = try? searchSongs(keyword: "video: " + text, limit: limit)
+        let music = try await plain
+        let web = await videos ?? []
+        var seen = Set<String>()
+        var merged: [AlohaPluginSong] = []
+        for index in 0..<max(music.count, web.count) {
+            for list in [music, web] where index < list.count {
+                let song = list[index]
+                if seen.insert(song.id).inserted { merged.append(song) }
+            }
+            if merged.count >= limit { break }
+        }
+        return Array(merged.prefix(limit))
+    }
+
     /// `search(_:kind:limit:offset:)` other kinds
     /// (ScriptPlatform+Capabilities.swift:81-111).
     func searchArtists(keyword: String, offset: Int = 0, limit: Int = 10) async throws -> [AlohaPluginArtist] {
@@ -724,7 +755,7 @@ enum AlohaYouTubePlugin {
 
     static func searchTracks(query: String, limit: Int = 20) async throws -> [PlaylistTrack] {
         guard let platform else { throw SourceError.noChannels }
-        let songs = try await platform.searchSongs(keyword: query, limit: limit)
+        let songs = try await platform.searchYouTubeSongs(keyword: query, limit: limit)
         AlohaPluginSongRegistry.shared.remember(songs)
         return songs.map { song in
             PlaylistTrack(videoId: song.id, title: song.title,
@@ -4904,7 +4935,7 @@ enum AlohaHostAggregateSearch {
                 jobs.append { @MainActor in
                     do {
                         let tracks = try await AlohaYouTubePlugin.searchTracks(
-                            query: query, limit: 20)
+                            query: query, limit: 50)
                         return Partial(order: jobOrder, songs: tracks.map {
                             .track($0, provider: "youtube", songID: $0.videoId,
                                    label: "YouTube")
@@ -5311,7 +5342,8 @@ struct AlohaExploreView: View {
         }
         .onChange(of: platformsKey) { _, _ in
             if !scopeProvider.isEmpty,
-               !platforms.contains(where: { $0.provider == scopeProvider }) {
+               !platforms.contains(where: { $0.provider == scopeProvider }),
+               !(scopeProvider == "youtube" && AlohaYouTubePlugin.isAvailable) {
                 scopeProvider = ""
             }
         }
@@ -5498,6 +5530,17 @@ struct AlohaExploreView: View {
                     ForEach(platforms, id: \.provider) { platform in
                         scopeSegment(title: platform.descriptor.shortName,
                                      provider: platform.provider)
+                    }
+                    // Search needs no account (Coda
+                    // searchProviders = every platform): the
+                    // YouTube scope stays offered even when
+                    // its guest card is off / signed out, so
+                    // 沉浸 can search YouTube alone instead
+                    // of only buried in 综合 (Jack
+                    // 2026-12-24).
+                    if AlohaYouTubePlugin.isAvailable,
+                       !platforms.contains(where: { $0.provider == "youtube" }) {
+                        scopeSegment(title: "YouTube", provider: "youtube")
                     }
                 }
                 .padding(2)
@@ -5794,8 +5837,12 @@ struct AlohaExploreView: View {
         let scope = scopeProvider
         guard !keyword.isEmpty else { return }
         searching = true
-        let targets = scope.isEmpty ? platforms
+        var targets = scope.isEmpty ? platforms
             : platforms.filter { $0.provider == scope }
+        if scope == "youtube", targets.isEmpty,
+           let youtube = AlohaYouTubePlugin.platform {
+            targets = [youtube]
+        }
         let extCatalogs = scope.isEmpty ? viewModel.extSources.catalogs() : []
         let browsingProviders = Set(platforms.map {
             AlohaExploreUnion.canonicalProvider($0.provider)
@@ -5831,9 +5878,38 @@ struct AlohaExploreView: View {
               scope == scopeProvider else { return }
         let ordered = targets.compactMap { byProvider[$0.provider] }
         var seenSongs = Set<String>()
-        songHits = (ordered.flatMap { $0.songs.map(AlohaExploreSongHit.plugin) }
+        let allSongs = (ordered.flatMap { $0.songs.map(AlohaExploreSongHit.plugin) }
                     + host.songs)
             .filter { seenSongs.insert($0.id).inserted }
+        // 综合 only: round-robin by provider so every
+        // source (YouTube included) shows in the first
+        // shelf columns instead of after each earlier
+        // platform's whole page (Jack 2026-12-24:
+        // YouTube videos could not be found). A single
+        // platform scope keeps that platform's order.
+        if scope.isEmpty {
+            var queues: [[AlohaExploreSongHit]] = []
+            var queueIndex: [String: Int] = [:]
+            for hit in allSongs {
+                if let index = queueIndex[hit.provider] {
+                    queues[index].append(hit)
+                } else {
+                    queueIndex[hit.provider] = queues.count
+                    queues.append([hit])
+                }
+            }
+            var interleaved: [AlohaExploreSongHit] = []
+            var round = 0
+            while interleaved.count < allSongs.count {
+                for queue in queues where round < queue.count {
+                    interleaved.append(queue[round])
+                }
+                round += 1
+            }
+            songHits = interleaved
+        } else {
+            songHits = allSongs
+        }
         var seenArtists = Set<String>()
         artistHits = (ordered.flatMap { $0.artists.map(AlohaExploreArtistHit.plugin) }
                       + host.artists)
@@ -5894,7 +5970,9 @@ struct AlohaExploreView: View {
         if platform.has("search@1", "searchSongs") {
             result.attempted = true
             do {
-                result.songs = try await platform.searchSongs(keyword: keyword, limit: 28)
+                result.songs = try await (platform.provider == "youtube"
+                    ? platform.searchYouTubeSongs(keyword: keyword, limit: 50)
+                    : platform.searchSongs(keyword: keyword, limit: 28))
                     .map { AlohaSearchSongHit(song: $0, platform: platform) }
             } catch {
                 result.failed = true
@@ -6813,8 +6891,12 @@ struct AlohaSearchKindView: View {
         loading = true
         defer { if generation == loadGeneration { loading = false } }
         let limit = kind == "songs" ? 100 : 50
-        let targets = manager.browsingPlatforms.filter {
+        var targets = manager.browsingPlatforms.filter {
             scope.isEmpty || $0.provider == scope
+        }
+        if scope == "youtube", targets.isEmpty,
+           let youtube = AlohaYouTubePlugin.platform {
+            targets = [youtube]
         }
         let browsingProviders = Set(manager.browsingPlatforms.map {
             AlohaExploreUnion.canonicalProvider($0.provider)
@@ -6850,8 +6932,10 @@ struct AlohaSearchKindView: View {
                                 keyword: keyword, offset: pageOffset, limit: limit)
                                 .map { .plugin(AlohaSearchPlaylistHit(playlist: $0, platform: platform)) }
                         case "songs" where platform.has("search@1", "searchSongs"):
-                            result.songs = try await platform.searchSongs(
-                                keyword: keyword, offset: pageOffset, limit: limit)
+                            result.songs = try await (platform.provider == "youtube" && pageOffset == 0
+                                ? platform.searchYouTubeSongs(keyword: keyword, limit: limit)
+                                : platform.searchSongs(
+                                    keyword: keyword, offset: pageOffset, limit: limit))
                                 .map { .plugin(AlohaSearchSongHit(song: $0, platform: platform)) }
                         default:
                             break

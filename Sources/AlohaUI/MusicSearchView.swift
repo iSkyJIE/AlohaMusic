@@ -2012,7 +2012,7 @@ struct MusicSearchView: View {
         // debounce task's cancellation reaches it through the
         // structured `async let` when a new query supersedes.
         // YouTube only via its plugin (installed+enabled+used).
-        async let youtube: [PlaylistTrack] = (try? await AlohaYouTubePlugin.searchTracks(query: text)) ?? []
+        async let youtube: [PlaylistTrack] = (try? await AlohaYouTubePlugin.searchTracks(query: text, limit: 50)) ?? []
         let deep = hasActiveFilters || selectedKind == .artists
         let perPlatform = await withTaskGroup(of: (MusicPlatform, Result<[PlaylistTrack], Error>).self) { group in
             // Real channel plugin present → it answers that
