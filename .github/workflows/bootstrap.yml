@@ -1,0 +1,26 @@
+name: bootstrap-batchZ
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Inspect batchZ bootstrap payload
+        run: |
+          set -euo pipefail
+          test -f batchZ-bootstrap.zip
+          rm -rf /tmp/bootstrap-inspect && mkdir /tmp/bootstrap-inspect
+          unzip -q batchZ-bootstrap.zip -d /tmp/bootstrap-inspect
+          find /tmp/bootstrap-inspect -type f -print
+          echo '===== bootstrap.yml inside zip ====='
+          cat /tmp/bootstrap-inspect/.github/workflows/bootstrap.yml
+          echo '===== end bootstrap.yml ====='
+          exit 1
