@@ -1,21 +1,25 @@
-name: Inspect batchAD
+name: Bootstrap
 on:
+  workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['.github/workflows/bootstrap.yml']
+    paths: ['batchAD-bootstrap.zip']
 permissions:
   contents: write
 jobs:
-  inspect:
+  apply:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: {ref: dev}
-      - name: List and show inner bootstrap
+        with:
+          ref: dev
+      - name: Apply batchAD
         run: |
           set -e
-          unzip -l batchAD-bootstrap.zip
-          echo "===BOOTSTRAP-YML-BEGIN==="
-          unzip -p batchAD-bootstrap.zip .github/workflows/bootstrap.yml
-          echo "===BOOTSTRAP-YML-END==="
-          exit 1
+          unzip -o batchAD-bootstrap.zip
+          rm -f batchAD-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -A
+          git commit -m "StudioLyricsFix"
+          git push origin dev
