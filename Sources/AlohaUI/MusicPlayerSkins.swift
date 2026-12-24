@@ -1154,25 +1154,37 @@ struct StudioSkinView: View {
             return AnyView(widePortraitContent(size))
         }
         let scale = min(1.15, size.width / Self.designWidth, size.height / Self.designHeight)
-        return AnyView(VStack(spacing: 0) {
-            header(hit: 44, spacing: 2)
-            StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
-                .padding(.top, 6)
-            timeRow()
-                .padding(.top, 12)
-            StudioWaveformView(player: player)
-                .frame(height: 178)
-                .padding(.top, 8)
-            transport
-                .padding(.top, 14)
-            modes
-                .padding(.top, 14)
-        }
-        .padding(.horizontal, 16)
-        .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
-        .scaleEffect(scale)
-        .frame(width: size.width, height: size.height)
-        )
+        // Header eats the full window width, avoiding only
+        // the camera corner (Jack 2026-12-23): inside the
+        // scaled 390 design column it sat centred and
+        // narrow on Duo outer portrait, truncating the
+        // song title/artist. The rest keeps Yingxia's
+        // scaled design; a 52pt spacer holds its place.
+        let topInset = max(0, (size.height - Self.designHeight * scale) / 2)
+        return AnyView(ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 52)
+                StudioTurntableView(player: player, volume: volumeBinding, side: Self.deck)
+                    .padding(.top, 6)
+                timeRow()
+                    .padding(.top, 12)
+                StudioWaveformView(player: player)
+                    .frame(height: 178)
+                    .padding(.top, 8)
+                transport
+                    .padding(.top, 14)
+                modes
+                    .padding(.top, 14)
+            }
+            .padding(.horizontal, 16)
+            .frame(width: Self.designWidth, height: Self.designHeight, alignment: .top)
+            .scaleEffect(scale)
+            .frame(width: size.width, height: size.height)
+            header(hit: 44, spacing: 2, rowHeight: 52 * scale)
+                .padding(.horizontal, 16)
+                .padding(.top, topInset)
+                .frame(width: size.width, alignment: .top)
+        })
     }
 
     /// Duo inner portrait: fill width and height. Deck
@@ -1181,7 +1193,11 @@ struct StudioSkinView: View {
     private func widePortraitContent(_ size: CGSize) -> some View {
         let deck = min(size.width - 96, size.height * 0.40, 620)
         return VStack(spacing: 0) {
+            // Top row fills to 16pt margins, avoiding only
+            // the camera corner (Jack 2026-12-23); the rest
+            // of the column keeps its 28pt margins.
             header(hit: 52, spacing: 8)
+                .padding(.horizontal, -12)
             StudioTurntableView(player: player, volume: volumeBinding, side: deck)
                 .padding(.top, 10)
             timeRow(size: 72)
@@ -1281,7 +1297,8 @@ struct StudioSkinView: View {
 
     /// Close, the song, AirPlay, Up Next and the song's menu
     /// (Yingxia's `MusicStudioPhone.header`).
-    private func header(hit: CGFloat, spacing: CGFloat, cornerPad: Bool = true) -> some View {
+    private func header(hit: CGFloat, spacing: CGFloat, cornerPad: Bool = true,
+                        rowHeight: CGFloat? = nil) -> some View {
         // Portrait: 44pt hit frames, spacing 2, so the title
         // keeps its width. Wide/landscape (Jack 2026-12-21:
         // the top-right row was still hard to tap): the right
@@ -1323,7 +1340,7 @@ struct StudioSkinView: View {
             menu.equatable()
                 .background { StudioKnobView(diameter: 36) }
         }
-        .frame(height: max(hit, 52))
+        .frame(height: rowHeight ?? max(hit, 52))
         // Duo top corner (portrait header is the top row;
         // the wide header sits in the right column and
         // passes cornerPad: false).
