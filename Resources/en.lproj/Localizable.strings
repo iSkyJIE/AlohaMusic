@@ -2295,3 +2295,11 @@
 "settings.motionCover.lock.title" = "Lock Screen Animated Artwork";
 "settings.motionCover.lock.detail" = "Show the animated artwork full-screen on the Lock Screen (iOS 26 and later)";
 "settings.experimental" = "Experimental";
+"nowplaying.menu.similar" = "Play Similar Songs";
+"nowplaying.similar.title" = "Similar Songs";
+"nowplaying.similar.finding" = "Finding similar songs…";
+"nowplaying.similar.none" = "No more similar songs were found.";
+"nowplaying.menu.instrumental" = "Find Instrumental Version";
+"nowplaying.instrumental.finding" = "Looking for an instrumental version…";
+"nowplaying.instrumental.none" = "No instrumental version of this song was found.";
+"nowplaying.instrumental.title" = "Instrumental Versions";

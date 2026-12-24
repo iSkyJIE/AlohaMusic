@@ -676,6 +676,14 @@ public final class PlayerViewModel {
     /// `MusicPlaybackSession.swift:49`): a refusal or a wait,
     /// cleared after 3 s by `flash(_:)`.
     public private(set) var notice: String?
+
+    /// Similar Songs run (Yingxia `MusicRadioRun`, `MusicRadioViews.swift:5-13`):
+    /// the seed, for the next batch. Nil when no radio plays.
+    private var radioSeed: PlaylistTrack?
+    private var radioTask: Task<Void, Never>?
+    /// Instrumental versions found, offered to pick from (Yingxia
+    /// `MusicInstrumentalChoice`, `MusicRadioViews.swift:16-20`).
+    public var instrumentalChoice: (original: PlaylistTrack, versions: [PlaylistTrack])?
     /// Whether a per-song quality switch is in flight (Yingxia
     /// `MusicPlaybackSession.changingQuality`): the More menu
     /// shows an hourglass on the Quality row while it lasts.
@@ -1405,6 +1413,7 @@ public final class PlayerViewModel {
                 self.recordStartedPlaying()
             }
             self.prepareNextIfDue()
+            self.refillRadioIfDue()
             // (1.0.106) Levelling follows the loudness heard so
             // far, and a crossfade may be due (Yingxia tick:
             // `sound.follow(player.currentItem)` and
@@ -1697,6 +1706,84 @@ public final class PlayerViewModel {
         updateNowPlaying()
     }
 
+
+    // MARK: - Similar Songs & instrumental (Yingxia, Jack 2026-12-24)
+
+    /// Starts a queue from `seed` that keeps filling with songs like
+    /// it (Yingxia `startRadio`, `MusicPlaybackSession.swift:739-754`):
+    /// the seed playing now plays on, radio songs after it.
+    public func startRadio(from seed: PlaylistTrack) {
+        if let current = currentTrack, current.videoId == seed.videoId, isPlaying || queue != nil {
+            dropPrepared(); dropIncoming()
+            playlist = SavedPlaylist(playlistId: "similar", title: L.string("nowplaying.similar.title"),
+                                     sourceInput: "", isComplete: true, tracks: [current], source: current.source)
+            queue = PlaybackQueue(tracks: [current], startIndex: 0)
+        } else {
+            play(playlist: SavedPlaylist(playlistId: "similar", title: L.string("nowplaying.similar.title"),
+                                         sourceInput: "", isComplete: true, tracks: [seed], source: seed.source), at: 0)
+        }
+        radioSeed = seed
+        flash(L.string("nowplaying.similar.finding"))
+        refillRadioIfDue()
+    }
+
+    private func endRadio() {
+        radioTask?.cancel(); radioTask = nil; radioSeed = nil
+    }
+
+    /// Finds the radio's next songs once few are left after the one
+    /// playing (Yingxia `refillRadioIfDue`, `:763-785`). Recent-history
+    /// avoidance is Yingxia's; Aloha's history store is async, so the
+    /// queue itself is the avoiding set here (stated gap).
+    private func refillRadioIfDue() {
+        guard let seed = radioSeed, radioTask == nil, let queue,
+              queue.tracks.count - queue.currentIndex - 1 < MusicRadio.lowWater else { return }
+        let seeds = [queue.currentTrack, seed].compactMap { $0 }
+        let avoiding = queue.tracks
+        let radio = MusicRadio()
+        radioTask = Task { [weak self] in
+            let found = await radio.more(seeds: seeds, avoiding: avoiding)
+            guard let self, !Task.isCancelled, self.radioSeed?.videoId == seed.videoId else { return }
+            self.radioTask = nil
+            guard !found.isEmpty else {
+                self.endRadio()
+                self.flash(L.string("nowplaying.similar.none"))
+                return
+            }
+            self.enqueue(tracks: found)
+            self.refillRadioIfDue()
+        }
+    }
+
+    /// Looks for a song's instrumental version and plays it (Yingxia
+    /// `MusicInstrumentalSearch.start`, `MusicRadioViews.swift:47-58`):
+    /// at once when one fits, the listener's pick when several do.
+    public func findInstrumental(for track: PlaylistTrack) {
+        flash(L.string("nowplaying.instrumental.finding"))
+        Task { [weak self] in
+            let found = await MusicInstrumentalFinder.shared.versions(of: track)
+            guard let self else { return }
+            switch found.count {
+            case 0: flash(L.string("nowplaying.instrumental.none"))
+            case 1: playNow(found[0])
+            default: instrumentalChoice = (original: track, versions: found)
+            }
+        }
+    }
+
+    /// Plays `track` now, the rest of the queue still after it
+    /// (Yingxia `playNow`, `MusicPlaybackSession.swift:816-820`).
+    public func playNow(_ track: PlaylistTrack) {
+        endRadio()
+        guard queue?.currentTrack != nil else {
+            play(playlist: SavedPlaylist(playlistId: "instrumental", title: track.title,
+                                         sourceInput: "", isComplete: true, tracks: [track], source: track.source), at: 0)
+            return
+        }
+        playNext(track: track)
+        nextTrack()
+    }
+
     public func nextTrack() {
         // Detached track (removed upstream by a background sync):
         // finish it, then continue with the fresh queue from its start.
@@ -1914,6 +2001,7 @@ public final class PlayerViewModel {
     }
 
     public func stop() {
+        endRadio()
         listeningRecorder.finish()
         recordHistoryPosition()
         saveResumePoint(force: true)

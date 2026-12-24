@@ -2268,3 +2268,11 @@
 "settings.motionCover.lock.title" = "ロック画面の動くアートワーク";
 "settings.motionCover.lock.detail" = "ロック画面に動くアートワークを全画面表示します（iOS 26 以降）";
 "settings.experimental" = "実験的機能";
+"nowplaying.menu.similar" = "似た曲を再生";
+"nowplaying.similar.title" = "似た曲";
+"nowplaying.similar.finding" = "似た曲を探しています…";
+"nowplaying.similar.none" = "これ以上似た曲は見つかりませんでした。";
+"nowplaying.menu.instrumental" = "インスト版を探す";
+"nowplaying.instrumental.finding" = "インスト版を探しています…";
+"nowplaying.instrumental.none" = "この曲のインスト版は見つかりませんでした。";
+"nowplaying.instrumental.title" = "インスト版";

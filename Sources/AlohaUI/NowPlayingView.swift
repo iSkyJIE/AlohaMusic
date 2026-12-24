@@ -427,6 +427,26 @@ struct NowPlayingView: View {
             .preferredColorScheme(StudioAppearance.resolved(settings: viewModel.settingsStore.settings))
             .foregroundStyle(.primary)
         }
+        // Instrumental versions to pick from (Yingxia
+        // `MusicInstrumentalChoiceHost`, `MusicRadioViews.swift:66-94`).
+        .confirmationDialog(L.string("nowplaying.instrumental.title"),
+                            isPresented: Binding(get: { player.instrumentalChoice != nil },
+                                                 set: { if !$0 { player.instrumentalChoice = nil } }),
+                            titleVisibility: .visible) {
+            if let choice = player.instrumentalChoice {
+                ForEach(choice.versions) { version in
+                    Button(Self.instrumentalLabel(version)) {
+                        player.instrumentalChoice = nil
+                        player.playNow(version)
+                    }
+                }
+            }
+            Button(L.string("lyrics.cancel"), role: .cancel) {}
+        } message: {
+            if let choice = player.instrumentalChoice {
+                Text(verbatim: choice.original.title + " · " + (choice.original.displayArtist ?? ""))
+            }
+        }
         .interactiveDismissDisabled(player.presentedStyle == .turntable)
         .onAppear {
             averageColor.load(url: player.currentCoverURL)
@@ -2953,6 +2973,25 @@ struct NowPlayingMoreMenu: View, Equatable {
                     Label(L.string("nowplaying.playMV"), menuIcon: "music.note.tv")
                 }
             }
+            // Play Similar Songs + Find Instrumental Version,
+            // together after Play MV (Yingxia
+            // `MusicSongFindMenuItems`, `MusicRadioViews.swift:22-44`;
+            // Jack 2026-12-24). Instrumental left out for a song
+            // that already is one.
+            Button {
+                player.startRadio(from: track)
+            } label: {
+                Label(L.string("nowplaying.menu.similar"), menuIcon: "dot.radiowaves.left.and.right")
+            }
+            .accessibilityIdentifier("music.row.similar")
+            if MusicInstrumental.canLook(track) {
+                Button {
+                    player.findInstrumental(for: track)
+                } label: {
+                    Label(L.string("nowplaying.menu.instrumental"), menuIcon: "mic.slash")
+                }
+                .accessibilityIdentifier("music.row.instrumental")
+            }
             if player.lyricsStore != nil {
                 // (1.0.102) "Choose Lyrics…" is Yingxia's candidate
                 // picker (`MusicLyricsPicker`,
@@ -3814,5 +3853,13 @@ private struct AlohaChromeFade: ViewModifier {
     let hidden: Bool
     func body(content: Content) -> some View {
         content.opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden)
+    }
+}
+
+extension NowPlayingView {
+    /// "晴天 (伴奏) · 叶惠美 · 4:29" (Yingxia `MusicRadioViews.swift:90-94`).
+    static func instrumentalLabel(_ version: PlaylistTrack) -> String {
+        [version.title, version.album, version.durationSeconds.map { String(format: "%d:%02d", Int($0) / 60, Int($0) % 60) }]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

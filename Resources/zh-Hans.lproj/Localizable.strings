@@ -2295,3 +2295,11 @@
 "settings.motionCover.lock.title" = "锁屏动态封面";
 "settings.motionCover.lock.detail" = "在锁屏全屏显示动态封面（iOS 26 及以上）";
 "settings.experimental" = "实验性功能";
+"nowplaying.menu.similar" = "播放相似歌曲";
+"nowplaying.similar.title" = "相似歌曲";
+"nowplaying.similar.finding" = "正在查找相似歌曲…";
+"nowplaying.similar.none" = "没有找到更多相似歌曲。";
+"nowplaying.menu.instrumental" = "查找伴奏版";
+"nowplaying.instrumental.finding" = "正在查找伴奏版…";
+"nowplaying.instrumental.none" = "没有找到这首歌的伴奏版。";
+"nowplaying.instrumental.title" = "伴奏版";

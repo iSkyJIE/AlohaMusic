@@ -2268,3 +2268,11 @@
 "settings.motionCover.lock.title" = "잠금 화면 움직이는 아트워크";
 "settings.motionCover.lock.detail" = "잠금 화면에 움직이는 아트워크를 전체 화면으로 표시합니다(iOS 26 이상)";
 "settings.experimental" = "실험 기능";
+"nowplaying.menu.similar" = "비슷한 곡 재생";
+"nowplaying.similar.title" = "비슷한 곡";
+"nowplaying.similar.finding" = "비슷한 곡을 찾는 중…";
+"nowplaying.similar.none" = "더 이상 비슷한 곡을 찾지 못했습니다.";
+"nowplaying.menu.instrumental" = "반주 버전 찾기";
+"nowplaying.instrumental.finding" = "반주 버전을 찾는 중…";
+"nowplaying.instrumental.none" = "이 노래의 반주 버전을 찾지 못했습니다.";
+"nowplaying.instrumental.title" = "반주 버전";
