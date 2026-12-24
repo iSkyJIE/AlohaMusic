@@ -153,9 +153,10 @@ struct MusicSoundForm: View {
     /// colours, passed in by the presenting page.
     let accent: Color
     let amber: Color
-    /// The settings store when opened from Settings (glass
-    /// cards + theme canvas, observing live); nil from Now
-    /// Playing, which stays plain (1.0.128 explicit threading).
+    /// The settings store, threaded explicitly from
+    /// Settings and from the player … menu alike (glass
+    /// cards + theme canvas, observing live; Jack
+    /// 2026-12-24: menu pages take the colour theme).
     var settingsStore: PluginSettingsStore? = nil
     @State private var naming = false
     @State private var renaming = false
@@ -222,9 +223,9 @@ struct MusicSoundForm: View {
             }
             .settingsGlassRows(store: settingsStore)
         }
-        // (1.0.118) Glass cards on the theme canvas when opened
-        // from Settings; plain from Now Playing (no theme in the
-        // environment there, forced dark).
+        // (1.0.118) Glass cards on the theme canvas;
+        // the store is threaded in from every entry,
+        // the player … menu included (Jack 2026-12-24).
         .settingsGlassPage(store: settingsStore)
         .alert(L.string("sound.preset.save"), isPresented: $naming) {
             TextField(L.string("sound.preset.name"), text: $draftName)

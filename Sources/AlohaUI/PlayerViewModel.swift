@@ -362,6 +362,12 @@ public final class PlayerViewModel {
     /// the player views.
     var themeAccent: Color { themeSettings.themeAccent }
     var themeAmber: Color { themeSettings.themeAmber }
+    /// The settings store for the player … menu pages: they
+    /// paint the whole page in the colour theme (glass cards
+    /// on the theme canvas, Jack 2026-12-24), observing the
+    /// store so a theme pick recolours them at once — the
+    /// explicit threading settings pages use (1.0.128).
+    var themeSettingsStore: PluginSettingsStore? { settingsStore }
     /// The whole theme settings, for the pages that observe this
     /// view model instead of the home view model (the downloads
     /// page paints its canvas from it). (1.0.45) A tracked

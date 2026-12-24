@@ -8737,6 +8737,7 @@ struct AlohaSourcePickerSheet: View {
         let snap = makeSnapshot()
         return NavigationStack {
             Form {
+                Group {
                 if let track = player.currentTrack {
                     Section {
                         VStack(alignment: .leading, spacing: 3) {
@@ -8763,12 +8764,17 @@ struct AlohaSourcePickerSheet: View {
                 ForEach(snap.customSections) { section in
                     customSection(section, snap)
                 }
+                }
+                .settingsGlassRows(store: player.themeSettingsStore)
             }
-            // pageFormRows + pageFormStyle (PageFormStyle.swift
-            // :29-56): grouped form; iPad rows on
-            // secondarySystemBackground over a hidden backdrop.
-            .modifier(AlohaCodaPageFormStyle())
-            .tint(player.themeAccent)
+            // Whole page in the colour theme (Jack
+            // 2026-12-24): glass rows on the theme canvas
+            // + glow, theme accent tint — the settings
+            // pages' construction. This replaces Coda's
+            // pageFormRows/pageFormStyle system ground
+            // (PageFormStyle.swift:29-56); the grouped
+            // form and every row are unchanged.
+            .settingsGlassPage(store: player.themeSettingsStore)
             .navigationTitle(L.string("coda.sourcePicker.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -8796,7 +8802,7 @@ struct AlohaSourcePickerSheet: View {
                         Text(L.string("coda.sourcePicker.switching"))
                     }
                     .padding(16)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(player.themeSettings.themePanel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
             // Coda's separate tasks (:145-147): official +

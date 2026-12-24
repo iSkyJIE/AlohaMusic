@@ -397,7 +397,7 @@ struct NowPlayingView: View {
                 }
             case .lyricsAppearance:
                 NavigationStack {
-                    LyricsAppearanceView()
+                    LyricsAppearanceView(settingsStore: viewModel.settingsStore)
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
                                 Button(L.string("settings.done")) { menuSheet = nil }
@@ -410,7 +410,8 @@ struct NowPlayingView: View {
                 AlohaSourcePickerSheet(player: player)
             case .sound:
                 NavigationStack {
-                    MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber)
+                    MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber,
+                                   settingsStore: viewModel.settingsStore)
                         .navigationTitle(L.string("sound.title"))
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
@@ -2229,6 +2230,7 @@ struct SongInfoSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 if let track = player.currentTrack {
                     infoRow(L.string("nowplaying.info.title"), value: track.title)
                     if let artist = track.displayArtist {
@@ -2245,7 +2247,14 @@ struct SongInfoSheet: View {
                         infoRow(L.string("nowplaying.info.quality"), value: quality)
                     }
                 }
+                }
+                .settingsGlassRows(store: player.themeSettingsStore)
             }
+            // Whole page in the colour theme (Jack
+            // 2026-12-24): glass rows on the theme canvas
+            // + glow, theme accent tint — the settings
+            // pages' construction, not the system list.
+            .settingsGlassPage(store: player.themeSettingsStore)
             .navigationTitle(L.string("nowplaying.menu.songInfo"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3502,6 +3511,7 @@ struct ChannelsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 if player.channelAttempts.isEmpty {
                     Text(L.string("nowplaying.channels.empty"))
                         .foregroundStyle(.secondary)
@@ -3551,7 +3561,12 @@ struct ChannelsSheet: View {
                         .disabled(isCurrent)
                     }
                 }
+                }
+                .settingsGlassRows(store: player.themeSettingsStore)
             }
+            // Whole page in the colour theme (Jack
+            // 2026-12-24), as SongInfoSheet above.
+            .settingsGlassPage(store: player.themeSettingsStore)
             .navigationTitle(L.string("nowplaying.menu.channels"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -37,6 +37,7 @@ struct LyricsPickerView: View {
     /// The theme's failure amber (no fixed orange).
     let amber: Color
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @State private var source = Source.platforms
     @State private var query = ""
     @State private var ttmlQuery = ""
@@ -66,6 +67,7 @@ struct LyricsPickerView: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 Section {
                     Button {
                         cancelRequests()
@@ -141,7 +143,13 @@ struct LyricsPickerView: View {
                         Text(L.string("lyrics.choose.pickNote"))
                     }
                 }
+                }
+                .settingsGlassRows(store: store.settingsStore)
             }
+            // Whole page in the colour theme (Jack
+            // 2026-12-24): glass rows on the theme canvas
+            // + glow, theme accent tint.
+            .settingsGlassPage(store: store.settingsStore)
             // Keep text editing out of the native List row's button event handling.
             .safeAreaInset(edge: .top, spacing: 0) { searchControls }
             .navigationTitle(L.string("lyrics.choose.title"))
@@ -211,7 +219,15 @@ struct LyricsPickerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.background)
+        // The search bar sits on the theme canvas, not
+        // the system background (Jack 2026-12-24).
+        .background {
+            if let settings = store.settingsStore?.settings {
+                ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark)
+            } else {
+                Color(uiColor: .systemBackground)
+            }
+        }
     }
 
     /// Only user edits invalidate results; changing the initial

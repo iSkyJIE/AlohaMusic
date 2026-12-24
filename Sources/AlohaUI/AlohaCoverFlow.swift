@@ -2965,7 +2965,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 }
             case .lyricsAppearance:
                 NavigationStack {
-                    LyricsAppearanceView()
+                    LyricsAppearanceView(settingsStore: viewModel?.settingsStore ?? player.themeSettingsStore)
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
                                 Button(L.string("settings.done")) { menuSheet = nil }
@@ -2978,7 +2978,8 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 AlohaSourcePickerSheet(player: player)
             case .sound:
                 NavigationStack {
-                    MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber)
+                    MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber,
+                                   settingsStore: viewModel?.settingsStore ?? player.themeSettingsStore)
                         .navigationTitle(L.string("sound.title"))
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {

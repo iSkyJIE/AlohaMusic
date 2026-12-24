@@ -1614,6 +1614,10 @@ struct LyricsEditorView: View {
                     TextEditor(text: $text)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        // The editor shows the theme canvas
+                        // behind it (Jack 2026-12-24), not
+                        // its own system background.
+                        .scrollContentBackground(.hidden)
                         .padding(4)
                 }
                 if let messageKey {
@@ -1623,6 +1627,10 @@ struct LyricsEditorView: View {
                         .padding(.horizontal)
                 }
             }
+            // Whole page in the colour theme (Jack
+            // 2026-12-24): theme canvas + glow behind
+            // the editor, theme accent tint.
+            .settingsGlassPage(store: store.settingsStore)
             .navigationTitle(L.string("lyrics.editorTitle"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
