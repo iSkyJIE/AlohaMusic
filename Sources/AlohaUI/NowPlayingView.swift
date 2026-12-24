@@ -710,6 +710,23 @@ struct NowPlayingView: View {
                     // matches the outer margins.
                     .padding(.leading, 24)
                     .frame(width: panelWidth, height: contentHeight)
+                    // Jack 2026-12-23: landscape translation
+                    // button at the lyrics' bottom-trailing
+                    // corner, referencing the immersive
+                    // player's landscape placement
+                    // (AlohaCodaPlayerSkin.swift:1055,1104
+                    // bottomTrailing overlay on the lyrics
+                    // panel; Coda NowPlayingView.swift:476-488).
+                    // This replaces the header-row placement,
+                    // which crowded the title. Only while
+                    // lyrics show; the button itself hides
+                    // when the lyrics carry no translation.
+                    .overlay(alignment: .bottomTrailing) {
+                        if effectivePanel == .lyrics {
+                            LyricsTranslationButton(player: player, ink: .white, frame: 38)
+                                .padding(.trailing, corner.bottomTrailingInset)
+                        }
+                    }
                     .padding(.trailing, 24)
             }
             .frame(width: proxy.size.width, height: contentHeight,
@@ -752,8 +769,10 @@ struct NowPlayingView: View {
                     // Landscape: the header row sits directly
                     // above the scrubber, so this overlay landed
                     // on the "..." menu (Jack 2026-12-23
-                    // screenshot); sideways the button lives in
-                    // the header row instead (see header).
+                    // screenshot); sideways the button sits at
+                    // the lyrics' bottom-trailing corner, as
+                    // the immersive player does in landscape
+                    // (Jack 2026-12-23, see landscapeContent).
                     if effectivePanel == .lyrics && !compact {
                         LyricsTranslationButton(player: player, ink: .white, frame: 38)
                             .offset(y: -44)
@@ -1019,14 +1038,6 @@ struct NowPlayingView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            // Landscape standard: translation button in the
-            // header row, left of the heart, so it cannot
-            // overlap the "..." menu above the scrubber
-            // (Jack 2026-12-23); portrait keeps it above the
-            // scrubber's trailing end. Only while lyrics show.
-            if sideways && effectivePanel == .lyrics {
-                LyricsTranslationButton(player: player, ink: .white, frame: 38)
-            }
             Button {
                 player.toggleLikeCurrentTrack()
             } label: {
