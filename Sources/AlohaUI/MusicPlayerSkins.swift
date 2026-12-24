@@ -1191,15 +1191,25 @@ struct StudioSkinView: View {
     /// grows with the window, waveform takes leftover
     /// height, mode cards span full width.
     private func widePortraitContent(_ size: CGSize) -> some View {
-        let deck = min(size.width - 96, size.height * 0.40, 620)
+        // Mode cards beside the deck, not below (Jack
+        // 2026-12-23): the deck takes the left, Shuffle /
+        // Repeat (and translation when present) stack in a
+        // column on its right; waveform and transport fill
+        // the space the bottom cards used to take.
+        let cardsWidth = min(280, max(220, (size.width - 56) * 0.34))
+        let deck = min(size.width - 56 - 20 - cardsWidth, size.height * 0.40, 620)
         return VStack(spacing: 0) {
             // Top row fills to 16pt margins, avoiding only
             // the camera corner (Jack 2026-12-23); the rest
             // of the column keeps its 28pt margins.
             header(hit: 52, spacing: 8)
                 .padding(.horizontal, -12)
-            StudioTurntableView(player: player, volume: volumeBinding, side: deck)
-                .padding(.top, 10)
+            HStack(alignment: .center, spacing: 20) {
+                StudioTurntableView(player: player, volume: volumeBinding, side: deck)
+                modesStack
+                    .frame(width: cardsWidth)
+            }
+            .padding(.top, 10)
             timeRow(size: 72)
                 .padding(.top, 16)
             StudioWaveformView(player: player, lyricSize: 16, currentLyricSize: 20,
@@ -1207,8 +1217,6 @@ struct StudioSkinView: View {
                 .frame(maxHeight: .infinity)
                 .padding(.top, 12)
             transport
-                .padding(.top, 18)
-            modes
                 .padding(.top, 18)
         }
         .padding(.horizontal, 28)
@@ -1467,7 +1475,20 @@ struct StudioSkinView: View {
     /// cards with theme-accent switches (Yingxia's
     /// `MusicStudioPhone.modes`).
     private var modes: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10) { modeCards }
+        // Duo bottom corner: mode cards clear the camera.
+        .padding(.leading, duoCorner.bottomLeadingInset)
+        .padding(.trailing, duoCorner.bottomTrailingInset)
+    }
+
+    /// The same cards stacked, for beside the deck in wide
+    /// portrait (Jack 2026-12-23).
+    private var modesStack: some View {
+        VStack(spacing: 10) { modeCards }
+    }
+
+    @ViewBuilder
+    private var modeCards: some View {
             modeCard(symbol: "shuffle", title: L.string("nowplaying.shuffle"), on: player.queue?.isShuffling == true,
                      detail: player.upNextTracks.first?.track.title ?? L.string("nowplaying.upNext.empty"),
                      enabled: (player.queue?.tracks.count ?? 0) > 1) { player.toggleShuffle() }
@@ -1480,10 +1501,6 @@ struct StudioSkinView: View {
                          detail: L.string(showLyricsTranslation ? "coda.player.shown" : "coda.player.hidden"),
                          enabled: true) { showLyricsTranslation.toggle() }
             }
-        }
-        // Duo bottom corner: mode cards clear the camera.
-        .padding(.leading, duoCorner.bottomLeadingInset)
-        .padding(.trailing, duoCorner.bottomTrailingInset)
     }
 
     private var repeatSymbol: String {
