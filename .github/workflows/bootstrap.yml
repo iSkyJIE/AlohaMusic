@@ -3,6 +3,7 @@ on:
   push:
     branches: [dev]
     paths: ['.github/workflows/bootstrap.yml']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -13,14 +14,20 @@ jobs:
         with:
           ref: dev
           fetch-depth: 0
-      - name: Inspect batchAB bootstrap payload
+      - name: Apply batchAB payload
         run: |
           set -euo pipefail
           test -f batchAB-bootstrap.zip
-          rm -rf /tmp/bootstrap-inspect && mkdir /tmp/bootstrap-inspect
-          unzip -q batchAB-bootstrap.zip -d /tmp/bootstrap-inspect
-          find /tmp/bootstrap-inspect -type f -print
-          echo '===== bootstrap.yml inside zip ====='
-          cat /tmp/bootstrap-inspect/.github/workflows/bootstrap.yml
-          echo '===== end bootstrap.yml ====='
-          exit 1
+          rm -rf .bootstrap-tmp && mkdir .bootstrap-tmp
+          unzip -q batchAB-bootstrap.zip -d .bootstrap-tmp
+          find .bootstrap-tmp -type f -print
+          rm -f .bootstrap-tmp/.github/workflows/bootstrap.yml
+          cp -a .bootstrap-tmp/. .
+          rm -rf .bootstrap-tmp batchAB-bootstrap.zip .github/workflows/bootstrap.yml
+          git config user.name 'iSkyJIE'
+          git config user.email 'xpcity@users.noreply.github.com'
+          git add -A
+          git status --short
+          git diff --cached --quiet && { echo 'No changes'; exit 1; }
+          git commit -m 'feat(dev): TranslateOnlyLyrics - no translate button, only lyric rows (batchAB)'
+          git push origin HEAD:dev
