@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['batchAW-bootstrap.zip']
+    paths: ['batchAW-bootstrap.zip', '.github/workflows/bootstrap.yml']
 permissions:
   contents: write
 jobs:
