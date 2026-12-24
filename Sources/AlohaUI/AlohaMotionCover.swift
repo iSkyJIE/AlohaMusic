@@ -335,39 +335,154 @@ final class AlohaMotionCoverStore {
     }
 }
 
-/// Model (Coda MotionCoverModel): still cover until matched.
-@MainActor
-final class AlohaMotionCoverModel: ObservableObject {
-    @Published private(set) var url: URL?
-    private var trackKey: String?
-    func load(_ track: PlaylistTrack?) async {
-        guard let track else { url = nil; trackKey = nil; return }
-        let key = "\(track.artist ?? "")|\(track.album ?? "")|\(track.title)"
-        if key == trackKey, url != nil { return }
-        trackKey = key
-        if let saved = AlohaMotionCoverStore.shared.cached(for: track) { url = saved; return }
-        url = nil
-        do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-        guard let found = await AlohaMotionCoverStore.shared.video(for: track),
-              !Task.isCancelled, trackKey == key else { return }
-        url = found
+/// A motion cover on disk and the colour the page continues
+/// in below it (Coda NowPlayingMotionCover.swift:6-37).
+struct AlohaMotionCover: Equatable {
+    let url: URL
+    let base: Color
+
+    /// The video's bottom edge, darkened until white text
+    /// reads on it (Coda :11-23).
+    static func load(_ url: URL) async -> AlohaMotionCover? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.maximumSize = CGSize(width: 240, height: 320)
+        guard let frame = try? await generator.image(at: .zero).image else { return nil }
+        let strip = CGRect(x: 0, y: frame.height * 9 / 10, width: frame.width,
+                           height: max(1, frame.height / 10))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let edge = frame.cropping(to: strip),
+              let context = CGContext(data: &pixel, width: 1, height: 1,
+                                      bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(edge, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return AlohaMotionCover(url: url,
+                                base: readable(pixel.prefix(3).map { Double($0) / 255 }))
+    }
+
+    /// Scales the colour down to a relative luminance of
+    /// 0.16, where white text keeps 5:1 (Coda :27-36).
+    static func readable(_ rgb: [Double]) -> Color {
+        let linear = rgb.map { pow($0, 2.2) }
+        let luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        let scale = luminance > 0.16 ? pow(0.16 / luminance, 1 / 2.2) : 1
+        return Color(red: rgb[0] * scale, green: rgb[1] * scale, blue: rgb[2] * scale)
     }
 }
 
-/// Silent looping video (Coda LoopingVideoView).
+/// Model (Coda MotionCoverModel, NowPlayingMotionCover.swift:
+/// 39-83): still cover until matched and first frame ready.
+@MainActor
+final class AlohaMotionCoverModel: ObservableObject {
+    @Published private(set) var cover: AlohaMotionCover?
+    @Published private var isReady = false
+    private var albumKey: String?
+
+    private static func key(_ track: PlaylistTrack) -> String {
+        "\(track.artist ?? "")|\(track.album ?? track.title)"
+    }
+
+    func load(_ track: PlaylistTrack?) async {
+        guard let track else { albumKey = nil; return show(nil) }
+        let saved = AlohaMotionCoverStore.shared.cached(for: track)
+        albumKey = Self.key(track)
+        // The next song of the album keeps the video running.
+        if let saved, saved == cover?.url { return objectWillChange.send() }
+        show(nil)
+        if saved == nil {
+            // Skipping through songs should not search each.
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+        }
+        guard let url = await AlohaMotionCoverStore.shared.video(for: track),
+              !Task.isCancelled else { return }
+        let loaded = await AlohaMotionCover.load(url)
+        guard !Task.isCancelled else { return }
+        show(loaded)
+    }
+
+    func isReady(for track: PlaylistTrack?) -> Bool {
+        isReady && cover != nil && albumKey != nil
+            && track.map(Self.key) == albumKey
+    }
+
+    func markReady(_ cover: AlohaMotionCover) {
+        if self.cover == cover { isReady = true }
+    }
+
+    private func show(_ cover: AlohaMotionCover?) {
+        guard self.cover != cover else { return }
+        isReady = false
+        self.cover = cover
+    }
+}
+
+/// Motion artwork across the top of the page, dissolving
+/// into its own colour behind the title and controls
+/// (Coda NowPlayingMotionCover :85-117): full-bleed 3:4,
+/// gradient mask 0.58/0.70/0.85/0.97, top shade 110.
+struct AlohaNowPlayingMotionCover: View {
+    let cover: AlohaMotionCover
+    let playing: Bool
+    let onReady: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            // Apple's phone cut is 3:4; square cropped to it.
+            let height = min(width * 4 / 3, geometry.size.height)
+            ZStack(alignment: .top) {
+                cover.base
+                AlohaMotionCoverView(url: cover.url, playing: playing,
+                                     onReady: onReady)
+                    .frame(width: width, height: height)
+                    .mask {
+                        LinearGradient(
+                            stops: [.init(color: .black, location: 0.58),
+                                    .init(color: .black.opacity(0.82), location: 0.70),
+                                    .init(color: .black.opacity(0.28), location: 0.85),
+                                    .init(color: .clear, location: 0.97)],
+                            startPoint: .top, endPoint: .bottom)
+                    }
+                LinearGradient(colors: [.black.opacity(0.28), .clear],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 110)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Silent looping video (Coda LoopingVideo/LoopingVideoView
+/// :119-176).
 struct AlohaMotionCoverView: UIViewRepresentable {
     let url: URL
     let playing: Bool
-    func makeUIView(context: Context) -> AlohaLoopingVideoView { AlohaLoopingVideoView(url: url) }
-    func updateUIView(_ view: AlohaLoopingVideoView, context: Context) { view.playing = playing }
-    static func dismantleUIView(_ view: AlohaLoopingVideoView, coordinator: ()) { view.stop() }
+    let onReady: () -> Void
+    func makeUIView(context: Context) -> AlohaLoopingVideoView {
+        AlohaLoopingVideoView(url: url)
+    }
+    func updateUIView(_ view: AlohaLoopingVideoView, context: Context) {
+        view.onReady = onReady
+        view.playing = playing
+    }
+    static func dismantleUIView(_ view: AlohaLoopingVideoView, coordinator: ()) {
+        view.stop()
+    }
 }
 
 final class AlohaLoopingVideoView: UIView {
     override static var layerClass: AnyClass { AVPlayerLayer.self }
-    var playing = false { didSet { if playing != oldValue { playing ? player.play() : player.pause() } } }
+    var onReady: () -> Void = {}
+    var playing = false {
+        didSet { if playing != oldValue { playing ? player.play() : player.pause() } }
+    }
     private let player = AVQueuePlayer()
     private var looper: AVPlayerLooper?
+    private var readiness: NSKeyValueObservation?
     private var activation: NSObjectProtocol?
     init(url: URL) {
         super.init(frame: .zero)
@@ -379,8 +494,14 @@ final class AlohaLoopingVideoView: UIView {
         let layer = layer as! AVPlayerLayer
         layer.videoGravity = .resizeAspectFill
         layer.player = player
+        readiness = layer.observe(\.isReadyForDisplay,
+                                  options: [.initial, .new]) { [weak self] layer, _ in
+            guard layer.isReadyForDisplay else { return }
+            DispatchQueue.main.async { self?.onReady() }
+        }
         activation = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             if self.playing { self.player.play() }
         }

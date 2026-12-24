@@ -564,6 +564,57 @@ public final class PlayerViewModel {
 
     public var player = AVPlayer()
 
+    /// Coda's deck starts every load and seek muted and only
+    /// unmutes once the player reports playing
+    /// (`AudioPlaybackDeck.swift:127-128` load sets
+    /// `player.volume = 0`, `:160-168` seek does the same,
+    /// `:219-230` the playing state restores
+    /// `outputVolume`), so decoder start/seek garbage and
+    /// the waveform discontinuity never reach the speaker
+    /// as a pop (Jack 2026-12-23: 歌曲爆音）. Aloha's
+    /// AVPlayer had no such gate: a new item and a seek
+    /// sounded at full volume from the first sample.
+    /// `settleMuteGeneration` invalidates a stale restore
+    /// when a newer load/seek supersedes it.
+    @ObservationIgnored private var settleMuteGeneration = 0
+    @ObservationIgnored private var settleMuteTask: Task<Void, Never>?
+
+    /// Mute now; once `item` is the current item and the
+    /// player reports playing, ramp back to full over
+    /// ~80 ms (Coda's mixer smooths its volume steps; an
+    /// AVPlayer volume jump at an arbitrary waveform point
+    /// is itself a discontinuity). A paused intent
+    /// restores at once — nothing is sounding — and a
+    /// 10 s ceiling keeps a stuck item from staying muted
+    /// if it later starts without a new mount.
+    private func muteUntilSettled(item: AVPlayerItem) {
+        settleMuteGeneration += 1
+        let generation = settleMuteGeneration
+        settleMuteTask?.cancel()
+        player.volume = 0
+        settleMuteTask = Task { @MainActor [weak self, weak item] in
+            let deadline = Date().addingTimeInterval(10)
+            while !Task.isCancelled {
+                guard let self, self.settleMuteGeneration == generation else { return }
+                guard let item, self.player.currentItem === item else { return }
+                if !self.isPlaying || self.player.timeControlStatus == .playing
+                    || Date() >= deadline {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, self.settleMuteGeneration == generation,
+                  let item, self.player.currentItem === item else { return }
+            // ~80 ms ramp in 8 steps.
+            for step in 1...8 {
+                if Task.isCancelled || self.settleMuteGeneration != generation { return }
+                self.player.volume = Float(step) / 8
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            self.player.volume = 1
+        }
+    }
+
     public private(set) var playlist: SavedPlaylist?
     public private(set) var queue: PlaybackQueue?
     /// The album or playlist the CURRENT track is playing from
@@ -1824,6 +1875,9 @@ public final class PlayerViewModel {
         // goes too and is remade if the new position is due.
         endTail(quick: true)
         dropIncoming()
+        // Coda seek mutes until playing again
+        // (`AudioPlaybackDeck.swift:160-168,219-230`).
+        if let item = player.currentItem { muteUntilSettled(item: item) }
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
         currentTime = seconds
         updateNowPlaying()
@@ -5411,6 +5465,22 @@ public final class PlayerViewModel {
     /// off there is no tap and nothing is deferred: the song
     /// plays untouched, exactly as before this version.
     private func attachSound(to item: AVPlayerItem, track: PlaylistTrack, duration: Double?, url: URL, run: Int) -> Bool {
+        // Coda's pipeline alignment (Jack 2026-12-23 爆音）:
+        // an 8 s forward buffer (its deck's
+        // `bufferDuration`, `AudioPlaybackDeck.swift:127-128`
+        // configuration `bufferSizeInSeconds: max(bufferDuration, 8)`,
+        // called with 8/16 from `PlayerService.swift:2008`)
+        // instead of AVPlayer's small default, which
+        // underran into audible gaps/pops on lossless
+        // streams; and the load starts muted until playing
+        // (deck `:127-128` + `:219-230`, see
+        // `muteUntilSettled`). Every new-song mount calls
+        // here beside its `replaceCurrentItem`, so this is
+        // the one place both apply; continuity switches
+        // (video, crossfade hand-over) do not call here
+        // and stay unmuted.
+        item.preferredForwardBufferDuration = 8
+        muteUntilSettled(item: item)
         if let old = player.currentItem, old !== item {
             sound.finish(old)
         }
@@ -6262,7 +6332,11 @@ public final class PlayerViewModel {
         guard !audioSessionConfigured else { return }
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default)
+            // Coda's session (`PlayerService.swift:535-540`):
+            // long-form audio policy, not the default —
+            // the system treats this as long-form playback
+            // for routing/buffering instead of short media.
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
             try session.setActive(true)
             audioSessionConfigured = true
             log("Audio session configured: playback category")
@@ -7024,6 +7098,80 @@ public final class PlayerViewModel {
     /// Fetch the track cover for the Now Playing artwork, in memory
     /// only (see `artworkCache`). A failure only logs — playback and
     /// the rest of the Now Playing info are unaffected.
+    /// 1024px lock-screen artwork (Coda NowPlayingManager.swift:
+    /// 154-168): tap-to-fullscreen presentation needs
+    /// high-resolution art to engage. Known CDNs are asked
+    /// for their 1024 tier (Coda Models.swift:648-693
+    /// resizedImageURL); anything smaller is rendered up to
+    /// a 1024 square so the system still engages.
+    private static func lockScreenArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+        let side: CGFloat = 1024
+        let scale = max(side / max(image.size.width, 1),
+                        side / max(image.size.height, 1))
+        let drawn = CGSize(width: image.size.width * scale,
+                           height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(
+            size: CGSize(width: side, height: side), format: format
+        ).image { _ in
+            image.draw(in: CGRect(x: (side - drawn.width) / 2,
+                                  y: (side - drawn.height) / 2,
+                                  width: drawn.width, height: drawn.height))
+        }
+        return MPMediaItemArtwork(
+            boundsSize: CGSize(width: side, height: side)) { _ in rendered }
+    }
+
+    /// Coda resizedImageURL(1024) for the CDNs Aloha covers
+    /// come from; unknown hosts keep their URL (signed
+    /// queries must not be touched) and rely on the render.
+    private static func artwork1024URL(_ url: URL) -> URL {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return url }
+        if c.scheme == "http" { c.scheme = "https" }
+        let host = c.host?.lowercased() ?? ""
+        // QQ tiers (Coda :648-678): smallest tier >= 1024.
+        if host == "y.gtimg.cn" || host.hasSuffix(".qpic.cn") {
+            c.path = c.path.replacingOccurrences(
+                of: #"(T00[12])(?:R\d+x\d+)?(M000)"#,
+                with: "$1R1200x1200$2", options: .regularExpression)
+            return c.url ?? url
+        }
+        if host == "kugou.com" || host.hasSuffix(".kugou.com") {
+            var seg = c.path.components(separatedBy: "/")
+            if seg.count > 3, ["stdmusic", "softhead", "custom"].contains(seg[1]),
+               Int(seg[2]) != nil { seg[2] = "1024"; c.path = seg.joined(separator: "/") }
+            c.path = c.path.replacingOccurrences(of: "{size}", with: "1024")
+            return c.url ?? url
+        }
+        // NetEase imageView param (Coda :686-693), preserving
+        // the rest of the pipeline byte for byte.
+        if host.hasSuffix("music.126.net") || host.hasSuffix("music.127.net") {
+            var items = c.percentEncodedQuery?.components(separatedBy: "&").filter {
+                $0.components(separatedBy: "=").first?.removingPercentEncoding != "param"
+            } ?? []
+            items.append("param=1024y1024")
+            c.percentEncodedQuery = items.joined(separator: "&")
+            return c.url ?? url
+        }
+        // Apple Music mzstatic size token, YouTube thumbs.
+        if host.hasSuffix("mzstatic.com") {
+            c.path = c.path.replacingOccurrences(
+                of: #"\d+x\d+(bb)?\.(jpg|png)"#, with: "1024x1024bb.$2",
+                options: .regularExpression)
+            return c.url ?? url
+        }
+        if host.hasSuffix("googleusercontent.com") {
+            c.path = c.path.replacingOccurrences(
+                of: #"=w\d+-h\d+.*$"#, with: "=w1024-h1024-l90-rj",
+                options: .regularExpression)
+            return c.url ?? url
+        }
+        return url
+    }
+
     private func fetchArtwork(for track: PlaylistTrack) {
         if artworkCache[track.videoId] != nil {
             updateNowPlaying()
@@ -7035,8 +7183,7 @@ public final class PlayerViewModel {
         if let local = localCoverURL(for: track),
            let data = try? Data(contentsOf: local),
            let image = UIImage(data: data) {
-            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-            artworkCache[track.videoId] = artwork
+            artworkCache[track.videoId] = Self.lockScreenArtwork(image)
             if currentTrack?.videoId == track.videoId {
                 updateNowPlaying()
             }
@@ -7044,17 +7191,22 @@ public final class PlayerViewModel {
         }
         guard let url = track.coverURL else { return }
         Task {
-            do {
-                let (data, _) = try await URLSession.shared.data(from: url)
-                guard let image = UIImage(data: data) else { return }
-                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                artworkCache[track.videoId] = artwork
+            // 1024 tier first, original as fallback.
+            for candidate in [Self.artwork1024URL(url), url] {
+                let data: Data?
+                if MusicOwnArtwork.handles(candidate) {
+                    data = await MusicOwnArtwork.data(for: candidate)
+                } else {
+                    data = try? await URLSession.shared.data(from: candidate).0
+                }
+                guard let data, let image = UIImage(data: data) else { continue }
+                artworkCache[track.videoId] = Self.lockScreenArtwork(image)
                 if currentTrack?.videoId == track.videoId {
                     updateNowPlaying()
                 }
-            } catch {
-                log("Artwork fetch failed for \(track.videoId): \(error.localizedDescription)")
+                return
             }
+            log("Artwork fetch failed for \(track.videoId)")
         }
     }
 }

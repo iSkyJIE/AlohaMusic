@@ -301,6 +301,18 @@ struct CodaPlayerSkinView: View {
 
     private var accent: Color { player.themeAccent }
     private var showsArtwork: Bool { !showsLyrics && panel == .lyrics }
+    /// Coda motionCoverEnabled (NowPlayingView.swift:243-245):
+    /// phone only, setting on, Reduce Motion off.
+    private var motionCoverActive: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+            && motionCoverEnabled && !reduceMotion
+    }
+    /// Coda showsMotionCover (:249-251): ready + artwork page
+    /// + portrait layout. Until first frame, still cover.
+    private func showsMotionCover(portraitLayout: Bool) -> Bool {
+        motionCover.isReady(for: player.currentTrack)
+            && showsArtwork && portraitLayout
+    }
     private var lyricsInterface: Bool {
         panel == .lyrics && player.lyricsStore?.lyrics?.lines.isEmpty == false
     }
@@ -429,7 +441,7 @@ struct CodaPlayerSkinView: View {
             // drag/scale/clip: layering ours over the system
             // zoom deformed the page into a double layer
             // (Jack 2026-12-14 screenshots).
-            .background { backdrop.ignoresSafeArea() }
+            .background { backdrop(portraitLayout: portraitLayout).ignoresSafeArea() }
         }
         .foregroundStyle(.white)
         .tint(.white)
@@ -455,6 +467,12 @@ struct CodaPlayerSkinView: View {
             // No stale cover on a track change; the backdrop
             // task reloads for the new URL.
             artworkImage = nil
+        }
+        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)") {
+            // Coda MotionCoverRequest task (NowPlayingView.swift:
+            // 140-146): browsing never triggers a lookup.
+            guard player.nowPlayingPresented else { return }
+            await motionCover.load(motionCoverActive ? player.currentTrack : nil)
         }
         // 音源优选 sheet for the quality badge, shared by the
         // floating controls and the iPad split column.
@@ -678,7 +696,7 @@ struct CodaPlayerSkinView: View {
 
     // MARK: Backdrop (Coda fluid Metal field)
 
-    private var backdrop: some View {
+    private func backdrop(portraitLayout: Bool) -> some View {
         // Fallback gradient is the artwork palette, fallback
         // colours without artwork (NowPlayingView.swift:
         // 201-217,257-275; ArtworkPalette.swift:6-13) — not
@@ -687,9 +705,29 @@ struct CodaPlayerSkinView: View {
             AlohaReportArtworkPalette.extract(
                 from: $0, cacheKey: player.currentCoverURL?.absoluteString ?? "")
         } ?? .fallback
+        let immersive = showsMotionCover(portraitLayout: portraitLayout)
+        // The flowing background rests while the motion cover
+        // hides it (Coda backdrop :211-232).
         return AlohaFluidBackground(artwork: artworkImage,
                              artworkKey: player.currentCoverURL?.absoluteString,
-                             colors: colors, playing: player.isPlaying)
+                             colors: colors,
+                             playing: player.isPlaying && !immersive)
+            .overlay {
+                if let cover = motionCover.cover, portraitLayout {
+                    // Mounted but paused behind the lyrics, so
+                    // returning to artwork shows a frame at once.
+                    AlohaNowPlayingMotionCover(
+                        cover: cover,
+                        playing: immersive && player.isPlaying
+                            && player.nowPlayingPresented,
+                        onReady: { motionCover.markReady(cover) })
+                        .opacity(immersive ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.45), value: immersive)
+                        .id(cover.url)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.45), value: motionCover.cover)
             // Coda backdrop follows the app appearance, not
             // the player's forced dark chrome
             // (NowPlayingView.swift:216-218
@@ -869,10 +907,6 @@ struct CodaPlayerSkinView: View {
             if showsArtwork { registerActivity() } else { restartIdleTimer() }
         }
         .accessibilityIdentifier("portraitNowPlaying")
-        .task(id: "\(motionCoverEnabled)|\(player.currentTrack?.videoId ?? "")") {
-            guard motionCoverEnabled else { return }
-            await motionCover.load(player.currentTrack)
-        }
         .onChange(of: showsArtwork) { expanded in
             artworkWasShown = expanded
             if !expanded { portraitPageBehindArtwork = panel }
@@ -928,17 +962,20 @@ struct CodaPlayerSkinView: View {
             let pausedInset = expanded && !player.isPlaying
                 ? frame.width * (1 - 0.74) / 2 : 0
             let displayed = frame.insetBy(dx: pausedInset, dy: pausedInset)
-            ZStack {
+            // The motion cover takes over the page full-bleed
+            // in the backdrop; the still cover fades out and
+            // comes back as it travels to the lyrics header
+            // (Coda portraitSharedArtwork :643-655).
             AlohaCodaPortraitArtwork(image: artworkImage,
                                      coverURL: player.currentCoverURL,
                                      localCoverURL: player.currentLocalCoverURL,
                                      isArtworkPage: expanded,
                                      isPlaying: player.isPlaying)
-            if expanded, motionCoverEnabled, let motionURL = motionCover.url {
-                AlohaMotionCoverView(url: motionURL, playing: player.isPlaying)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            }
+                .opacity(expanded
+                    && motionCover.isReady(for: player.currentTrack) ? 0 : 1)
+                .animation(.easeInOut(duration: 0.35),
+                           value: expanded
+                               && motionCover.isReady(for: player.currentTrack))
                 .frame(width: displayed.width, height: displayed.height)
                 .position(x: displayed.midX, y: displayed.midY)
                 .animation(CodaPageMotion.artwork(reduced: reduceMotion),
