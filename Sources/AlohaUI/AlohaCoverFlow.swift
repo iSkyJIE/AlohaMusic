@@ -2426,7 +2426,18 @@ struct AlohaLandscapeChromeBar: View {
                                        glassScheme: $leadingGlassScheme,
                                        onSelectIndex: chooseTab)
                     Group {
-                        if usesAdaptivePlayer {
+                        // Duo outer landscape (Jack
+                        // 2026-12-23): centre player is the
+                        // inner landscape's self-drawn
+                        // adaptive capsule (background
+                        // Capsule glass), not the legacy
+                        // overlay — the legacy interactive
+                        // glass on content squared off the
+                        // capsule ends at outer width.
+                        // Side capsules/cells keep the
+                        // outer tuning above.
+                        if usesAdaptivePlayer
+                            || orientation.isDuoOuterLandscape {
                             AlohaAdaptiveCapsulePlayer(player: player, viewModel: viewModel, accent: accent)
                         } else {
                             AlohaCoverFlowMiniPlayer(player: player,
