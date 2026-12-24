@@ -1,0 +1,56 @@
+name: Bootstrap batchBJ
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/bootstrap-batchBJ.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Apply batchBJ payload
+        run: |
+          set -euo pipefail
+          test -f batchBJ-bootstrap.zip
+          rm -rf /tmp/bootstrap /tmp/payload
+          mkdir -p /tmp/bootstrap /tmp/payload
+          unzip -q batchBJ-bootstrap.zip -d /tmp/bootstrap
+          inner=$(find /tmp/bootstrap -type f -name '*.zip' | head -n 1)
+          test -n "$inner"
+          unzip -q "$inner" -d /tmp/payload
+          root=$(find /tmp/payload -maxdepth 2 -type d -name Sources | head -n 1)
+          test -n "$root"
+          src=$(dirname "$root")
+          echo "Payload root: $src"
+          find "$src" -maxdepth 2 -type f | sort | head -n 100
+          rsync -a --exclude '.git' "$src"/ ./
+          rm -f batchBJ-bootstrap.zip .github/workflows/bootstrap-batchBJ.yml
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('.github/workflows/build.yml')
+          if p.exists():
+              p.write_text(re.sub(r'  bootstrap-batchBJ:\n(?:    .*\n)+', '', p.read_text()))
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo 'No changes to commit'
+            exit 1
+          fi
+          msg=$(find /tmp/payload -name 'COMMIT_MSG.txt' -type f | head -n 1)
+          if [ -n "$msg" ]; then
+            cp "$msg" /tmp/COMMIT_MSG.txt
+            git rm --cached -q COMMIT_MSG.txt 2>/dev/null || true
+            rm -f COMMIT_MSG.txt
+            git add -A
+            git commit -F /tmp/COMMIT_MSG.txt
+          else
+            git commit -m 'feat(batchBJ): apply payload'
+          fi
+          git push origin HEAD:dev
