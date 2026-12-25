@@ -636,9 +636,21 @@ struct AlohaDetailMotionQuery: Equatable {
     }
 }
 
-/// Detail full-bleed hero, 91vrvd/Coda PlaylistDetailHero
-/// .swift:311-451 (Jack 2026-12-25 reference): heroHeight
-/// max(width*1.26, 480); square cover at top width x width
+/// Detail full-bleed hero, form after 91vrvd/Coda
+/// PlaylistDetailHero.swift:311-451 (Jack 2026-12-25
+/// reference) but sized by Aloha's own Duo dimensions,
+/// not the reference's: that repo is not adapted to
+/// iPhone Duo, so its heroHeight max(width*1.26, 480)
+/// (587pt on the 466pt outer screen, actions pushed to
+/// the screen bottom) is not copied. Ours is this
+/// hero's original Duo sizing from before the reference
+/// landed: portrait about a square of the width,
+/// min(max(width*0.98, 300), 520), so title + actions
+/// still peek on the Duo outer screen; compact height
+/// (landscape) keeps the header a band,
+/// min(width*0.42, 300), not the whole screen
+/// (Jack 2026-12-25: 不能全抄他的尺寸，按我们原本的尺寸).
+/// Square cover at top width x width
 /// masked black/black@0.80/clear; below 0.74*width a
 /// mirrored preblurred (256px, radius 16) extension fading
 /// in; whole cover masked black/black@0.68/black0.62@0.85/
@@ -674,6 +686,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     }
     @State private var bleed = Bleed()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("aloha.motionCoverEnabled") private var motionEnabled = false
     @AppStorage("aloha.detailMotionCoversEnabled") private var detailEnabled = true
@@ -686,7 +699,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     var body: some View {
         let layoutWidth = bleed.layout > 0 ? bleed.layout : max(pageWidth, 1)
         let width = layoutWidth + bleed.left + bleed.right
-        let heroHeight = max(width * 1.26, 480)
+        let heroHeight = verticalSizeClass == .compact
+            ? min(width * 0.42, 300)
+            : min(max(width * 0.98, 300), 520)
         ZStack(alignment: .bottom) {
             cover(width: width, height: heroHeight)
                 .frame(width: width, height: heroHeight, alignment: .top)

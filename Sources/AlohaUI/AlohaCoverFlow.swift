@@ -2769,8 +2769,6 @@ struct AlohaWideTopChrome: View {
             .onChange(of: orientation.isLandscape) { _, _ in
                 scrollHidden = false
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity,
-                   alignment: .topTrailing)
         }
     }
 }
@@ -4897,7 +4895,14 @@ private struct AlohaCoverFlowPlayButton: View {
 /// Mounted in the background of each root; registers
 /// the root's hosting controller with the guard.
 struct AlohaSceneScrollGuardProbe: UIViewRepresentable {
-    func makeUIView(context: Context) -> Probe { Probe() }
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        // A root-sized background probe must never take
+        // touches (the other root probes already opt out).
+        probe.isUserInteractionEnabled = false
+        probe.backgroundColor = .clear
+        return probe
+    }
     func updateUIView(_ view: Probe, context: Context) { view.register() }
     static func dismantleUIView(_ view: Probe, coordinator: Void) {
         view.unregister()

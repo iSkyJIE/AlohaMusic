@@ -1829,6 +1829,7 @@ struct AlohaPluginPlaylistCard: View {
                 if codaCover || hasBadge {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                        .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -2164,10 +2165,36 @@ func alohaPluginShareURL(_ song: AlohaPluginSong) -> URL? {
 /// transparent rectangle, lifts. Menu items are one
 /// spec shared with the SwiftUI menu rendering below,
 /// so the two menus cannot drift.
-enum AlohaSongMenuEntry {
-    case action(title: String, destructive: Bool, handler: () -> Void)
-    case divider
-    case share(URL)
+/// One menu row. `tile` rows render as the Apple Music
+/// top tile pair (Jack 2026-12-25 screenshot: two medium
+/// tiles over the plain rows); `subtitle` is the grey
+/// second line (前往专辑 / album name); `image` is the
+/// leading symbol Apple shows on every row.
+struct AlohaSongMenuEntry {
+    enum Kind { case action, divider, share }
+    var kind: Kind
+    var title: String = ""
+    var subtitle: String? = nil
+    var image: String? = nil
+    var destructive: Bool = false
+    var tile: Bool = false
+    var handler: (() -> Void)? = nil
+    var shareURL: URL? = nil
+
+    static func action(title: String, subtitle: String? = nil,
+                       image: String? = nil, destructive: Bool,
+                       tile: Bool = false,
+                       handler: @escaping () -> Void) -> AlohaSongMenuEntry {
+        AlohaSongMenuEntry(kind: .action, title: title, subtitle: subtitle,
+                           image: image, destructive: destructive,
+                           tile: tile, handler: handler)
+    }
+    static var divider: AlohaSongMenuEntry {
+        AlohaSongMenuEntry(kind: .divider)
+    }
+    static func share(_ url: URL, tile: Bool = false) -> AlohaSongMenuEntry {
+        AlohaSongMenuEntry(kind: .share, tile: tile, shareURL: url)
+    }
 }
 
 struct AlohaSongMenuSpec {
@@ -2189,19 +2216,36 @@ struct AlohaSongMenuSpec {
 /// rows that still use `.contextMenu`.
 struct AlohaSongMenuItemsView: View {
     let entries: [AlohaSongMenuEntry]
+
+    @ViewBuilder
+    private func menuLabel(_ entry: AlohaSongMenuEntry) -> some View {
+        if let image = entry.image {
+            Label(entry.title, systemImage: image)
+        } else {
+            Text(entry.title)
+        }
+    }
+
     var body: some View {
         ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-            switch entry {
-            case .action(let title, let destructive, let handler):
-                if destructive {
-                    Button(title, role: .destructive, action: handler)
+            switch entry.kind {
+            case .action:
+                if entry.destructive {
+                    Button(role: .destructive) { entry.handler?() } label: {
+                        menuLabel(entry)
+                    }
                 } else {
-                    Button(title, action: handler)
+                    Button { entry.handler?() } label: { menuLabel(entry) }
                 }
             case .divider:
                 Divider()
-            case .share(let url):
-                ShareLink(item: url) { Text(L.string("coda.share")) }
+            case .share:
+                if let url = entry.shareURL {
+                    ShareLink(item: url) {
+                        Label(L.string("coda.share"),
+                              systemImage: "square.and.arrow.up")
+                    }
+                }
             }
         }
     }
@@ -2320,19 +2364,20 @@ private struct AlohaSongPreviewCard: View {
 }
 
 private final class AlohaSongMenuTouchView: UIView {
-    var onTouchDown: (() -> Void)?
-    var onTouchUp: (() -> Void)?
+    var onTouchDown: ((CGPoint) -> Void)?
+    var onTouchEnded: ((CGPoint) -> Void)?
+    var onTouchCancelled: (() -> Void)?
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
-        onTouchDown?()
+        if let touch = touches.first { onTouchDown?(touch.location(in: self)) }
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
-        onTouchUp?()
+        if let touch = touches.first { onTouchEnded?(touch.location(in: self)) }
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
-        onTouchUp?()
+        onTouchCancelled?()
     }
 }
 
@@ -2349,8 +2394,9 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         view.isAccessibilityElement = false
         let coordinator = context.coordinator
         coordinator.attach(to: view)
-        view.onTouchDown = { [weak coordinator] in coordinator?.touchDown() }
-        view.onTouchUp = { [weak coordinator] in coordinator?.touchUp() }
+        view.onTouchDown = { [weak coordinator] in coordinator?.touchDown(at: $0) }
+        view.onTouchEnded = { [weak coordinator] in coordinator?.touchEnded(at: $0) }
+        view.onTouchCancelled = { [weak coordinator] in coordinator?.touchCancelled() }
         return view
     }
 
@@ -2360,8 +2406,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         context.coordinator.onPressing = { pressing = $0 }
     }
 
-    final class Coordinator: NSObject, UIContextMenuInteractionDelegate,
-                             UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
         var spec: AlohaSongMenuSpec?
         var primary: (() -> Void)?
         var onPressing: ((Bool) -> Void)?
@@ -2373,41 +2418,55 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         private var commitFired = false
         private weak var menuInteraction: UIContextMenuInteraction?
         private var touchStarted: Date?
+        private var touchStartLocation: CGPoint?
         private var snapshot: UIImage?
         private weak var touchView: AlohaSongMenuTouchView?
 
         func attach(to view: AlohaSongMenuTouchView) {
             touchView = view
             view.addInteraction(UIContextMenuInteraction(delegate: self))
-            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
-            tap.cancelsTouchesInView = false
-            tap.delegate = self
-            view.addGestureRecognizer(tap)
+            // No tap gesture recognizer on this overlay
+            // (Jack 2026-12-25: the page felt covered by
+            // a layer, song rows needed many taps). A
+            // UITapGestureRecognizer here competes with
+            // the scroll views' pan and the context
+            // menu's long press for the same touch, and
+            // its failure requirements swallow plain
+            // taps. The touch itself is the tap: ended
+            // without scrolling (a scroll cancels the
+            // touch), without travelling, and short
+            // enough not to be the menu's long press.
         }
 
-        func touchDown() {
+        func touchDown(at location: CGPoint) {
             touchStarted = Date()
+            touchStartLocation = location
             onPressing?(true)
         }
 
-        func touchUp() {
+        func touchEnded(at location: CGPoint) {
             onPressing?(false)
-        }
-
-        @objc private func tapped() {
+            let started = touchStarted
+            let startLocation = touchStartLocation
+            touchStarted = nil
+            touchStartLocation = nil
             // A long press that presented the menu is not
             // the row's tap, however it ends.
-            guard !menuPresented else { return }
-            if let touchStarted, Date().timeIntervalSince(touchStarted) > 0.45 {
+            guard !menuPresented, let started,
+                  Date().timeIntervalSince(started) <= 0.45 else { return }
+            if let startLocation,
+               hypot(location.x - startLocation.x,
+                     location.y - startLocation.y) > 12 {
                 return
             }
             primary?()
         }
 
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-        ) -> Bool { true }
+        func touchCancelled() {
+            onPressing?(false)
+            touchStarted = nil
+            touchStartLocation = nil
+        }
 
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction,
@@ -2539,26 +2598,55 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
 
         private func makeMenu() -> UIMenu? {
             guard let spec else { return nil }
-            var groups: [[UIMenuElement]] = [[]]
+            // Apple Music concise form (Jack 2026-12-25):
+            // cache/share as the top medium tile pair, then
+            // plain icon rows; a tile group is an inline
+            // submenu with preferredElementSize .medium,
+            // which is what lays the pair side by side.
+            var groups: [(tiles: Bool, elements: [UIMenuElement])] = [(false, [])]
             for entry in spec.entries {
-                switch entry {
+                switch entry.kind {
                 case .divider:
-                    groups.append([])
-                case .action(let title, let destructive, let handler):
-                    groups[groups.count - 1].append(UIAction(
-                        title: title,
-                        attributes: destructive ? .destructive : []
-                    ) { _ in handler() })
-                case .share(let url):
-                    groups[groups.count - 1].append(UIAction(
-                        title: L.string("coda.share")
-                    ) { [weak self] _ in self?.share(url) })
+                    groups.append((false, []))
+                case .action:
+                    let handler = entry.handler
+                    let action = UIAction(
+                        title: entry.title,
+                        subtitle: entry.subtitle,
+                        image: entry.image.flatMap {
+                            UIImage(systemName: $0)
+                        },
+                        attributes: entry.destructive ? .destructive : []
+                    ) { _ in handler?() }
+                    append(action, tile: entry.tile, to: &groups)
+                case .share:
+                    guard let url = entry.shareURL else { continue }
+                    let action = UIAction(
+                        title: L.string("coda.share"),
+                        image: UIImage(systemName: "square.and.arrow.up")
+                    ) { [weak self] _ in self?.share(url) }
+                    append(action, tile: entry.tile, to: &groups)
                 }
             }
-            let children = groups.filter { !$0.isEmpty }.map {
-                UIMenu(title: "", options: .displayInline, children: $0)
+            let children = groups.filter { !$0.elements.isEmpty }.map { group in
+                let menu = UIMenu(title: "", options: .displayInline,
+                                  children: group.elements)
+                if group.tiles { menu.preferredElementSize = .medium }
+                return menu
             }
             return UIMenu(title: "", children: children)
+        }
+
+        private func append(
+            _ element: UIMenuElement, tile: Bool,
+            to groups: inout [(tiles: Bool, elements: [UIMenuElement])]
+        ) {
+            if groups[groups.count - 1].elements.isEmpty {
+                groups[groups.count - 1].tiles = tile
+            } else if groups[groups.count - 1].tiles != tile {
+                groups.append((tile, []))
+            }
+            groups[groups.count - 1].elements.append(element)
         }
 
         private func share(_ url: URL) {
@@ -2621,10 +2709,10 @@ extension View {
 /// HomeView.swift:564, 探索 search songs SearchView.swift:
 /// 723,750-756). Order: 播放 / 下载 / 下一首播放 / Divider /
 /// 收藏… / Divider / 查看专辑 / 查看歌手：… (≤3) / Divider /
-/// 复制链接 / 分享. Plain text, no icons, as Coda's
-/// Button("播放") rows and TrackDownloadActions
-/// showsIcons=false (DownloadedMusicView.swift:393-437);
-/// Jack 2026-12-22: Aloha's icon menu differed too much.
+/// 复制链接 / 分享. Superseded 2026-12-25 by Jack's Apple
+/// Music concise form (see spec): 缓存…/分享 tiles,
+/// 添加到歌单 / 查看专辑 / 查看歌手 icon rows, no 播放 /
+/// 下一首播放 / 复制链接.
 /// Aloha wording: 下载 is 缓存 (Jack), so Coda's 下载…
 /// (MeteredDownloadCenter.chooseSource) reads 缓存… and
 /// opens the download source picker
@@ -2713,25 +2801,26 @@ struct AlohaPluginSongMenu: View {
     private var shareURL: URL? { alohaPluginShareURL(song) }
 
     var spec: AlohaSongMenuSpec {
+        // Apple Music concise form (Jack 2026-12-25): no
+        // 播放 / 下一首播放 / 复制链接 rows (tap plays);
+        // 缓存… and 分享 are the top tile pair, then
+        // 添加到歌单 / 前往专辑 / 查看歌手 plain rows.
         var entries: [AlohaSongMenuEntry] = [
-            .action(title: L.string("player.play"), destructive: false) {
-                alohaPlayPluginSongs(songs, at: index, title: title, viewModel: viewModel)
-            },
-            .action(title: L.string("collection.download") + "…", destructive: false) {
+            .action(title: L.string("collection.download") + "…",
+                    image: "arrow.down.circle", destructive: false,
+                    tile: true) {
                 AlohaPluginSongRegistry.shared.remember([song])
                 viewModel.downloadSourceTrack = song.playlistTrack
             },
-            .action(title: L.string("search.playNext"), destructive: false) {
-                AlohaPluginSongRegistry.shared.remember([song])
-                viewModel.player.playNext(track: song.playlistTrack)
-            },
+        ]
+        if let shareURL { entries.append(.share(shareURL, tile: true)) }
+        entries += [
             .divider,
-            .action(title: L.string("coda.songMenu.collect"), destructive: false) {
+            .action(title: L.string("search.addToPlaylist"),
+                    image: "text.badge.plus", destructive: false) {
                 AlohaPluginSongRegistry.shared.remember([song])
                 viewModel.addToPlaylistTrack = song.playlistTrack
             },
-            // Coda's two Dividers and 复制链接 are unconditional
-            // (TrackList.swift:601-622), as before.
             .divider,
         ]
         // Buttons setting browseDestination, as before:
@@ -2749,8 +2838,13 @@ struct AlohaPluginSongMenu: View {
                 song: song, current: current, viewModel: viewModel) } }
         }
         if let openAlbum {
-            entries.append(.action(title: L.string("collection.viewAlbum"),
-                                   destructive: false, handler: openAlbum))
+            entries.append(.action(
+                title: L.string("collection.viewAlbum"),
+                subtitle: (album?.title ?? song.album).isEmpty
+                    ? nil
+                    : AlohaContentText.display(album?.title ?? song.album),
+                image: "opticaldisc", destructive: false,
+                handler: openAlbum))
         }
         if artists.isEmpty {
             for name in song.artists.components(separatedBy: " / ")
@@ -2758,7 +2852,7 @@ struct AlohaPluginSongMenu: View {
                 entries.append(.action(
                     title: String(format: L.string("coda.songMenu.viewArtist"),
                                   AlohaContentText.display(name)),
-                    destructive: false) {
+                    image: "music.mic", destructive: false) {
                     viewModel.artistDestination = name
                 })
             }
@@ -2767,20 +2861,12 @@ struct AlohaPluginSongMenu: View {
                 entries.append(.action(
                     title: String(format: L.string("coda.songMenu.viewArtist"),
                                   AlohaContentText.display(artist.name)),
-                    destructive: false) {
+                    image: "music.mic", destructive: false) {
                     viewModel.browseDestination = .artist(
                         artist, provider: song.provider)
                 })
             }
         }
-        entries.append(.divider)
-        entries.append(.action(title: L.string("coda.songMenu.copyLink"),
-                               destructive: false) {
-            UIPasteboard.general.string = shareURL?.absoluteString
-                ?? "https://music.163.com/#/song?id=\(song.id)"
-            AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
-        })
-        if let shareURL { entries.append(.share(shareURL)) }
         let settings = viewModel.settingsStore.settings
         return AlohaSongMenuSpec(
             coverURL: song.coverURL, title: song.title,
@@ -2799,11 +2885,10 @@ struct AlohaPluginSongMenu: View {
 /// style, which kept the
 /// Yingxia icon menu (like / enqueue / MV / download-last)
 /// while the page around them was Coda (Jack 2026-12-22:
-/// 探索页还有音乐页、专辑页歌单页一起对齐). Plain text,
-/// Coda order: 播放 / 缓存 / 下一首播放 / Divider / 收藏… /
-/// destructive removes (Coda 从云盘/歌单中删除 position) /
-/// Divider / 查看专辑 / 查看歌手：… / Divider / 复制链接 /
-/// 分享. 默认 style keeps the Yingxia menus untouched.
+/// 探索页还有音乐页、专辑页歌单页一起对齐). Apple Music
+/// concise form since 2026-12-25 (Jack), as the plugin
+/// menu; destructive removes keep their position after
+/// 添加到歌单. 默认 style keeps the Yingxia menus untouched.
 /// Gaps stated: 查看歌手 opens Aloha's host artist page by
 /// name (host tracks carry no artist id); 查看专辑 shows
 /// when the track names an album, as Coda shows it when
@@ -2818,68 +2903,70 @@ struct AlohaHostSongMenu: View {
     /// (TrackDownloadActions complete state,
     /// DownloadedMusicView.swift:405-408), not 下载…;
     /// export is Aloha's existing finished-file action,
-    /// kept plain-text after 分享 so unifying the menu
-    /// drops no function (Coda has no export row).
+    /// kept as its own row so unifying the menu drops no
+    /// function (Coda has no export row).
     var removeDownload: (() -> Void)? = nil
     var export: (() -> Void)? = nil
 
     private var shareURL: URL? { NowPlayingMoreMenu.shareURL(for: track) }
 
     var spec: AlohaSongMenuSpec {
-        var entries: [AlohaSongMenuEntry] = [
-            .action(title: L.string("player.play"), destructive: false, handler: play),
-        ]
+        // Apple Music concise form, as the plugin menu
+        // (Jack 2026-12-25): 缓存…/移除下载 + 分享 tiles,
+        // no 播放 / 下一首播放 / 复制链接.
+        var entries: [AlohaSongMenuEntry] = []
         if let removeDownload {
             entries.append(.action(title: L.string("coda.menu.removeDownload"),
-                                   destructive: true, handler: removeDownload))
+                                   image: "trash", destructive: true,
+                                   tile: true, handler: removeDownload))
         } else {
             entries.append(.action(title: L.string("collection.download") + "…",
-                                   destructive: false) {
+                                   image: "arrow.down.circle",
+                                   destructive: false, tile: true) {
                 viewModel.downloadSourceTrack = track
             })
         }
+        if let shareURL { entries.append(.share(shareURL, tile: true)) }
         entries += [
-            .action(title: L.string("search.playNext"), destructive: false) {
-                viewModel.player.playNext(track: track)
-            },
             .divider,
-            .action(title: L.string("coda.songMenu.collect"), destructive: false) {
+            .action(title: L.string("search.addToPlaylist"),
+                    image: "text.badge.plus", destructive: false) {
                 viewModel.addToPlaylistTrack = track
             },
         ]
         if let removeFromHistory {
             entries.append(.action(title: L.string("history.removeFromHistory"),
+                                   image: "minus.circle",
                                    destructive: true, handler: removeFromHistory))
         }
         if let removeFromPlaylist {
             entries.append(.action(title: L.string("tracklist.removeFromPlaylist"),
+                                   image: "minus.circle",
                                    destructive: true, handler: removeFromPlaylist))
         }
         entries.append(.divider)
         var openAlbum: (() -> Void)?
         if MusicAlbumLookup.canLook(track) || !(track.album ?? "").isEmpty {
             openAlbum = { Task { await viewModel.openAlbum(for: track) } }
-            entries.append(.action(title: L.string("collection.viewAlbum"),
-                                   destructive: false, handler: openAlbum!))
+            entries.append(.action(
+                title: L.string("collection.viewAlbum"),
+                subtitle: (track.album ?? "").isEmpty
+                    ? nil : AlohaContentText.display(track.album ?? ""),
+                image: "opticaldisc", destructive: false,
+                handler: openAlbum!))
         }
         if let artist = track.displayArtist {
             entries.append(.action(
                 title: String(format: L.string("coda.songMenu.viewArtist"),
                               AlohaContentText.display(artist)),
-                destructive: false) {
+                image: "music.mic", destructive: false) {
                 viewModel.artistDestination = artist
             })
         }
-        entries.append(.divider)
-        entries.append(.action(title: L.string("coda.songMenu.copyLink"),
-                               destructive: false) {
-            UIPasteboard.general.string = shareURL?.absoluteString
-                ?? "https://music.163.com/#/song?id=\(track.videoId)"
-            AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
-        })
-        if let shareURL { entries.append(.share(shareURL)) }
         if let export {
+            entries.append(.divider)
             entries.append(.action(title: L.string("downloads.export"),
+                                   image: "arrow.up.doc",
                                    destructive: false, handler: export))
         }
         let settings = viewModel.settingsStore.settings
@@ -3712,6 +3799,7 @@ struct AlohaRecommendView: View {
         .overlay {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                .allowsHitTesting(false)
         }
         .shadow(color: .black.opacity(0.14), radius: 10, y: 5)
         .accessibilityElement(children: .ignore)
@@ -5302,11 +5390,12 @@ struct AlohaExploreSongMenu: View {
     var spec: AlohaSongMenuSpec {
         var entries: [AlohaSongMenuEntry] = []
         if hit.queueTrack != nil {
+            // Apple Music concise form (Jack 2026-12-25),
+            // as the plugin/host menus.
             entries += [
-                .action(title: L.string("player.play"), destructive: false) {
-                    alohaPlayExploreSongs(hits, at: index, title: title, viewModel: viewModel)
-                },
-                .action(title: L.string("collection.download"), destructive: false) {
+                .action(title: L.string("collection.download"),
+                        image: "arrow.down.circle", destructive: false,
+                        tile: true) {
                     if let song = pluginSong {
                         AlohaPluginSongRegistry.shared.remember([song])
                     }
@@ -5314,23 +5403,17 @@ struct AlohaExploreSongMenu: View {
                         Task { await viewModel.player.download(track: track) }
                     }
                 },
-                .action(title: L.string("search.playNext"), destructive: false) {
-                    if let song = pluginSong {
-                        AlohaPluginSongRegistry.shared.remember([song])
-                    }
-                    if let track = hit.queueTrack {
-                        viewModel.player.playNext(track: track)
-                    }
-                },
+            ]
+            if let shareURL { entries.append(.share(shareURL, tile: true)) }
+            entries += [
                 .divider,
-                .action(title: L.string("coda.songMenu.collect"), destructive: false) {
+                .action(title: L.string("search.addToPlaylist"),
+                        image: "text.badge.plus", destructive: false) {
                     if let song = pluginSong {
                         AlohaPluginSongRegistry.shared.remember([song])
                     }
                     viewModel.addToPlaylistTrack = hit.queueTrack
                 },
-                // Coda's separators/copy row are unconditional
-                // (TrackList.swift:601-622).
                 .divider,
             ]
         }
@@ -5350,8 +5433,14 @@ struct AlohaExploreSongMenu: View {
             openAlbum = { Task { await viewModel.openAlbum(for: track) } }
         }
         if let openAlbum {
-            entries.append(.action(title: L.string("collection.viewAlbum"),
-                                   destructive: false, handler: openAlbum))
+            entries.append(.action(
+                title: L.string("collection.viewAlbum"),
+                subtitle: (album?.title ?? hit.displaySong.album).isEmpty
+                    ? nil
+                    : AlohaContentText.display(
+                        album?.title ?? hit.displaySong.album),
+                image: "opticaldisc", destructive: false,
+                handler: openAlbum))
         }
         if hit.queueTrack != nil {
             if artists.isEmpty, let song = pluginSong {
@@ -5360,7 +5449,7 @@ struct AlohaExploreSongMenu: View {
                     entries.append(.action(
                         title: String(format: L.string("coda.songMenu.viewArtist"),
                                       AlohaContentText.display(name)),
-                        destructive: false) {
+                        image: "music.mic", destructive: false) {
                         viewModel.artistDestination = name
                     })
                 }
@@ -5369,20 +5458,12 @@ struct AlohaExploreSongMenu: View {
                     entries.append(.action(
                         title: String(format: L.string("coda.songMenu.viewArtist"),
                                       AlohaContentText.display(artist.name)),
-                        destructive: false) {
+                        image: "music.mic", destructive: false) {
                         viewModel.browseDestination = .artist(
                             artist, provider: pluginSong?.provider ?? artist.provider)
                     })
                 }
             }
-            entries.append(.divider)
-            entries.append(.action(title: L.string("coda.songMenu.copyLink"),
-                                   destructive: false) {
-                UIPasteboard.general.string = shareURL?.absoluteString
-                    ?? "https://music.163.com/#/song?id=\(hit.queueTrack?.videoId ?? "")"
-                AlohaPluginToastCenter.shared.show(L.string("coda.songMenu.linkCopied"))
-            })
-            if let shareURL { entries.append(.share(shareURL)) }
         }
         let display = hit.displaySong
         let settings = viewModel.settingsStore.settings

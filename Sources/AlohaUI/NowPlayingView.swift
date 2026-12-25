@@ -1348,21 +1348,6 @@ struct NowPlayingView: View {
 struct NowPlayingOpening: View {
     let player: PlayerViewModel
     let viewModel: AlohaViewModel
-    /// The song was still resolving as the mini bar was
-    /// tapped (Jack 2026-12-25: that tap crashes). Such an
-    /// opening keeps the wait layer for every skin and
-    /// builds the player only once the presentation has
-    /// landed (phase `.open`) — entry itself is immediate
-    /// and never waits for the song, only the heavy skin
-    /// build moves out of the presentation transition,
-    /// where it raced the load landing (mini centre
-    /// flipping, item mounting) mid-flight. A settled open
-    /// is unchanged: built at once under the wait, as Coda
-    /// builds its cover. Read live off the flag
-    /// `openNowPlaying` sets before presenting: it holds
-    /// for the whole presentation and only resets on the
-    /// next open, so this cannot flip mid-opening.
-    private var openedWhileResolving: Bool { player.nowPlayingZoomSuppressed }
     /// The opening phase lives in a retained object, NOT in @State.
     /// The `landed` closure (stored on the display-link controller)
     /// and the fade Task both write the phase; if the view is
@@ -1453,8 +1438,15 @@ struct NowPlayingOpening: View {
         // carries the player. Gating it behind the dots
         // was the every-entry loading screen Jack reported
         // 2026-12-24. Standard likewise (above).
-        openedWhileResolving
-            || (player.presentedStyle != .standard && player.presentedStyle != .coda)
+        // An open tapped while loading gets no extra wait
+        // either (Jack 2026-12-25 video: forcing the wait
+        // on every skin made the screen jump — wait ground
+        // first, skin inserted abruptly at `.open` — and
+        // the interface dead until then, since the skin
+        // was not built yet). The loading state shows in
+        // the player itself; crash guards are the zoom
+        // suppression and the toggle guard, not a wait.
+        player.presentedStyle != .standard && player.presentedStyle != .coda
     }
 
     var body: some View {
@@ -1475,25 +1467,25 @@ struct NowPlayingOpening: View {
             // its cover: the reveal then opens onto a ready
             // player instead of serialising zoom -> build
             // -> reveal. The skins relayout on the live
-            // geometry as the zoom lands. The one exception
-            // is an open tapped while the song was still
-            // resolving (`openedWhileResolving`): there the
-            // skin waits for the presentation to land, so
-            // its build never runs inside the transition
-            // while the load lands under it.
-            if !openedWhileResolving || phaseStore.phase == .open {
-                NowPlayingView(player: player, viewModel: viewModel)
-                    .transition(.opacity)
-            }
+            // geometry as the zoom lands. Built at once even
+            // when opened while loading:
+            // delaying the build to `.open` left a dead,
+            // skinless screen for the whole reveal and then
+            // inserted the player in one jump (Jack
+            // 2026-12-25 video).
+            NowPlayingView(player: player, viewModel: viewModel)
+                .transition(.opacity)
             // The wait stays over the player while it
             // leaves, opening by the chosen reveal onto
-            // it (Yingxia `PlaybackWaitLayer`); it only
-            // takes touches while still opening.
+            // it (Yingxia `PlaybackWaitLayer`).
             if needsWait && phaseStore.phase != .open {
                 NowPlayingWait(player: player, tint: averageColor.color, settings: viewModel.settingsStore.settings,
                                leavingSince: phaseStore.phase == .fading ? phaseStore.fadeStarted : nil,
                                leaveDuration: leaveDuration)
-                    .allowsHitTesting(phaseStore.phase == .opening)
+                    // Never takes touches: it is a reveal over a
+                    // ready player, and blocking hits while
+                    // opening read as a dead interface.
+                    .allowsHitTesting(false)
             }
         }
         .background {

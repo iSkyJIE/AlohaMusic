@@ -1063,7 +1063,7 @@ struct AlohaRootView: View {
             // gear hidden while settings shows
             // (showsSettingsButton: !isShowingSettings,
             // MainWindow.swift:189-191).
-            .overlay {
+            .overlay(alignment: .topTrailing) {
                 AlohaWideTopChrome(expected: coverFlowChrome.current)
             }
             .overlay {
@@ -1072,7 +1072,7 @@ struct AlohaRootView: View {
                     // ZStack form (see app root): ignores
                     // on the stack, never on the bar.
                     ZStack {
-                        Color.clear
+                        Color.clear.allowsHitTesting(false)
                         AlohaLandscapeChromeBar(
                         player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,

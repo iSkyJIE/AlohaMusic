@@ -459,7 +459,7 @@ private struct AlohaMainNavigation: View {
         // (showsSettingsButton: !isShowingSettings,
         // MainWindow.swift:189-191) — the settings tab,
         // settings folded into More, or the gear sheet.
-        .overlay {
+        .overlay(alignment: .topTrailing) {
             AlohaWideTopChrome(expected: landscapeShortcut)
         }
         .sheet(isPresented: $showGearSettings,
@@ -489,7 +489,10 @@ private struct AlohaMainNavigation: View {
                 // the row half off on Duo inner landscape
                 // (Jack 2026-12-14).
                 ZStack {
-                    Color.clear
+                    // Never hit-testable: a full-screen
+                    // Color.clear over the page eats every
+                    // tap under the bar (Jack 2026-12-25).
+                    Color.clear.allowsHitTesting(false)
                     AlohaLandscapeChromeBar(
                         player: viewModel.player, viewModel: viewModel,
                         accent: viewModel.settingsStore.settings.themeAccent,
