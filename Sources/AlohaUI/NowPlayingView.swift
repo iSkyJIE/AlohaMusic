@@ -306,10 +306,10 @@ struct NowPlayingView: View {
     /// Upright lyrics whose controls hide by themselves take the whole height; with the controls always up,
     /// the lines stay between the title and them (Yingxia :216).
     private var fullLyrics: Bool { lyricsAutoHide && !sideways && panel == .lyrics }
-    /// How far the title reaches down, and the controls up, over full-height lyrics (Yingxia :220-221;
-    /// Aloha's portrait page padding is top 34 / bottom 8, Jack 2026-12-21, not Yingxia's panelTop 56 / 6).
-    private var lyricsTop: CGFloat { lyricsInsets.top + 34 + lyricsHeader }
-    private var lyricsBottom: CGFloat { lyricsInsets.bottom + 8 + lyricsControls }
+    /// How far the title reaches down, and the controls up, over full-height lyrics (Yingxia
+    /// `MusicNowPlayingScreen.swift:229-232`: panelTop 56 / bottom 6).
+    private var lyricsTop: CGFloat { lyricsInsets.top + 56 + lyricsHeader }
+    private var lyricsBottom: CGFloat { lyricsInsets.bottom + 6 + lyricsControls }
 
     /// Full-height lyrics fade out behind the title and controls while those show (Yingxia :224-235).
     private var lyricsMask: some View {
@@ -512,10 +512,10 @@ struct NowPlayingView: View {
     /// Yingxia's `standard(music)`, verbatim in structure
     /// and numbers: the portrait/landscape stack in a Group,
     /// the artwork drawn ONCE in a Group-level overlay BEFORE
-    /// padding, minimal-skin layout padding (portrait
-    /// top 34 / bottom 8, inset solved in
-    /// portraitContent; landscape split geometry solved
-    /// in landscapeContent), white foreground
+    /// padding, Yingxia's portrait padding (horizontal 28
+    /// in portraitContent, top 30 / panel 56, bottom 6;
+    /// landscape split geometry solved in
+    /// landscapeContent), white foreground
     /// and tint, the close chevron + grabber in a top overlay
     /// (only when coversScreen — always true here), the
     /// blurred-cover background ignoring the safe area,
@@ -547,17 +547,14 @@ struct NowPlayingView: View {
         // beside the title with a panel open, starts at the
         // very top of the content, so both must clear that row:
         // otherwise the button lands on the artwork (#4532).
-        // Layout follows the minimal skin (Jack
-        // 2026-12-21: the two players are near enough
-        // the same player, so the standard page takes
-        // the minimal layout): portrait inset/top/bottom
-        // are the minimal portrait's (inset solved in
-        // portraitContent, top 34, bottom 8); landscape
-        // solves the minimal split geometry itself in
+        // Portrait heights/spacings are Yingxia's
+        // (`MusicNowPlayingScreen.swift:186-188`): top 30,
+        // 56 with a panel open, bottom 6. Landscape solves
+        // the minimal split geometry itself in
         // landscapeContent, so no page padding there.
         // Full-height lyrics carry that padding on their title and controls instead (Yingxia :181-182).
-        .padding(.top, sideways || fullLyrics ? 0 : 34)
-        .padding(.bottom, sideways || fullLyrics ? 0 : 8)
+        .padding(.top, sideways || fullLyrics ? 0 : panel != .none ? 56 : 30)
+        .padding(.bottom, sideways || fullLyrics ? 0 : 6)
         .foregroundStyle(.white)
         .tint(.white)
         .overlay(alignment: .top) {
@@ -604,15 +601,14 @@ struct NowPlayingView: View {
     /// then the controls. Panel open — the compact header
     /// first, then the panel in the cover's place.
     private func portraitContent(corner: DuoCornerAvoidance) -> some View {
-        // Minimal portrait geometry (AlohaCodaPlayerSkin
-        // portrait(size:)): inset 24 narrow, min(32,
-        // width * 0.04) wide, content capped at 960 and
-        // centred; header, cover, panel and controls all
-        // share that one width.
+        // Yingxia portrait geometry
+        // (`MusicNowPlayingScreen.swift:186`): horizontal
+        // 28; header, cover, panel and controls all share
+        // that one width. DuoCameraFill still fills the
+        // Duo width and only the camera corner is avoided.
         GeometryReader { proxy in
-            let inset: CGFloat = proxy.size.width < 600
-                ? 24 : min(32, proxy.size.width * 0.04)
-            let width = max(0, min(proxy.size.width - inset * 2, 960))
+            let inset: CGFloat = 28
+            let width = max(0, proxy.size.width - inset * 2)
             Group {
                 if fullLyrics {
                     // The lines run the whole height and the title and controls float over them, as in Music
@@ -631,7 +627,7 @@ struct NowPlayingView: View {
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lyricsControls = $0 }
                                 .modifier(AlohaChromeFade(hidden: lyricsAlone))
                         }
-                        .padding(.top, 34).padding(.bottom, 8)
+                        .padding(.top, 56).padding(.bottom, 6)
                     }
                     .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { lyricsInsets = $0 }
                 } else {
@@ -697,12 +693,12 @@ struct NowPlayingView: View {
             let contentHeight = max(0, proxy.size.height - top - 4)
             // Fixed stack under the cover: header (title3
             // title + artist + format badge) and the
-            // compact controls (seek 2+40, status 28,
+            // compact controls (seek 2+42, status 28,
             // transport 64, bottom bar 2+50).
             // With lyrics up the format badge moves under the scrubber (Yingxia d5239f46e): the header
             // loses its badge line, the controls gain the reserved 22pt row.
             let headerHeight: CGFloat = effectivePanel == .lyrics ? 52 : 72
-            let controlsHeight: CGFloat = effectivePanel == .lyrics ? 208 : 186
+            let controlsHeight: CGFloat = effectivePanel == .lyrics ? 210 : 188
             let artworkGap: CGFloat = 8
             let coverSide = max(0, min(controlsWidth,
                 contentHeight - headerHeight - controlsHeight - artworkGap))
@@ -786,7 +782,7 @@ struct NowPlayingView: View {
         // keeps usable height on the short Duo outer
         // landscape; portrait keeps the roomier stack.
         Group {
-            SeekBar(player: player)
+            SeekBar(player: player, timeSpacing: 6)
                 .padding(.top, compact ? 2 : 16)
                 // Jack 2026-12-23: in the standard lyrics
                 // panel the translation button sits above
@@ -1021,34 +1017,30 @@ struct NowPlayingView: View {
 
     // MARK: - Title row
 
-    /// Yingxia's `header`: title + artist on the left, heart
-    /// + "..." menu on the right. Compact (portrait panel
-    /// open): the artwork in an explicit 72x72 frame holds
-    /// the cover's small slot (the minimal header's size),
-    /// heart 22pt, menu glyph 20pt, and 8pt bottom
-    /// padding. Full: heart 24pt, menu glyph 22pt. Title
-    /// `.title3` semibold and artist `.title3` in both,
-    /// as the minimal track-info row.
+    /// Yingxia's `header` (`MusicNowPlayingScreen.swift:389-425`):
+    /// title + artist on the left, heart + "..." menu on
+    /// the right, HStack spacing 14. Compact (portrait
+    /// panel open): the artwork in an explicit 64x64 frame
+    /// holds the cover's small slot, headline/subheadline,
+    /// heart 22pt, menu glyph 20pt, and 14pt bottom
+    /// padding. Full: title3 bold / title3, heart 24pt,
+    /// menu glyph 22pt.
     /// The "..." button is a 40pt circle (white 0.16) in both.
     /// 1.0.26: the small slot is an EMPTY clear frame
     /// holding the matched-geometry source (Yingxia verbatim)
     /// — the artwork overlay lands here while a panel is open.
     private func header(compact: Bool, corner: DuoCornerAvoidance) -> some View {
-        // Spacing 12 (was 14): the menu label is a 44pt hit
-        // frame now (Jack 2026-12-20), circle still 40pt.
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             if compact {
-                // 72pt slot, the minimal header's artwork
-                // size (header(width:artworkSize: 72)).
-                Color.clear.frame(width: 72, height: 72)
+                Color.clear.frame(width: 64, height: 64)
                     .matchedGeometryEffect(id: "cover", in: cover)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.currentTrack?.title ?? "")
-                    .font(.title3.weight(.semibold))
+                    .font(compact ? .headline : .title3.weight(.bold))
                     .lineLimit(1)
                 Text(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist"))
-                    .font(.title3)
+                    .font(compact ? .subheadline : .title3)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 // What the channel is sending (Yingxia 1.8.52,
@@ -1112,7 +1104,7 @@ struct NowPlayingView: View {
         // camera in landscapeContent.
         .padding(.trailing, compact && !sideways && corner.topTrailingInset > 0
                  ? corner.topTrailingInset + 8 : 0)
-        .padding(.bottom, compact ? 8 : 0)
+        .padding(.bottom, compact ? 14 : 0)
     }
 
     /// Build the "..." menu for a skin: Yingxia's `moreMenu`
@@ -2008,6 +2000,10 @@ struct SeekBar: View {
     /// (1.0.35); that was wrong, and every caller now takes
     /// the default.
     var fill: Color = .white
+    /// Bar-to-time spacing: Yingxia's scrubber is 6
+    /// (`MusicPlayerViews.swift:1427`); skins that took
+    /// the tighter 4 keep it unless they ask.
+    var timeSpacing: CGFloat = 4
     @State private var dragging: Double?
     @State private var origin: (fraction: Double, x: CGFloat)?
 
@@ -2015,7 +2011,7 @@ struct SeekBar: View {
         let total = max(player.duration, 0)
         let position = dragging.map { $0 * total } ?? min(player.currentTime, total)
         let fraction = total > 0 ? min(1, max(0, position / total)) : 0
-        VStack(spacing: 4) {
+        VStack(spacing: timeSpacing) {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.22))
