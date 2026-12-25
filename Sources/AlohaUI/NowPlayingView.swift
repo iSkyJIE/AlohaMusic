@@ -2837,6 +2837,12 @@ struct NowPlayingMoreMenu: View, Equatable {
         // for 简约 only; other skins keep the system menu
         // behaviour and their own accessibility label.
         .modifier(AlohaCodaMenuStyle(enabled: isCodaStyle, onDark: labelStyle == .coda))
+        // Jack 2026-12-24: on the glass skin the system menu's
+        // pressed highlight filled the label's rectangular
+        // content shape as a black block while opening and
+        // closing. Plain style draws no highlight fill; the
+        // menu itself is unchanged.
+        .modifier(GlassMenuPlainStyle(enabled: labelStyle == .glass))
         // Yingxia 1.8.52 (`MusicNowPlayingScreen.swift:362-372`):
         // the menu keeps its written order.
         .menuOrder(.fixed)
@@ -2870,7 +2876,11 @@ struct NowPlayingMoreMenu: View, Equatable {
         case .glass:
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 34, height: 34)
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+                // Circular hit shape, not the rectangle whose
+                // pressed fill showed as a black block over
+                // the glass pane (Jack 2026-12-24); the 44pt
+                // tap area stays.
+                .frame(width: 44, height: 44).contentShape(Circle())
         case .studio:
             // Original size (Jack 2026-12-23: enlarged top
             // row too big); whole 44pt frame still answers,
@@ -3625,6 +3635,22 @@ private struct AlohaCodaMenuStyle: ViewModifier {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
                 .accessibilityIdentifier("immersiveMoreMenu")
+        } else {
+            content
+        }
+    }
+}
+
+/// Glass skin only: plain button style so the system menu
+/// draws no pressed-highlight fill behind the "..." label
+/// (Jack 2026-12-24: a black block on tap and on dismiss,
+/// over the clear glass pane). Other skins untouched.
+private struct GlassMenuPlainStyle: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.buttonStyle(.plain)
         } else {
             content
         }
