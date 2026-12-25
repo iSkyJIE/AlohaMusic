@@ -519,6 +519,34 @@ extension View {
     func alohaResolvedColorScheme(settingsStore: PluginSettingsStore) -> some View {
         modifier(AlohaResolvedColorScheme(settingsStore: settingsStore))
     }
+
+    /// No navigation-bar background strip (Jack
+    /// 2026-12-24: every page's top bar, the artist
+    /// page's translucent title strip in his
+    /// screenshot, should go; back button and title
+    /// stay). Coda's recipe verbatim in shape
+    /// (`compatHiddenToolbarBackground`,
+    /// DesignSystem/Theme.swift:229-242):
+    /// `toolbarBackgroundVisibility` is iOS 18+, so
+    /// iOS 17 falls back to `toolbarBackground`.
+    /// Coda scopes it `.automatic` on its FM page
+    /// (Features/Pages/FMView.swift:23); Aloha scopes
+    /// `.navigationBar` so the tab bar keeps its
+    /// ground. This per-page form is the belt on the
+    /// artist pages Jack pointed at; every other
+    /// page is covered by the root probe in
+    /// `AlohaWindowGround` below, because a
+    /// toolbar-background preference only reaches
+    /// the bar from the page currently showing —
+    /// root-applied, it never reaches pushed pages.
+    @ViewBuilder
+    func alohaHiddenNavigationBarBackground() -> some View {
+        if #available(iOS 18.0, *) {
+            toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+        } else {
+            toolbarBackground(.hidden, for: .navigationBar)
+        }
+    }
 }
 
 extension PluginSettingsStore {
@@ -715,6 +743,145 @@ struct AlohaWindowGround: ViewModifier {
         content
             .background { ThemeBackdrop(settings: settingsStore.settings) }
             .background(WindowGroundProbe(palette: settingsStore.settings.themePalette))
+            .background(NavigationBarBackgroundProbe())
+    }
+
+    /// Every navigation bar in the window loses its
+    /// background strip (Jack 2026-12-24), title and
+    /// back button untouched. The mechanism is
+    /// Coda's: style the existing bar through its
+    /// appearances from a probe inside the stack,
+    /// UIKit keeping layout, titles, buttons and
+    /// the back gesture
+    /// (`LegacyPhoneNavigationGlass` /
+    /// `NavigationGlassController.applyAppearance`,
+    /// Features/Shared/AppNavigationBarBackground.swift:285-340,
+    /// applied per stack at Features/Navigation.swift:214,385).
+    /// Coda paints a glass material there and only
+    /// below iOS 26 (`PhoneNavigationGlass`,
+    /// :269-282); Jack asked for no strip at all, so
+    /// every appearance — standard, scroll-edge and
+    /// both compact forms, as Coda sets all four
+    /// (:332-335) — is transparent with a clear
+    /// shadow, on every release. One probe at the
+    /// root (this modifier already sits on the app
+    /// root and the plugin root) walks the window's
+    /// controllers, presented ones included, the
+    /// way `WindowGroundProbe` paints containers;
+    /// each bar's own appearances are saved and
+    /// restored when the root leaves the window, so
+    /// the Gnoix host is never left stripped.
+    private struct NavigationBarBackgroundProbe: UIViewRepresentable {
+        func makeUIView(context: Context) -> ProbeView {
+            let view = ProbeView()
+            view.isUserInteractionEnabled = false
+            view.backgroundColor = .clear
+            return view
+        }
+        func updateUIView(_ view: ProbeView, context: Context) { view.apply() }
+        static func dismantleUIView(_ view: ProbeView, coordinator: ()) { view.restore() }
+
+        final class ProbeView: UIView {
+            private final class Stripped {
+                weak var bar: UINavigationBar?
+                let standard: UINavigationBarAppearance
+                let scrollEdge: UINavigationBarAppearance?
+                let compact: UINavigationBarAppearance?
+                let compactScrollEdge: UINavigationBarAppearance?
+                init(bar: UINavigationBar) {
+                    self.bar = bar
+                    standard = bar.standardAppearance
+                    scrollEdge = bar.scrollEdgeAppearance
+                    compact = bar.compactAppearance
+                    compactScrollEdge = bar.compactScrollEdgeAppearance
+                }
+            }
+
+            private var stripped: [Stripped] = []
+            private var lastSize: CGSize = .zero
+            private var reapplyGeneration = 0
+
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                if window == nil { restore() } else { apply(); scheduleReapply() }
+            }
+
+            override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+                super.traitCollectionDidChange(previousTraitCollection)
+                guard window != nil else { return }
+                apply()
+                scheduleReapply()
+            }
+
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                guard bounds.size != lastSize else { return }
+                lastSize = bounds.size
+                apply()
+                scheduleReapply()
+            }
+
+            func apply() {
+                guard let window, let root = window.rootViewController else { return }
+                var bars: [UINavigationBar] = []
+                collect(root, into: &bars)
+                for bar in bars {
+                    if !stripped.contains(where: { $0.bar === bar }) {
+                        stripped.append(Stripped(bar: bar))
+                    }
+                    let appearance = UINavigationBarAppearance()
+                    appearance.configureWithTransparentBackground()
+                    appearance.shadowColor = .clear
+                    bar.standardAppearance = appearance
+                    bar.scrollEdgeAppearance = appearance
+                    bar.compactAppearance = appearance
+                    bar.compactScrollEdgeAppearance = appearance
+                }
+                stripped.removeAll { $0.bar == nil }
+            }
+
+            /// Stacks mounted after this update (a
+            /// fold's tab-count change, a sheet's own
+            /// stack landing with the presentation)
+            /// are stripped on the next runloop turn
+            /// and again after the turn would have
+            /// finished, as `WindowGroundProbe`
+            /// repaints; a newer schedule supersedes
+            /// the pending one.
+            private func scheduleReapply() {
+                guard window != nil else { return }
+                reapplyGeneration += 1
+                let generation = reapplyGeneration
+                for delay in [0.0, 0.45] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard let self, self.reapplyGeneration == generation else { return }
+                        self.apply()
+                    }
+                }
+            }
+
+            private func collect(_ controller: UIViewController,
+                                 into bars: inout [UINavigationBar]) {
+                if let navigation = controller as? UINavigationController {
+                    bars.append(navigation.navigationBar)
+                }
+                for child in controller.children { collect(child, into: &bars) }
+                if let presented = controller.presentedViewController {
+                    collect(presented, into: &bars)
+                }
+            }
+
+            func restore() {
+                for entry in stripped {
+                    guard let bar = entry.bar else { continue }
+                    bar.standardAppearance = entry.standard
+                    bar.scrollEdgeAppearance = entry.scrollEdge
+                    bar.compactAppearance = entry.compact
+                    bar.compactScrollEdgeAppearance = entry.compactScrollEdge
+                }
+                stripped = []
+            }
+        }
     }
 
     private struct WindowGroundProbe: UIViewRepresentable {

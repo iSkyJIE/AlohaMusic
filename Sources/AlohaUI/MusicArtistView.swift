@@ -177,6 +177,7 @@ struct MusicArtistView: View {
         .tint(accent)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .alohaHiddenNavigationBarBackground()
         .alohaPlayerInset(player: viewModel.player)
         .task { await load() }
     }

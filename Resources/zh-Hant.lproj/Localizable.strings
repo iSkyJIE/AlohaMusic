@@ -1607,6 +1607,8 @@
 "coda.menu.switchPlatformSwitching" = "切換平台（切換中…）";
 "coda.menu.platformMissingAlbum" = "%@（暫無此專輯）";
 "coda.menu.platformMissingArtist" = "%@（暫無此歌手）";
+"coda.menu.platformNotFoundAlbum" = "%@沒有找到這張專輯";
+"coda.menu.platformNotFoundArtist" = "%@沒有找到這位歌手";
 "coda.menu.downloadAll" = "下載全部";
 "coda.menu.stopDownload" = "停止下載";
 "coda.menu.pauseDownload" = "暫停下載";

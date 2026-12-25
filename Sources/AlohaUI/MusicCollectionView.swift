@@ -177,16 +177,24 @@ struct MusicCollectionView: View {
                     playTracks(from: 0, in: displayedTracks)
                 }
             },
+            // Apple Music fullscreen header (Jack 2026-12-24);
+            // motion video pulled by album/playlist title.
+            fullscreenArtwork: true,
+            motionQuery: AlohaCollectionMotionQuery(
+                kind: collection.kind == .album ? .album : .playlist,
+                title: collection.title,
+                artist: collection.subtitle,
+                trackTitle: tracks.first?.title,
+                trackDuration: tracks.first?.durationSeconds),
             // Coda star/checkmark is .primary, no accent
             // tint (PlaylistDetailHero.swift:514,
             // Components.swift:485-499); the header tints
             // the saved checkmark with `accent`.
+            shuffleFavoriteActions: true,
+            canShuffle: !displayedTracks.isEmpty,
+            onShuffle: { playShuffled(displayedTracks) },
             accent: .primary
         ) {
-            Button { playShuffled(displayedTracks) } label: {
-                Label(L.string("collection.shuffle"), menuIcon: "shuffle")
-            }
-            .disabled(displayedTracks.isEmpty)
             if collection.kind == .album,
                let artist = collection.subtitle, !artist.isEmpty {
                 Button { viewModel.artistDestination = artist } label: {

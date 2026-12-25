@@ -7338,6 +7338,7 @@ struct AlohaPluginArtistSectionPage: View {
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .alohaHiddenNavigationBarBackground()
         .alohaPlayerInset(player: viewModel.player)
     }
 
@@ -7469,6 +7470,23 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var leadingDisabled = false
     var onLeading: () -> Void = {}
     var showsActions = true
+    /// Apple Music fullscreen artwork header (Jack
+    /// 2026-12-24): album/playlist detail only; artist,
+    /// downloads, podcast and plain lists keep Coda's
+    /// centred square hero (PlaylistDetailHero.swift:
+    /// 292-388). The search capsule moves below the
+    /// actions so the artwork owns the top.
+    var fullscreenArtwork = false
+    var motionQuery: AlohaCollectionMotionQuery? = nil
+    /// Album/playlist actions (Jack 2026-12-24): shuffle
+    /// left of Play, favourite (star) right of Play, and
+    /// the … menu leaves the row for the native auxiliary
+    /// navigation bar (secondaryAction toolbar). Artist,
+    /// liked, recents, downloads, podcast and plain lists
+    /// keep Coda's star / play / … row.
+    var shuffleFavoriteActions = false
+    var canShuffle = true
+    var onShuffle: () -> Void = {}
     let accent: Color
     @ViewBuilder var more: () -> More
     @State private var pageWidth: CGFloat = 393
@@ -7477,16 +7495,34 @@ struct AlohaCodaCollectionHeader<More: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let filter {
+            if let filter, !fullscreenArtwork {
                 searchBar(filter)
                     .disabled(searchDisabled)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
             hero
+            if let filter, fullscreenArtwork {
+                searchBar(filter)
+                    .disabled(searchDisabled)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 16)
+            }
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        .toolbar {
+            if shuffleFavoriteActions {
+                ToolbarItem(placement: .secondaryAction) {
+                    Menu {
+                        more()
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .accessibilityLabel(L.string("coda.moreActions"))
+                }
+            }
+        }
     }
 
     /// PlaylistSearchBar (PlaylistDetailHero.swift:208-239).
@@ -7519,6 +7555,10 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     private var hero: some View {
         let size = min(pageWidth * 0.68, 300)
         return VStack(spacing: 0) {
+            if fullscreenArtwork {
+                AlohaFullscreenCollectionArtwork(
+                    coverURL: coverURL, query: motionQuery, width: pageWidth)
+            } else {
             Group {
                 if let artwork {
                     artwork
@@ -7534,6 +7574,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
             .accessibilityHidden(true)
+            }
 
             Text(AlohaContentText.display(title))
                 .font(.title2.bold())
@@ -7582,7 +7623,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 20)
+        .padding(.top, fullscreenArtwork ? 0 : 20)
     }
 
     private var artworkPlaceholder: some View {
@@ -7598,77 +7639,106 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             .foregroundStyle(.secondary)
     }
 
-    private var actionRow: some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            if let isSaved {
-                Button { onToggleSaved() } label: {
-                    Group {
-                        if isSaved {
-                            Image(systemName: "checkmark")
-                        } else {
-                            IconStyle.image("CollectionStar")
-                                .renderingMode(.template)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 24, height: 24)
-                        }
+    @ViewBuilder private var starButton: some View {
+        if let isSaved {
+            Button { onToggleSaved() } label: {
+                Group {
+                    if isSaved {
+                        Image(systemName: "checkmark")
+                    } else {
+                        IconStyle.image("CollectionStar")
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 24, height: 24)
                     }
+                }
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(isSaved ? accent : Color.primary)
+                .frame(width: 56, height: 56)
+                .glassSurface(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSave)
+            .opacity(canSave ? 1 : 0.4)
+            .accessibilityLabel(saveAccessibilityLabel ?? L.string(isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist"))
+        }
+    }
+
+    @ViewBuilder private var leadingButton: some View {
+        if let leadingIcon {
+            Button { onLeading() } label: {
+                Image(systemName: leadingIcon)
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(isSaved ? accent : Color.primary)
                     .frame(width: 56, height: 56)
                     .glassSurface(.regular.interactive(), in: Circle())
                     .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSave)
-                .opacity(canSave ? 1 : 0.4)
-                .accessibilityLabel(saveAccessibilityLabel ?? L.string(isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist"))
-            }
-
-            if let leadingIcon {
-                Button { onLeading() } label: {
-                    Image(systemName: leadingIcon)
-                        .font(.title2.weight(.semibold))
-                        .frame(width: 56, height: 56)
-                        .glassSurface(.regular.interactive(), in: Circle())
-                        .contentShape(Circle())
-                        .overlay(alignment: .topTrailing) {
-                            // DownloadTasksButton badge
-                            // (TrackListScrollView.swift:686-699):
-                            // caption semibold monospacedDigit
-                            // white, min 18, accent capsule,
-                            // offset (2,-2), 99+ cap.
-                            if leadingBadge > 0 {
-                                Text(leadingBadge > 99 ? "99+" : "\(leadingBadge)")
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .frame(minWidth: 18, minHeight: 18)
-                                    .background(leadingBadgeColor, in: Capsule())
-                                    .offset(x: 2, y: -2)
-                            }
+                    .overlay(alignment: .topTrailing) {
+                        // DownloadTasksButton badge
+                        // (TrackListScrollView.swift:686-699):
+                        // caption semibold monospacedDigit
+                        // white, min 18, accent capsule,
+                        // offset (2,-2), 99+ cap.
+                        if leadingBadge > 0 {
+                            Text(leadingBadge > 99 ? "99+" : "\(leadingBadge)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .frame(minWidth: 18, minHeight: 18)
+                                .background(leadingBadgeColor, in: Capsule())
+                                .offset(x: 2, y: -2)
                         }
-                }
-                .buttonStyle(.plain)
-                .disabled(leadingDisabled)
-                .opacity(leadingDisabled ? 0.4 : 1)
-                .accessibilityLabel(leadingAccessibilityLabel ?? "")
-                .accessibilityIdentifier(leadingIcon == "shuffle" ? "shuffle-play" : "download-tasks")
-            }
-
-            Button { onPlay() } label: {
-                Label(L.string(showsPause ? "player.pause" : "player.play"),
-                      systemImage: showsPause ? "pause.fill" : "play.fill")
-                    .font(.headline)
-                    .frame(minWidth: 116, maxWidth: .infinity)
-                    .frame(height: 56)
-                    .foregroundStyle(colorScheme == .dark ? .black : .white)
-                    .background(colorScheme == .dark ? Color.white : Color.black, in: Capsule())
+                    }
             }
             .buttonStyle(.plain)
-            .disabled(!canPlay)
-            .opacity(canPlay ? 1 : 0.4)
+            .disabled(leadingDisabled)
+            .opacity(leadingDisabled ? 0.4 : 1)
+            .accessibilityLabel(leadingAccessibilityLabel ?? "")
+            .accessibilityIdentifier(leadingIcon == "shuffle" ? "shuffle-play" : "download-tasks")
+        }
+    }
 
+    private var playButton: some View {
+        Button { onPlay() } label: {
+            Label(L.string(showsPause ? "player.pause" : "player.play"),
+                  systemImage: showsPause ? "pause.fill" : "play.fill")
+                .font(.headline)
+                .frame(minWidth: 116, maxWidth: .infinity)
+                .frame(height: 56)
+                .foregroundStyle(colorScheme == .dark ? .black : .white)
+                .background(colorScheme == .dark ? Color.white : Color.black, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canPlay)
+        .opacity(canPlay ? 1 : 0.4)
+    }
+
+    private var shuffleButton: some View {
+        Button { onShuffle() } label: {
+            Image(systemName: "shuffle")
+                .font(.title2.weight(.semibold))
+                .frame(width: 56, height: 56)
+                .glassSurface(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canShuffle)
+        .opacity(canShuffle ? 1 : 0.4)
+        .accessibilityLabel(L.string("collection.shuffle"))
+        .accessibilityIdentifier("shuffle-play")
+    }
+
+    private var actionRow: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            if shuffleFavoriteActions {
+                shuffleButton
+                playButton
+                starButton
+            } else {
+                starButton
+                leadingButton
+                playButton
             Menu {
                 more()
             } label: {
@@ -7680,6 +7750,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                     .contentShape(Circle())
             }
             .accessibilityLabel(L.string("coda.moreActions"))
+            }
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
@@ -7756,6 +7827,12 @@ private struct AlohaPluginSongListPage: View {
     @State private var artistMissing: Set<String> = []
     @State private var artistLookupIdentity: String?
     @State private var artistSwitching: String?
+    /// Coda ReplaceableDestination (PlatformPageSwitching
+    /// .swift:16-27): a successful 切换平台 shows the same
+    /// page on the other platform in place of this one,
+    /// without a new history entry — back returns to the
+    /// page before this artist/album, not to this platform.
+    @State private var switchedRoute: AlohaBrowseRoute?
     @State private var saving = false
     @State private var renaming = false
     @State private var deleting = false
@@ -7864,6 +7941,15 @@ private struct AlohaPluginSongListPage: View {
     private var classicDetail: Bool { !immersive && (album != nil || playlist != nil) }
 
     var body: some View {
+        if let switchedRoute {
+            AlohaBrowseDestination(route: switchedRoute, viewModel: viewModel)
+                .id(switchedRoute)
+        } else {
+            pageBody
+        }
+    }
+
+    private var pageBody: some View {
         Group {
             if classicDetail {
                 classicPage
@@ -7936,6 +8022,17 @@ private struct AlohaPluginSongListPage: View {
         .tint(highlight)
         .navigationTitle(AlohaContentText.display(title))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // Album/playlist … menu in the native auxiliary
+            // navigation bar (Jack 2026-12-24); artist and
+            // plain lists keep it in the action row, and
+            // the classic page keeps Yingxia's own buttons.
+            if immersive, album != nil || playlist != nil {
+                ToolbarItem(placement: .secondaryAction) {
+                    moreMenu
+                }
+            }
+        }
         .alohaPlayerInset(player: viewModel.player)
         .alohaPhoneCoverFlow(
             title: title,
@@ -8164,15 +8261,42 @@ private struct AlohaPluginSongListPage: View {
     /// PlaylistHeader phone (PlaylistDetailHero.swift:
     /// 44-62): search capsule inset 20 / top small=8, hero
     /// below; the header pulls rows up by small=8.
+    ///
+    /// Apple Music fullscreen header on album/playlist
+    /// detail (Jack 2026-12-24); artist and plain lists
+    /// keep Coda's square hero. This page is the 沉浸
+    /// form — 经典 album/playlist is classicPage.
+    private var fullscreenHeader: Bool { album != nil || playlist != nil }
+
+    private var motionQuery: AlohaCollectionMotionQuery? {
+        if let album {
+            return AlohaCollectionMotionQuery(
+                kind: .album, title: album.title, artist: album.artistName,
+                trackTitle: songs.first?.title,
+                trackDuration: songs.first.map { $0.duration > 0 ? $0.duration : nil } ?? nil)
+        }
+        if let playlist {
+            return AlohaCollectionMotionQuery(
+                kind: .playlist, title: playlist.title, artist: subtitle)
+        }
+        return nil
+    }
+
     private var header: some View {
         VStack(spacing: 0) {
-            if artist == nil {
+            if artist == nil, !fullscreenHeader {
                 searchBar
                     .disabled(isLoading)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
             hero
+            if artist == nil, fullscreenHeader {
+                searchBar
+                    .disabled(isLoading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 16)
+            }
         }
     }
 
@@ -8215,6 +8339,10 @@ private struct AlohaPluginSongListPage: View {
     private var hero: some View {
         let size = min(pageWidth * 0.68, 300)
         return VStack(spacing: 0) {
+                if fullscreenHeader {
+                    AlohaFullscreenCollectionArtwork(
+                        coverURL: coverURL, query: motionQuery, width: pageWidth)
+                } else {
                 Group {
                     if let coverURL {
                         CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
@@ -8229,6 +8357,7 @@ private struct AlohaPluginSongListPage: View {
                                             style: .continuous))
                 .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
                 .accessibilityHidden(true)
+                }
 
                 Text(AlohaContentText.display(title))
                     .font(.title2.bold())
@@ -8271,7 +8400,7 @@ private struct AlohaPluginSongListPage: View {
                 .padding(.top, 16)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 20)
+        .padding(.top, fullscreenHeader ? 0 : 20)
     }
 
     /// Page width for the hero artwork (PlaylistDetailHero
@@ -8436,74 +8565,105 @@ private struct AlohaPluginSongListPage: View {
     }
 
     /// PlaylistPrimaryActions (PlaylistDetailHero.swift:
-    /// 436-517): star 56 glass circle, play capsule
-    /// minWidth 116 / height 56 black-white, … 56 glass
-    /// circle (PlaylistMoreLabel :520-540, title2 semibold
-    /// ellipsis + contentShape), spacing control=12,
-    /// row maxWidth 328, horizontal inset 20.
-    private var actionRow: some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            if playlist != nil || album != nil || artist != nil {
-                Button { toggleSaved() } label: {
-                    // CollectionStarIcon (Components.swift:
-                    // 485-499): checkmark when selected, else
-                    // the CollectionStar asset at 24; loaded
-                    // from the owning bundle (KubaiIcons.swift:
-                    // 79-86) so the plugin framework renders.
-                    Group {
-                        if isSaved {
-                            Image(systemName: "checkmark")
-                        } else {
-                            IconStyle.image("CollectionStar")
-                                .renderingMode(.template)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 24, height: 24)
-                        }
+    /// 436-517) sizes: 56 glass circles, play capsule
+    /// minWidth 116 / height 56 black-white, spacing
+    /// control=12, row maxWidth 328, inset 20. Album /
+    /// playlist order is Jack's (2026-12-24): shuffle
+    /// left, favourite right, … in the auxiliary bar.
+    /// Artist / plain lists keep Coda's star / play / ….
+    @ViewBuilder private var starButton: some View {
+        if playlist != nil || album != nil || artist != nil {
+            Button { toggleSaved() } label: {
+                // CollectionStarIcon (Components.swift:
+                // 485-499): checkmark when selected, else
+                // the CollectionStar asset at 24; loaded
+                // from the owning bundle (KubaiIcons.swift:
+                // 79-86) so the plugin framework renders.
+                Group {
+                    if isSaved {
+                        Image(systemName: "checkmark")
+                    } else {
+                        IconStyle.image("CollectionStar")
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 24, height: 24)
                     }
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(isSaved ? accent : Color.primary)
-                        .frame(width: 56, height: 56)
-                        .glassSurface(.regular.interactive(), in: Circle())
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                // Disabled is disabled only — Coda dims
-                // nothing here (PlaylistDetailHero.swift:
-                // 477); the star stays full-strength on
-                // own / chart / signed-out pages.
-                .disabled(!canSave || saving)
-                .accessibilityLabel(L.string(
-                    artist != nil
-                        ? (isSaved ? "coda.unfollowArtist" : "coda.followArtist")
-                        : album != nil
-                        ? (isSaved ? "coda.unfavoriteAlbum" : "coda.favoriteAlbum")
-                        : (isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist")))
-                .accessibilityIdentifier(
-                    artist != nil ? "artistFollow"
-                        : album != nil ? "albumSubscribe" : "playlistSubscribe")
-            }
-
-            Button {
-                if isThisListQueue {
-                    viewModel.player.togglePlayPause()
-                } else {
-                    alohaPlayPluginSongs(displayed, at: 0, title: title, viewModel: viewModel)
-                }
-            } label: {
-                Label(L.string(showsPause ? "player.pause" : "player.play"),
-                      systemImage: showsPause ? "pause.fill" : "play.fill")
-                    .font(.headline)
-                    .frame(minWidth: 116, maxWidth: .infinity)
-                    .frame(height: 56)
-                    .foregroundStyle(colorScheme == .dark ? .black : .white)
-                    .background(colorScheme == .dark ? Color.white : Color.black, in: Capsule())
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(isSaved ? accent : Color.primary)
+                    .frame(width: 56, height: 56)
+                    .glassSurface(.regular.interactive(), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .disabled(displayed.isEmpty)
-            .opacity(displayed.isEmpty ? 0.4 : 1)
+            // Disabled is disabled only — Coda dims
+            // nothing here (PlaylistDetailHero.swift:
+            // 477); the star stays full-strength on
+            // own / chart / signed-out pages.
+            .disabled(!canSave || saving)
+            .accessibilityLabel(L.string(
+                artist != nil
+                    ? (isSaved ? "coda.unfollowArtist" : "coda.followArtist")
+                    : album != nil
+                    ? (isSaved ? "coda.unfavoriteAlbum" : "coda.favoriteAlbum")
+                    : (isSaved ? "coda.unfavoritePlaylist" : "coda.favoritePlaylist")))
+            .accessibilityIdentifier(
+                artist != nil ? "artistFollow"
+                    : album != nil ? "albumSubscribe" : "playlistSubscribe")
+        }
+    }
 
-            moreMenu
+    private var playButton: some View {
+        Button {
+            if isThisListQueue {
+                viewModel.player.togglePlayPause()
+            } else {
+                alohaPlayPluginSongs(displayed, at: 0, title: title, viewModel: viewModel)
+            }
+        } label: {
+            Label(L.string(showsPause ? "player.pause" : "player.play"),
+                  systemImage: showsPause ? "pause.fill" : "play.fill")
+                .font(.headline)
+                .frame(minWidth: 116, maxWidth: .infinity)
+                .frame(height: 56)
+                .foregroundStyle(colorScheme == .dark ? .black : .white)
+                .background(colorScheme == .dark ? Color.white : Color.black, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(displayed.isEmpty)
+        .opacity(displayed.isEmpty ? 0.4 : 1)
+    }
+
+    private var shuffleButton: some View {
+        Button {
+            alohaPlayPluginSongs(displayed.shuffled(), at: 0,
+                                 title: title, viewModel: viewModel)
+        } label: {
+            Image(systemName: "shuffle")
+                .font(.title2.weight(.semibold))
+                .frame(width: 56, height: 56)
+                .glassSurface(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(displayed.isEmpty)
+        .opacity(displayed.isEmpty ? 0.4 : 1)
+        .accessibilityLabel(L.string("collection.shuffle"))
+        .accessibilityIdentifier("shuffle-play")
+    }
+
+    private var actionRow: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            if album != nil || playlist != nil {
+                shuffleButton
+                playButton
+                starButton
+            } else {
+                starButton
+                playButton
+                moreMenu
+            }
         }
         // Coda PlaylistPrimaryActions puts .buttonStyle(.plain)
         // on the whole row (PlaylistDetailHero.swift:512); without
@@ -8533,15 +8693,6 @@ private struct AlohaPluginSongListPage: View {
 
     private var moreMenu: some View {
         Menu {
-            if album != nil || playlist != nil {
-                Button {
-                    alohaPlayPluginSongs(displayed.shuffled(), at: 0,
-                                         title: title, viewModel: viewModel)
-                } label: {
-                    Label(L.string("collection.shuffle"), menuIcon: "shuffle")
-                }
-                .disabled(displayed.isEmpty)
-            }
             if let album, let artistID = album.artistID, !artistID.isEmpty, let platform {
                 NavigationLink(value: AlohaBrowseRoute.artist(
                     AlohaPluginArtist(id: artistID, name: album.artistName,
@@ -8603,12 +8754,17 @@ private struct AlohaPluginSongListPage: View {
             }
             downloadMenuItems
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.title2.weight(.semibold))
-                .frame(width: 56, height: 56)
-                .glassSurface(.regular.interactive(), in: Circle())
-                .clipShape(Circle())
-                .contentShape(Circle())
+            if album != nil || playlist != nil {
+                // Native auxiliary-bar form (Jack 2026-12-24).
+                Image(systemName: "ellipsis")
+            } else {
+                Image(systemName: "ellipsis")
+                    .font(.title2.weight(.semibold))
+                    .frame(width: 56, height: 56)
+                    .glassSurface(.regular.interactive(), in: Circle())
+                    .clipShape(Circle())
+                    .contentShape(Circle())
+            }
         }
         .accessibilityLabel(L.string("coda.moreActions"))
     }
@@ -8719,11 +8875,6 @@ private struct AlohaPluginSongListPage: View {
                         Button {} label: {
                             Label(other.descriptor.name, menuIcon: "checkmark")
                         }
-                    } else if let match = platformMatches[other.provider] {
-                        NavigationLink(value: AlohaBrowseRoute.album(
-                            match, provider: other.provider, current: current)) {
-                            Text(other.descriptor.name)
-                        }
                     } else if platformMissing.contains(other.provider) {
                         Button {} label: {
                             Text(String(format: L.string("coda.menu.platformMissingAlbum"),
@@ -8731,8 +8882,15 @@ private struct AlohaPluginSongListPage: View {
                         }
                         .disabled(true)
                     } else {
+                        // Coda's row is a Button calling open()
+                        // (PlatformPageSwitching.swift:42-50,
+                        // :63-68), never a NavigationLink: a
+                        // link inside the … menu's submenu does
+                        // not navigate, and a lookup-only tap
+                        // left Jack on the same page with no
+                        // sign anything happened (2026-12-24).
                         Button {
-                            Task { await lookupPlatform(other, retry: true) }
+                            openAlbumPlatform(other)
                         } label: {
                             Text(other.descriptor.name)
                         }
@@ -8747,6 +8905,34 @@ private struct AlohaPluginSongListPage: View {
             }
             .disabled(platformSwitching != nil)
             .accessibilityIdentifier("pagePlatformMenu")
+        }
+    }
+
+    /// open() (PlatformPageSwitching.swift:63-68) over
+    /// switchPage (PlatformPages.swift:119-134): a cached
+    /// match replaces the page at once; otherwise the
+    /// lookup runs with the 切换中… state and its result
+    /// replaces the page, or toasts why there is none —
+    /// 「X没有找到这张专辑」 when the platform answered
+    /// without it, the error itself when it threw
+    /// (lookupPlatform's retry toast).
+    private func openAlbumPlatform(_ other: AlohaScriptPlatform) {
+        guard platformSwitching == nil else { return }
+        if let match = platformMatches[other.provider] {
+            switchedRoute = .album(match, provider: other.provider,
+                                   current: current)
+            return
+        }
+        Task {
+            await lookupPlatform(other, retry: true)
+            if let match = platformMatches[other.provider] {
+                switchedRoute = .album(match, provider: other.provider,
+                                       current: current)
+            } else if platformMissing.contains(other.provider) {
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.menu.platformNotFoundAlbum"),
+                    other.descriptor.name))
+            }
         }
     }
 
@@ -8906,11 +9092,6 @@ private struct AlohaPluginSongListPage: View {
                         Button {} label: {
                             Label(other.descriptor.name, menuIcon: "checkmark")
                         }
-                    } else if let match = artistMatches[other.provider] {
-                        NavigationLink(value: AlohaBrowseRoute.artist(
-                            match, provider: other.provider)) {
-                            Text(other.descriptor.name)
-                        }
                     } else if artistMissing.contains(other.provider) {
                         Button {} label: {
                             Text(String(format: L.string("coda.menu.platformMissingArtist"),
@@ -8918,8 +9099,13 @@ private struct AlohaPluginSongListPage: View {
                         }
                         .disabled(true)
                     } else {
+                        // Button + open(), as the album menu
+                        // above (PlatformPageSwitching.swift
+                        // :42-50, :63-68): Jack's tap on Apple
+                        // Music from the QQ artist page did
+                        // nothing (2026-12-24).
                         Button {
-                            Task { await lookupArtistPlatform(other, retry: true) }
+                            openArtistPlatform(other)
                         } label: {
                             Text(other.descriptor.name)
                         }
@@ -8934,6 +9120,28 @@ private struct AlohaPluginSongListPage: View {
             }
             .disabled(artistSwitching != nil)
             .accessibilityIdentifier("artistPlatformMenu")
+        }
+    }
+
+    /// open() for the artist page, same shape as
+    /// openAlbumPlatform: cached match replaces at once,
+    /// otherwise lookup then replace, or toast
+    /// 「X没有找到这位歌手」 (PlatformPages.swift:126-129).
+    private func openArtistPlatform(_ other: AlohaScriptPlatform) {
+        guard artistSwitching == nil else { return }
+        if let match = artistMatches[other.provider] {
+            switchedRoute = .artist(match, provider: other.provider)
+            return
+        }
+        Task {
+            await lookupArtistPlatform(other, retry: true)
+            if let match = artistMatches[other.provider] {
+                switchedRoute = .artist(match, provider: other.provider)
+            } else if artistMissing.contains(other.provider) {
+                AlohaPluginToastCenter.shared.show(String(
+                    format: L.string("coda.menu.platformNotFoundArtist"),
+                    other.descriptor.name))
+            }
         }
     }
 
@@ -8969,21 +9177,33 @@ private struct AlohaPluginSongListPage: View {
             || artistMissing.contains(other.provider) { return }
         if retry { artistSwitching = other.provider }
         defer { if artistSwitching == other.provider { artistSwitching = nil } }
-        let found: [AlohaPluginArtist]
-        do {
-            found = try await other.searchArtists(keyword: artist.name, limit: 20)
-        } catch {
-            if retry {
-                AlohaPluginToastCenter.shared.show(error.localizedDescription)
-            }
-            return
-        }
         let names = Set(([artist.name] + artist.alias).map {
             MusicMatching.normalize($0)
         }.filter { !$0.isEmpty })
-        let match = found.first {
-            names.contains(MusicMatching.normalize($0.name))
-                || $0.alias.contains { names.contains(MusicMatching.normalize($0)) }
+        // Keywords tried in order (PlatformPage.artist,
+        // PlatformPages.swift:25-28): the name, then the
+        // name without a parenthetical suffix.
+        let plain = artist.name.replacingOccurrences(
+            of: #"\s*[(（\[【].*$"#, with: "",
+            options: .regularExpression)
+        let keywords = plain.isEmpty || plain == artist.name
+            ? [artist.name] : [artist.name, plain]
+        var match: AlohaPluginArtist?
+        for keyword in keywords {
+            let found: [AlohaPluginArtist]
+            do {
+                found = try await other.searchArtists(keyword: keyword, limit: 20)
+            } catch {
+                if retry {
+                    AlohaPluginToastCenter.shared.show(error.localizedDescription)
+                }
+                return
+            }
+            match = found.first {
+                names.contains(MusicMatching.normalize($0.name))
+                    || $0.alias.contains { names.contains(MusicMatching.normalize($0)) }
+            }
+            if match != nil { break }
         }
         guard artistLookupIdentity == identity else { return }
         if let match {

@@ -63,6 +63,11 @@ struct AlohaApp: App {
                 AlohaMainNavigation(viewModel: model.viewModel, model: model)
                 NowPlayingPresenter(player: model.viewModel.player, viewModel: model.viewModel)
             }
+            // Pages keep their scroll place across a
+            // background return (batchCQ, Coda
+            // ScenePreservingScrollView mechanism;
+            // AlohaCoverFlow.swift).
+            .background { AlohaSceneScrollGuardProbe() }
             // Window ground = theme canvas, so rotation
             // never exposes system white (AlohaWindowGround).
             .modifier(AlohaWindowGround(settingsStore: model.settingsStore))

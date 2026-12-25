@@ -1607,6 +1607,8 @@
 "coda.menu.switchPlatformSwitching" = "プラットフォームを切り替え（切り替え中…）";
 "coda.menu.platformMissingAlbum" = "%@（このアルバムはありません）";
 "coda.menu.platformMissingArtist" = "%@（このアーティストはいません）";
+"coda.menu.platformNotFoundAlbum" = "%@でこのアルバムが見つかりませんでした";
+"coda.menu.platformNotFoundArtist" = "%@でこのアーティストが見つかりませんでした";
 "coda.menu.downloadAll" = "すべてダウンロード";
 "coda.menu.stopDownload" = "ダウンロードを停止";
 "coda.menu.pauseDownload" = "ダウンロードを一時停止";

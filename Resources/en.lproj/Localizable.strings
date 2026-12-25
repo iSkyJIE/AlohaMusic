@@ -1634,6 +1634,8 @@
 "coda.menu.switchPlatformSwitching" = "Switch Platform (Switching…)";
 "coda.menu.platformMissingAlbum" = "%@ (Album Not Available)";
 "coda.menu.platformMissingArtist" = "%@ (no such artist)";
+"coda.menu.platformNotFoundAlbum" = "%@ could not find this album";
+"coda.menu.platformNotFoundArtist" = "%@ could not find this artist";
 "coda.menu.downloadAll" = "Download All";
 "coda.menu.stopDownload" = "Stop Download";
 "coda.menu.pauseDownload" = "Pause Download";

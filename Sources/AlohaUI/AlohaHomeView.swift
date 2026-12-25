@@ -5522,14 +5522,13 @@ struct TrackListView: View {
                         playShown(first)
                     }
                 },
+                shuffleFavoriteActions: true,
+                canShuffle: !orderedTracks.isEmpty,
+                onShuffle: { playShuffledShown() },
                 // Coda checkmark is .primary, no accent
                 // tint (PlaylistDetailHero.swift:514).
                 accent: .primary
             ) {
-                Button { playShuffledShown() } label: {
-                    Label(L.string("collection.shuffle"), menuIcon: "shuffle")
-                }
-                .disabled(orderedTracks.isEmpty)
                 Button(L.string("coda.renamePlaylist")) {
                     viewModel.playlistPrompt =
                         MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))

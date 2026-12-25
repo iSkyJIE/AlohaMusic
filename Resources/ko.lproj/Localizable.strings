@@ -1607,6 +1607,8 @@
 "coda.menu.switchPlatformSwitching" = "플랫폼 전환(전환 중…)";
 "coda.menu.platformMissingAlbum" = "%@(이 앨범 없음)";
 "coda.menu.platformMissingArtist" = "%@ (해당 아티스트 없음)";
+"coda.menu.platformNotFoundAlbum" = "%@에서 이 앨범을 찾지 못했습니다";
+"coda.menu.platformNotFoundArtist" = "%@에서 이 아티스트를 찾지 못했습니다";
 "coda.menu.downloadAll" = "모두 다운로드";
 "coda.menu.stopDownload" = "다운로드 중지";
 "coda.menu.pauseDownload" = "다운로드 일시 정지";

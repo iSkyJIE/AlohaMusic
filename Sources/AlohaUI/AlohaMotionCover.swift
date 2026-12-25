@@ -110,6 +110,57 @@ enum AppleMusicPage {
                      squareVideo: video(header["videoArtwork"], "motionDetailSquare"))
     }
 
+    struct PlaylistHit: Equatable, Sendable {
+        let title: String
+        /// Path below the storefront, e.g. playlist/kpopwrld/pl.xxx.
+        let path: String
+    }
+
+    /// Editorial playlists in search results (kind "playlist");
+    /// the descriptor URL carries the canonical slug + pl. id.
+    static func playlists(_ html: String) -> [PlaylistHit]? {
+        guard let sections = sections(in: html) else { return nil }
+        var hits: [PlaylistHit] = [], seen = Set<String>()
+        for item in sections.flatMap(items) {
+            // Not descriptor(_:): a playlist's identifiers may
+            // carry no storeAdamID, only the canonical URL.
+            guard let value = item["contentDescriptor"] as? Object,
+                  value["kind"] as? String == "playlist",
+                  let title = item["title"] as? String, !title.isEmpty,
+                  let parts = URLComponents(string: value["url"] as? String ?? ""),
+                  parts.path.contains("/playlist/") else { continue }
+            let path = parts.path.split(separator: "/").dropFirst().joined(separator: "/")
+            if seen.insert(path).inserted { hits.append(.init(title: title, path: path)) }
+        }
+        return hits
+    }
+
+    /// The motion artwork on a playlist page: the header item
+    /// carries the same tallVideoArtwork / videoArtwork crops
+    /// as an album header (album(_:) above). Title-matched
+    /// items win; a header section's video item is accepted
+    /// when its title is not the playlist's (logo lockups).
+    static func playlistVideo(_ html: String, title: String)
+        -> (matched: Bool, video: URL?) {
+        guard let sections = sections(in: html) else { return (false, nil) }
+        let wanted = AlohaMotionCoverMatcher.normalized(title)
+        var headerVideo: URL?
+        for section in sections {
+            let isHeader = (section["id"] as? String)?.contains("header") == true
+            for item in items(section) {
+                let found = video(item["tallVideoArtwork"], "motionDetailTall")
+                    ?? video(item["videoArtwork"], "motionDetailSquare")
+                let itemTitle = item["title"] as? String ?? ""
+                if AlohaMotionCoverMatcher.normalized(itemTitle) == wanted {
+                    if let found { return (true, found) }
+                    if isHeader { return (true, nil) }
+                }
+                if isHeader, headerVideo == nil { headerVideo = found }
+            }
+        }
+        return (headerVideo != nil, headerVideo)
+    }
+
     private static func video(_ artwork: Any?, _ key: String) -> URL? {
         let crops = (artwork as? Object)?["dictionary"] as? Object
         guard let address = (crops?[key] as? Object)?["video"] as? String,
@@ -276,6 +327,73 @@ final class AlohaMotionCoverStore {
         defer { inflight[k] = nil }
         return await task.value
     }
+    /// Detail-header motion artwork (Jack 2026-12-24, Apple
+    /// Music fullscreen header): an album reuses the track
+    /// matcher with its first song; a playlist is searched by
+    /// title on Apple Music's public pages and its header
+    /// video pulled the same way. No match / no video is a
+    /// remembered negative, exactly like a track's.
+    func video(for query: AlohaCollectionMotionQuery) async -> URL? {
+        switch query.kind {
+        case .album:
+            guard let artist = query.artist, !artist.isEmpty,
+                  let trackTitle = query.trackTitle, !trackTitle.isEmpty
+            else { return nil }
+            return await video(for: PlaylistTrack(
+                videoId: "", title: trackTitle, artist: artist,
+                durationSeconds: query.trackDuration, album: query.title))
+        case .playlist:
+            let key = "playlist|\(AlohaMotionCoverMatcher.normalized(query.title))"
+            guard key.count > 9 else { return nil }
+            if let f = entries[key]?.file {
+                let u = directory.appendingPathComponent(f)
+                if FileManager.default.fileExists(atPath: u.path) { return u }
+            }
+            if let e = entries[key], e.file == nil,
+               Date().timeIntervalSince(e.checkedAt) < (e.matched ? 7 * 86_400 : 86_400) {
+                return nil
+            }
+            if let task = inflight[key] { return await task.value }
+            let task = Task<URL?, Never> { [weak self] in
+                await self?.loadPlaylist(query, key: key)
+            }
+            inflight[key] = task
+            defer { inflight[key] = nil }
+            return await task.value
+        }
+    }
+
+    private func loadPlaylist(_ query: AlohaCollectionMotionQuery,
+                              key: String) async -> URL? {
+        do {
+            let wanted = AlohaMotionCoverMatcher.normalized(query.title)
+            let hits = AppleMusicPage.playlists(
+                try await page("search",
+                               query: [URLQueryItem(name: "term", value: query.title)]))?
+                .filter { AlohaMotionCoverMatcher.normalized($0.title) == wanted } ?? []
+            var matched = false
+            for hit in hits.prefix(4) {
+                try Task.checkCancellation()
+                let found = AppleMusicPage.playlistVideo(
+                    try await page(hit.path), title: query.title)
+                matched = matched || found.matched
+                guard let playlist = found.video else { continue }
+                let slug = AlohaMotionCoverMatcher.normalized(query.title)
+                let name = "playlist-\(slug.isEmpty ? "list" : slug).mp4"
+                let dest = directory.appendingPathComponent(name)
+                if !FileManager.default.fileExists(atPath: dest.path) {
+                    try await download(playlist, to: dest)
+                }
+                entries[key] = Entry(file: name, matched: true, checkedAt: Date())
+                save()
+                return dest
+            }
+            entries[key] = Entry(file: nil, matched: matched, checkedAt: Date())
+            save()
+            return nil
+        } catch { return nil }
+    }
+
     private func load(_ t: PlaylistTrack, key: String) async -> URL? {
         do {
             let outcome = try await AlohaMotionCoverMatcher.find(t,
@@ -511,5 +629,113 @@ final class AlohaLoopingVideoView: UIView {
     func stop() {
         looper?.disableLooping(); player.pause(); player.removeAllItems()
         (layer as? AVPlayerLayer)?.player = nil
+    }
+}
+
+/// What a detail header asks the motion store for: the
+/// collection's own title, its artist/creator, and (album)
+/// a representative song the matcher can verify on the
+/// Apple Music album page.
+struct AlohaCollectionMotionQuery: Equatable {
+    enum Kind: Equatable { case album, playlist }
+    let kind: Kind
+    let title: String
+    var artist: String? = nil
+    var trackTitle: String? = nil
+    var trackDuration: TimeInterval? = nil
+}
+
+/// Apple Music-style fullscreen collection header artwork
+/// (Jack 2026-12-24 video: KPOPWRLD editorial playlist):
+/// full-bleed cover across the top, the pulled motion video
+/// looping over the still when the source has one, title /
+/// actions below (the Coda hero text stays the caller's,
+/// PlaylistDetailHero.swift:292-358). Scrolling up
+/// parallax-shrinks and fades the artwork under the bars;
+/// pulling down stretches it. Static cover is the poster
+/// and the no-video form, so the header never waits blank.
+struct AlohaFullscreenCollectionArtwork: View {
+    let coverURL: URL?
+    let query: AlohaCollectionMotionQuery?
+    let width: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var videoURL: URL?
+    @State private var videoReady = false
+    @State private var restY: CGFloat?
+    @State private var minY: CGFloat = 0
+
+    private var height: CGFloat {
+        // Portrait: about a square of the page width (Apple's
+        // tall cut cropped), capped so title + actions still
+        // peek on Duo outer; compact height (landscape phone)
+        // keeps the header a band, not the whole screen.
+        verticalSizeClass == .compact
+            ? min(width * 0.42, 300)
+            : min(max(width * 0.98, 300), 520)
+    }
+
+    /// 0 at rest, 1 once scrolled a header's worth up.
+    private var shrink: CGFloat {
+        guard let restY else { return 0 }
+        return min(1, max(0, (restY - minY) / (height * 0.85)))
+    }
+
+    private var stretch: CGFloat {
+        guard let restY else { return 0 }
+        return max(0, minY - restY)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.secondary.opacity(0.2)
+            if let coverURL {
+                CachedCoverImage(url: coverURL) {
+                    $0.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.2)
+                }
+            } else {
+                Image(systemName: "music.note.list")
+                    .font(.largeTitle).foregroundStyle(.secondary)
+            }
+            if let videoURL, !reduceMotion {
+                AlohaMotionCoverView(url: videoURL,
+                                     playing: scenePhase == .active && shrink < 1,
+                                     onReady: { videoReady = true })
+                    .opacity(videoReady ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.45), value: videoReady)
+            }
+            // Top shade for the back / … bars, bottom fade
+            // into the page ground behind the title (the
+            // motion cover's own dissolve, NowPlayingMotion
+            // Cover mask stops 0.58-0.97, simplified to a
+            // shade because the title sits below, not on it).
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.30), location: 0),
+                .init(color: .clear, location: 0.28),
+                .init(color: .clear, location: 0.72),
+                .init(color: .black.opacity(0.38), location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+        }
+        .frame(width: width, height: height)
+        .scaleEffect(1 + stretch / max(height, 1) - shrink * 0.06,
+                     anchor: .top)
+        .offset(y: shrink * height * 0.30)
+        .opacity(1 - shrink * 0.25)
+        .frame(width: width, height: height)
+        .clipped()
+        .accessibilityHidden(true)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
+            if restY == nil { restY = $0 }
+            minY = $0
+        }
+        .task(id: query) {
+            videoURL = nil
+            videoReady = false
+            guard let query, !reduceMotion else { return }
+            videoURL = await AlohaMotionCoverStore.shared.video(for: query)
+        }
     }
 }

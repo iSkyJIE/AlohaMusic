@@ -366,6 +366,12 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         Task { @MainActor in await AlohaPluginManager.shared.bootstrap() }
         return AnyView(
             AlohaRootView(viewModel: sharedViewModel(context: context))
+                // Pages keep their scroll place across a
+                // background return (batchCQ, Coda
+                // ScenePreservingScrollView mechanism;
+                // AlohaCoverFlow.swift). The walk stays
+                // inside Aloha's subtree, never the host's.
+                .background { AlohaSceneScrollGuardProbe() }
                 // Window ground = theme canvas while Aloha
                 // is up, so rotation never exposes the host
                 // window's white; restored on leave
@@ -383,6 +389,7 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
         let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = sharedStores(context: context)
         return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel(context: context).player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory, viewModel: sharedViewModel(context: context))
+            .background { AlohaSceneScrollGuardProbe() }
             .alohaUpdatePrompt(accent: settingsStore.settings.themeAccent))
     }
 

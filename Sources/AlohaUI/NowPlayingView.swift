@@ -2093,6 +2093,16 @@ struct UpNextPanelView: View {
     // environment value is live here.
     @Environment(\.duoCorner) private var duoCorner
 
+    /// Right edge shared by the header's shuffle / repeat
+    /// capsules and each row's duration (Jack 2026-12-24:
+    /// the durations sat flush to the edge, right of the
+    /// two buttons — move them left to align with the
+    /// buttons' right edge). One value for both, so they
+    /// cannot drift apart again.
+    private var trailingInset: CGFloat {
+        duoCorner.topTrailingInset > 0 ? duoCorner.topTrailingInset + 8 : 0
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -2126,8 +2136,7 @@ struct UpNextPanelView: View {
             }
             .padding(.top, 12)
             .padding(.bottom, 6)
-            .padding(.trailing, duoCorner.topTrailingInset > 0
-                     ? duoCorner.topTrailingInset + 8 : 0)
+            .padding(.trailing, trailingInset)
             if player.upNextTracks.isEmpty {
                 // Yingxia `MusicUpNext` (`MusicNowPlayingPanels.swift:86-88`):
                 // no queue is an `EmptyResults` filling the panel.
@@ -2222,6 +2231,9 @@ struct UpNextPanelView: View {
                 }
             }
             .padding(.vertical, 6)
+            // Duration's right edge aligns with the header
+            // capsules' right edge (see `trailingInset`).
+            .padding(.trailing, trailingInset)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

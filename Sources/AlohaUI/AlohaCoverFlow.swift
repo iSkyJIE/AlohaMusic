@@ -4832,3 +4832,263 @@ private struct AlohaCoverFlowPlayButton: View {
         .accessibilityIdentifier("coverFlowPlay")
     }
 }
+
+#if os(iOS)
+// MARK: - Scene scroll preservation (batchCQ)
+//
+// Jack 2026-12-24: every page slides up a little each
+// time the app returns from the background — the page
+// does not keep its place, and the drift accumulates.
+// Mechanism, per Coda's `ScenePreservingScrollView`
+// (Wow-CaiCai/Coda, Jack's designated source): UIKit
+// performs a snapshot layout as the scene resigns, and
+// that layout (changed safe-area / bar insets in the
+// snapshot) moves scroll offsets; nothing moves them
+// back on activation. Coda keeps the position with the
+// SwiftUI page instead of the UIKit scroll view
+// (`ScenePreservingScrollView.swift:3-5`): recording
+// suspends at `willResignActive`, before the snapshot
+// layout starts (`:464-470`, `:511-517`), the saved
+// offset is restored at `didBecomeActive` (`:519-523`)
+// and protected while the scene lays out again after
+// activation, settling after 0.3s (`:580-600`). The
+// saved x is measured from the leading content edge,
+// not the raw offset, because the left safe-area inset
+// changes with rotation and with the snapshot layout
+// (`:446-451`, `:537-543`); a page at the top restores
+// to the current top inset (`:576-578`).
+//
+// Aloha's pages are plain ScrollView/List/Form with no
+// per-page wrapper to hang Coda's probe on, so the same
+// mechanism runs once at each root (app root, plugin
+// root and plugin settings): at resign, every scroll
+// view under the root — presented sheets/covers
+// included — records its offset; at activation the
+// offsets are put back and re-asserted through the
+// settle window. Only small drift is corrected: a
+// scroll view that moved far while away (lyrics
+// following playback, a page repositioning itself on
+// foreground) is left where it went, and one the user
+// is touching or flicking is dropped from the restore
+// at once. In the plugin the walk stays inside Aloha's
+// own controller subtree and what it presents — the
+// host's pages are never touched; the player cover the
+// host presents is therefore not covered there.
+
+/// Mounted in the background of each root; registers
+/// the root's hosting controller with the guard.
+struct AlohaSceneScrollGuardProbe: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.register() }
+    static func dismantleUIView(_ view: Probe, coordinator: Void) {
+        view.unregister()
+    }
+
+    final class Probe: UIView {
+        private weak var controller: UIViewController?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            register()
+        }
+
+        func register() {
+            guard window != nil else { return }
+            var responder: UIResponder? = self
+            while let current = responder {
+                if let found = current as? UIViewController {
+                    guard found !== controller else { return }
+                    if let controller {
+                        AlohaSceneScrollGuard.shared.unregister(controller)
+                    }
+                    controller = found
+                    AlohaSceneScrollGuard.shared.register(found)
+                    return
+                }
+                responder = current.next
+            }
+        }
+
+        func unregister() {
+            if let controller {
+                AlohaSceneScrollGuard.shared.unregister(controller)
+            }
+            controller = nil
+        }
+    }
+}
+
+@MainActor
+private final class AlohaSceneScrollGuard: NSObject {
+    static let shared = AlohaSceneScrollGuard()
+
+    private struct Saved {
+        weak var scroll: UIScrollView?
+        /// x from the leading content edge (Coda
+        /// `recorded`, ScenePreservingScrollView.swift:
+        /// 537-539), y the raw offset.
+        var recorded: CGPoint
+        var atTop: Bool
+        var atLeading: Bool
+    }
+
+    private final class WeakController {
+        weak var controller: UIViewController?
+        init(_ controller: UIViewController) { self.controller = controller }
+    }
+
+    private var roots: [ObjectIdentifier: WeakController] = [:]
+    private var saved: [Saved] = []
+    private var observers: [NSObjectProtocol] = []
+    private var link: CADisplayLink?
+    private var settleUntil: CFTimeInterval = 0
+
+    /// Snapshot-layout drift is inset-sized. Anything
+    /// that moved further than this while away moved on
+    /// purpose and is not pulled back.
+    private static let driftLimit: CGFloat = 160
+
+    func register(_ controller: UIViewController) {
+        roots[ObjectIdentifier(controller)] = WeakController(controller)
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        observers = [
+            // UIApplication resigns before the scene's
+            // snapshot layout starts (Coda :465-466):
+            // record here, never at didEnterBackground,
+            // when UIKit may already have laid the
+            // snapshot out (Coda :513-515).
+            center.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.snapshot() }
+            },
+            center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.restore() }
+            },
+        ]
+    }
+
+    func unregister(_ controller: UIViewController) {
+        roots.removeValue(forKey: ObjectIdentifier(controller))
+    }
+
+    private func snapshot() {
+        stopSettling()
+        saved = collectScrollViews().map { scroll in
+            let insets = scroll.adjustedContentInset
+            return Saved(
+                scroll: scroll,
+                recorded: CGPoint(
+                    x: scroll.contentOffset.x + insets.left,
+                    y: scroll.contentOffset.y),
+                atTop: abs(scroll.contentOffset.y + insets.top) < 0.5,
+                atLeading: abs(scroll.contentOffset.x + insets.left) < 0.5)
+        }
+    }
+
+    private func restore() {
+        guard !saved.isEmpty else { return }
+        apply()
+        // A scene can lay out more than once after
+        // activation; keep protecting the saved
+        // positions until those changes settle (Coda
+        // :580-600, 0.3s).
+        settleUntil = CACurrentMediaTime() + 0.35
+        guard link == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick() {
+        apply()
+        if CACurrentMediaTime() >= settleUntil || saved.isEmpty {
+            stopSettling()
+            saved = []
+        }
+    }
+
+    private func stopSettling() {
+        link?.invalidate()
+        link = nil
+    }
+
+    private func apply() {
+        saved = saved.filter { entry in
+            guard let scroll = entry.scroll, scroll.window != nil else {
+                // Not in a window (a tab not showing):
+                // keep it for the settle window in case
+                // it lands, drop it with the rest after.
+                return entry.scroll != nil
+            }
+            // The user's own scroll wins at once.
+            guard !scroll.isTracking, !scroll.isDragging,
+                  !scroll.isDecelerating else { return false }
+            let insets = scroll.adjustedContentInset
+            var target = CGPoint(
+                x: entry.atLeading
+                    ? -insets.left
+                    : max(entry.recorded.x, 0) - insets.left,
+                y: entry.atTop ? -insets.top : entry.recorded.y)
+            let minX = -insets.left
+            let maxX = max(minX, scroll.contentSize.width
+                + insets.right - scroll.bounds.width)
+            let minY = -insets.top
+            let maxY = max(minY, scroll.contentSize.height
+                + insets.bottom - scroll.bounds.height)
+            target.x = min(max(target.x, minX), maxX)
+            target.y = min(max(target.y, minY), maxY)
+            // Moved far while away: on purpose, leave it.
+            guard abs(scroll.contentOffset.x - target.x) <= Self.driftLimit,
+                  abs(scroll.contentOffset.y - target.y) <= Self.driftLimit
+            else { return false }
+            if scroll.contentOffset != target {
+                UIView.performWithoutAnimation {
+                    scroll.setContentOffset(target, animated: false)
+                }
+            }
+            return true
+        }
+    }
+
+    /// Every scroll view under the registered roots,
+    /// including sheets/covers presented from anywhere
+    /// in the subtree. Text views are not pages.
+    private func collectScrollViews() -> [UIScrollView] {
+        roots = roots.filter { $0.value.controller != nil }
+        var queue: [UIView] = []
+        var seenControllers: Set<ObjectIdentifier> = []
+        for root in roots.values {
+            guard let controller = root.controller,
+                  seenControllers.insert(ObjectIdentifier(controller)).inserted
+            else { continue }
+            queue.append(controller.view)
+        }
+        var found: [UIScrollView] = []
+        var seenScrolls: Set<ObjectIdentifier> = []
+        while let view = queue.popLast() {
+            if let scroll = view as? UIScrollView,
+               !(scroll is UITextView), scroll.isScrollEnabled,
+               scroll.bounds.width > 0, scroll.bounds.height > 0,
+               seenScrolls.insert(ObjectIdentifier(scroll)).inserted {
+                found.append(scroll)
+            }
+            // A sheet/cover presented from inside the
+            // subtree is its own hierarchy; walk it too.
+            if let controller = view.next as? UIViewController,
+               let presented = controller.presentedViewController,
+               !presented.isBeingDismissed,
+               seenControllers.insert(ObjectIdentifier(presented)).inserted {
+                queue.append(presented.view)
+            }
+            queue.append(contentsOf: view.subviews)
+        }
+        return found
+    }
+}
+#endif

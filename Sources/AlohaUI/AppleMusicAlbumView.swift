@@ -94,7 +94,16 @@ struct AppleMusicAlbumView: View {
                         searchDisabled: isLoading,
                         isSaved: false, canSave: false,
                         canPlay: false,
-                        showsActions: !(metadata.artist ?? "").isEmpty,
+                        // No play/shuffle/save backend here, so
+                        // no action row; 查看歌手 rides the
+                        // auxiliary-bar … menu (Jack 2026-12-24).
+                        showsActions: false,
+                        shuffleFavoriteActions: true,
+                        fullscreenArtwork: true,
+                        motionQuery: AlohaCollectionMotionQuery(
+                            kind: .album, title: metadata.title,
+                            artist: metadata.artist,
+                            trackTitle: tracks.first?.title),
                         accent: .primary
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {

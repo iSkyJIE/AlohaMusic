@@ -1634,6 +1634,8 @@
 "coda.menu.switchPlatformSwitching" = "切换平台（切换中…）";
 "coda.menu.platformMissingAlbum" = "%@（暂无此专辑）";
 "coda.menu.platformMissingArtist" = "%@（暂无此歌手）";
+"coda.menu.platformNotFoundAlbum" = "%@没有找到这张专辑";
+"coda.menu.platformNotFoundArtist" = "%@没有找到这位歌手";
 "coda.menu.downloadAll" = "下载全部";
 "coda.menu.stopDownload" = "停止下载";
 "coda.menu.pauseDownload" = "暂停下载";
