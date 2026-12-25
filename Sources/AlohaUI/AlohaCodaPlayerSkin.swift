@@ -478,7 +478,7 @@ struct CodaPlayerSkinView: View {
             // task reloads for the new URL.
             artworkImage = nil
         }
-        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)|\(player.isResolving)") {
+        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)|\(player.loadSettled)") {
             // Coda MotionCoverRequest task (NowPlayingView.swift:
             // 140-146): browsing never triggers a lookup.
             // Jack 2026-12-25: opening from the mini bar while
@@ -493,7 +493,7 @@ struct CodaPlayerSkinView: View {
             // skin itself still builds at once — delaying
             // the whole skin was the jump/dead-screen form
             // Jack rejected the same day.
-            guard player.nowPlayingPresented, !player.isResolving else { return }
+            guard player.nowPlayingPresented, player.loadSettled else { return }
             await motionCover.load(motionCoverActive ? player.currentTrack : nil)
         }
         // 音源优选 sheet for the quality badge, shared by the
@@ -730,12 +730,33 @@ struct CodaPlayerSkinView: View {
         let immersive = showsMotionCover(portraitLayout: portraitLayout)
         // The flowing background rests while the motion cover
         // hides it (Coda backdrop :211-232).
-        return AlohaFluidBackground(artwork: artworkImage,
-                             artworkKey: player.currentCoverURL?.absoluteString,
-                             colors: colors,
-                             playing: player.isPlaying && !immersive)
+        // Jack 2026-12-25 (584 still crashes): the fluid
+        // Metal surface itself mounted during the loading
+        // open — first renderer/texture/display-link work
+        // in the same moment as the zoom and the item
+        // swap, which none of the four Yingxia skins do.
+        // While the load is unsettled the backdrop is the
+        // same palette as a plain gradient (the fluid
+        // view's own fallback colours); the Metal surface
+        // mounts only once settled, exactly as in a
+        // settled open, which Jack confirms never crashes.
+        return Group {
+            if player.loadSettled {
+                AlohaFluidBackground(artwork: artworkImage,
+                                     artworkKey: player.currentCoverURL?.absoluteString,
+                                     colors: colors,
+                                     playing: player.isPlaying && !immersive)
+            } else {
+                LinearGradient(colors: [colors.primary, colors.secondary],
+                               startPoint: .zero, endPoint: .bottomTrailing)
+                    .opacity(0.9)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .ignoresSafeArea()
+            }
+        }
             .overlay {
-                if let cover = motionCover.cover, portraitLayout {
+                if let cover = motionCover.cover, portraitLayout, player.loadSettled {
                     // Mounted but paused behind the lyrics, so
                     // returning to artwork shows a frame at once.
                     AlohaNowPlayingMotionCover(
@@ -781,18 +802,18 @@ struct CodaPlayerSkinView: View {
             // same way instead of installing mid-swap.
             .onAppear {
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduceMotion && !player.isResolving)
+                    !reduceMotion && player.loadSettled)
             }
             .onDisappear {
                 MusicSoundController.shared.setFluidSpectrumWanted(false)
             }
             .onChange(of: reduceMotion) { _, reduced in
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduced && !player.isResolving)
+                    !reduced && player.loadSettled)
             }
-            .onChange(of: player.isResolving) { _, resolving in
+            .onChange(of: player.loadSettled) { _, settled in
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduceMotion && !resolving)
+                    !reduceMotion && settled)
             }
     }
 

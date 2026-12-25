@@ -670,6 +670,17 @@ public final class PlayerViewModel {
     }
     public private(set) var isPlaying = false
     public private(set) var isResolving = false
+    /// Whether the current load has fully settled: nothing
+    /// staged and nothing resolving (the same pair
+    /// `waitForLoadToSettle` checks). `isResolving` alone
+    /// misses the staged window between `play()` staging
+    /// the run and `playCurrent` consuming it — the
+    /// immersive skin's loading-open gates read this, so
+    /// its spectrum / motion-cover / fluid-Metal mounts
+    /// cannot start in that window either (Jack
+    /// 2026-12-25: loading-open crash is immersive only,
+    /// still crashing after the isResolving-only gate).
+    public var loadSettled: Bool { stagedRun == nil && !isResolving }
     public private(set) var errorKey: String?
     /// A short notice shown in Now Playing's status row (Yingxia
     /// `MusicPlaybackSession.notice`,
