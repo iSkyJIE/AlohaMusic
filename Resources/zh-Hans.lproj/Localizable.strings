@@ -2296,6 +2296,8 @@
 
 "settings.motionCover.title" = "动态封面";
 "settings.motionCover.detail" = "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示";
+"settings.motionCover.detailPage.title" = "专辑、歌手与歌单详情页动态头图";
+"settings.motionCover.detailPage.detail" = "在专辑、歌手与歌单页顶部全幅封面自动播放动态视频封面，滚出屏幕或切入播放页时自动暂停";
 "settings.motionCover.note" = "每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。";
 "settings.motionCover.lock.title" = "锁屏动态封面";
 "settings.motionCover.lock.detail" = "在锁屏全屏显示动态封面（iOS 26 及以上）";

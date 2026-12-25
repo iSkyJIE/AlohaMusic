@@ -98,12 +98,16 @@ struct AppleMusicAlbumView: View {
                         // no action row; 查看歌手 rides the
                         // auxiliary-bar … menu (Jack 2026-12-24).
                         showsActions: false,
-                        fullscreenArtwork: true,
-                        motionQuery: AlohaCollectionMotionQuery(
-                            kind: .album, title: metadata.title,
-                            artist: metadata.artist,
-                            trackTitle: tracks.first?.title),
                         shuffleFavoriteActions: true,
+                        motionQuery: AlohaDetailMotionQuery(
+                            kind: .album, title: metadata.title,
+                            track: PlaylistTrack(
+                                videoId: "motion-cover",
+                                title: metadata.title,
+                                artist: metadata.artist,
+                                durationSeconds: nil,
+                                coverURLString: nil, source: nil,
+                                album: metadata.title)),
                         accent: .primary
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {
@@ -275,8 +279,12 @@ struct AppleMusicAlbumView: View {
         // on all sides, content capped at 1240pt wide — same as
         // the liked page since 1.0.47.
         .padding(immersive ? 0 : 16)
-        .frame(maxWidth: 1240)
-        .frame(maxWidth: .infinity)
+        // Exactly the scroll viewport wide (capped at
+        // Yingxia's 1240): the fullscreen artwork must not
+        // widen the page past the screen (Jack 2026-12-25).
+        .containerRelativeFrame(.horizontal, alignment: .center) {
+            length, _ in min(length, 1240)
+        }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no

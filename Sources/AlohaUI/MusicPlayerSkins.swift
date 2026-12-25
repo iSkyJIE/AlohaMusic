@@ -355,11 +355,12 @@ struct GlassSkinView: View {
         let canvas: CGSize
     }
 
-    /// What the ink read is keyed on (Yingxia `ReadKey`, `App/MusicPlayerSkins.swift:1003-1008`, minus the scheme
-    /// and the tint: Aloha's skin forces dark presentation, so the read always uses the light-mode rule).
+    /// What the ink read is keyed on (Yingxia `ReadKey`, `App/MusicPlayerSkins.swift:1003-1008`:
+    /// cover, canvas, scheme, tint).
     private struct GlassReadKey: Hashable {
         let cover: ObjectIdentifier?
         let canvas: CGSize
+        let dark: Bool
         let tint: Double
     }
 
@@ -444,7 +445,18 @@ struct GlassSkinView: View {
                             controlPane(compact: compact)
                         }
                         .frame(width: card.width, height: card.height)
-                        .glassSurface(lensTint, in: RoundedRectangle(cornerRadius: 34, style: .circular))
+                        // Yingxia's own surface, not the system glass
+                        // (Jack 2026-12-25): `.liquidGlass(look, scene:
+                        // canvas: frame: radius: tint:)` redraws the scene
+                        // under the slab and fills the tint at
+                        // `look.alpha(scale:)`, so the tint slider is the
+                        // slab's density (Yingxia
+                        // `App/MusicPlayerSkins.swift:926`,
+                        // `App/LiquidGlass.swift:203-272`). The system
+                        // `.glassSurface` kept its own frost at every
+                        // slider value, which is why the tint read as
+                        // having no effect.
+                        .liquidGlass(glassLook, scene: scene(canvas: canvas), canvas: canvas, frame: card, radius: 34, tint: tintValue)
                         .overlay {
                             RippleRings(waves: waves)
                                 .clipShape(RoundedRectangle(cornerRadius: 34, style: .circular))
@@ -481,7 +493,7 @@ struct GlassSkinView: View {
                     guard !Task.isCancelled else { return }
                     withAnimation(.easeInOut(duration: 0.5)) { drawnScene = image }
                 }
-                .task(id: GlassReadKey(cover: drawnScene.map(ObjectIdentifier.init), canvas: canvas, tint: tintValue)) {
+                .task(id: GlassReadKey(cover: drawnScene.map(ObjectIdentifier.init), canvas: canvas, dark: appDark, tint: tintValue)) {
                     readGlass(canvas: canvas, card: card)
                 }
                 .task(id: ripples.last?.start) {
@@ -527,15 +539,18 @@ struct GlassSkinView: View {
     }
 
     /// The ink for the clear glass, read from the scene under the slab (Yingxia `MusicGlassPhone.read`,
-    /// `App/MusicPlayerSkins.swift:1031-1038`). Aloha's skin forces dark presentation, so the scheme-based
-    /// branch would never adapt; the song pane is clear glass over the cover, so its ink follows the cover
-    /// by Yingxia's light-mode rule (`dark: false`). The surface is the whole card, as in Yingxia.
+    /// `App/MusicPlayerSkins.swift:1031-1038`): the app appearance picks the tokens — dark mode is always
+    /// the dark tokens and light ink, light mode follows the cover — and only light mode remembers its
+    /// ink. Aloha read `dark: false` unconditionally while the tint slider already followed the app
+    /// appearance, so in dark mode the dark slider scaled the light tokens (Jack 2026-12-25). The
+    /// surface is the whole card, as in Yingxia.
     private func readGlass(canvas: CGSize, card: CGRect) {
+        let dark = appDark
         let current = LiquidGlassInk(rawValue: lastInk)
         let reading = drawnScene.flatMap { LiquidGlassSampler.read($0, canvas: canvas, surface: card) }
-        let next = LiquidGlassLook.read(reading, dark: false, current: current, tint: tintValue)
+        let next = LiquidGlassLook.read(reading, dark: dark, current: dark ? nil : current, tint: tintValue)
         withAnimation(.smooth(duration: 0.45)) { glassLook = next }
-        lastInk = next.tokens.ink.rawValue
+        if !dark { lastInk = next.tokens.ink.rawValue }
     }
 
     private func ripple(at point: CGPoint) {
@@ -586,36 +601,21 @@ struct GlassSkinView: View {
         .padding(.trailing, duoCorner.topTrailingInset)
     }
 
-    /// The lens tint from settings, as a faint wash on the glass
-    /// (Yingxia `LiquidGlass` tint). (1.0.102) The value now comes
-    /// per appearance — `scheme == .dark ? darkTint : lightTint`
-    /// (Yingxia `App/MusicPlayerSkins.swift:509`) — from the two
-    /// sliders, 0...1.5. The wash keeps Aloha's light↔dark axis
-    /// (0 = white 0.15, 0.75 = clear, 1.5 = black 0.25), rescaled
-    /// from the new range, so an old 0.5 (migrated to 0.75 on both
-    /// sides) still reads clear. Note: Now Playing forces dark,
-    /// so in the player the scheme reads dark and the dark slider
-    /// is the live one; the light slider is read by the same
-    /// mechanism and applies wherever the scheme is light.
-    /// Jack 2026-12-23: the tint had no visible effect. Two
-    /// breaks: Now Playing forces dark, so `scheme` here was
-    /// always dark and the light slider never applied; and the
-    /// wash was a faint white/black axis (max 0.15/0.25) while
-    /// the ink read hardcoded tint 1.0. Yingxia reads
-    /// `scheme == .dark ? darkTint : lightTint` from the app
-    /// appearance (`App/MusicPlayerSkins.swift:509,927`) and
-    /// scales the material alpha by it
-    /// (`LiquidGlassLook.alpha(scale:)`, `App/LiquidGlass.swift`).
-    /// Same here: app appearance picks the slider, the look's
-    /// tint colour at alpha(scale:) is the wash — 0 clear,
-    /// 1 as designed, 1.5 dense. `themeSettings` is tracked,
-    /// so moving a slider re-renders the open player.
-    private var tintValue: Double {
-        let dark = StudioAppearance.resolved(settings: player.themeSettings) == .dark
-        return player.themeSettings.glassTint(dark: dark)
+    /// The lens tint from settings (Yingxia `LiquidGlass` tint): per appearance —
+    /// `scheme == .dark ? darkTint : lightTint` (Yingxia `App/MusicPlayerSkins.swift:915`) — from the
+    /// two sliders, 0...1.5, 1 the material as designed. It scales the surface's tint fill alpha and
+    /// the lens brightness (`LiquidGlassSurface`, `App/LiquidGlass.swift:203-272`): 0 clear cover,
+    /// 1 as designed, 1.5 dense. `themeSettings` is tracked, so moving a slider re-renders the open
+    /// player. (Jack 2026-12-23 and again 2026-12-25: the tint had no visible effect — first the
+    /// forced-dark scheme hid the light slider, then the system `.glassSurface` kept its own frost
+    /// whatever alpha it was handed; the surface is Yingxia's own now.)
+    /// The app appearance (Yingxia reads `scheme` from the environment at the skin's root,
+    /// `App/MusicPlayerSkins.swift:886,915` — the app's, not the player's forced-dark presentation).
+    private var appDark: Bool {
+        StudioAppearance.resolved(settings: player.themeSettings) == .dark
     }
-    private var lensTint: GlassStyle {
-        .regular.tint(glassLook.tokens.tintColor.opacity(glassLook.alpha(scale: tintValue, hovering: false)))
+    private var tintValue: Double {
+        player.themeSettings.glassTint(dark: appDark)
     }
 
     /// The song pane (Yingxia `MusicGlassPhone.songPane`): the

@@ -2269,6 +2269,8 @@
 
 "settings.motionCover.title" = "動くアートワーク";
 "settings.motionCover.detail" = "曲名・アーティスト・アルバム名で Apple Music ウェブの動くアートワークを照合し、再生画面の大きなアートワークに全画面表示します";
+"settings.motionCover.detailPage.title" = "アルバム・アーティスト・プレイリスト詳細の動的ヘッダー";
+"settings.motionCover.detailPage.detail" = "アルバム、アーティスト、プレイリストのページ上部で動的アートワークを再生し、画面外やプレーヤーでは一時停止します";
 "settings.motionCover.note" = "アルバムごとの動画は約 10 MB で一度だけダウンロードされ、低データモードではダウンロードされません。見つからない場合は静止画を表示します。";
 "settings.motionCover.lock.title" = "ロック画面の動くアートワーク";
 "settings.motionCover.lock.detail" = "ロック画面に動くアートワークを全画面表示します（iOS 26 以降）";

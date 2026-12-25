@@ -1085,15 +1085,19 @@ struct AlohaRootView: View {
                         onSelect: { AlohaCoverFlowChrome.shared.request($0) },
                         currentTab: coverFlowChrome.currentTab,
                         onSelectTab: { AlohaCoverFlowChrome.shared.requestTab($0) },
-                        // Duo inner landscape: lift clear
-                        // of the Gnoix host main navigation
-                        // bar (Jack 2026-12-21).
-                        bottomClearance: 64,
-                        trailingClearance: 88,
-                        solidBacking: true)
+                        hostEmbedded: true)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                     }
-                    .ignoresSafeArea()
+                    // Bottom edge only (Jack 2026-12-25):
+                    // ignoring every edge pushed the bar
+                    // under the Gnoix host navigation rail
+                    // on the leading side after rotation;
+                    // the horizontal safe area is the
+                    // host rail's own inset, whichever
+                    // side it is on. The bottom ignore
+                    // keeps the IPA/Coda position, 12pt
+                    // above the screen edge.
+                    .ignoresSafeArea(edges: .bottom)
                 }
             }
             // 云盘 login gate (IOSMainWindow.swift:
@@ -5765,22 +5769,17 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if miniBarStyle == .coda, landscape {
                     if chromeAtRoot || coverFlowRowUp {
-                        #if !ALOHA_APP
-                        // Plugin Duo inner landscape: the
-                        // bar rides 64pt higher to clear
-                        // the host main navigation bar, so
-                        // page clearance grows with it.
-                        Color.clear.frame(height: orientation.isWideScreen ? 52 + 64 : 52)
-                        #else
                         // Coda's ordinary-page clearance is
                         // the bar's height alone
                         // (IOSMainWindow.swift:1104
                         // contentMargins, :1355 safe-area
                         // inset), not height + bottomInset —
                         // that 64 is Cover Flow's row inset
-                        // (PhoneCoverFlow.swift:211).
+                        // (PhoneCoverFlow.swift:211). The
+                        // plugin bar sits at the same bottom
+                        // position as the IPA (Jack
+                        // 2026-12-25), so no extra lift.
                         Color.clear.frame(height: 52)
-                        #endif
                     } else {
                         // No root bar (a sheet outside the
                         // root): clearance only, never a
@@ -5848,8 +5847,21 @@ private struct NowPlayingZoomDestinationModifier: ViewModifier {
     /// loading mark to transport; default presentation.
     var suppressed = false
     func body(content: Content) -> some View {
-        if #available(iOS 18, *), let zoom, !suppressed { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
-            content.navigationTransition(.zoom(sourceID: "music.nowPlaying", in: zoom))
+        if #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
+            // The modifier itself never comes and goes with
+            // `suppressed` (Jack 2026-12-25: tapping the mini
+            // bar while loading still crashed after the
+            // conditional form landed): flipping the
+            // destination between the zoom branch and bare
+            // content in the same transaction that presents
+            // the cover rebuilds the cover's identity under
+            // the presentation. Suppressed instead points
+            // the zoom at an id no source carries, which
+            // falls back to the default presentation (see
+            // the struct note) with the modifier constant.
+            content.navigationTransition(.zoom(
+                sourceID: suppressed ? "music.nowPlaying.suppressed" : "music.nowPlaying",
+                in: zoom))
         } else {
             content
         }

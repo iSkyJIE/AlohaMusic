@@ -177,20 +177,23 @@ struct MusicCollectionView: View {
                     playTracks(from: 0, in: displayedTracks)
                 }
             },
-            // Apple Music fullscreen header (Jack 2026-12-24);
-            // motion video pulled by album/playlist title.
-            fullscreenArtwork: true,
-            motionQuery: AlohaCollectionMotionQuery(
-                kind: collection.kind == .album ? .album : .playlist,
-                title: collection.title,
-                artist: collection.subtitle,
-                trackTitle: tracks.first?.title,
-                trackDuration: tracks.first?.durationSeconds),
             // Coda star/checkmark is .primary, no accent
             // tint (PlaylistDetailHero.swift:514,
             // Components.swift:485-499); the header tints
             // the saved checkmark with `accent`.
             shuffleFavoriteActions: true,
+            motionQuery: collection.kind == .album
+                ? AlohaDetailMotionQuery(
+                    kind: .album, title: collection.title,
+                    track: PlaylistTrack(
+                        videoId: "motion-cover",
+                        title: tracks.first?.title ?? collection.title,
+                        artist: tracks.first?.artist ?? collection.subtitle,
+                        durationSeconds: tracks.first?.durationSeconds,
+                        coverURLString: nil, source: nil,
+                        album: collection.title))
+                : AlohaDetailMotionQuery(kind: .playlist,
+                                         title: collection.title),
             canShuffle: !displayedTracks.isEmpty,
             onShuffle: { playShuffled(displayedTracks) },
             accent: .primary
@@ -602,8 +605,12 @@ struct MusicCollectionView: View {
         // on all sides, content capped at 1240pt wide — same as
         // the liked page since 1.0.47.
         .padding(immersive ? 0 : 16)
-        .frame(maxWidth: 1240)
-        .frame(maxWidth: .infinity)
+        // Exactly the scroll viewport wide (capped at
+        // Yingxia's 1240): the fullscreen artwork must not
+        // widen the page past the screen (Jack 2026-12-25).
+        .containerRelativeFrame(.horizontal, alignment: .center) {
+            length, _ in min(length, 1240)
+        }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no

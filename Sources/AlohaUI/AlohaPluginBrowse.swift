@@ -2145,9 +2145,12 @@ func alohaPluginShareURL(_ song: AlohaPluginSong) -> URL? {
 /// Adding context menus sample; HIG Context menus:
 /// "they can tap the preview to open it"). Coda has no
 /// preview card (TrackList.swift:288 plain contextMenu),
-/// so the card shape is Jack's Apple screenshot: padding
-/// 16, cover 96 r12, title title3 semibold, artist and
-/// album body secondary, chevron.right tertiary.
+/// so the card shape is Jack's Apple screenshot, small
+/// box (Jack 2026-12-25: the 380x128 card was far bigger
+/// than Apple's): width 272, padding 12, cover 64 r8,
+/// title headline semibold, artist and album subheadline
+/// secondary, chevron.right tertiary — about the menu's
+/// own width, as in Apple Music.
 /// The overlay forwards a plain tap to the row's primary
 /// action (it covers the Button), shows the press
 /// highlight itself, and snapshots the row for the
@@ -2201,7 +2204,7 @@ struct AlohaSongMenuItemsView: View {
 private struct AlohaSongPreviewCard: View {
     let spec: AlohaSongMenuSpec
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             Group {
                 if let cover = spec.coverURL {
                     CachedCoverImage(url: cover) { image in
@@ -2213,28 +2216,28 @@ private struct AlohaSongPreviewCard: View {
                     ZStack {
                         spec.accent.opacity(0.16)
                         Image(systemName: "music.note")
-                            .font(.system(size: 28, weight: .medium))
+                            .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(.tertiary)
                     }
                 }
             }
-            .frame(width: 96, height: 96)
+            .frame(width: 64, height: 64)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            VStack(alignment: .leading, spacing: 4) {
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
                 Text(AlohaContentText.display(spec.title))
-                    .font(.title3.weight(.semibold))
+                    .font(.headline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .lineLimit(1)
                 if !spec.artist.isEmpty {
                     Text(AlohaContentText.display(spec.artist))
-                        .font(.body)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 if !spec.album.isEmpty {
                     Text(AlohaContentText.display(spec.album))
-                        .font(.body)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -2242,11 +2245,11 @@ private struct AlohaSongPreviewCard: View {
             Spacer(minLength: 8)
             if spec.openAlbum != nil {
                 Image(systemName: "chevron.right")
-                    .font(.body.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
         }
-        .padding(16)
+        .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(spec.panel)
     }
@@ -2299,6 +2302,12 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         var primary: (() -> Void)?
         var onPressing: ((Bool) -> Void)?
         private var menuPresented = false
+        /// Captured when the menu is configured, so a
+        /// SwiftUI update mid-presentation cannot swap or
+        /// clear the action the card tap must run.
+        private var commitAction: (() -> Void)?
+        private var commitFired = false
+        private weak var menuInteraction: UIContextMenuInteraction?
         private var touchStarted: Date?
         private var snapshot: UIImage?
         private weak var touchView: AlohaSongMenuTouchView?
@@ -2341,20 +2350,33 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             configurationForMenuAtLocation location: CGPoint
         ) -> UIContextMenuConfiguration? {
             guard let spec, !spec.entries.isEmpty else { return nil }
+            commitAction = spec.openAlbum
+            commitFired = false
+            menuInteraction = interaction
             captureSnapshot()
             return UIContextMenuConfiguration(
                 identifier: nil,
                 previewProvider: { [weak self] in
                     guard let self, let spec = self.spec else { return nil }
                     let windowWidth = self.touchView?.window?.bounds.width ?? 402
-                    let width = min(380, max(280, windowWidth - 24))
+                    let width = min(272, max(232, windowWidth - 48))
                     let host = UIHostingController(
                         rootView: AlohaSongPreviewCard(spec: spec)
-                            .frame(width: width, height: 128)
+                            .frame(width: width, height: 88)
                             .environment(\.colorScheme,
                                          spec.scheme ?? (self.touchView?.traitCollection.userInterfaceStyle == .dark ? .dark : .light)))
-                    host.preferredContentSize = CGSize(width: width, height: 128)
+                    host.preferredContentSize = CGSize(width: width, height: 88)
                     host.view.backgroundColor = UIColor(spec.panel)
+                    // Belt and braces (Jack 2026-12-25: card
+                    // tap did nothing): if the tap reaches
+                    // the preview view itself, commit here
+                    // and dismiss the menu; if the system
+                    // intercepts it, willCommitWithAnimator
+                    // below fires instead. commitFired keeps
+                    // it to exactly one navigation.
+                    let tap = UITapGestureRecognizer(
+                        target: self, action: #selector(self.previewTapped))
+                    host.view.addGestureRecognizer(tap)
                     return host
                 },
                 actionProvider: { [weak self] _ in
@@ -2362,14 +2384,29 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
                 })
         }
 
+        @objc private func previewTapped() {
+            fireCommit()
+            menuInteraction?.dismissMenu()
+        }
+
+        private func fireCommit() {
+            guard !commitFired, let commitAction else { return }
+            commitFired = true
+            commitAction()
+        }
+
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction,
             willCommitWithAnimator animator: UIContextMenuInteractionCommitAnimating
         ) {
-            animator.preferredCommitStyle = .pop
-            animator.addCompletion { [weak self] in
-                self?.spec?.openAlbum?()
-            }
+            // .dismiss, not .pop: pop expands the preview
+            // view controller itself, which is not the
+            // album page. And fire now, not only in the
+            // animator completion — a dropped completion
+            // left the card tap doing nothing on device
+            // (Jack 2026-12-25).
+            animator.preferredCommitStyle = .dismiss
+            fireCommit()
         }
 
         func contextMenuInteractionWillPresent(
@@ -2522,6 +2559,53 @@ extension View {
 /// no Aloha page; 从云盘/歌单中删除 (:565-580) only exist
 /// on those pages, not 推荐/探索; 减少推荐 is macOS-only
 /// (:582-600).
+
+/// Opens a plugin song's album/EP when the song carries
+/// no album id (artist-page hot songs, Jack 2026-12-25:
+/// card tap did nothing). The old path went straight to
+/// the host QQ/NetEase lookup, which silently returns
+/// when no channel is available or nothing matches.
+/// Ask the song's own platform first — exact album title
+/// (a trailing " - Single"/" - EP" stripped for the
+/// search, both spellings accepted), artist checked
+/// when the result names one — then the host lookup.
+@MainActor
+func alohaOpenPluginAlbum(song: AlohaPluginSong,
+                          current: AlohaCoverFlowShortcut,
+                          viewModel: AlohaViewModel) async {
+    let raw = song.album.trimmingCharacters(in: .whitespaces)
+    guard !raw.isEmpty else { return }
+    var titles = [raw]
+    for suffix in [" - Single", " - EP", " - single", " - ep"]
+    where raw.hasSuffix(suffix) {
+        titles.append(String(raw.dropLast(suffix.count)))
+    }
+    if let platform = AlohaPluginManager.shared.browsingPlatforms
+        .first(where: { $0.provider == song.provider }),
+       platform.has("search@1", "searchAlbums") {
+        for title in titles {
+            let albums = (try? await platform.searchAlbums(
+                keyword: title, limit: 10)) ?? []
+            let exact = albums.filter {
+                titles.contains($0.title.trimmingCharacters(in: .whitespaces))
+            }
+            let artist = song.artists
+                .components(separatedBy: " / ").first ?? ""
+            let match = exact.first {
+                artist.isEmpty || $0.artistName.isEmpty
+                    || $0.artistName.contains(artist)
+                    || artist.contains($0.artistName)
+            } ?? exact.first
+            if let match {
+                viewModel.browseDestination = .album(
+                    match, provider: song.provider, current: current)
+                return
+            }
+        }
+    }
+    await viewModel.openAlbum(for: song.playlistTrack)
+}
+
 struct AlohaPluginSongMenu: View {
     let song: AlohaPluginSong
     let songs: [AlohaPluginSong]
@@ -2586,7 +2670,8 @@ struct AlohaPluginSongMenu: View {
                     album, provider: song.provider, current: current)
             }
         } else if !song.album.isEmpty {
-            openAlbum = { Task { await viewModel.openAlbum(for: song.playlistTrack) } }
+            openAlbum = { Task { await alohaOpenPluginAlbum(
+                song: song, current: current, viewModel: viewModel) } }
         }
         if let openAlbum {
             entries.append(.action(title: L.string("collection.viewAlbum"),
@@ -5183,7 +5268,8 @@ struct AlohaExploreSongMenu: View {
         } else if let appleAlbum = hit.appleAlbum {
             openAlbum = { viewModel.browseDestination = .appleAlbum(appleAlbum) }
         } else if let song = pluginSong, !song.album.isEmpty {
-            openAlbum = { Task { await viewModel.openAlbum(for: song.playlistTrack) } }
+            openAlbum = { Task { await alohaOpenPluginAlbum(
+                song: song, current: current, viewModel: viewModel) } }
         } else if let track = hit.queueTrack,
                   MusicAlbumLookup.canLook(track) || !(track.album ?? "").isEmpty {
             openAlbum = { Task { await viewModel.openAlbum(for: track) } }
@@ -7883,14 +7969,12 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var leadingDisabled = false
     var onLeading: () -> Void = {}
     var showsActions = true
-    /// Apple Music fullscreen artwork header (Jack
-    /// 2026-12-24): album/playlist detail only; artist,
-    /// downloads, podcast and plain lists keep Coda's
-    /// centred square hero (PlaylistDetailHero.swift:
-    /// 292-388). The search capsule moves below the
-    /// actions so the artwork owns the top.
-    var fullscreenArtwork = false
-    var motionQuery: AlohaCollectionMotionQuery? = nil
+    /// Detail hero artwork: Apple Music fullscreen motion
+    /// artwork when the page has a motionQuery (Jack
+    /// 2026-12-25 — the video is Apple's, extracted the
+    /// way Coda extracts it for the player); otherwise
+    /// Coda's centred square artwork
+    /// (PlaylistDetailHero.swift:292-388).
     /// Album/playlist actions (Jack 2026-12-24): shuffle
     /// left of Play, favourite (star) right of Play, and
     /// the … menu leaves the row for the native auxiliary
@@ -7898,6 +7982,12 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     /// liked, recents, downloads, podcast and plain lists
     /// keep Coda's star / play / … row.
     var shuffleFavoriteActions = false
+    /// Apple Music motion artwork for this page (Jack
+    /// 2026-12-25): extracted Coda's way from Apple's
+    /// public pages (AlohaMotionCoverStore), shown
+    /// fullscreen over the still cover. Nil keeps the
+    /// Coda square hero (plain lists, downloads, podcast).
+    var motionQuery: AlohaDetailMotionQuery? = nil
     var canShuffle = true
     var onShuffle: () -> Void = {}
     let accent: Color
@@ -7908,25 +7998,28 @@ struct AlohaCodaCollectionHeader<More: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let filter, !fullscreenArtwork {
+            // Search above the hero, Coda's own placement
+            // (PlaylistDetailHero.swift:47-65: inset 20, top
+            // small=8). It stays there with the fullscreen
+            // artwork below it (Jack 2026-12-25).
+            if let filter {
                 searchBar(filter)
                     .disabled(searchDisabled)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
             hero
-            if let filter, fullscreenArtwork {
-                searchBar(filter)
-                    .disabled(searchDisabled)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 16)
-            }
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .toolbar {
             if shuffleFavoriteActions {
-                ToolbarItem(placement: .secondaryAction) {
+                // primaryAction, not secondaryAction: the
+                // secondary slot is the system overflow menu,
+                // so a Menu inside it needs two taps (Jack
+                // 2026-12-25). Primary sits in the same
+                // auxiliary bar and opens in one tap.
+                ToolbarItem(placement: .primaryAction) {
                     Menu {
                         more()
                     } label: {
@@ -7967,28 +8060,9 @@ struct AlohaCodaCollectionHeader<More: View>: View {
 
     private var hero: some View {
         let size = min(pageWidth * 0.68, 300)
-        return VStack(spacing: 0) {
-            if fullscreenArtwork {
-                AlohaFullscreenCollectionArtwork(
-                    coverURL: coverURL, query: motionQuery, width: pageWidth)
-            } else {
-            Group {
-                if let artwork {
-                    artwork
-                } else if let coverURL {
-                    CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
-                        placeholder: { artworkPlaceholder }
-                } else {
-                    artworkPlaceholder
-                }
-            }
-            .frame(width: size, height: size)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
-            .accessibilityHidden(true)
-            }
-
+        return Group {
+            if let motionQuery, artwork == nil {
+                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: pageWidth) {
             Text(AlohaContentText.display(title))
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
@@ -8034,9 +8108,74 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 actionRow
                     .padding(.top, 16)
             }
+                }
+            } else {
+                VStack(spacing: 0) {
+            Group {
+                if let artwork {
+                    artwork
+                } else if let coverURL {
+                    CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
+                        placeholder: { artworkPlaceholder }
+                } else {
+                    artworkPlaceholder
+                }
+            }
+            .frame(width: size, height: size)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
+            .accessibilityHidden(true)
+            Text(AlohaContentText.display(title))
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 24)
+                .padding(.horizontal, 20)
+
+            if !subtitle.isEmpty {
+                HStack(spacing: 8) {
+                    if showsAvatar {
+                    Group {
+                        if let avatarURL {
+                            CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
+                                placeholder: { avatarPlaceholder }
+                        } else {
+                            avatarPlaceholder
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+                    }
+                    Text(AlohaContentText.display(subtitle))
+                        .font(.subheadline)
+                        .lineLimit(1)
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 20)
+            }
+
+            if !metadata.isEmpty {
+                Text(metadata)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.top, 8)
+                    .padding(.horizontal, 20)
+            }
+
+            if showsActions {
+                actionRow
+                    .padding(.top, 16)
+            }
+                }
+                .padding(.top, 20)
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, fullscreenArtwork ? 0 : 20)
     }
 
     private var artworkPlaceholder: some View {
@@ -8375,8 +8514,14 @@ private struct AlohaPluginSongListPage: View {
                     .padding(.bottom, artist != nil ? 8 : -8)
                 content
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Content is exactly the scroll viewport wide:
+            // no child (fullscreen artwork included) may
+            // widen the page past the screen and shift the
+            // search bar, rows and shelves off the edges
+            // (Jack 2026-12-25).
+            .containerRelativeFrame(.horizontal, alignment: .leading)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
             }
         }
         .musicPickerBar(picker, tracks: songs.map(\.playlistTrack),
@@ -8426,7 +8571,6 @@ private struct AlohaPluginSongListPage: View {
             get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button(L.string("coda.done")) { actionError = nil }
         } message: { Text(actionError ?? "") }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
@@ -8442,7 +8586,10 @@ private struct AlohaPluginSongListPage: View {
             // plain lists keep it in the action row, and
             // the classic page keeps Yingxia's own buttons.
             if immersive, album != nil || playlist != nil {
-                ToolbarItem(placement: .secondaryAction) {
+                // primaryAction: secondaryAction is the
+                // system overflow menu — two taps to reach
+                // this menu (Jack 2026-12-25).
+                ToolbarItem(placement: .primaryAction) {
                     moreMenu
                 }
             }
@@ -8674,43 +8821,19 @@ private struct AlohaPluginSongListPage: View {
 
     /// PlaylistHeader phone (PlaylistDetailHero.swift:
     /// 44-62): search capsule inset 20 / top small=8, hero
-    /// below; the header pulls rows up by small=8.
-    ///
-    /// Apple Music fullscreen header on album/playlist
-    /// detail (Jack 2026-12-24); artist and plain lists
-    /// keep Coda's square hero. This page is the 沉浸
-    /// form — 经典 album/playlist is classicPage.
-    private var fullscreenHeader: Bool { album != nil || playlist != nil }
-
-    private var motionQuery: AlohaCollectionMotionQuery? {
-        if let album {
-            return AlohaCollectionMotionQuery(
-                kind: .album, title: album.title, artist: album.artistName,
-                trackTitle: songs.first?.title,
-                trackDuration: songs.first.map { $0.duration > 0 ? $0.duration : nil } ?? nil)
-        }
-        if let playlist {
-            return AlohaCollectionMotionQuery(
-                kind: .playlist, title: playlist.title, artist: subtitle)
-        }
-        return nil
-    }
-
+    /// below. The hero artwork is Apple Music's motion
+    /// artwork, extracted Coda's way (Jack 2026-12-25).
     private var header: some View {
+        // Search above the hero (Coda PlaylistDetailHero
+        // .swift:47-65).
         VStack(spacing: 0) {
-            if artist == nil, !fullscreenHeader {
+            if artist == nil {
                 searchBar
                     .disabled(isLoading)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
             hero
-            if artist == nil, fullscreenHeader {
-                searchBar
-                    .disabled(isLoading)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 16)
-            }
         }
     }
 
@@ -8743,6 +8866,30 @@ private struct AlohaPluginSongListPage: View {
         .glassSurface(.regular.interactive(), in: Capsule())
     }
 
+    /// This page's Apple Music motion artwork query:
+    /// album through its first song (Coda matcher),
+    /// playlist / artist by their own Apple page.
+    private var motionQuery: AlohaDetailMotionQuery? {
+        if album != nil {
+            let first = songs.first
+            return AlohaDetailMotionQuery(
+                kind: .album, title: title,
+                track: PlaylistTrack(
+                    videoId: "motion-cover",
+                    title: first?.title ?? title,
+                    artist: first?.artists ?? subtitle,
+                    durationSeconds: first.map { $0.duration > 0 ? $0.duration : nil } ?? nil,
+                    coverURLString: nil, source: nil, album: title))
+        }
+        if playlist != nil {
+            return AlohaDetailMotionQuery(kind: .playlist, title: title)
+        }
+        if artist != nil {
+            return AlohaDetailMotionQuery(kind: .artist, title: title)
+        }
+        return nil
+    }
+
     /// PlaylistDetailHero phoneHero (:287-388): artwork
     /// min(width*0.68, 300) r12 shadow black 0.18/r18/y10,
     /// title detailTitle (title2 bold) centred 2 lines at
@@ -8752,27 +8899,9 @@ private struct AlohaPluginSongListPage: View {
     /// top section=20, bottom 0 in the header.
     private var hero: some View {
         let size = min(pageWidth * 0.68, 300)
-        return VStack(spacing: 0) {
-                if fullscreenHeader {
-                    AlohaFullscreenCollectionArtwork(
-                        coverURL: coverURL, query: motionQuery, width: pageWidth)
-                } else {
-                Group {
-                    if let coverURL {
-                        CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
-                            placeholder: { artworkPlaceholder }
-                    } else {
-                        artworkPlaceholder
-                    }
-                }
-                .frame(width: size, height: size)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: circularArtwork ? size / 2 : 12,
-                                            style: .continuous))
-                .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
-                .accessibilityHidden(true)
-                }
-
+        return Group {
+            if let motionQuery {
+                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: pageWidth) {
                 Text(AlohaContentText.display(title))
                     .font(.title2.bold())
                     .multilineTextAlignment(.center)
@@ -8812,9 +8941,67 @@ private struct AlohaPluginSongListPage: View {
 
             actionRow
                 .padding(.top, 16)
+                }
+            } else {
+                VStack(spacing: 0) {
+                Group {
+                    if let coverURL {
+                        CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
+                            placeholder: { artworkPlaceholder }
+                    } else {
+                        artworkPlaceholder
+                    }
+                }
+                .frame(width: size, height: size)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: circularArtwork ? size / 2 : 12,
+                                            style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
+                .accessibilityHidden(true)
+                Text(AlohaContentText.display(title))
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, 24)
+                    .padding(.horizontal, 20)
+
+                HStack(spacing: 8) {
+                    if artist == nil {
+                    Group {
+                        if let avatarURL {
+                            CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
+                                placeholder: { avatarPlaceholder }
+                        } else {
+                            avatarPlaceholder
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+                    }
+                    Text(AlohaContentText.display(subtitle))
+                        .font(.subheadline)
+                        .lineLimit(1)
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 20)
+
+                Text(metadataText)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.top, 8)
+                    .padding(.horizontal, 20)
+
+            actionRow
+                .padding(.top, 16)
+                }
+                .padding(.top, 20)
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, fullscreenHeader ? 0 : 20)
     }
 
     /// Page width for the hero artwork (PlaylistDetailHero

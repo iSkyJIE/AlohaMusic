@@ -1427,6 +1427,7 @@ struct SettingsView: View {
 
     @AppStorage("aloha.motionCoverEnabled") private var motionCoverEnabled = false
     @AppStorage("aloha.lockMotionCoverEnabled") private var lockMotionCoverEnabled = true
+    @AppStorage("aloha.detailMotionCoversEnabled") private var detailMotionCoversEnabled = true
 
     /// Coda SettingsView motion cover
     /// (0.1.7): toggle + detail + footer, phone only in
@@ -1451,6 +1452,16 @@ struct SettingsView: View {
             }
             .disabled(!motionCoverEnabled)
             .accessibilityIdentifier("settings.motionCover.lock")
+            // 91vrvd/Coda SettingsView.swift:691-696 detail toggle, default on.
+            Toggle(isOn: $detailMotionCoversEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.string("settings.motionCover.detailPage.title"))
+                    Text(L.string("settings.motionCover.detailPage.detail"))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!motionCoverEnabled)
+            .accessibilityIdentifier("settings.motionCover.detailPage")
         } footer: {
             Text(L.string("settings.motionCover.note"))
         }

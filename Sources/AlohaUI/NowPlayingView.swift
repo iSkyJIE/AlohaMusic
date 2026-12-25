@@ -1348,6 +1348,21 @@ struct NowPlayingView: View {
 struct NowPlayingOpening: View {
     let player: PlayerViewModel
     let viewModel: AlohaViewModel
+    /// The song was still resolving as the mini bar was
+    /// tapped (Jack 2026-12-25: that tap crashes). Such an
+    /// opening keeps the wait layer for every skin and
+    /// builds the player only once the presentation has
+    /// landed (phase `.open`) — entry itself is immediate
+    /// and never waits for the song, only the heavy skin
+    /// build moves out of the presentation transition,
+    /// where it raced the load landing (mini centre
+    /// flipping, item mounting) mid-flight. A settled open
+    /// is unchanged: built at once under the wait, as Coda
+    /// builds its cover. Read live off the flag
+    /// `openNowPlaying` sets before presenting: it holds
+    /// for the whole presentation and only resets on the
+    /// next open, so this cannot flip mid-opening.
+    private var openedWhileResolving: Bool { player.nowPlayingZoomSuppressed }
     /// The opening phase lives in a retained object, NOT in @State.
     /// The `landed` closure (stored on the display-link controller)
     /// and the fade Task both write the phase; if the view is
@@ -1438,7 +1453,8 @@ struct NowPlayingOpening: View {
         // carries the player. Gating it behind the dots
         // was the every-entry loading screen Jack reported
         // 2026-12-24. Standard likewise (above).
-        player.presentedStyle != .standard && player.presentedStyle != .coda
+        openedWhileResolving
+            || (player.presentedStyle != .standard && player.presentedStyle != .coda)
     }
 
     var body: some View {
@@ -1459,9 +1475,16 @@ struct NowPlayingOpening: View {
             // its cover: the reveal then opens onto a ready
             // player instead of serialising zoom -> build
             // -> reveal. The skins relayout on the live
-            // geometry as the zoom lands.
-            NowPlayingView(player: player, viewModel: viewModel)
-                .transition(.opacity)
+            // geometry as the zoom lands. The one exception
+            // is an open tapped while the song was still
+            // resolving (`openedWhileResolving`): there the
+            // skin waits for the presentation to land, so
+            // its build never runs inside the transition
+            // while the load lands under it.
+            if !openedWhileResolving || phaseStore.phase == .open {
+                NowPlayingView(player: player, viewModel: viewModel)
+                    .transition(.opacity)
+            }
             // The wait stays over the player while it
             // leaves, opening by the chosen reveal onto
             // it (Yingxia `PlaybackWaitLayer`); it only
@@ -3657,16 +3680,26 @@ private struct AlohaCodaMenuStyle: ViewModifier {
     }
 }
 
-/// Glass skin only: plain button style so the system menu
-/// draws no pressed-highlight fill behind the "..." label
-/// (Jack 2026-12-24: a black block on tap and on dismiss,
-/// over the clear glass pane). Other skins untouched.
+/// Glass skin only: no pressed background behind the "..."
+/// label at all, on tap or on dismiss (Jack 2026-12-24 black
+/// block, 2026-12-25 black circle: "点击或收回时，都不要这个
+/// 背景"). `.plain` was not enough — PlainButtonStyle still
+/// applies a pressed-state visual effect, which the system
+/// menu fills over the label's circular content shape. A
+/// custom style returning the label untouched draws nothing
+/// in any state. Other skins untouched.
+private struct GlassMenuNoBackgroundStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
 private struct GlassMenuPlainStyle: ViewModifier {
     let enabled: Bool
     @ViewBuilder
     func body(content: Content) -> some View {
         if enabled {
-            content.buttonStyle(.plain)
+            content.buttonStyle(GlassMenuNoBackgroundStyle())
         } else {
             content
         }

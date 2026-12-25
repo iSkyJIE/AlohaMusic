@@ -149,6 +149,8 @@ struct MusicArtistView: View {
                             playSongs(from: 0)
                         }
                     },
+                    motionQuery: AlohaDetailMotionQuery(
+                        kind: .artist, title: name),
                     accent: .primary
                 ) {
                     Button {

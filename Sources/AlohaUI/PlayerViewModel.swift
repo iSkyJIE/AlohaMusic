@@ -5602,8 +5602,10 @@ public final class PlayerViewModel {
     /// of the default presentation. The player itself shows
     /// the loading state until the song lands.
     public func openNowPlaying() {
+        // Coda `showNowPlaying` (GlassTabBar.swift:357-359):
+        // idle, there is no player page to open yet.
+        guard currentTrack != nil, !nowPlayingPresented else { return }
         presentedStyle = settingsStore?.settings.playerStyle ?? .standard
-        guard !nowPlayingPresented else { return }
         nowPlayingZoomSuppressed = isResolving || stagedRun != nil
         nowPlayingPresented = true
     }

@@ -2310,18 +2310,17 @@ struct AlohaLandscapeChromeBar: View {
     /// trailing 云盘/最近/下载/收藏 capsule is untouched.
     var currentTab: AlohaMainTab? = nil
     var onSelectTab: (AlohaMainTab) -> Void = { _ in }
-    /// Extra lift above the bottom edge. The Gnoix
-    /// plugin passes the host main navigation bar's
-    /// clearance on the Duo inner landscape so this
-    /// bar never overlaps it (Jack 2026-12-21).
-    var bottomClearance: CGFloat = 0
-    /// Gnoix plugin only: keep clear of the host's
-    /// trailing navigation rail and paint a solid
-    /// backing so page content never shows through
-    /// the glass (Jack 2026-12-21 screenshot).
-    var trailingClearance: CGFloat = 0
-    var solidBacking = false
-    @Environment(\.colorScheme) private var barScheme
+    /// Gnoix plugin form only: the bar sits inside
+    /// the host's safe area (the caller ignores only
+    /// the bottom edge), so the host navigation rail
+    /// is avoided on whichever side rotation puts
+    /// it, and the bar keeps the IPA's bottom
+    /// position with no backing strip behind the
+    /// capsules (Jack 2026-12-25: the old 64pt lift,
+    /// trailing-only clearance and black backing
+    /// were all wrong). This flag only selects the
+    /// width-derived adaptive form below.
+    var hostEmbedded = false
 
     /// `LandscapeChromeBar.sideInset`
     /// (GlassTabBar.swift:416-426): 52 with a home
@@ -2399,7 +2398,7 @@ struct AlohaLandscapeChromeBar: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // Plugin (solidBacking): derive the wide form
+            // Plugin (hostEmbedded): derive the wide form
             // from the bar's own width too. The shared
             // isWideScreen read can stay stale in the
             // Gnoix host (no root geometry refresh there),
@@ -2411,7 +2410,7 @@ struct AlohaLandscapeChromeBar: View {
             // read is live, so only the plugin form adds
             // the width derivation.
             let adaptive = usesAdaptivePlayer
-                || (solidBacking && proxy.size.width >= 640)
+                || (hostEmbedded && proxy.size.width >= 640)
             let effectiveWidth = adaptive
                 ? min(proxy.size.width, 1360) : proxy.size.width
             let cell = Self.cellWidth(forBarWidth: effectiveWidth,
@@ -2426,10 +2425,6 @@ struct AlohaLandscapeChromeBar: View {
             // capsules squeezed, worse than outer).
             let gap: CGFloat = orientation.isDuoOuterLandscape ? 6 : 10
             ZStack {
-                if solidBacking {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(barScheme == .dark ? Color.black.opacity(0.92) : Color.white.opacity(0.94))
-                }
                 // Layer 1 (:476-497).
                 HStack(spacing: gap) {
                     AlohaChromeCapsule(items: leadingItems,
@@ -2494,9 +2489,8 @@ struct AlohaLandscapeChromeBar: View {
         // keep Coda's cell width untouched (Jack
         // 2026-12-15). sideInset itself stays for the
         // Cover Flow title/back button (:416-426).
-        .padding(.horizontal, usesAdaptivePlayer || solidBacking ? 20 : 16)
-        .padding(.trailing, trailingClearance)
-        .padding(.bottom, 12 + bottomClearance)
+        .padding(.horizontal, usesAdaptivePlayer || hostEmbedded ? 20 : 16)
+        .padding(.bottom, 12)
         .onChange(of: current) { _ in chosen = nil }
         .onChange(of: currentTab) { _ in chosenTab = nil }
     }
