@@ -22,6 +22,9 @@ struct AppleMusicAlbumView: View {
     @State private var isLoading = false
     @State private var loadFailed = false
     @State private var filter = ""
+    /// Measured scroll viewport width; content column
+    /// pinned to it (see body).
+    @State private var pageWidth: CGFloat = 393
     /// 沉浸: Coda album interface (Jack 2026-12-16);
     /// 经典 keeps Yingxia's album page. Metadata only:
     /// the action row shows for the … menu's 查看歌手
@@ -109,7 +112,8 @@ struct AppleMusicAlbumView: View {
                                 coverURLString: nil, source: nil,
                                 album: metadata.title)),
                         menuTint: viewModel.settingsStore.settings.themeAccent,
-                        accent: .primary
+                        accent: .primary,
+                        pageWidth: min(pageWidth, 1240)
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {
                             Button { viewModel.artistDestination = artist } label: {
@@ -280,17 +284,23 @@ struct AppleMusicAlbumView: View {
         // on all sides, content capped at 1240pt wide — same as
         // the liked page since 1.0.47.
         .padding(immersive ? 0 : 16)
-        // Scroll viewport wide, capped at Yingxia's 1240.
-        // containerRelativeFrame measured the WINDOW
-        // (wider than the viewport by the Duo rail's safe
-        // area), centring the page in the viewport and
-        // shifting it left (Jack 2026-12-25); maxWidth
-        // takes the viewport proposal and caps it. The
-        // hero cover bleeds to the window edges by offset
-        // only, never by layout width.
-        .frame(maxWidth: 1240)
+        // Pinned to the measured scroll viewport
+        // (ScrollView frame minus safe-area insets),
+        // capped at Yingxia's 1240. containerRelativeFrame
+        // measured the WINDOW, and maxWidth alone inside
+        // the ScrollView did the same on Duo: the column
+        // centred in the narrower viewport, shifted left
+        // with an empty strip on the right (Jack
+        // 2026-12-25 artist page). The hero cover bleeds
+        // to the window edges by offset only, never by
+        // layout width.
+        .frame(width: min(pageWidth, 1240))
         }
         .scrollClipDisabled()
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width - $0.safeAreaInsets.leading
+                - $0.safeAreaInsets.trailing
+        } action: { pageWidth = max(1, $0) }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no
         // opaque section cards and no separators to clear.

@@ -2142,7 +2142,7 @@ func alohaPluginShareURL(_ song: AlohaPluginSong) -> URL? {
 /// preview is not tappable (no commit callback), so the
 /// song rows use UIKit's `UIContextMenuInteraction`
 /// directly: `previewProvider` is the card,
-/// `willCommitWithAnimator` opens the album (Apple's
+/// `willPerformPreviewActionForMenuWith` opens the album (Apple's
 /// Adding context menus sample; HIG Context menus:
 /// "they can tap the preview to open it"). Coda has no
 /// preview card (TrackList.swift:288 plain contextMenu),
@@ -2418,7 +2418,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         private var commitFired = false
         /// Card tapped; run the album action only once the
         /// menu has fully ended. Firing it while the menu
-        /// is still presented (the old willCommit /
+        /// is still presented (the old immediate-fire /
         /// preview-tap path) sets browseDestination under
         /// a presented context menu and the push is
         /// dropped/reverted as the menu dismisses — card
@@ -2426,7 +2426,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         /// still failing after the immediate-fire fix).
         /// Menu rows work because UIAction handlers run as
         /// the menu dismisses; the card now waits for the
-        /// same point (animator completion / DidEnd).
+        /// same point (animator completion / willEndFor).
         private var commitPending = false
         private weak var menuInteraction: UIContextMenuInteraction?
         private var touchStarted: Date?
@@ -2522,7 +2522,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
                     // the preview view itself, mark the
                     // commit pending and dismiss the menu;
                     // if the system intercepts it,
-                    // willCommitWithAnimator below marks it
+                    // willPerformPreviewAction below marks it
                     // instead. Either way the album action
                     // runs after the menu ends — firing it
                     // under the presented menu lost the
@@ -2541,7 +2541,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         @objc private func previewTapped() {
             commitPending = true
             menuInteraction?.dismissMenu()
-            // Fallback if DidEnd never arrives for a
+            // Fallback if willEndFor never arrives for a
             // programmatic dismiss: by then the menu is
             // gone, so the push is no longer under it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
@@ -2556,18 +2556,32 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             commitAction()
         }
 
+        // The protocol's real names (Apple
+        // UIContextMenuInteractionDelegate; onmyway133/blog
+        // #809 and Chromium's CRWContextMenuController use
+        // the same): willPerformPreviewActionForMenuWith,
+        // willDisplayMenuFor, willEndFor. This coordinator
+        // originally implemented willCommitWithAnimator /
+        // contextMenuInteractionWillPresent /
+        // contextMenuInteractionDidEnd — none of which
+        // exist in the protocol, so UIKit never called
+        // them and the card tap never fired, however the
+        // timing inside was rearranged (Jack 2026-12-25,
+        // fourth report: card tap has never opened the
+        // album). Optional protocol methods with a wrong
+        // name compile silently; that was the whole bug.
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction,
-            willCommitWithAnimator animator: UIContextMenuInteractionCommitAnimating
+            willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+            animator: UIContextMenuInteractionCommitAnimating
         ) {
             // .dismiss, not .pop: pop expands the preview
             // view controller itself, which is not the
             // album page. Do not fire here: setting
             // browseDestination while the menu is still
-            // presented loses the push as it dismisses
-            // (card tap did nothing, Jack 2026-12-25).
+            // presented loses the push as it dismisses.
             // Fire in the animator completion, with
-            // DidEnd as the second path to the same
+            // willEndFor as the second path to the same
             // guarded fire.
             animator.preferredCommitStyle = .dismiss
             commitPending = true
@@ -2576,15 +2590,19 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             }
         }
 
-        func contextMenuInteractionWillPresent(
-            _ interaction: UIContextMenuInteraction
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willDisplayMenuFor configuration: UIContextMenuConfiguration,
+            animator: UIContextMenuInteractionAnimating?
         ) {
             menuPresented = true
             onPressing?(false)
         }
 
-        func contextMenuInteractionDidEnd(
-            _ interaction: UIContextMenuInteraction
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willEndFor configuration: UIContextMenuConfiguration,
+            animator: UIContextMenuInteractionAnimating?
         ) {
             snapshotView?.removeFromSuperview()
             snapshotView = nil
@@ -2635,7 +2653,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             // still no slide on device). Install the row
             // snapshot inside the row overlay itself,
             // pinned to its bounds, and preview that;
-            // removed in DidEnd. It is the row's own
+            // removed in willEndFor. It is the row's own
             // pixels, so nothing visibly changes under
             // the finger, and it takes no touches.
             let imageView: UIImageView
@@ -8672,8 +8690,24 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     /// inherited root tint.
     var menuTint: Color? = nil
     let accent: Color
+    /// Caller-measured page viewport width (ScrollView
+    /// frame minus safe-area insets). Motion-artwork
+    /// pages must pass it: this header used to measure
+    /// its own width into state and size the hero from
+    /// that state, so the hero's fixed frame made the
+    /// header's measured size equal its own state — a
+    /// transient wider layout on a trip to the home
+    /// screen (rail safe area gone in the snapshot)
+    /// stuck, and each return grew the cover and the
+    /// column under it again, song rows pushed off the
+    /// left edge (Jack 2026-12-25). Nil keeps the
+    /// self-measurement for square-artwork pages,
+    /// whose artwork is capped at 300 and cannot feed
+    /// back into the measured width.
+    var pageWidth: CGFloat? = nil
     @ViewBuilder var more: () -> More
-    @State private var pageWidth: CGFloat = 393
+    @State private var measuredWidth: CGFloat = 393
+    private var effectiveWidth: CGFloat { pageWidth ?? measuredWidth }
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
@@ -8701,15 +8735,17 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             prompt: L.string(searchPlaceholderKey),
             enabled: motionQuery != nil && artwork == nil))
         .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+            if pageWidth == nil { measuredWidth = $0 }
+        }
         .toolbar {
             if shuffleFavoriteActions {
-                // primaryAction, not secondaryAction: the
-                // secondary slot is the system overflow menu,
-                // so a Menu inside it needs two taps (Jack
-                // 2026-12-25). Primary sits in the same
-                // auxiliary bar and opens in one tap.
-                ToolbarItem(placement: .primaryAction) {
+                // secondaryAction is the Duo auxiliary
+                // rail slot (same slot as the landscape
+                // gear): primaryAction lands in the top
+                // navigation bar, on the cover left of
+                // the rail (Jack 2026-12-25 screenshot).
+                ToolbarItem(placement: .secondaryAction) {
                     Menu {
                         more()
                     } label: {
@@ -8761,10 +8797,10 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     }
 
     private var hero: some View {
-        let size = min(pageWidth * 0.68, 300)
+        let size = min(effectiveWidth * 0.68, 300)
         return Group {
             if let motionQuery, artwork == nil {
-                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: pageWidth) {
+                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: effectiveWidth) {
             Text(AlohaContentText.display(title))
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
@@ -9216,18 +9252,25 @@ private struct AlohaPluginSongListPage: View {
                     .padding(.bottom, artist != nil ? 8 : -8)
                 content
             }
-            // Content is exactly the scroll viewport wide.
-            // containerRelativeFrame measured the WINDOW
-            // (wider than the viewport by the Duo rail's
-            // safe area), so the whole page centred in the
-            // viewport and shifted left (Jack 2026-12-25).
-            // maxWidth infinity takes the viewport proposal;
-            // the hero cover bleeds past it by offset only,
-            // never by layout width.
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Content is exactly the scroll viewport wide,
+            // pinned to the measured viewport (ScrollView
+            // frame minus safe-area insets below).
+            // containerRelativeFrame measured the WINDOW,
+            // and frame(maxWidth: .infinity) inside the
+            // ScrollView did the same on Duo: the whole
+            // page centred in the narrower viewport,
+            // shifted left with an empty strip on the
+            // right (Jack 2026-12-25 artist page). The
+            // hero cover bleeds past this width to the
+            // window edges by offset only, never by
+            // layout width.
+            .frame(width: pageWidth, alignment: .leading)
         }
         .scrollClipDisabled()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width - $0.safeAreaInsets.leading
+                - $0.safeAreaInsets.trailing
+        } action: { pageWidth = max(1, $0) }
             }
         }
         .musicPickerBar(picker, tracks: songs.map(\.playlistTrack),
@@ -9292,10 +9335,11 @@ private struct AlohaPluginSongListPage: View {
             // plain lists keep it in the action row, and
             // the classic page keeps Yingxia's own buttons.
             if immersive, album != nil || playlist != nil {
-                // primaryAction: secondaryAction is the
-                // system overflow menu — two taps to reach
-                // this menu (Jack 2026-12-25).
-                ToolbarItem(placement: .primaryAction) {
+                // secondaryAction: the Duo auxiliary
+                // rail slot. primaryAction put the …
+                // in the top bar on the cover, left of
+                // the rail (Jack 2026-12-25 screenshot).
+                ToolbarItem(placement: .secondaryAction) {
                     moreMenu
                 }
             }
@@ -9474,9 +9518,18 @@ private struct AlohaPluginSongListPage: View {
                 }
             }
             .padding(16)
-            .frame(maxWidth: 1240)
+            // Pinned to the measured scroll viewport
+            // (capped at Yingxia's 1240), same as the
+            // immersive page above: maxWidth alone took
+            // the window width on Duo and shifted the
+            // column left (Jack 2026-12-25).
+            .frame(width: min(pageWidth, 1240))
             .frame(maxWidth: .infinity)
         }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width - $0.safeAreaInsets.leading
+                - $0.safeAreaInsets.trailing
+        } action: { pageWidth = max(1, $0) }
         .refreshable { await reload?() }
     }
 

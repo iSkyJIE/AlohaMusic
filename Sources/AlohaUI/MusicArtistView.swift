@@ -61,6 +61,16 @@ struct MusicArtistView: View {
     /// shelf Jack saw in Coda is not missing here.
     @State private var similarArtists: [AlohaPluginArtist] = []
     @State private var similarPlatform: AlohaScriptPlatform?
+    /// Measured scroll viewport width (ScrollView frame
+    /// minus its safe-area insets). The content column is
+    /// pinned to it: frame(maxWidth: .infinity) inside a
+    /// ScrollView took the WINDOW width on Duo, so the
+    /// column centred in the narrower viewport, shifted
+    /// left with an empty strip on the right (Jack
+    /// 2026-12-25 artist page). The hero cover bleeds
+    /// past this width to the window edges by offset
+    /// only, never by layout width.
+    @State private var pageWidth: CGFloat = 393
 
     init(name: String, artist: MusicArtist? = nil, viewModel: AlohaViewModel) {
         self.name = name
@@ -151,7 +161,8 @@ struct MusicArtistView: View {
                     },
                     motionQuery: AlohaDetailMotionQuery(
                         kind: .artist, title: name),
-                    accent: .primary
+                    accent: .primary,
+                    pageWidth: pageWidth
                 ) {
                     Button {
                         for track in songs {
@@ -166,9 +177,13 @@ struct MusicArtistView: View {
                 .padding(.bottom, 8)
                 codaContent
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: pageWidth, alignment: .leading)
         }
         .scrollClipDisabled()
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width - $0.safeAreaInsets.leading
+                - $0.safeAreaInsets.trailing
+        } action: { pageWidth = max(1, $0) }
         .refreshable {
             loaded = false
             loadFailed = false

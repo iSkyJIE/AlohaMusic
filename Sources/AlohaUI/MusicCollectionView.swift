@@ -50,6 +50,9 @@ struct MusicCollectionView: View {
     /// search page's `showsFailureDetails`, same look.
     @State private var showsLoadDetails = false
     @State private var apple: AppleMusicMetadata?
+    /// Measured scroll viewport width; content column
+    /// pinned to it (see collectionContent).
+    @State private var pageWidth: CGFloat = 393
     /// Several songs at once (G1, 1.0.100) — Yingxia
     /// `MusicCollectionView.picker`
     /// (`App/MusicView.swift:1037`, HEAD #4486): a chart's
@@ -197,7 +200,8 @@ struct MusicCollectionView: View {
             canShuffle: !displayedTracks.isEmpty,
             onShuffle: { playShuffled(displayedTracks) },
             menuTint: viewModel.settingsStore.settings.themeAccent,
-            accent: .primary
+            accent: .primary,
+            pageWidth: min(pageWidth, 1240)
         ) {
             if collection.kind == .album,
                let artist = collection.subtitle, !artist.isEmpty {
@@ -606,17 +610,23 @@ struct MusicCollectionView: View {
         // on all sides, content capped at 1240pt wide — same as
         // the liked page since 1.0.47.
         .padding(immersive ? 0 : 16)
-        // Scroll viewport wide, capped at Yingxia's 1240.
-        // containerRelativeFrame measured the WINDOW
-        // (wider than the viewport by the Duo rail's safe
-        // area), centring the page in the viewport and
-        // shifting it left (Jack 2026-12-25); maxWidth
-        // takes the viewport proposal and caps it. The
-        // hero cover bleeds to the window edges by offset
-        // only, never by layout width.
-        .frame(maxWidth: 1240)
+        // Pinned to the measured scroll viewport
+        // (ScrollView frame minus safe-area insets),
+        // capped at Yingxia's 1240. containerRelativeFrame
+        // measured the WINDOW, and maxWidth alone inside
+        // the ScrollView did the same on Duo: the column
+        // centred in the narrower viewport, shifted left
+        // with an empty strip on the right (Jack
+        // 2026-12-25 artist page). The hero cover bleeds
+        // to the window edges by offset only, never by
+        // layout width.
+        .frame(width: min(pageWidth, 1240))
         }
         .scrollClipDisabled()
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width - $0.safeAreaInsets.leading
+                - $0.safeAreaInsets.trailing
+        } action: { pageWidth = max(1, $0) }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no
         // opaque section cards and no separators to clear.

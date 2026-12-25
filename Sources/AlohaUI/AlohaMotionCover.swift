@@ -673,27 +673,6 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     @State private var videoURL: URL?
     @State private var ready = false
     @State private var onScreen = true
-    /// Layout width plus how far the window extends past
-    /// it on each side (the Duo auxiliary rail eats the
-    /// right safe area, so the page is narrower than the
-    /// screen). The cover bleeds to both window edges;
-    /// the title/buttons stay in the layout width, clear
-    /// of the rail (Jack 2026-12-25).
-    private struct Bleed: Equatable {
-        var left: CGFloat = 0
-        var right: CGFloat = 0
-        /// Distance from the hero's top to the window top:
-        /// the cover bleeds up behind the navigation bar
-        /// (and behind the pull-down search drawer when it
-        /// reveals), so the search field sits inside the
-        /// cover, Apple Music's form — not in a dark strip
-        /// above it (Jack 2026-12-25). Kept at the largest
-        /// seen value: scrolling shrinks the live distance,
-        /// and the revealed drawer grows it; the cover top
-        /// must stay at the window top through both.
-        var top: CGFloat = 0
-    }
-    @State private var bleed = Bleed()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -718,8 +697,17 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // sits in the background, which cannot size the
         // layout; height follows the layout width too, so
         // the rail bleed does not inflate the hero.
-        let layoutWidth = max(pageWidth, 1)
-        let width = layoutWidth + bleed.left + bleed.right
+        // Never wider than the window: a stale or
+        // transient pageWidth (home-screen snapshot
+        // layout, rail safe area momentarily gone)
+        // must not size the hero past the screen, or
+        // the column under it overflows both edges
+        // and the song rows sit off the left edge
+        // (Jack 2026-12-25, second return worse).
+        let windowWidth = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .map { $0.bounds.width }.max() ?? pageWidth
+        let layoutWidth = min(max(pageWidth, 1), max(windowWidth, 1))
         let heroHeight = verticalSizeClass == .compact
             ? min(layoutWidth * 0.42, 300)
             : min(max(layoutWidth * 0.98, 300), 520)
@@ -728,48 +716,83 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             .padding(.bottom, 8)
         .frame(height: heroHeight, alignment: .bottom)
         .frame(maxWidth: .infinity)
-        .background(alignment: .bottom) {
-            // Taller than the hero by the top bleed, bottoms
-            // pinned: the extra extends above the hero to
-            // the window top, behind the bar and the
-            // pull-down search drawer. Background cannot
-            // size the layout, so no feedback loop.
-            cover(width: width, height: heroHeight + bleed.top)
-                .frame(width: width, height: heroHeight + bleed.top, alignment: .top)
-                .offset(x: (bleed.right - bleed.left) / 2)
-                .clipped()
-                .overlay(alignment: .bottom) {
-                    if colorScheme == .dark {
-                        LinearGradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .black.opacity(0.24), location: 0.48),
-                            .init(color: .black.opacity(0.45), location: 1)],
-                            startPoint: .top, endPoint: .bottom)
-                        .frame(height: (heroHeight + bleed.top) * 0.42)
+        .background {
+            // Bleed computed synchronously from the hero's
+            // own geometry, not fed back through state:
+            // the Duo auxiliary rail eats one side's safe
+            // area, so the page column is narrower than
+            // the window and the cover must extend past
+            // it to both window edges (right edge in
+            // portrait, Jack 2026-12-25: 歌手页封面未铺满
+            // 屏幕，右边明显是空区). The previous form
+            // measured the global frame in
+            // onGeometryChange and stored the bleed in
+            // state; on device the cover still stopped
+            // short of the right edge. GeometryReader
+            // reads the actual frame and safe-area insets
+            // in the same layout pass. Background cannot
+            // size the layout, so no feedback loop; the
+            // title/buttons stay in the layout width,
+            // clear of the rail.
+            GeometryReader { proxy in
+                let frame = proxy.frame(in: .global)
+                let window = UIApplication.shared.connectedScenes
+                    .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                    .max { $0.bounds.width < $1.bounds.width }
+                let windowWidth = window?.bounds.width ?? frame.maxX
+                // Clamped: during a push transition minX
+                // is the slide offset, not a safe-area rail.
+                let leading = min(160, max(0, frame.minX))
+                let trailing = min(160, max(0, windowWidth - frame.maxX))
+                let width = proxy.size.width + leading + trailing
+                // Top bleed is NOT self-measured from the
+                // hero's own frame. The previous form kept
+                // the largest frame.minY ever seen in state
+                // (topBleed): the pull-down search drawer
+                // pushing content down, a foreground-return
+                // snapshot shift, or a rotation each raised
+                // that maximum once and it never came back,
+                // so the cover kept growing taller and the
+                // artwork/video rescaled bigger — Jack
+                // 2026-12-25: 切后台重进会撑的更大了. Instead
+                // the bleed is a constant for the form:
+                // window top safe area + navigation bar +
+                // search-drawer allowance. It always
+                // reaches past the window top (the excess
+                // is off-screen, invisible), so the search
+                // field sits inside the cover, Apple
+                // Music's form, and the cover height never
+                // changes with scroll, drawer, or lifecycle.
+                let top = (window?.safeAreaInsets.top ?? 0) + 116
+                // Taller than the hero by the top bleed,
+                // bottoms pinned: the extra extends above
+                // the hero to the window top, behind the
+                // bar and the pull-down search drawer.
+                cover(width: width, height: heroHeight + top)
+                    .frame(width: width, height: heroHeight + top, alignment: .top)
+                    .offset(x: (trailing - leading) / 2)
+                    .clipped()
+                    .overlay(alignment: .bottom) {
+                        if colorScheme == .dark {
+                            LinearGradient(stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .black.opacity(0.24), location: 0.48),
+                                .init(color: .black.opacity(0.45), location: 1)],
+                                startPoint: .top, endPoint: .bottom)
+                            .frame(height: (heroHeight + top) * 0.42)
+                        }
                     }
-                }
-                .mask(LinearGradient(stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.68),
-                    .init(color: .black.opacity(0.62), location: 0.85),
-                    .init(color: .clear, location: 1)],
-                    startPoint: .top, endPoint: .bottom))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .onGeometryChange(for: Bleed.self) { proxy in
-            let frame = proxy.frame(in: .global)
-            let windowWidth = UIApplication.shared.connectedScenes
-                .compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds.width }
-                .max() ?? frame.maxX
-            // Clamped: during a push transition minX is
-            // the slide offset, not a safe-area rail.
-            return Bleed(left: min(160, max(0, frame.minX)),
-                         right: min(160, max(0, windowWidth - frame.maxX)),
-                         top: min(240, max(0, frame.minY)))
-        } action: { new in
-            bleed = Bleed(left: new.left, right: new.right,
-                          top: max(bleed.top, new.top))
+                    .mask(LinearGradient(stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.68),
+                        .init(color: .black.opacity(0.62), location: 0.85),
+                        .init(color: .clear, location: 1)],
+                        startPoint: .top, endPoint: .bottom))
+                    .frame(width: proxy.size.width,
+                           height: proxy.size.height, alignment: .bottom)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
