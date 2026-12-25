@@ -63,6 +63,14 @@ struct AlohaApp: App {
                 AlohaMainNavigation(viewModel: model.viewModel, model: model)
                 NowPlayingPresenter(player: model.viewModel.player, viewModel: model.viewModel)
             }
+            // No scroll indicators anywhere (Jack
+            // 2026-12-25: the grey bar at the right edge
+            // while sliding an album page). Set once at
+            // the window root: the modifier applies to
+            // scrollable content throughout the view
+            // hierarchy (ScrollView/List/TextEditor),
+            // pushed pages and sheets included.
+            .scrollIndicators(.hidden)
             // Pages keep their scroll place across a
             // background return (batchCQ, Coda
             // ScenePreservingScrollView mechanism;

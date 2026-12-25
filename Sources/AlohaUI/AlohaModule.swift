@@ -366,6 +366,11 @@ public final class AlohaModule: GnoixModule, ObservableObject {
         Task { @MainActor in await AlohaPluginManager.shared.bootstrap() }
         return AnyView(
             AlohaRootView(viewModel: sharedViewModel(context: context))
+                // No scroll indicators anywhere in the
+                // plugin either (Jack 2026-12-25 grey bar
+                // while sliding; same root setting as the
+                // IPA window root in App/AlohaApp.swift).
+                .scrollIndicators(.hidden)
                 // Pages keep their scroll place across a
                 // background return (batchCQ, Coda
                 // ScenePreservingScrollView mechanism;
@@ -389,6 +394,10 @@ public final class AlohaModule: GnoixModule, ObservableObject {
     public func makeSettingsView(context: GnoixModuleContext) -> AnyView? {
         let (settingsStore, subscription, lxSources, extSources, healthStore, _, _, ownModel) = sharedStores(context: context)
         return AnyView(SettingsView(settingsStore: settingsStore, subscription: subscription, lxSources: lxSources, extSources: extSources, healthStore: healthStore, player: sharedViewModel(context: context).player, ownModel: ownModel, dataDirectory: context.storage.dataDirectory, viewModel: sharedViewModel(context: context))
+            // Settings is its own plugin root, outside
+            // makeRootView's hierarchy: hide its scroll
+            // indicators too (Jack 2026-12-25).
+            .scrollIndicators(.hidden)
             .background { AlohaSceneScrollGuardProbe() }
             .alohaUpdatePrompt(accent: settingsStore.settings.themeAccent))
     }
@@ -574,6 +583,11 @@ private struct NowPlayingPresenterHost: View {
     var body: some View {
         if let viewModel = module.sharedViewModel {
             NowPlayingPresenter(player: viewModel.player, viewModel: viewModel)
+                // The presenter is mounted by the host
+                // outside makeRootView's hierarchy: hide
+                // scroll indicators in the player and its
+                // sheets too (Jack 2026-12-25).
+                .scrollIndicators(.hidden)
         } else {
             Color.clear
         }

@@ -331,6 +331,7 @@ struct MusicArtistView: View {
                     .padding(.horizontal, 8)
                 }
                 .scrollClipDisabled()
+                .alohaDuoFullBleedHorizontal()
             }
             .frame(height: CGFloat(min(7, songs.count)) * 64
                    + CGFloat(max(0, min(7, songs.count) - 1)))
@@ -369,6 +370,7 @@ struct MusicArtistView: View {
                 .padding(.horizontal, 20)
             }
             .scrollClipDisabled()
+            .alohaDuoFullBleedHorizontal()
         }
     }
 
@@ -396,6 +398,7 @@ struct MusicArtistView: View {
                 .padding(.horizontal, 20)
             }
             .scrollClipDisabled()
+            .alohaDuoFullBleedHorizontal()
         }
     }
 
@@ -460,6 +463,7 @@ struct MusicArtistView: View {
                     .padding(.horizontal, 20)
                 }
                 .scrollClipDisabled()
+                .alohaDuoFullBleedHorizontal()
             }
         }
     }

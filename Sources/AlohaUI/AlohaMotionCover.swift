@@ -791,6 +791,13 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                     .frame(width: proxy.size.width,
                            height: proxy.size.height, alignment: .bottom)
             }
+            // Duo spec (Jack 2026-12-25): the cover is
+            // laid out in the safe-area interface and
+            // extends under the auxiliary rail to the
+            // window edges; content/title/buttons stay
+            // in the safe-area column. Background only,
+            // so this never sizes the layout.
+            .ignoresSafeArea(.container, edges: .horizontal)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }

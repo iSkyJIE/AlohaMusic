@@ -4139,6 +4139,7 @@ struct AlohaRecommendView: View {
                     .padding(.horizontal, inset)
                 }
                 .scrollClipDisabled()
+                .alohaDuoFullBleedHorizontal()
             }
         }
     }
@@ -4531,6 +4532,7 @@ struct AlohaRecommendView: View {
             .padding(.horizontal, inset)
         }
         .scrollClipDisabled()
+        .alohaDuoFullBleedHorizontal()
     }
 
     /// ProfileDetailCoverShelf + ProfileDetailArtistCardBody
@@ -4578,6 +4580,7 @@ struct AlohaRecommendView: View {
             .padding(.horizontal, inset)
         }
         .scrollClipDisabled()
+        .alohaDuoFullBleedHorizontal()
     }
 
     /// MusicTrackPanel horizontal (TrackListScrollView.swift:
@@ -4612,6 +4615,7 @@ struct AlohaRecommendView: View {
                 .padding(.horizontal, trackInset)
             }
             .scrollClipDisabled()
+            .alohaDuoFullBleedHorizontal()
         }
         .frame(height: 3 * 56 + 2)
     }
@@ -4649,6 +4653,7 @@ struct AlohaRecommendView: View {
                 .padding(.horizontal, trackInset)
             }
             .scrollClipDisabled()
+            .alohaDuoFullBleedHorizontal()
         }
         .frame(height: 3 * 56 + 2)
         .allowsHitTesting(false)
@@ -9623,6 +9628,7 @@ private struct AlohaPluginSongListPage: View {
                             }
                         }
                         .scrollClipDisabled()
+                        .alohaDuoFullBleedHorizontal()
                     }
                 }
             }
@@ -11410,6 +11416,7 @@ private struct AlohaPluginSongListPage: View {
                     .padding(.horizontal, 20)
                 }
                 .scrollClipDisabled()
+                .alohaDuoFullBleedHorizontal()
             }
         }
     }
@@ -11493,6 +11500,7 @@ private struct AlohaPluginSongListPage: View {
                         .padding(.horizontal, 8)
                     }
                     .scrollClipDisabled()
+                    .alohaDuoFullBleedHorizontal()
                 }
                 .frame(height: CGFloat(min(7, displayed.count)) * 64
                        + CGFloat(max(0, min(7, displayed.count) - 1)))
@@ -11563,6 +11571,7 @@ private struct AlohaPluginSongListPage: View {
                     .padding(.horizontal, 20)
                 }
                 .scrollClipDisabled()
+                .alohaDuoFullBleedHorizontal()
             }
         }
     }
@@ -11626,6 +11635,7 @@ private struct AlohaPluginSongListPage: View {
                     .padding(.horizontal, 20)
                 }
                 .scrollClipDisabled()
+                .alohaDuoFullBleedHorizontal()
             }
         }
     }
@@ -11746,6 +11756,7 @@ struct AlohaPluginHomeShelves: View {
                         }
                         .padding(.horizontal, 2)
                     }
+                    .alohaDuoFullBleedHorizontal()
                 case .songs(let songs):
                     VStack(spacing: 2) {
                         ForEach(Array(songs.prefix(10).enumerated()), id: \.element.id) { index, song in

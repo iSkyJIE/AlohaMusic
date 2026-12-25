@@ -543,7 +543,41 @@ struct AlohaResolvedColorScheme: ViewModifier {
     }
 }
 
+
+/// iPhone Duo layout spec (Jack 2026-12-25): page
+/// content and detail lists live in the safe-area
+/// interface, clear of the auxiliary rail; a
+/// full-screen cover extends under the rail, and
+/// horizontal-scrolling content may fill the whole
+/// screen. Applied to a horizontal shelf, this
+/// expands its viewport to both window edges (under
+/// the rail, whichever side rotation puts it on)
+/// while scroll-content margins equal to the window
+/// side insets keep the first card clear of the rail
+/// at rest and let the last card scroll clear of it.
+/// Synchronous system safe-area handling only: no
+/// self-measured width is stored, so nothing feeds
+/// back into the page column width (the cover/column
+/// growth Jack reported 2026-12-25 came from that).
+struct AlohaDuoFullBleedHorizontal: ViewModifier {
+    func body(content: Content) -> some View {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .max { $0.bounds.width < $1.bounds.width }
+        let leading = window?.safeAreaInsets.left ?? 0
+        let trailing = window?.safeAreaInsets.right ?? 0
+        content
+            .ignoresSafeArea(.container, edges: .horizontal)
+            .contentMargins(.leading, leading, for: .scrollContent)
+            .contentMargins(.trailing, trailing, for: .scrollContent)
+    }
+}
+
 extension View {
+    func alohaDuoFullBleedHorizontal() -> some View {
+        modifier(AlohaDuoFullBleedHorizontal())
+    }
+
     func alohaResolvedColorScheme(settingsStore: PluginSettingsStore) -> some View {
         modifier(AlohaResolvedColorScheme(settingsStore: settingsStore))
     }
