@@ -560,16 +560,24 @@ extension View {
     /// Coda scopes it `.automatic` on its FM page
     /// (Features/Pages/FMView.swift:23); Aloha scopes
     /// `.navigationBar` so the tab bar keeps its
-    /// ground. This per-page form is the belt on the
-    /// artist pages Jack pointed at; every other
-    /// page is covered by the root probe in
-    /// `AlohaWindowGround` below, because a
+    /// ground. Applied on every page that sets a
+    /// navigation title (Jack 2026-12-25, build 574:
+    /// the strip was still on every page — the root
+    /// appearance probe in `AlohaWindowGround` does
+    /// not reach SwiftUI's bar on iOS 26+, and a
     /// toolbar-background preference only reaches
-    /// the bar from the page currently showing —
-    /// root-applied, it never reaches pushed pages.
+    /// the bar from the page currently showing, so
+    /// root-applied it never reaches pushed pages).
+    /// On iOS 26 the scroll-edge effect is hidden
+    /// too: it paints its own material strip under
+    /// the bar even with the toolbar background
+    /// hidden.
     @ViewBuilder
     func alohaHiddenNavigationBarBackground() -> some View {
-        if #available(iOS 18.0, *) {
+        if #available(iOS 26.0, *) {
+            toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+                .scrollEdgeEffectHidden(true, for: .top)
+        } else if #available(iOS 18.0, *) {
             toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         } else {
             toolbarBackground(.hidden, for: .navigationBar)
@@ -680,6 +688,7 @@ struct ColorThemeSettingsView: View {
         // page live through the settings environment.
         .settingsGlassPage(store: settingsStore)
         .navigationTitle(L.string("Color Theme"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 }

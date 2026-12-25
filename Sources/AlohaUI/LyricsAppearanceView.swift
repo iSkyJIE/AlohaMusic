@@ -227,6 +227,7 @@ struct LyricsAppearanceView: View {
         // the player … menu included (Jack 2026-12-24).
         .settingsGlassPage(store: settingsStore)
         .navigationTitle(L.string("lyrics.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 

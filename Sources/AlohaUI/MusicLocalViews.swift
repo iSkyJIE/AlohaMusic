@@ -76,6 +76,7 @@ struct MusicLocalView: View {
         }
         .musicOwnSearch(text: $query, prompt: L.string("own.searchLocal"))
         .navigationTitle(Self.title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .musicPickerBar(picker, tracks: section == .songs ? songs ?? [] : [], viewModel: viewModel, player: viewModel.player)
@@ -315,6 +316,7 @@ struct MusicLocalArtistView: View {
             .frame(maxWidth: .infinity)
         }
         .navigationTitle(title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .musicPickerBar(picker, tracks: tracks ?? [], viewModel: viewModel, player: viewModel.player)

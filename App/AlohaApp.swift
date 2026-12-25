@@ -1332,6 +1332,7 @@ private struct AppMorePage: View {
         .background { ThemeBackdrop(settings: settings) }
         .alohaPlayerInset(player: viewModel.player)
         .navigationTitle(L.string("nav.more"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

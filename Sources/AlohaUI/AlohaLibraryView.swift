@@ -875,6 +875,7 @@ struct AlohaLibraryView: View {
         .background { ThemeBackdrop(settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(L.string("coda.library"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.large)
         .alohaPlayerInset(player: viewModel.player)
         .toolbar {
@@ -996,6 +997,7 @@ struct AlohaLibraryView: View {
                          dataDirectory: viewModel.context.dataDirectory,
                          viewModel: viewModel)
                 .navigationTitle(L.string("settings.title"))
+                .alohaHiddenNavigationBarBackground()
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(L.string("coda.done")) { showSettings = false }
@@ -1636,6 +1638,7 @@ struct AlohaLibraryView: View {
         .background { ThemeBackdrop(settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(platform.descriptor.name)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         }
@@ -2124,6 +2127,7 @@ private struct AlohaLibraryReorderSheet: View {
             .environment(\.editMode, .constant(.active))
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(L.string("coda.library.reorderTitle"))
+            .alohaHiddenNavigationBarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L.string("coda.cancel")) { dismiss() }
@@ -2419,6 +2423,7 @@ private struct AlohaCollectionsPage: View {
             onPlay: { openCoverFlow(at: $0) },
             onOpen: { openCoverFlow(at: $0) })
         .navigationTitle(L.string("coda.library.collections"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await model.load(platforms: platforms, force: true) }
@@ -2972,6 +2977,7 @@ private struct AlohaPlayRankingPage: View {
         .background { ThemeBackdrop(settings: settings) }
         .tint(accent)
         .navigationTitle(L.string("coda.library.playRanking"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await load(force: true) }
@@ -3201,6 +3207,7 @@ struct AlohaCloudSongsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
                     .navigationTitle(L.string("coda.library.cloud"))
+                    .alohaHiddenNavigationBarBackground()
                     .alohaPlayerInset(player: viewModel.player)
             } else {
                 // No signed-in cloud platform (or the fetch
@@ -3222,6 +3229,7 @@ struct AlohaCloudSongsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
                 .navigationTitle(L.string("coda.library.cloud"))
+                .alohaHiddenNavigationBarBackground()
                 .alohaPlayerInset(player: viewModel.player)
             }
         }

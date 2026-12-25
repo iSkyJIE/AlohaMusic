@@ -201,6 +201,7 @@ struct MusicServerView: View {
         .musicPickerBar(picker, tracks: shownSongs, viewModel: viewModel, player: viewModel.player)
         .navigationDestination(item: $artistPage) { $0.page }
         .navigationTitle(title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .task {
@@ -430,6 +431,7 @@ struct MusicServerArtistView: View {
             .frame(maxWidth: .infinity)
         }
         .navigationTitle(name)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .task { await load() }

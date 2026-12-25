@@ -290,6 +290,7 @@ struct AppleMusicAlbumView: View {
         }
         .modifier(AlohaDetailArtworkBackground(artworkURL: metadata.artworkURL, enabled: immersive))
         .navigationTitle(metadata.title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player)

@@ -400,6 +400,7 @@ struct AlohaDriveSignInSheet: View {
                 NavigationStack {
                     AlohaDriveQRSignIn(drive: drive, provider: provider, signedIn: signedIn)
                         .navigationTitle(String(format: L.string("drive.signInTitle"), driveName(provider)))
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
@@ -459,6 +460,7 @@ struct AlohaDriveWebSignInView: View {
                 }
             }
             .navigationTitle(String(format: L.string("drive.signInTitle"), driveName(provider)))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1014,6 +1016,7 @@ struct AlohaDriveManualSignIn: View {
                 }
             }
             .navigationTitle(String(format: L.string("drive.signInTitle"), driveName(provider)))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1224,6 +1227,7 @@ struct AlohaDriveFolderView: View {
                     prompt: Text(L.string("drive.search")))
         .refreshable { await load() }
         .navigationTitle(name)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alert(L.string("drive.folderPassword"), isPresented: $askingPassword) {
             SecureField(L.string("drive.password"), text: $password)
@@ -1586,6 +1590,7 @@ struct AlohaAListServerForm: View {
             AlohaPlexLinkView(editing: isNew ? nil : server.id, finished: linked).padding(20)
         }
         .navigationTitle(L.string("drive.plex.signIn"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -1693,6 +1698,7 @@ struct AlohaAListServerForm: View {
                 }
             }
             .navigationTitle(isNew ? L.string("drive.addServer") : L.string("drive.editServer"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

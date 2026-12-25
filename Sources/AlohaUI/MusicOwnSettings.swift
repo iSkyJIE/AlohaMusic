@@ -208,6 +208,7 @@ struct MusicServerEditor: View {
             // arrives in the environment from Settings).
             .settingsGlassPage(store: settingsStore)
             .navigationTitle(draft.editing == nil ? L.string("own.addServerTitle") : draft.editing?.displayName ?? "")
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

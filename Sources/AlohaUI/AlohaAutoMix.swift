@@ -388,6 +388,7 @@ struct AlohaAutoMixPage: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle("AutoMix")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 }

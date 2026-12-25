@@ -368,6 +368,7 @@ struct LikedSongsView: View {
             isDetail: true, isSongList: true, allowsEmpty: true,
             onPlay: { playFiltered(from: $0) })
         .navigationTitle(L.string("home.likedSongs"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player)
@@ -858,6 +859,7 @@ struct LikedCollectionsView: View {
             onPlay: { openCoverFlow(at: $0) },
             onOpen: { openCoverFlow(at: $0) })
         .navigationTitle(L.string("home.likedCollections"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)

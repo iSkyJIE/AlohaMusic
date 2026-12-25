@@ -628,6 +628,7 @@ struct AlohaListeningReportView: View {
         .tint(accent)
         .alohaPlayerInset(player: viewModel.player)
         .navigationTitle("")
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task { await log.load(historyStore: viewModel.historyStore) }
         .task(id: report.songs.first?.track.coverURLString) {
@@ -1213,6 +1214,7 @@ struct AlohaReportShareSheet: View {
             .background { ThemeBackdrop(settings: settings) }
             .tint(accent)
             .navigationTitle(L.string("report.share")).navigationBarTitleDisplayMode(.inline)
+            .alohaHiddenNavigationBarBackground()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L.string("coda.done")) { dismiss() }

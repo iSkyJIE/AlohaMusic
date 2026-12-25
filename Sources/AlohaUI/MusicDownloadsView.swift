@@ -315,6 +315,7 @@ struct AlohaDownloadedView: View {
                     ?? $0.coverURLString.flatMap(URL.init(string:))
             }, enabled: true))
         .navigationTitle(L.string("storage.downloaded"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // DownloadedMusicView.swift:92-103: 选择/完成;
@@ -1003,6 +1004,7 @@ struct MusicDownloadsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: player.themeSettings) }
         .navigationTitle(L.string("downloads.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // 沉浸 landscape Cover Flow: Coda's 已下载 is a
         // songs row page like 最近播放 — the destination
@@ -1491,6 +1493,7 @@ private struct MusicDownloadedCollectionView: View {
             }
             .modifier(AlohaDetailArtworkBackground(artworkURL: collection.artworkURL, enabled: immersive))
             .navigationTitle(collection.title)
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             // Same Coda page with a collection
             // (DownloadedMusicView.swift:76-77 title =
@@ -2188,6 +2191,7 @@ struct AlohaDownloadSourcePicker: View {
             .modifier(AlohaCodaPageFormStyle())
             .tint(player.themeAccent)
             .navigationTitle(L.string("coda.downloadPicker.title"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

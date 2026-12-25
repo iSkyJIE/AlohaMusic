@@ -502,6 +502,7 @@ struct AlohaNoPluginLoginSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(24)
             .navigationTitle(L.string("accounts.noPlugin.title"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -951,6 +952,7 @@ struct AlohaAccountsView: View {
         }
         .tint(settingsStore.settings.themeAccent)
         .navigationTitle(L.string("accounts.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1235,6 +1237,7 @@ struct AlohaLoginSheet: View {
                 }
             }
             .navigationTitle(addsAccount ? L.string("accounts.login.addTitle") : L.string("accounts.noPlugin.title"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

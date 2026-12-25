@@ -121,6 +121,7 @@ struct AlohaMusicVideosView: View {
             artworkURL: tracks.first?.coverURL, enabled: immersive))
         .tint(accent)
         .navigationTitle(L.string("home.library.mv"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         // 暂时无法完成 / 没有找到这首歌的 MV。/ 好 — Yingxia's

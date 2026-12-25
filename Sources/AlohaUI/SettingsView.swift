@@ -665,6 +665,7 @@ struct SettingsView: View {
                 routeDestination(route)
             }
             .navigationTitle(L.string("settings.title"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $isShowingTTMLMirrorEditor) {
                 TTMLMirrorEditorView(settingsStore: settingsStore)
@@ -981,6 +982,7 @@ struct SettingsView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .task { await subscription.loadPluginChannels() }
         .navigationTitle(L.string("settings.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1054,6 +1056,7 @@ struct SettingsView: View {
                                    amber: settingsStore.settings.themeAmber,
                                    settingsStore: settingsStore)
                         .navigationTitle(L.string("sound.title"))
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                 } label: {
                     HStack {
@@ -1188,6 +1191,7 @@ struct SettingsView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.playback.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1238,6 +1242,7 @@ struct SettingsView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("lyrics.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1319,6 +1324,7 @@ struct SettingsView: View {
                                amber: settingsStore.settings.themeAmber,
                                settingsStore: settingsStore)
                     .navigationTitle(L.string("sound.title"))
+                    .alohaHiddenNavigationBarBackground()
                     .navigationBarTitleDisplayMode(.inline)
             } label: {
                 HStack(spacing: 8) {
@@ -1798,6 +1804,7 @@ struct TTMLMirrorEditorView: View {
             // above.
             .settingsGlassPage(store: settingsStore)
             .navigationTitle(L.string("settings.ttml.address"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1866,6 +1873,7 @@ struct LyricsServerEditorView: View {
             }
             .settingsGlassPage(store: settingsStore)
             .navigationTitle(L.string("lyrics.server"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -2446,6 +2454,7 @@ struct AlohaStorageDetailView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("downloads.storage"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             AlohaSettingsSubrouteStore.shared.register(id: "cached-songs") { [viewModel] in
@@ -3135,6 +3144,7 @@ struct AlohaICloudSyncView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.iCloud.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // Coda pickDirectory (:122-148): multiple selection on
         // iOS (re-signed installs can leave a single-selection
@@ -3427,6 +3437,7 @@ struct AlohaBackupView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.backup.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task {
             // Daily WebDAV auto-backup when due (Yingxia
@@ -3734,6 +3745,7 @@ struct AlohaWebDAVServerView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.backup.webdav.server"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -3770,6 +3782,7 @@ struct AlohaWebDAVRestoreView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.backup.webdav.restore"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task {
             names = await webdav.listBackups()
@@ -3873,6 +3886,7 @@ struct AlohaSubscriptionExportView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.backup.subscriptions.export"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -3940,6 +3954,7 @@ struct AlohaSubscriptionImportView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.backup.subscriptions.import"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $choosesFile, allowedContentTypes: [.plainText, .text]) { result in
             guard case .success(let url) = result else { return }
@@ -4182,6 +4197,7 @@ struct AlohaDiagnosticsView: View {
             SettingsGlowView(settings: settingsStore.settings)
         }
         .navigationTitle(L.string("settings.diagnostics.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selected) { entry in
             AlohaDiagnosticDetail(entry: entry, tint: levelTint(entry.level))
@@ -4976,6 +4992,7 @@ struct AlohaAppearancePage: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.appearance.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // No page-level `preferredColorScheme`: Yingxia
         // applies the appearance once at the root
@@ -5068,6 +5085,7 @@ struct AlohaAppIconPage: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.appearance.appIcon"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -5196,6 +5214,7 @@ struct AlohaTabBarEditorPage: View {
             SettingsGlowView(settings: settingsStore.settings)
         }
         .navigationTitle(L.string("settings.appearance.editTabBar"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .onAppear {
@@ -5340,6 +5359,7 @@ private struct AlohaTabIconsSheet: View {
                 SettingsGlowView(settings: settingsStore.settings)
             }
             .navigationTitle(L.string("Tab Icons"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -5405,6 +5425,7 @@ private struct AlohaTabIconPicker: View {
             SettingsGlowView(settings: settingsStore.settings)
         }
         .navigationTitle(section.title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -5894,6 +5915,7 @@ struct AlohaSourcesAccountsView: View {
         }
         .tint(accent)
         .navigationTitle(L.string("settings.sourcesAccounts.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // 导入歌单, same aux entry as the music page
@@ -6139,24 +6161,28 @@ struct AlohaSourcesAccountsView: View {
                 Form { AlohaLXSourcesPageContent(settingsStore: settingsStore, subscription: subscription, store: lxSources) }
                     .settingsGlassPage(store: settingsStore)
                     .navigationTitle(L.string("lx.title109")).navigationBarTitleDisplayMode(.inline)
+                    .alohaHiddenNavigationBarBackground()
             }
         case "music-extensions":
             if let extSources {
                 Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
                     .settingsGlassPage(store: settingsStore)
                     .navigationTitle(L.string("ext.title")).navigationBarTitleDisplayMode(.inline)
+                    .alohaHiddenNavigationBarBackground()
             }
         case "music-servers":
             if let ownModel {
                 Form { MusicServersSection(own: ownModel, settingsStore: settingsStore) }
                     .settingsGlassPage(store: settingsStore)
                     .navigationTitle(L.string("own.serversTitle")).navigationBarTitleDisplayMode(.inline)
+                    .alohaHiddenNavigationBarBackground()
             }
         default:
             if let ownModel {
                 Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
                     .settingsGlassPage(store: settingsStore)
                     .navigationTitle(L.string("music.platform.local")).navigationBarTitleDisplayMode(.inline)
+                    .alohaHiddenNavigationBarBackground()
             }
         }
     }
@@ -6284,6 +6310,7 @@ struct AlohaSourcesAccountsView: View {
         }
         .tint(accent)
         .navigationTitle(title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -6399,6 +6426,7 @@ struct AlohaSourcesAccountsView: View {
                         // MusicOwnSettings.swift:343-346).
                         .environment(\.editMode, .constant(.active))
                         .navigationTitle(L.string("sources.playOrder.title"))
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         // musicValue .order is nil
@@ -6439,6 +6467,7 @@ struct AlohaSourcesAccountsView: View {
                         }
                             .settingsGlassPage(store: settingsStore)
                             .navigationTitle(L.string("lx.title109"))
+                            .alohaHiddenNavigationBarBackground()
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         row(artwork: "k-music-pink", tint: .pink,
@@ -6457,6 +6486,7 @@ struct AlohaSourcesAccountsView: View {
                         Form { ExtSourcesSection(settingsStore: settingsStore, store: extSources) }
                             .settingsGlassPage(store: settingsStore)
                             .navigationTitle(L.string("ext.title"))
+                            .alohaHiddenNavigationBarBackground()
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         row(artwork: "k-package-purple",
@@ -6476,6 +6506,7 @@ struct AlohaSourcesAccountsView: View {
                         Form { MusicServersSection(own: ownModel, settingsStore: settingsStore) }
                             .settingsGlassPage(store: settingsStore)
                             .navigationTitle(L.string("own.serversTitle"))
+                            .alohaHiddenNavigationBarBackground()
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         row(artwork: "k-server-teal", tint: .teal,
@@ -6494,6 +6525,7 @@ struct AlohaSourcesAccountsView: View {
                         Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
                             .settingsGlassPage(store: settingsStore)
                             .navigationTitle(L.string("music.platform.local"))
+                            .alohaHiddenNavigationBarBackground()
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         row(artwork: "k-folder-blue",
@@ -6831,6 +6863,7 @@ private struct AlohaLocalFilesTiles: View {
             Form { MusicLocalFoldersSection(own: ownModel, settingsStore: settingsStore) }
                 .settingsGlassPage(store: settingsStore)
                 .navigationTitle(L.string("music.platform.local"))
+                .alohaHiddenNavigationBarBackground()
                 .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -7008,6 +7041,7 @@ private struct AlohaOwnFolderPage: View {
         }
         .settingsGlassPage(store: settingsStore)
         .navigationTitle(L.string("sources.local.onThisDevice"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task { if Self.hasOwnDocuments { await scan() } }
     }
@@ -7461,6 +7495,7 @@ struct AlohaAddSourceSheet: View {
                             dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             }
             .navigationTitle(L.string("sources.add"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -7939,6 +7974,7 @@ struct AlohaOfficialSourcePage: View {
                         .settingsGlassPage(store: settingsStore)
                         .environment(\.editMode, .constant(.active))
                         .navigationTitle(L.string("sources.playOrder.title"))
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         SettingsFormLabel(
@@ -8072,6 +8108,7 @@ struct AlohaOfficialSourcePage: View {
         .settingsGlassPage(store: settingsStore)
         .task { await subscription.loadPluginChannels() }
         .navigationTitle(L.string("sources.recommended.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
             String(format: L.string("lx.removeConfirm"),
@@ -8295,6 +8332,7 @@ struct AlohaRecommendedChannelPage: View {
         .settingsGlassPage(store: settingsStore)
         .navigationTitle(channel?.displayName(languageCode: languageCode)
                          ?? L.string("sources.recommended.title"))
+                         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -8412,6 +8450,7 @@ struct AlohaLoadingAnimationView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("settings.loadingAnimation.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -8904,6 +8943,7 @@ struct AlohaAboutView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("about.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsDisclaimer) {
             AlohaDisclaimerView(accent: settingsStore.settings.themeAccent)
@@ -9070,6 +9110,7 @@ struct AlohaLicensesView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .navigationTitle(L.string("about.licenses"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $document) { AlohaLegalDocumentSheet(document: $0) }
     }
@@ -9134,6 +9175,7 @@ private struct AlohaLegalDocumentSheet: View {
                     .padding()
             }
             .navigationTitle(Text(verbatim: document.rawValue))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

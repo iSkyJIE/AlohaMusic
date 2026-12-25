@@ -152,6 +152,7 @@ struct LyricsPickerView: View {
             // Keep text editing out of the native List row's button event handling.
             .safeAreaInset(edge: .top, spacing: 0) { searchControls }
             .navigationTitle(L.string("lyrics.choose.title"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

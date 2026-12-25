@@ -257,6 +257,7 @@ struct AlohaPluginsView: View {
             }
         }
         .navigationTitle(L.string("plugin.page.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaFilePickerHost(fileImporter)
         .modifier(AlohaPluginInstallPresenter(settingsStore: settingsStore, flow: flow))
@@ -452,6 +453,7 @@ struct AlohaPluginApprovalView: View {
             .settingsGlassPage(store: settingsStore, glow: true)
         .tint(settingsStore.settings.themeAccent)
             .navigationTitle(isUpdate ? L.string("plugin.update.title") : L.string("plugin.install.section"))
+            .alohaHiddenNavigationBarBackground()
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -564,6 +566,7 @@ struct AlohaPluginDetailView: View {
             }
         }
         .navigationTitle(manager.plugin(pluginID)?.manifest.name.localized ?? L.string("plugin.page.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -775,6 +778,7 @@ struct AlohaPluginIndexesView: View {
         .settingsGlassPage(store: settingsStore, glow: true)
         .tint(settingsStore.settings.themeAccent)
         .navigationTitle(L.string("plugin.sources.title"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await manager.refreshIndexes() }
         // Coda refetches indexes when its plugins page appears

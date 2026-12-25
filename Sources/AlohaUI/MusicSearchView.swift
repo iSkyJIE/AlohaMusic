@@ -1052,6 +1052,7 @@ struct MusicSearchView: View {
             .scrollContentBackground(.hidden)
             .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("home.importPlaylist"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -2957,6 +2958,7 @@ struct AddToPlaylistSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
             .navigationTitle(L.string("search.choosePlaylist"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

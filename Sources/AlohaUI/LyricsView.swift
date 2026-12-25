@@ -1667,6 +1667,7 @@ struct LyricsSheetView: View {
                 }
             }
             .navigationTitle(player.currentTrack?.title ?? L.string("lyrics.title"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1975,6 +1976,7 @@ struct LyricsEditorView: View {
             // the editor, theme accent tint.
             .settingsGlassPage(store: store.settingsStore)
             .navigationTitle(L.string("lyrics.editorTitle"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

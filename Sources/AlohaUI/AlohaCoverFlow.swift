@@ -3005,6 +3005,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                     MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber,
                                    settingsStore: viewModel?.settingsStore ?? player.themeSettingsStore)
                         .navigationTitle(L.string("sound.title"))
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {

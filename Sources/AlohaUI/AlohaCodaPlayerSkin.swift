@@ -8822,6 +8822,7 @@ struct AlohaSourcePickerSheet: View {
             // form and every row are unchanged.
             .settingsGlassPage(store: player.themeSettingsStore)
             .navigationTitle(L.string("coda.sourcePicker.title"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

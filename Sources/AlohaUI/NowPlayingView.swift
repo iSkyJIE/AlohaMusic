@@ -413,6 +413,7 @@ struct NowPlayingView: View {
                     MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber,
                                    settingsStore: viewModel.settingsStore)
                         .navigationTitle(L.string("sound.title"))
+                        .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
@@ -2320,6 +2321,7 @@ struct SongInfoSheet: View {
             // Yingxia layout, as the settings pages.
             .settingsGlassPage(store: player.themeSettingsStore)
             .navigationTitle(L.string("nowplaying.menu.songInfo"))
+            .alohaHiddenNavigationBarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Image(systemName: "xmark") }
@@ -3831,6 +3833,7 @@ struct ChannelsSheet: View {
             // 2026-12-24), as SongInfoSheet above.
             .settingsGlassPage(store: player.themeSettingsStore)
             .navigationTitle(L.string("nowplaying.menu.channels"))
+            .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .task { await player.loadChannelAttemptsIfNeeded() }
             .toolbar {

@@ -3263,6 +3263,7 @@ struct AlohaRecommendView: View {
         .background { ThemeBackdrop(settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(L.string("coda.recommend"))
+        .alohaHiddenNavigationBarBackground()
         #if !ALOHA_APP
         .alohaSettingsGearToolbar(
             shows: !AlohaPluginNavPathStore.shared.showSettings) {
@@ -5530,6 +5531,7 @@ struct AlohaGlobalSearchPage: View {
         } else {
             MusicSearchView(viewModel: viewModel, query: $query, submitToken: $submitToken, globalSearch: true)
                 .navigationTitle(L.string("more.globalSearch"))
+                .alohaHiddenNavigationBarBackground()
                 .navigationBarTitleDisplayMode(.inline)
                 .scrollDismissesKeyboard(.interactively)
                 .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.string("search.prompt"))
@@ -5692,6 +5694,7 @@ struct AlohaExploreView: View {
                          : trimmedQuery.isEmpty
                          ? L.string(searchOnly ? "more.globalSearch" : "coda.explore")
                          : String(format: L.string("coda.search.titleFormat"), searchText))
+                         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.large)
         #if !ALOHA_APP
         .alohaSettingsGearToolbar(
@@ -6777,6 +6780,7 @@ struct AlohaExploreCategoryView: View {
         .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(AlohaContentText.display(category.title))
+        .alohaHiddenNavigationBarBackground()
         .alohaPlayerInset(player: viewModel.player)
         .task(id: category.sources.map { $0.platform.provider + ":" + $0.feed + ":" + $0.platform.activeUserID }.joined(separator: "|")) {
             await model.refresh(category)
@@ -6882,6 +6886,7 @@ struct AlohaToplistsView: View {
         .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(L.string("coda.toplists"))
+        .alohaHiddenNavigationBarBackground()
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await model.load(platforms: platforms, force: true) }
         .task(id: platforms.map(\.provider).joined(separator: "|")) {
@@ -6955,6 +6960,7 @@ private struct AlohaProviderToplistsView: View {
         .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(platform.descriptor.name)
+        .alohaHiddenNavigationBarBackground()
         .alohaPlayerInset(player: viewModel.player)
         .task(id: platforms.map(\.provider).joined(separator: "|")) {
             await model.load(platforms: platforms)
@@ -7007,6 +7013,7 @@ private struct AlohaAggregateGridView: View {
         .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(AlohaContentText.display(grid.title))
+        .alohaHiddenNavigationBarBackground()
         .alohaPlayerInset(player: viewModel.player)
     }
 
@@ -7158,6 +7165,7 @@ struct AlohaSearchKindView: View {
         .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
         .navigationTitle(title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .task { await load(reset: true) }
@@ -7742,8 +7750,8 @@ struct AlohaPluginArtistSectionPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
         .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
     }
 
@@ -8426,6 +8434,7 @@ private struct AlohaPluginSongListPage: View {
         .modifier(AlohaDetailArtworkBackground(artworkURL: coverURL, enabled: immersive))
         .tint(highlight)
         .navigationTitle(AlohaContentText.display(title))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // Album/playlist … menu in the native auxiliary
@@ -9954,6 +9963,7 @@ private struct AlohaPluginSongListPage: View {
             .navigationTitle(L.string(album != nil ? "coda.albumDescription"
                                       : artist != nil ? "coda.artistDescription"
                                       : "coda.playlistDescription"))
+                                      .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

@@ -176,8 +176,8 @@ struct MusicArtistView: View {
         .modifier(AlohaDetailArtworkBackground(artworkURL: photoURL, enabled: true))
         .tint(accent)
         .navigationTitle(name)
-        .navigationBarTitleDisplayMode(.inline)
         .alohaHiddenNavigationBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .task { await load() }
     }
@@ -743,6 +743,7 @@ struct MusicArtistView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(name)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
@@ -1167,6 +1168,7 @@ struct AlohaHostArtistSongsPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(L.string("coda.artist.hotSongs"))
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
     }
@@ -1201,6 +1203,7 @@ struct AlohaHostArtistAlbumsPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
     }
@@ -1234,6 +1237,7 @@ struct AlohaHostArtistAppleAlbumsPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .navigationTitle(title)
+        .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
     }
