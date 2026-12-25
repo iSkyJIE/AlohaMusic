@@ -1444,8 +1444,9 @@ struct NowPlayingOpening: View {
         // first, skin inserted abruptly at `.open` — and
         // the interface dead until then, since the skin
         // was not built yet). The loading state shows in
-        // the player itself; crash guards are the zoom
-        // suppression and the toggle guard, not a wait.
+        // the player itself; the crash guard is the toggle
+        // guard, not a wait, and the zoom is Coda's plain
+        // matched form (see the destination modifier).
         player.presentedStyle != .standard && player.presentedStyle != .coda
     }
 
@@ -2857,27 +2858,283 @@ struct NowPlayingMoreMenu: View, Equatable {
     private var isCodaStyle: Bool { labelStyle == .coda || labelStyle == .codaBar }
 
     var body: some View {
-        Menu {
-            content
-        } label: {
-            label
+        if labelStyle == .glass {
+            // Jack 2026-12-25: the glass skin's "…" still lagged
+            // and still showed a translucent circle behind the
+            // dots. Both are the SwiftUI Menu itself: on iOS 26
+            // its morph draws a system highlight over the
+            // label's content shape (black block 2026-12-24,
+            // black circle, now translucent circle — no button
+            // style removes it, DO's stated next step was
+            // UIKit), and the morph snapshots the label inside
+            // the liquid-glass slab. So glass alone presents a
+            // UIKit UIMenu from a transparent button laid over
+            // the SwiftUI dots: the dots keep the skin's ink,
+            // the button draws nothing in any state, and the
+            // menu anchors to the small button, not the slab.
+            // Items mirror `yingxiaContent(coda: false)` below
+            // item for item (`glassUIMenu`); every other skin
+            // keeps Yingxia's plain SwiftUI Menu untouched.
+            ZStack {
+                label.allowsHitTesting(false)
+                GlassMenuButton(menu: glassUIMenu)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(L.string("player.more"))
+        } else {
+            Menu {
+                content
+            } label: {
+                label
+            }
+            // Coda's menu chrome (NowPlayingView.swift:1641-1653)
+            // for 简约 only; other skins keep the system menu
+            // behaviour and their own accessibility label.
+            .modifier(AlohaCodaMenuStyle(enabled: isCodaStyle, onDark: labelStyle == .coda))
+            // Yingxia 1.8.52 (`MusicNowPlayingScreen.swift:362-372`):
+            // the menu keeps its written order.
+            .menuOrder(.fixed)
+            .accessibilityLabel(isCodaStyle
+                                ? L.string("coda.moreActions")
+                                : L.string("player.more"))
         }
-        // Coda's menu chrome (NowPlayingView.swift:1641-1653)
-        // for 简约 only; other skins keep the system menu
-        // behaviour and their own accessibility label.
-        .modifier(AlohaCodaMenuStyle(enabled: isCodaStyle, onDark: labelStyle == .coda))
-        // Jack 2026-12-24: on the glass skin the system menu's
-        // pressed highlight filled the label's rectangular
-        // content shape as a black block while opening and
-        // closing. Plain style draws no highlight fill; the
-        // menu itself is unchanged.
-        .modifier(GlassMenuPlainStyle(enabled: labelStyle == .glass))
-        // Yingxia 1.8.52 (`MusicNowPlayingScreen.swift:362-372`):
-        // the menu keeps its written order.
-        .menuOrder(.fixed)
-        .accessibilityLabel(isCodaStyle
-                            ? L.string("coda.moreActions")
-                            : L.string("player.more"))
+    }
+
+    /// The glass skin's menu as a UIMenu: the same items, in
+    /// the same order, with the same conditions and actions
+    /// as `yingxiaContent(coda: false)` — like, song info,
+    /// add to playlist, artist, album, MV, similar,
+    /// instrumental, lyrics, divider, video/channels, source
+    /// picker, sound, download, repeat, style, sleep, stop.
+    /// Icons go through `MenuIcon.uiImage`, the UIKit twin
+    /// of the SwiftUI labels' `menuIcon`. Built when the
+    /// body runs; the equatable snapshot gate at the skin
+    /// placement keeps it from rebuilding on playback ticks,
+    /// exactly as it protected the SwiftUI menu.
+    private var glassUIMenu: UIMenu {
+        let player = player
+        let viewModel = viewModel
+        let sheet = $menuSheet
+        let showTiming = onShowLyricsTiming
+        func action(_ title: String, _ symbol: String,
+                    subtitle: String? = nil,
+                    attributes: UIMenuElement.Attributes = [],
+                    state: UIMenuElement.State = .off,
+                    handler: @escaping () -> Void) -> UIAction {
+            UIAction(title: title, subtitle: subtitle,
+                     image: MenuIcon.uiImage(symbol),
+                     attributes: attributes, state: state) { _ in handler() }
+        }
+        var groups: [[UIMenuElement]] = []
+        var items: [UIMenuElement] = []
+        if let track = player.currentTrack {
+            items.append(action(
+                L.string(player.isCurrentTrackLiked ? "favorites.unlike" : "favorites.like"),
+                player.isCurrentTrackLiked ? "heart.slash" : "heart") {
+                player.toggleLikeCurrentTrack()
+            })
+            items.append(action(L.string("nowplaying.menu.songInfo"), "info.circle") {
+                sheet.wrappedValue = .songInfo
+            })
+            // Add to Playlist (`MusicPlaylistMenu`): New
+            // Playlist… closes the player first, then each
+            // playlist adds the track.
+            var playlistItems: [UIMenuElement] = [
+                action(L.string("search.newPlaylist"), "plus") {
+                    player.nowPlayingPresented = false
+                    viewModel.playlistPrompt = MusicPlaylistPrompt(.create([track], moveFrom: nil))
+                }
+            ]
+            for playlist in viewModel.playlists {
+                playlistItems.append(action(playlist.displayTitle, "music.note.list") {
+                    Task { _ = await viewModel.addTrack(track, to: playlist) }
+                })
+            }
+            items.append(UIMenu(title: L.string("search.addToPlaylist"),
+                                image: MenuIcon.uiImage("text.badge.plus"),
+                                children: playlistItems))
+            // Go to Artist (`artistItems`): one item, or a
+            // submenu naming each singer.
+            let artists = MusicMatching.artistNames(track).reduce(into: [String]()) { names, name in
+                if !names.contains(name) { names.append(name) }
+            }
+            if let viewArtist = player.onViewArtist, let first = artists.first {
+                if artists.count == 1 {
+                    items.append(action(L.string("nowplaying.menu.viewArtist"), "music.mic") {
+                        viewArtist(first)
+                    })
+                } else {
+                    items.append(UIMenu(
+                        title: L.string("nowplaying.menu.viewArtist"),
+                        image: MenuIcon.uiImage("music.mic"),
+                        children: artists.map { artist in
+                            action(artist, "music.mic") { viewArtist(artist) }
+                        }))
+                }
+            }
+            if let viewAlbum = player.onViewAlbum, showsAlbumItem(track) {
+                items.append(action(L.string("nowplaying.menu.viewAlbum"), "square.stack") {
+                    viewAlbum(track)
+                })
+            }
+            if player.foundMusicVideoTrackId == track.videoId {
+                items.append(action(L.string("nowplaying.playMV"), "music.note.tv") {
+                    player.openMusicVideo()
+                })
+            }
+            items.append(action(L.string("nowplaying.menu.similar"),
+                                "dot.radiowaves.left.and.right") {
+                player.startRadio(from: track)
+            })
+            if MusicInstrumental.canLook(track) {
+                items.append(action(L.string("nowplaying.menu.instrumental"), "mic.slash") {
+                    player.findInstrumental(for: track)
+                })
+            }
+            if player.lyricsStore != nil {
+                items.append(action(L.string("lyrics.choose"), "text.magnifyingglass") {
+                    sheet.wrappedValue = .lyricsPicker
+                })
+                items.append(action(L.string("lyrics.editorTitle"), "text.quote") {
+                    sheet.wrappedValue = .lyricsEditor
+                })
+                if player.lyricsStore?.hasSyncedLyrics == true {
+                    items.append(action(L.string("nowplaying.lyricsTime"), "timer") {
+                        showTiming()
+                    })
+                }
+                if player.lyricsStore?.lyricsContainChinese == true,
+                   let store = player.lyricsStore {
+                    items.append(UIMenu(
+                        title: L.string("nowplaying.convertScript"),
+                        image: MenuIcon.uiImage("character"),
+                        children: LyricsScript.allCases.map { script in
+                            action(script.label, "character",
+                                   state: store.script == script ? .on : .off) {
+                                store.script = script
+                            }
+                        }))
+                }
+                items.append(action(L.string("lyrics.settings"), "paintpalette") {
+                    sheet.wrappedValue = .lyricsAppearance
+                })
+            }
+            // Yingxia's Divider: the track actions end here.
+            groups.append(items)
+            items = []
+        }
+        if showsVideoAction {
+            items.append(action(L.string("nowplaying.menu.openInVideoPlayer"),
+                                "play.rectangle",
+                                attributes: player.isResolving ? .disabled : []) {
+                player.openVideoPlayer()
+            })
+        } else {
+            items.append(action(L.string("nowplaying.menu.channels"),
+                                "antenna.radiowaves.left.and.right") {
+                sheet.wrappedValue = .channels
+            })
+        }
+        items.append(action(
+            L.string("coda.sourcePicker.title"),
+            player.changingQuality ? "hourglass" : "waveform",
+            subtitle: player.currentQualityLevel?.title ?? L.string("play.quality.title"),
+            attributes: player.changingQuality ? .disabled : []) {
+            sheet.wrappedValue = .sourcePicker
+        })
+        items.append(action(L.string("sound.menu"), "slider.vertical.3",
+                            subtitle: MusicSoundController.shared.summary) {
+            sheet.wrappedValue = .sound
+        })
+        // Download / remove (`downloadItems`, snapshot state).
+        if let track = player.currentTrack {
+            if snapshot.downloadSaved && snapshot.downloadPending == nil {
+                items.append(action(L.string("downloads.removeFromCache"), "trash",
+                                    attributes: .destructive) {
+                    removeDownload(track)
+                })
+            } else if snapshot.downloadSaved || snapshot.downloadPending != nil {
+                items.append(action(L.string("downloads.cancelCaching"), "trash",
+                                    attributes: .destructive) {
+                    removeDownload(track)
+                })
+            } else if !snapshot.downloadLocal {
+                items.append(action(L.string("search.download"), "arrow.down.circle") {
+                    Task { await player.download(track: track) }
+                })
+            }
+        }
+        // Repeat picker, as a submenu with the mode in force
+        // checked (`MusicRepeatPicker`).
+        let repeatMode = player.queue?.repeatMode ?? .off
+        items.append(UIMenu(
+            title: L.string("nowplaying.menu.repeat"),
+            image: MenuIcon.uiImage(repeatMode == .one ? "repeat.1" : "repeat"),
+            children: [
+                action(L.string("nowplaying.repeat.off"), "repeat",
+                       state: repeatMode == .off ? .on : .off) {
+                    player.setRepeatMode(.off)
+                },
+                action(L.string("nowplaying.repeat.all"), "repeat",
+                       state: repeatMode == .all ? .on : .off) {
+                    player.setRepeatMode(.all)
+                },
+                action(L.string("nowplaying.repeat.one"), "repeat.1",
+                       state: repeatMode == .one ? .on : .off) {
+                    player.setRepeatMode(.one)
+                },
+            ]))
+        // Player style picker, current style checked.
+        items.append(UIMenu(
+            title: L.string("nowplaying.menu.playerStyle"),
+            image: MenuIcon.uiImage("paintpalette"),
+            children: PlayerStyle.allCases.map { style in
+                action(playerStyleName(style), "paintpalette",
+                       state: player.presentedStyle == style ? .on : .off) {
+                    player.setPlayerStyle(style)
+                }
+            }))
+        // Sleep timer (`SleepTimerMenu`): status subtitle
+        // while armed, the choice in force checked.
+        let sleepOn = player.sleepEndsWithItem || player.sleepTimerDeadline != nil
+        let sleepStatus: String? = sleepOn
+            ? (player.sleepEndsWithItem
+               ? L.string("nowplaying.sleep.endOfSong")
+               : String(format: L.string("nowplaying.sleep.until"),
+                        (player.sleepTimerDeadline ?? Date())
+                            .formatted(date: .omitted, time: .shortened)))
+            : nil
+        func sleepAction(_ title: String, minutes: Int?) -> UIAction {
+            action(title, "moon.zzz",
+                   state: !player.sleepEndsWithItem
+                       && player.sleepTimerMinutes == minutes ? .on : .off) {
+                player.setSleepTimer(minutes: minutes)
+            }
+        }
+        items.append(UIMenu(
+            title: L.string("nowplaying.menu.sleepTimer"),
+            subtitle: sleepStatus,
+            image: MenuIcon.uiImage(sleepOn ? "moon.zzz.fill" : "moon.zzz"),
+            children: [
+                sleepAction(L.string("nowplaying.sleep.offChoice"), minutes: nil),
+                sleepAction(L.string("nowplaying.sleep.15"), minutes: 15),
+                sleepAction(L.string("nowplaying.sleep.30"), minutes: 30),
+                sleepAction(L.string("nowplaying.sleep.45"), minutes: 45),
+                sleepAction(L.string("nowplaying.sleep.60"), minutes: 60),
+                sleepAction(L.string("nowplaying.sleep.90"), minutes: 90),
+                action(L.string("nowplaying.sleep.endOfSong"), "music.note",
+                       state: player.sleepEndsWithItem ? .on : .off) {
+                    player.setSleepTimerEndOfSong()
+                },
+            ]))
+        items.append(action(L.string("player.stop"), "xmark",
+                            attributes: .destructive) {
+            player.stop()
+        })
+        groups.append(items)
+        return UIMenu(children: groups.map {
+            UIMenu(options: .displayInline, children: $0)
+        })
     }
 
     /// The skin's own "..." button look (Yingxia's sizes).
@@ -3672,29 +3929,30 @@ private struct AlohaCodaMenuStyle: ViewModifier {
     }
 }
 
-/// Glass skin only: no pressed background behind the "..."
-/// label at all, on tap or on dismiss (Jack 2026-12-24 black
-/// block, 2026-12-25 black circle: "点击或收回时，都不要这个
-/// 背景"). `.plain` was not enough — PlainButtonStyle still
-/// applies a pressed-state visual effect, which the system
-/// menu fills over the label's circular content shape. A
-/// custom style returning the label untouched draws nothing
-/// in any state. Other skins untouched.
-private struct GlassMenuNoBackgroundStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-    }
-}
+/// The glass skin's "…" presenter (Jack 2026-12-25): a
+/// transparent UIKit button showing a UIMenu as its primary
+/// action, laid over the SwiftUI dots. No image, no
+/// background in any state — the translucent circle the
+/// SwiftUI Menu's morph drew behind the dots has no source
+/// here, and the menu anchors to this 44pt button instead
+/// of morphing out of the liquid-glass slab (the lag).
+/// The menu value is rebuilt only when the equatable
+/// snapshot at the placement changes, so an open menu is
+/// never rebuilt under the finger.
+private struct GlassMenuButton: UIViewRepresentable {
+    let menu: UIMenu
 
-private struct GlassMenuPlainStyle: ViewModifier {
-    let enabled: Bool
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled {
-            content.buttonStyle(GlassMenuNoBackgroundStyle())
-        } else {
-            content
-        }
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.backgroundColor = .clear
+        button.tintColor = .clear
+        button.showsMenuAsPrimaryAction = true
+        button.menu = menu
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        button.menu = menu
     }
 }
 

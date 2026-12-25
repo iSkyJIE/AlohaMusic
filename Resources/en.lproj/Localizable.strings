@@ -1490,6 +1490,7 @@
 "coda.sort.albumName" = "Album name";
 "coda.sort.artistName" = "Artist name";
 "coda.share" = "Share";
+"coda.addToLibrary" = "Add to Library";
 "coda.viewArtist" = "View artist";
 "coda.songMenu.collect" = "Collect…";
 "coda.songMenu.viewArtist" = "View artist: %@";

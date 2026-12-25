@@ -5838,30 +5838,30 @@ struct NowPlayingZoomSourceModifier: ViewModifier {
 }
 
 /// The zoom out of the mini player into Now Playing, on an iPhone on iOS 26 and later
-/// (Yingxia `musicNowPlaying`, `App/MusicNowPlayingScreen.swift:627-640`). Unmatched, it falls back to the
-/// default animation — safe.
+/// (Yingxia `musicNowPlaying`, `App/MusicNowPlayingScreen.swift:627-640`).
 private struct NowPlayingZoomDestinationModifier: ViewModifier {
     let zoom: Namespace.ID?
-    /// True when opened while the song was still loading
-    /// (`PlayerViewModel.openNowPlaying`): no zoom from a
-    /// mini bar whose centre is about to flip from the
-    /// loading mark to transport; default presentation.
-    var suppressed = false
     func body(content: Content) -> some View {
         if #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
-            // The modifier itself never comes and goes with
-            // `suppressed` (Jack 2026-12-25: tapping the mini
-            // bar while loading still crashed after the
-            // conditional form landed): flipping the
-            // destination between the zoom branch and bare
-            // content in the same transaction that presents
-            // the cover rebuilds the cover's identity under
-            // the presentation. Suppressed instead points
-            // the zoom at an id no source carries, which
-            // falls back to the default presentation (see
-            // the struct note) with the modifier constant.
+            // Always the real matched source, loading or
+            // not — Coda never varies it (`GlassTabBar
+            // .swift:357-369` sets `showNowPlaying` plainly;
+            // `IOSMainWindow.swift:925-938` zooms from the
+            // one surface id). The loading-open suppression
+            // this replaced pointed the zoom at an id no
+            // source carries, on the assumption that an
+            // unmatched zoom falls back to the default
+            // presentation; that form was ours, not Coda's
+            // or Yingxia's, and it was the one path only a
+            // loading open took — settled opens zoomed from
+            // the real source and did not crash, loading
+            // opens still crashed on device (Jack
+            // 2026-12-25). The mini bar's centre flipping
+            // from the loading mark to transport mid-zoom
+            // is inside the matched capsule; the capsule
+            // itself, the source, never changes identity.
             content.navigationTransition(.zoom(
-                sourceID: suppressed ? "music.nowPlaying.suppressed" : "music.nowPlaying",
+                sourceID: "music.nowPlaying",
                 in: zoom))
         } else {
             content
@@ -5982,7 +5982,7 @@ struct NowPlayingPresenter: View {
             .fullScreenCover(isPresented: $player.nowPlayingPresented) {
                 NowPlayingOpening(player: player, viewModel: viewModel)
                     .playerControlsStyle()
-                    .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace, suppressed: player.nowPlayingZoomSuppressed))
+                    .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace))
                     // Cover ground is the theme canvas, not
                     // the default black the zoom collapse
                     // exposed (Jack 2026-12-13).

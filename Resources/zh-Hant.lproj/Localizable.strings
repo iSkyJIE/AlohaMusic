@@ -1463,6 +1463,7 @@
 "coda.sort.albumName" = "專輯名";
 "coda.sort.artistName" = "歌手名";
 "coda.share" = "分享";
+"coda.addToLibrary" = "加入資料庫";
 "coda.viewArtist" = "查看歌手";
 "coda.songMenu.collect" = "收藏…";
 "coda.songMenu.viewArtist" = "查看歌手：%@";

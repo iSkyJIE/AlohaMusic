@@ -150,14 +150,25 @@ struct MusicBrowseShelves: View, Equatable {
                                     CollectionCard(collection: collection, width: 148)
                                 }
                                 .buttonStyle(.plain)
+                                // Apple cover-card menu (Jack
+                                // 2026-12-25): preview card +
+                                // 添加到资料库/分享 tiles +
+                                // 播放/随机播放, replacing the
+                                // like-only menu. SwiftUI
+                                // preview here — the card tap
+                                // is a value link with no
+                                // destination setter for an
+                                // overlay tap to forward to.
                                 .contextMenu {
-                                    Button {
-                                        onToggleLike(collection)
-                                    } label: {
-                                        Label(
-                                            L.string(likedCollectionIDs.contains(collection.id) ? "favorites.unlike" : "favorites.like"),
-                                            menuIcon: likedCollectionIDs.contains(collection.id) ? "heart.slash" : "heart")
-                                    }
+                                    AlohaSongMenuItemsView(entries: AlohaCollectionCardMenu.hostSpec(
+                                        collection, viewModel: viewModel,
+                                        liked: likedCollectionIDs.contains(collection.id),
+                                        onToggleLike: onToggleLike).entries)
+                                } preview: {
+                                    AlohaCollectionPreviewCard(spec: AlohaCollectionCardMenu.hostSpec(
+                                        collection, viewModel: viewModel,
+                                        liked: likedCollectionIDs.contains(collection.id),
+                                        onToggleLike: onToggleLike))
                                 }
                             }
                         }
@@ -240,14 +251,22 @@ struct MusicCollectionsPage: View {
                         CollectionCard(collection: collection, width: nil)
                     }
                     .buttonStyle(.plain)
+                    // Apple cover-card menu, as the shelf
+                    // cards (Jack 2026-12-25).
                     .contextMenu {
-                        Button {
-                            Task { await viewModel.toggleLike(collection: collection) }
-                        } label: {
-                            Label(
-                                L.string(viewModel.isLikedSync(collection: collection) ? "favorites.unlike" : "favorites.like"),
-                                menuIcon: viewModel.isLikedSync(collection: collection) ? "heart.slash" : "heart")
-                        }
+                        AlohaSongMenuItemsView(entries: AlohaCollectionCardMenu.hostSpec(
+                            collection, viewModel: viewModel,
+                            liked: viewModel.isLikedSync(collection: collection),
+                            onToggleLike: { item in
+                                Task { await viewModel.toggleLike(collection: item) }
+                            }).entries)
+                    } preview: {
+                        AlohaCollectionPreviewCard(spec: AlohaCollectionCardMenu.hostSpec(
+                            collection, viewModel: viewModel,
+                            liked: viewModel.isLikedSync(collection: collection),
+                            onToggleLike: { item in
+                                Task { await viewModel.toggleLike(collection: item) }
+                            }))
                     }
                 }
             }

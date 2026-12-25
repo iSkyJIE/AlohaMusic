@@ -682,6 +682,16 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     private struct Bleed: Equatable {
         var left: CGFloat = 0
         var right: CGFloat = 0
+        /// Distance from the hero's top to the window top:
+        /// the cover bleeds up behind the navigation bar
+        /// (and behind the pull-down search drawer when it
+        /// reveals), so the search field sits inside the
+        /// cover, Apple Music's form — not in a dark strip
+        /// above it (Jack 2026-12-25). Kept at the largest
+        /// seen value: scrolling shrinks the live distance,
+        /// and the revealed drawer grows it; the cover top
+        /// must stay at the window top through both.
+        var top: CGFloat = 0
     }
     @State private var bleed = Bleed()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -719,8 +729,13 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         .frame(height: heroHeight, alignment: .bottom)
         .frame(maxWidth: .infinity)
         .background(alignment: .bottom) {
-            cover(width: width, height: heroHeight)
-                .frame(width: width, height: heroHeight, alignment: .top)
+            // Taller than the hero by the top bleed, bottoms
+            // pinned: the extra extends above the hero to
+            // the window top, behind the bar and the
+            // pull-down search drawer. Background cannot
+            // size the layout, so no feedback loop.
+            cover(width: width, height: heroHeight + bleed.top)
+                .frame(width: width, height: heroHeight + bleed.top, alignment: .top)
                 .offset(x: (bleed.right - bleed.left) / 2)
                 .clipped()
                 .overlay(alignment: .bottom) {
@@ -730,7 +745,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                             .init(color: .black.opacity(0.24), location: 0.48),
                             .init(color: .black.opacity(0.45), location: 1)],
                             startPoint: .top, endPoint: .bottom)
-                        .frame(height: heroHeight * 0.42)
+                        .frame(height: (heroHeight + bleed.top) * 0.42)
                     }
                 }
                 .mask(LinearGradient(stops: [
@@ -750,8 +765,12 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             // Clamped: during a push transition minX is
             // the slide offset, not a safe-area rail.
             return Bleed(left: min(160, max(0, frame.minX)),
-                         right: min(160, max(0, windowWidth - frame.maxX)))
-        } action: { bleed = $0 }
+                         right: min(160, max(0, windowWidth - frame.maxX)),
+                         top: min(240, max(0, frame.minY)))
+        } action: { new in
+            bleed = Bleed(left: new.left, right: new.right,
+                          top: max(bleed.top, new.top))
+        }
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
         .task(id: query.identity + "|\(fetchEnabled)") {
@@ -932,7 +951,14 @@ struct AlohaNowPlayingMotionCover: View {
 }
 
 /// Silent looping video (Coda LoopingVideo/LoopingVideoView
-/// :119-176).
+/// :119-176), sized to the box SwiftUI proposes — the
+/// screen/hero width — never the video's natural pixel
+/// size. Without sizeThatFits the representable reported
+/// the AVPlayerLayer view's intrinsic (natural) size, so
+/// the raw 1080pt-wide video went into the layout as-is
+/// and stretched the page instead of scaling to the
+/// screen width (Jack 2026-12-25: 原尺寸视频放进去，
+/// 没按屏幕比例调整视频和屏幕宽度).
 struct AlohaMotionCoverView: UIViewRepresentable {
     let url: URL
     let playing: Bool
@@ -944,35 +970,59 @@ struct AlohaMotionCoverView: UIViewRepresentable {
         view.onReady = onReady
         view.playing = playing
     }
+    /// Exactly the proposed box (screen/hero width x hero
+    /// height); an unspecified dimension is zero, never
+    /// the video's natural size.
+    func sizeThatFits(_ proposal: ProposedViewSize,
+                      uiView: AlohaLoopingVideoView,
+                      context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0,
+               height: proposal.height ?? 0)
+    }
     static func dismantleUIView(_ view: AlohaLoopingVideoView, coordinator: ()) {
         view.stop()
     }
 }
 
 final class AlohaLoopingVideoView: UIView {
-    override static var layerClass: AnyClass { AVPlayerLayer.self }
     var onReady: () -> Void = {}
     var playing = false {
         didSet { if playing != oldValue { playing ? player.play() : player.pause() } }
     }
     private let player = AVQueuePlayer()
+    private let playerLayer = AVPlayerLayer()
     private var looper: AVPlayerLooper?
     private var readiness: NSKeyValueObservation?
+    private var presentation: NSKeyValueObservation?
     private var activation: NSObjectProtocol?
+    /// No intrinsic size: the video never sizes layout.
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric,
+               height: UIView.noIntrinsicMetric)
+    }
     init(url: URL) {
         super.init(frame: .zero)
+        clipsToBounds = true
         player.isMuted = true
         player.allowsExternalPlayback = false
         player.preventsDisplaySleepDuringVideoPlayback = false
         player.audiovisualBackgroundPlaybackPolicy = .pauses
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
-        let layer = layer as! AVPlayerLayer
-        layer.videoGravity = .resizeAspectFill
-        layer.player = player
-        readiness = layer.observe(\.isReadyForDisplay,
+        let item = AVPlayerItem(url: url)
+        looper = AVPlayerLooper(player: player, templateItem: item)
+        // Sublayer, not the root layer, so layoutSubviews
+        // can frame it by the video's own aspect ratio
+        // against this view's (screen-width) bounds.
+        playerLayer.videoGravity = .resizeAspectFill
+        playerLayer.player = player
+        layer.addSublayer(playerLayer)
+        readiness = playerLayer.observe(\.isReadyForDisplay,
                                   options: [.initial, .new]) { [weak self] layer, _ in
             guard layer.isReadyForDisplay else { return }
             DispatchQueue.main.async { self?.onReady() }
+        }
+        presentation = item.observe(\.presentationSize,
+                                    options: [.initial, .new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.setNeedsLayout() }
         }
         activation = NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
@@ -983,8 +1033,40 @@ final class AlohaLoopingVideoView: UIView {
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     deinit { if let activation { NotificationCenter.default.removeObserver(activation) } }
+    /// Scale the video by its own aspect ratio to cover
+    /// this view's bounds — whose width is the screen /
+    /// hero width SwiftUI proposed: scaled width =
+    /// max(bounds width, bounds height x video ratio),
+    /// height follows the ratio, centred horizontally
+    /// and pinned to the top so the cover's composition
+    /// (and the search drawer over it) keeps the video's
+    /// top, excess cropped at the bottom by
+    /// clipsToBounds. Rotation / resize re-runs this, so
+    /// the video always matches the current screen width
+    /// instead of sitting at natural size.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let box = bounds.size
+        guard box.width > 0, box.height > 0 else {
+            playerLayer.frame = bounds; return
+        }
+        let video = player.currentItem?.presentationSize ?? .zero
+        guard video.width > 0, video.height > 0 else {
+            playerLayer.frame = bounds; return
+        }
+        let scale = max(box.width / video.width,
+                        box.height / video.height)
+        let scaled = CGSize(width: video.width * scale,
+                            height: video.height * scale)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        playerLayer.frame = CGRect(
+            x: (box.width - scaled.width) / 2, y: 0,
+            width: scaled.width, height: scaled.height)
+        CATransaction.commit()
+    }
     func stop() {
         looper?.disableLooping(); player.pause(); player.removeAllItems()
-        (layer as? AVPlayerLayer)?.player = nil
+        playerLayer.player = nil
     }
 }

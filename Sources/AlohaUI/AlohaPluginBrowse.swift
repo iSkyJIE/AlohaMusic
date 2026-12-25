@@ -2416,10 +2416,25 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         /// clear the action the card tap must run.
         private var commitAction: (() -> Void)?
         private var commitFired = false
+        /// Card tapped; run the album action only once the
+        /// menu has fully ended. Firing it while the menu
+        /// is still presented (the old willCommit /
+        /// preview-tap path) sets browseDestination under
+        /// a presented context menu and the push is
+        /// dropped/reverted as the menu dismisses — card
+        /// tap did nothing on device (Jack 2026-12-25,
+        /// still failing after the immediate-fire fix).
+        /// Menu rows work because UIAction handlers run as
+        /// the menu dismisses; the card now waits for the
+        /// same point (animator completion / DidEnd).
+        private var commitPending = false
         private weak var menuInteraction: UIContextMenuInteraction?
         private var touchStarted: Date?
         private var touchStartLocation: CGPoint?
         private var snapshot: UIImage?
+        /// Snapshot installed in the row itself (see
+        /// targetedPreview).
+        private weak var snapshotView: UIImageView?
         private weak var touchView: AlohaSongMenuTouchView?
 
         func attach(to view: AlohaSongMenuTouchView) {
@@ -2475,6 +2490,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             guard let spec, !spec.entries.isEmpty else { return nil }
             commitAction = spec.openAlbum
             commitFired = false
+            commitPending = false
             menuInteraction = interaction
             captureSnapshot()
             return UIContextMenuConfiguration(
@@ -2503,11 +2519,15 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
                     host.view.backgroundColor = UIColor(spec.panel)
                     // Belt and braces (Jack 2026-12-25: card
                     // tap did nothing): if the tap reaches
-                    // the preview view itself, commit here
-                    // and dismiss the menu; if the system
-                    // intercepts it, willCommitWithAnimator
-                    // below fires instead. commitFired keeps
-                    // it to exactly one navigation.
+                    // the preview view itself, mark the
+                    // commit pending and dismiss the menu;
+                    // if the system intercepts it,
+                    // willCommitWithAnimator below marks it
+                    // instead. Either way the album action
+                    // runs after the menu ends — firing it
+                    // under the presented menu lost the
+                    // navigation push. commitFired keeps it
+                    // to exactly one navigation.
                     let tap = UITapGestureRecognizer(
                         target: self, action: #selector(self.previewTapped))
                     host.view.addGestureRecognizer(tap)
@@ -2519,12 +2539,19 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         }
 
         @objc private func previewTapped() {
-            fireCommit()
+            commitPending = true
             menuInteraction?.dismissMenu()
+            // Fallback if DidEnd never arrives for a
+            // programmatic dismiss: by then the menu is
+            // gone, so the push is no longer under it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.firePendingCommit()
+            }
         }
 
-        private func fireCommit() {
-            guard !commitFired, let commitAction else { return }
+        private func firePendingCommit() {
+            guard commitPending, !commitFired, let commitAction else { return }
+            commitPending = false
             commitFired = true
             commitAction()
         }
@@ -2535,12 +2562,18 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         ) {
             // .dismiss, not .pop: pop expands the preview
             // view controller itself, which is not the
-            // album page. And fire now, not only in the
-            // animator completion — a dropped completion
-            // left the card tap doing nothing on device
-            // (Jack 2026-12-25).
+            // album page. Do not fire here: setting
+            // browseDestination while the menu is still
+            // presented loses the push as it dismisses
+            // (card tap did nothing, Jack 2026-12-25).
+            // Fire in the animator completion, with
+            // DidEnd as the second path to the same
+            // guarded fire.
             animator.preferredCommitStyle = .dismiss
-            fireCommit()
+            commitPending = true
+            animator.addCompletion { [weak self] in
+                self?.firePendingCommit()
+            }
         }
 
         func contextMenuInteractionWillPresent(
@@ -2553,6 +2586,11 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         func contextMenuInteractionDidEnd(
             _ interaction: UIContextMenuInteraction
         ) {
+            snapshotView?.removeFromSuperview()
+            snapshotView = nil
+            // Menu fully ended: now the card's album push
+            // lands on an unobstructed navigation stack.
+            firePendingCommit()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 self?.menuPresented = false
             }
@@ -2586,13 +2624,44 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
 
         private func targetedPreview() -> UITargetedPreview? {
             guard let view = touchView, let snapshot else { return nil }
-            let imageView = UIImageView(image: snapshot)
-            imageView.frame = view.bounds
-            imageView.contentMode = .scaleToFill
+            // The preview view must live in the window
+            // hierarchy at the row's real rect: the old
+            // detached UIImageView gave the system no
+            // anchor, so card and menu popped in place
+            // instead of the Apple slide — menu unfolding
+            // downward from the card for a row in the
+            // upper two-thirds, card and menu sliding up
+            // together below it (Jack 2026-12-25 video;
+            // still no slide on device). Install the row
+            // snapshot inside the row overlay itself,
+            // pinned to its bounds, and preview that;
+            // removed in DidEnd. It is the row's own
+            // pixels, so nothing visibly changes under
+            // the finger, and it takes no touches.
+            let imageView: UIImageView
+            if let existing = snapshotView, existing.superview === view {
+                imageView = existing
+                imageView.image = snapshot
+            } else {
+                snapshotView?.removeFromSuperview()
+                imageView = UIImageView(image: snapshot)
+                imageView.contentMode = .scaleToFill
+                imageView.isUserInteractionEnabled = false
+                imageView.translatesAutoresizingMaskIntoConstraints = false
+                view.addSubview(imageView)
+                NSLayoutConstraint.activate([
+                    imageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                    imageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                    imageView.topAnchor.constraint(equalTo: view.topAnchor),
+                    imageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                ])
+                snapshotView = imageView
+            }
+            view.layoutIfNeeded()
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(
-                roundedRect: view.bounds, cornerRadius: 12)
+                roundedRect: imageView.bounds, cornerRadius: 12)
             return UITargetedPreview(view: imageView, parameters: parameters)
         }
 
@@ -2979,6 +3048,337 @@ struct AlohaHostSongMenu: View {
     }
 
     var body: some View { AlohaSongMenuItemsView(entries: spec.entries) }
+}
+
+/// Album/playlist cover-card long-press menu, Apple Music
+/// form (Jack 2026-12-25 screenshot): preview card (cover,
+/// title, creator/artist, chevron — tapping it opens the
+/// page), top tile pair 添加到资料库 / 分享, then 播放 /
+/// 随机播放 plain icon rows. Same preview card, tile
+/// rendering and commit timing as the song menu above
+/// (AlohaSongMenuSpec / AlohaSongMenuOverlay), so the two
+/// menus cannot drift. Actions are the existing ones:
+/// 添加到资料库 is the detail page star's mutation
+/// (mutations@1 subscribePlaylist/subscribeAlbum,
+/// toggleSaved), 播放/随机播放 fetch the detail songs
+/// (catalog@1 getPlaylistDetail/getAlbumDetail) and play
+/// them as the detail page's play/shuffle buttons do.
+/// A tile with no action behind it is omitted, never dead:
+/// signed-out / unsupported platforms get no 添加到资料库,
+/// providers with no known share URL get no 分享.
+enum AlohaCollectionCardMenu {
+    static func playlistSpec(
+        _ playlist: AlohaPluginPlaylist, platform: AlohaScriptPlatform,
+        viewModel: AlohaViewModel, current: AlohaCoverFlowShortcut,
+        subtitle: String? = nil, open overrideOpen: (() -> Void)? = nil
+    ) -> AlohaSongMenuSpec {
+        let open = overrideOpen ?? {
+            viewModel.browseDestination = .playlist(
+                playlist, provider: platform.provider, current: current)
+        }
+        var entries: [AlohaSongMenuEntry] = []
+        if canSave(playlist, platform: platform) {
+            let subscribed = playlist.isSubscribed == true
+            entries.append(.action(
+                title: L.string(subscribed ? "coda.unfavoritePlaylist"
+                                           : "coda.addToLibrary"),
+                image: subscribed ? "checkmark.circle.fill" : "plus.circle.fill",
+                destructive: false, tile: true) {
+                save(playlist: playlist, album: nil, platform: platform,
+                     target: !subscribed)
+            })
+        }
+        if let url = shareURL(provider: playlist.provider, id: playlist.id,
+                              album: false) {
+            entries.append(.share(url, tile: true))
+        }
+        entries += playEntries(title: playlist.title, viewModel: viewModel) {
+            try await platform.playlistSongs(playlist)
+        }
+        let settings = viewModel.settingsStore.settings
+        return AlohaSongMenuSpec(
+            coverURL: playlist.coverURL, title: playlist.title,
+            artist: subtitle
+                ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string
+                ?? platform.descriptor.name,
+            album: "", openAlbum: open, entries: entries,
+            panel: settings.themePanel, accent: settings.themeAccent,
+            scheme: settings.customScheme)
+    }
+
+    static func albumSpec(
+        _ album: AlohaPluginAlbum, platform: AlohaScriptPlatform,
+        viewModel: AlohaViewModel, current: AlohaCoverFlowShortcut
+    ) -> AlohaSongMenuSpec {
+        let open = {
+            viewModel.browseDestination = .album(
+                album, provider: platform.provider, current: current)
+        }
+        var entries: [AlohaSongMenuEntry] = []
+        if platform.isSignedIn,
+           platform.descriptor.supports("collectionAlbums") {
+            entries.append(.action(
+                title: L.string("coda.addToLibrary"),
+                image: "plus.circle.fill",
+                destructive: false, tile: true) {
+                save(playlist: nil, album: album, platform: platform,
+                     target: true)
+            })
+        }
+        if let url = shareURL(provider: album.provider, id: album.id,
+                              album: true) {
+            entries.append(.share(url, tile: true))
+        }
+        entries += playEntries(title: album.title, viewModel: viewModel) {
+            try await platform.albumSongs(album)
+        }
+        let settings = viewModel.settingsStore.settings
+        return AlohaSongMenuSpec(
+            coverURL: album.coverURL, title: album.title,
+            artist: album.artistName, album: "", openAlbum: open,
+            entries: entries, panel: settings.themePanel,
+            accent: settings.themeAccent, scheme: settings.customScheme)
+    }
+
+    /// Host QQ/NetEase collection card (音乐 page shelves /
+    /// grid): 添加到资料库 is the card's existing like
+    /// toggle, 播放/随机播放 read the collection the way
+    /// its page does (channel plugin detail, else the host
+    /// catalog source). Rendered through SwiftUI
+    /// contextMenu(preview:) at the call site — the host
+    /// card's tap is a value NavigationLink with no
+    /// destination setter to forward an overlay tap to, so
+    /// the preview card itself is not tappable there.
+    static func hostSpec(
+        _ collection: MusicCollection, viewModel: AlohaViewModel,
+        liked: Bool, onToggleLike: @escaping (MusicCollection) -> Void
+    ) -> AlohaSongMenuSpec {
+        var entries: [AlohaSongMenuEntry] = [
+            .action(title: L.string(liked ? "coda.unfavoritePlaylist"
+                                           : "coda.addToLibrary"),
+                    image: liked ? "checkmark.circle.fill" : "plus.circle.fill",
+                    destructive: false, tile: true) {
+                onToggleLike(collection)
+            },
+        ]
+        if let url = shareURL(provider: collection.platform.rawValue,
+                              id: collection.collectionID,
+                              album: collection.kind == .album) {
+            entries.append(.share(url, tile: true))
+        }
+        entries.append(.divider)
+        entries.append(.action(title: L.string("player.play"),
+                               image: "play.fill", destructive: false) {
+            playHost(collection, shuffled: false, viewModel: viewModel)
+        })
+        entries.append(.action(title: L.string("collection.shuffle"),
+                               image: "shuffle", destructive: false) {
+            playHost(collection, shuffled: true, viewModel: viewModel)
+        })
+        let settings = viewModel.settingsStore.settings
+        return AlohaSongMenuSpec(
+            coverURL: collection.artworkURLString.flatMap(URL.init(string:)),
+            title: collection.title,
+            artist: collection.subtitle
+                ?? L.platformName(collection.platform),
+            album: "", openAlbum: nil, entries: entries,
+            panel: settings.themePanel, accent: settings.themeAccent,
+            scheme: settings.customScheme)
+    }
+
+    private static func playEntries(
+        title: String, viewModel: AlohaViewModel,
+        fetch: @escaping () async throws -> [AlohaPluginSong]
+    ) -> [AlohaSongMenuEntry] {
+        func play(shuffled: Bool) {
+            Task { @MainActor in
+                do {
+                    let songs = try await fetch()
+                    guard !songs.isEmpty else {
+                        AlohaPluginToastCenter.shared.show(
+                            L.string("coda.noSongs"))
+                        return
+                    }
+                    alohaPlayPluginSongs(
+                        shuffled ? songs.shuffled() : songs, at: 0,
+                        title: title, viewModel: viewModel)
+                } catch {
+                    AlohaPluginToastCenter.shared.show(
+                        error.localizedDescription)
+                }
+            }
+        }
+        return [
+            .divider,
+            .action(title: L.string("player.play"), image: "play.fill",
+                    destructive: false) { play(shuffled: false) },
+            .action(title: L.string("collection.shuffle"), image: "shuffle",
+                    destructive: false) { play(shuffled: true) },
+        ]
+    }
+
+    private static func playHost(
+        _ collection: MusicCollection, shuffled: Bool,
+        viewModel: AlohaViewModel
+    ) {
+        Task { @MainActor in
+            var tracks: [PlaylistTrack] = []
+            if let plugin = AlohaChannelPlugin.platform(
+                collection.platform.rawValue) {
+                if collection.kind == .playlist {
+                    tracks = (try? await AlohaChannelPlugin.playlistTracks(
+                        collection.platform.rawValue,
+                        playlistId: collection.collectionID).tracks) ?? []
+                } else {
+                    let album = AlohaPluginAlbum(
+                        id: collection.collectionID, title: collection.title,
+                        artistName: collection.subtitle ?? "",
+                        coverURL: collection.artworkURLString
+                            .flatMap(URL.init(string:)),
+                        trackCount: collection.trackCount, releaseType: nil,
+                        releaseDateMS: nil,
+                        provider: AlohaChannelPlugin.providerID(
+                            collection.platform.rawValue))
+                    let songs = (try? await plugin.albumSongs(album)) ?? []
+                    AlohaPluginSongRegistry.shared.remember(songs)
+                    tracks = songs.map(\.playlistTrack)
+                }
+            }
+            if tracks.isEmpty,
+               let source = AlohaChannelPlugin.hostCollectionSource(
+                   collection.platform) {
+                tracks = (try? await source.tracks(of: collection)) ?? []
+            }
+            guard !tracks.isEmpty else {
+                AlohaPluginToastCenter.shared.show(L.string("coda.noSongs"))
+                return
+            }
+            let playlist = SavedPlaylist(
+                playlistId: "collection-\(collection.id)",
+                title: collection.title, sourceInput: "",
+                isComplete: true,
+                tracks: shuffled ? tracks.shuffled() : tracks,
+                source: tracks.first?.source)
+            viewModel.player.play(playlist: playlist, at: 0,
+                                  collection: collection)
+        }
+    }
+
+    /// The detail page's canSubscribePlaylist gates
+    /// (PlaylistDetailView.swift:421-424 shape): signed in,
+    /// playlistSubscriptions, not own / chart / fixed /
+    /// liked.
+    private static func canSave(
+        _ playlist: AlohaPluginPlaylist, platform: AlohaScriptPlatform
+    ) -> Bool {
+        guard platform.isSignedIn,
+              platform.descriptor.supports("playlistSubscriptions"),
+              playlist.isOwned != true,
+              playlist.data[AlohaPluginModels.kindKey] == nil,
+              playlist.data[AlohaPluginModels.fixedKey]?.bool != true,
+              playlist.data[AlohaPluginModels.likedKey]?.bool != true
+        else { return false }
+        if let owner = playlist.ownerID, !owner.isEmpty,
+           owner == platform.activeUserID { return false }
+        return true
+    }
+
+    private static func save(
+        playlist: AlohaPluginPlaylist?, album: AlohaPluginAlbum?,
+        platform: AlohaScriptPlatform, target: Bool
+    ) {
+        Task { @MainActor in
+            do {
+                if let playlist {
+                    _ = try await platform.call(
+                        "mutations@1", "subscribePlaylist",
+                        AlohaPluginModels.json(playlist), .bool(target))
+                } else if let album {
+                    _ = try await platform.call(
+                        "mutations@1", "subscribeAlbum",
+                        AlohaPluginModels.json(album), .bool(target))
+                    AlohaPluginToastCenter.shared.show(
+                        L.string(target ? "coda.savedAlbum"
+                                        : "coda.unsavedAlbum"))
+                }
+            } catch {
+                AlohaPluginToastCenter.shared.show(
+                    error.localizedDescription)
+            }
+        }
+    }
+
+    /// Collection share URL by provider, the song share
+    /// builder's shape (alohaPluginShareURL): only
+    /// providers whose public collection URL is known;
+    /// the rest get no 分享 tile rather than a dead link.
+    private static func shareURL(
+        provider: String, id: String, album: Bool
+    ) -> URL? {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(
+                  withAllowedCharacters: .alphanumerics
+                      .union(CharacterSet(charactersIn: "-_")))
+        else { return nil }
+        switch provider {
+        case "qq", "aloha-qq":
+            return URL(string: album
+                ? "https://y.qq.com/n/ryqq/albumDetail/\(encoded)"
+                : "https://y.qq.com/n/ryqq/playlist/\(encoded)")
+        case "netease", "aloha-netease":
+            return URL(string: album
+                ? "https://music.163.com/#/album?id=\(encoded)"
+                : "https://music.163.com/#/playlist?id=\(encoded)")
+        case "kuwo", "aloha-kuwo":
+            return URL(string: album
+                ? "https://www.kuwo.cn/album_detail/\(encoded)"
+                : "https://www.kuwo.cn/playlist_detail/\(encoded)")
+        case "apple", "aloha-apple":
+            return URL(string: album
+                ? "https://music.apple.com/us/album/\(encoded)"
+                : "https://music.apple.com/us/playlist/\(encoded)")
+        case "youtube":
+            return album ? nil
+                : URL(string: "https://www.youtube.com/playlist?list=\(encoded)")
+        default:
+            return nil
+        }
+    }
+}
+
+extension AlohaExploreAlbumHit {
+    /// Card menu for plugin album hits; host/Apple hits
+    /// keep their plain tap (no plugin actions behind
+    /// them), so no spec and no overlay.
+    func cardMenuSpec(viewModel: AlohaViewModel) -> AlohaSongMenuSpec? {
+        guard case .plugin(let hit) = self else { return nil }
+        return AlohaCollectionCardMenu.albumSpec(
+            hit.album, platform: hit.platform, viewModel: viewModel,
+            current: .explore)
+    }
+}
+
+extension AlohaExplorePlaylistHit {
+    func cardMenuSpec(viewModel: AlohaViewModel) -> AlohaSongMenuSpec? {
+        guard case .plugin(let hit) = self else { return nil }
+        return AlohaCollectionCardMenu.playlistSpec(
+            hit.playlist, platform: hit.platform, viewModel: viewModel,
+            current: .explore)
+    }
+}
+
+/// The preview card alone, for SwiftUI contextMenu(preview:)
+/// call sites (host cards) that cannot take the overlay.
+struct AlohaCollectionPreviewCard: View {
+    let spec: AlohaSongMenuSpec
+    var body: some View {
+        AlohaSongPreviewCard(
+            spec: spec,
+            size: AlohaSongPreviewCard.preferredSize(
+                spec: spec, windowWidth: 402,
+                traitCollection: .current))
+    }
 }
 
 /// Plays a song list from an index (MusicCollectionView
@@ -3732,7 +4132,16 @@ struct AlohaRecommendView: View {
                 featuredCardBody(feature)
             }
             .buttonStyle(.plain)
-            .contextMenu { playMenu(feature) }
+            // Apple cover-card menu (Jack 2026-12-25),
+            // replacing the play-only context menu on
+            // playlist cards; daily/mix keep Coda's.
+            .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
+                playlist, platform: feature.platform, viewModel: viewModel,
+                current: .recommend, subtitle: feature.caption)) {
+                viewModel.browseDestination = .playlist(
+                    playlist, provider: feature.platform.provider,
+                    current: .recommend)
+            }
         case .mix:
             Button {
                 Task { await playMix(feature) }
@@ -4021,6 +4430,12 @@ struct AlohaRecommendView: View {
                             width: 178, showsPlayCount: true, codaCover: true, placeholderAccent: accent)
                     }
                     .buttonStyle(.plain)
+                    .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
+                        playlist, platform: platform, viewModel: viewModel,
+                        current: .recommend)) {
+                        viewModel.browseDestination = .playlist(
+                            playlist, provider: platform.provider, current: .recommend)
+                    }
                 }
             case .albums(let albums):
                 header(platform, L.string("coda.newAlbums"),
@@ -4039,6 +4454,12 @@ struct AlohaRecommendView: View {
                             subtitle: album.artistName, width: 178, codaCover: true, placeholderAccent: accent)
                     }
                     .buttonStyle(.plain)
+                    .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
+                        album, platform: platform, viewModel: viewModel,
+                        current: .recommend)) {
+                        viewModel.browseDestination = .album(
+                            album, provider: platform.provider, current: .recommend)
+                    }
                 }
             case .artists(let artists):
                 header(platform, L.string("coda.recommendedArtists"),
@@ -6316,6 +6737,9 @@ struct AlohaExploreView: View {
                                                 reservesTitleSpace: false, placeholderAccent: accent)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
+                                        .alohaSongMenu(spec: hit.cardMenuSpec(viewModel: viewModel)) {
+                                            viewModel.browseDestination = hit.route
+                                        }
                                     }
                                 }
                                 .padding(.horizontal, inset)
@@ -6338,6 +6762,9 @@ struct AlohaExploreView: View {
                                                 showsPlayCount: true, codaCover: scopeProvider.isEmpty ? false : true, placeholderAccent: accent)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
+                                        .alohaSongMenu(spec: hit.cardMenuSpec(viewModel: viewModel)) {
+                                            viewModel.browseDestination = hit.route
+                                        }
                                     }
                                 }
                                 .padding(.horizontal, inset)
@@ -6927,6 +7354,13 @@ private struct AlohaExploreCategoryShelf: View {
                                                                 badgePlatform: item.platform, placeholderAccent: accent)
                                     }
                                     .buttonStyle(AlohaExplorePressStyle())
+                                    .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
+                                        item.playlist, platform: item.platform,
+                                        viewModel: viewModel, current: .explore)) {
+                                        viewModel.browseDestination = .playlist(
+                                            item.playlist, provider: item.platform.provider,
+                                            current: .explore)
+                                    }
                                 }
                             }
                             .onAppear {
@@ -6989,6 +7423,13 @@ struct AlohaExploreCategoryView: View {
                                                     width: nil, badgePlatform: item.platform, placeholderAccent: accent)
                         }
                         .buttonStyle(AlohaExplorePressStyle())
+                        .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
+                            item.playlist, platform: item.platform,
+                            viewModel: viewModel, current: .explore)) {
+                            viewModel.browseDestination = .playlist(
+                                item.playlist, provider: item.platform.provider,
+                                current: .explore)
+                        }
                         .alohaExploreStaggered(index: index % 10,
                                                id: "explore-category-\(item.id)")
                     }
@@ -7095,6 +7536,13 @@ struct AlohaToplistsView: View {
                                                                             codaCover: true, placeholderAccent: accent)
                                                 }
                                                 .buttonStyle(AlohaExplorePressStyle())
+                                                .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
+                                                    charts[index], platform: platform,
+                                                    viewModel: viewModel, current: .explore)) {
+                                                    viewModel.browseDestination = .playlist(
+                                                        charts[index], provider: platform.provider,
+                                                        current: .explore)
+                                                }
                                             }
                                         }
                                     }
@@ -7178,6 +7626,12 @@ private struct AlohaProviderToplistsView: View {
                                 AlohaPluginPlaylistCard(playlist: chart, width: nil, codaCover: true, placeholderAccent: accent)
                             }
                             .buttonStyle(AlohaExplorePressStyle())
+                            .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
+                                chart, platform: platform,
+                                viewModel: viewModel, current: .explore)) {
+                                viewModel.browseDestination = .playlist(
+                                    chart, provider: platform.provider, current: .explore)
+                            }
                         }
                     }
                 } else if model.failedProviders.contains(platform.provider) {
@@ -7269,6 +7723,12 @@ private struct AlohaAggregateGridView: View {
                         width: nil, showsPlayCount: true, codaCover: true, placeholderAccent: accent)
                 }
                 .buttonStyle(AlohaExplorePressStyle())
+                .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
+                    playlist, platform: platform, viewModel: viewModel,
+                    current: .recommend)) {
+                    viewModel.browseDestination = .playlist(
+                        playlist, provider: platform.provider, current: .recommend)
+                }
             }
         case .albums(let albums, _, _):
             ForEach(albums) { album in
@@ -7284,6 +7744,12 @@ private struct AlohaAggregateGridView: View {
                         reservesTitleSpace: false, placeholderAccent: accent)
                 }
                 .buttonStyle(AlohaExplorePressStyle())
+                .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
+                    album, platform: platform, viewModel: viewModel,
+                    current: .recommend)) {
+                    viewModel.browseDestination = .album(
+                        album, provider: platform.provider, current: .recommend)
+                }
             }
         case .artists(let artists, _, _):
             ForEach(artists) { artist in
@@ -7443,6 +7909,9 @@ struct AlohaSearchKindView: View {
                             codaCover: true, reservesTitleSpace: false, placeholderAccent: accent)
                     }
                     .buttonStyle(AlohaExplorePressStyle())
+                    .alohaSongMenu(spec: hit.cardMenuSpec(viewModel: viewModel)) {
+                        viewModel.browseDestination = hit.route
+                    }
                 }
             }
             .padding(.horizontal, inset)
@@ -7460,6 +7929,9 @@ struct AlohaSearchKindView: View {
                             codaCover: scope.isEmpty ? false : true, placeholderAccent: accent)
                     }
                     .buttonStyle(AlohaExplorePressStyle())
+                    .alohaSongMenu(spec: hit.cardMenuSpec(viewModel: viewModel)) {
+                        viewModel.browseDestination = hit.route
+                    }
                 }
             }
             .padding(.horizontal, inset)
@@ -7919,6 +8391,12 @@ struct AlohaPluginArtistSectionPage: View {
                                     placeholderAccent: accent)
                             }
                             .buttonStyle(.plain)
+                            .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
+                                album, platform: platform, viewModel: viewModel,
+                                current: current)) {
+                                viewModel.browseDestination = .album(
+                                    album, provider: platform.provider, current: current)
+                            }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -8230,6 +8708,16 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                         Image(systemName: "ellipsis")
                             .foregroundStyle(menuTint ?? accent)
                     }
+                    // Button-style menu, not the default
+                    // morphing one: the morph's source
+                    // highlight lingered ~0.4s after the
+                    // menu retracted, button stuck bright
+                    // then snapping back (Jack 2026-12-25
+                    // video). Same form as the search
+                    // filter menus / turntable deck menu.
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
                     .tint(menuTint ?? accent)
                     .accessibilityLabel(L.string("coda.moreActions"))
                 }
@@ -8964,6 +9452,12 @@ private struct AlohaPluginSongListPage: View {
                                             placeholderAccent: highlight)
                                     }
                                     .buttonStyle(.plain)
+                                    .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
+                                        other, platform: platform, viewModel: viewModel,
+                                        current: current)) {
+                                        viewModel.browseDestination = .album(
+                                            other, provider: platform.provider, current: current)
+                                    }
                                 }
                             }
                         }
@@ -9591,6 +10085,16 @@ private struct AlohaPluginSongListPage: View {
                     .contentShape(Circle())
             }
         }
+        // Button-style menu, not the default morphing
+        // one: the morph's source highlight lingered
+        // ~0.4s after the menu retracted, the … button
+        // stuck bright-white then snapping back to
+        // glass (Jack 2026-12-25 video, playlist page).
+        // Same form as the search filter menus /
+        // turntable deck menu; items unchanged.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .tint(highlight)
         .accessibilityLabel(L.string("coda.moreActions"))
     }
@@ -10510,6 +11014,12 @@ private struct AlohaPluginSongListPage: View {
                                     reservesTitleSpace: false, placeholderAccent: accent)
                             }
                             .buttonStyle(.plain)
+                            .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
+                                other, platform: platform, viewModel: viewModel,
+                                current: current)) {
+                                viewModel.browseDestination = .album(
+                                    other, provider: platform.provider, current: current)
+                            }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -10720,6 +11230,12 @@ private struct AlohaPluginSongListPage: View {
                                     reservesTitleSpace: false, placeholderAccent: accent)
                             }
                             .buttonStyle(AlohaExplorePressStyle())
+                            .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
+                                album, platform: platform, viewModel: viewModel,
+                                current: current)) {
+                                viewModel.browseDestination = .album(
+                                    album, provider: platform.provider, current: current)
+                            }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -10831,6 +11347,16 @@ struct AlohaPluginHomeShelves: View {
                                                            placeholderAccent: viewModel.settingsStore.settings.themeAccent)
                                 }
                                 .buttonStyle(.plain)
+                                .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
+                                    playlist, platform: platform, viewModel: viewModel,
+                                    current: .recommend,
+                                    open: {
+                                        viewModel.browseDestination =
+                                            route(platform: platform, playlist: playlist)
+                                    })) {
+                                    viewModel.browseDestination =
+                                        route(platform: platform, playlist: playlist)
+                                }
                             }
                         }
                         .padding(.horizontal, 2)

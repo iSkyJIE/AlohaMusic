@@ -341,6 +341,13 @@ struct GlassSkinView: View {
     @AppStorage(LiquidGlass.lastInkKey) private var lastInk = ""
     /// A tap's water ripples on the slab, and where the lyrics start in the dark panel (the dots fade out above them).
     @State private var ripples: [(point: CGPoint, start: Date)] = []
+    /// The "…" menu's frame in card coordinates, so a tap on
+    /// it does not also ripple the slab (Jack 2026-12-25:
+    /// the menu still lagged — the tap that opens it landed
+    /// on the slab's simultaneous gesture, and the ripple's
+    /// 1.4s clock plus the card re-render ran under the
+    /// menu's own opening morph).
+    @State private var menuFrame: CGRect = .zero
     @State private var lyricsTop = CGFloat.infinity
     /// The system volume, read and set through a hidden volume
     /// view (Yingxia `MusicGlassPhone`, `App/MusicPlayerSkins.swift:900-901`
@@ -479,6 +486,7 @@ struct GlassSkinView: View {
                         .allowsHitTesting(false)
                     }
                     .frame(width: card.width, height: card.height)
+                    .coordinateSpace(name: "glassCard")
                     // Alongside the buttons' own taps, so they still work (Yingxia `MusicGlassPhone.body`).
                     .simultaneousGesture(SpatialTapGesture().onEnded { ripple(at: $0.location) })
                     .offset(x: card.minX, y: card.minY)
@@ -572,6 +580,11 @@ struct GlassSkinView: View {
         // The skin only exists while the player is presented (Yingxia also guards `presentsPlayer`, which
         // Aloha has no flag for).
         guard !reduceMotion else { return }
+        // Not on the "…" menu: its tap opens the menu, and a
+        // ripple starting in the same frame is what made the
+        // menu lag (Jack 2026-12-25). Everywhere else on the
+        // slab still ripples, as Yingxia's does.
+        guard !menuFrame.insetBy(dx: -6, dy: -6).contains(point) else { return }
         let now = Date()
         ripples = Array(ripples.filter { now.timeIntervalSince($0.start) < LiquidGlass.rippleLife }.suffix(3)) + [(point: point, start: now)]
     }
@@ -654,6 +667,15 @@ struct GlassSkinView: View {
                 // a content shape out here never widened it.
                 menu.equatable()
                     .glassInk(ink)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear
+                                .onAppear { menuFrame = proxy.frame(in: .named("glassCard")) }
+                                .onChange(of: proxy.frame(in: .named("glassCard"))) { _, frame in
+                                    menuFrame = frame
+                                }
+                        }
+                    }
                     // Label hit frame is 44pt (Jack 2026-12-20);
                     // keep the row 34pt tall and the glyph put.
                     .frame(height: 34)
@@ -2528,6 +2550,9 @@ struct TurntableSkinView: View {
     @Environment(\.duoCorner) private var duoCorner
     @State private var topInset: CGFloat = 0
     @State private var bottomInset: CGFloat = 0
+    /// The pending post-rotation settle sync (see
+    /// `scheduleSettleSync`).
+    @State private var settleTask: Task<Void, Never>?
 
     /// The scene and its clocks run only while this skin is
     /// the one showing (Yingxia 1.8.52, `MusicTurntableSkin
@@ -2539,6 +2564,22 @@ struct TurntableSkinView: View {
     /// ever finishing, leaving the hidden skin over the
     /// window eating clicks (#5847).
     private var live: Bool { player.nowPlayingPresented && player.presentedStyle == .turntable }
+
+    /// Arms the one final sync + reframe for when a
+    /// rotation's geometry stops moving (see the
+    /// rotation-settle modifiers in `body`). Only while
+    /// this skin is the one showing: a hidden skin's
+    /// stale geometry must never overwrite the stage.
+    private func scheduleSettleSync(size: CGSize, top: CGFloat, bottom: CGFloat, panel: String) {
+        guard live else { return }
+        settleTask?.cancel()
+        settleTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.55))
+            guard !Task.isCancelled, live else { return }
+            director.sync(player, size: size, top: top, bottom: bottom, panel: panel)
+            director.resume()
+        }
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -2742,6 +2783,45 @@ struct TurntableSkinView: View {
                               top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
                               bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
                 director.resume()
+            }
+            // Rotation settle (Jack 2026-12-25, the old
+            // fault back: cover/deck slid down after
+            // turning, landscape shrank): a turn lands in
+            // steps — reader size, safe area, measured
+            // chrome, drawable — and every step syncs and
+            // snaps. The last step to land could still be
+            // a mixed one (new size with the other
+            // orientation's measured chrome, or a drawable
+            // still at the old aspect), and a paused stage
+            // then went still on that framing: portrait
+            // bottom fraction in landscape shrinks the
+            // deck, landscape fraction back in portrait
+            // drops it into the panel. One final sync +
+            // reframe once size and chrome stop moving,
+            // with the geometry as it finally stands.
+            // Each new step cancels and re-arms it, so it
+            // only ever fires on the settled shape; when
+            // the framing was already right it snaps to
+            // the same place and nothing visibly moves.
+            .onChange(of: size) { _, newSize in
+                scheduleSettleSync(size: duo ? newSize : screen,
+                                   top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                                   bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
+            }
+            .onChange(of: topInset) { _, newTop in
+                scheduleSettleSync(size: duo ? size : screen,
+                                   top: wide ? 46 : max(newTop, duoPortrait ? 62 : 50),
+                                   bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
+            }
+            .onChange(of: bottomInset) { _, newBottom in
+                scheduleSettleSync(size: duo ? size : screen,
+                                   top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                                   bottom: wide ? 74 : max(newBottom, 266), panel: panelState)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                scheduleSettleSync(size: duo ? size : screen,
+                                   top: wide ? 46 : max(topInset, duoPortrait ? 62 : 50),
+                                   bottom: wide ? 74 : max(bottomInset, 266), panel: panelState)
             }
         }
         .foregroundStyle(.white)

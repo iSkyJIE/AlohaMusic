@@ -1463,6 +1463,7 @@
 "coda.sort.albumName" = "앨범 이름";
 "coda.sort.artistName" = "아티스트 이름";
 "coda.share" = "공유";
+"coda.addToLibrary" = "보관함에 추가";
 "coda.viewArtist" = "아티스트 보기";
 "coda.songMenu.collect" = "컬렉션…";
 "coda.songMenu.viewArtist" = "아티스트 보기: %@";

@@ -1463,6 +1463,7 @@
 "coda.sort.albumName" = "アルバム名";
 "coda.sort.artistName" = "アーティスト名";
 "coda.share" = "共有";
+"coda.addToLibrary" = "ライブラリに追加";
 "coda.viewArtist" = "アーティストを見る";
 "coda.songMenu.collect" = "コレクション…";
 "coda.songMenu.viewArtist" = "アーティストを見る：%@";

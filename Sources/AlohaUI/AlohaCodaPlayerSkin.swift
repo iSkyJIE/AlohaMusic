@@ -478,10 +478,22 @@ struct CodaPlayerSkinView: View {
             // task reloads for the new URL.
             artworkImage = nil
         }
-        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)") {
+        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)|\(player.isResolving)") {
             // Coda MotionCoverRequest task (NowPlayingView.swift:
             // 140-146): browsing never triggers a lookup.
-            guard player.nowPlayingPresented else { return }
+            // Jack 2026-12-25: opening from the mini bar while
+            // the song is still loading crashes in this skin
+            // only — the four Yingxia skins open fine. This
+            // skin alone starts a motion-cover lookup (and
+            // mounts its video) in the same moment the zoom
+            // presentation and the track settle collide, so
+            // the lookup waits for the load to land; the
+            // static cover shows meanwhile and the dynamic
+            // one fades in on the existing animation. The
+            // skin itself still builds at once — delaying
+            // the whole skin was the jump/dead-screen form
+            // Jack rejected the same day.
+            guard player.nowPlayingPresented, !player.isResolving else { return }
             await motionCover.load(motionCoverActive ? player.currentTrack : nil)
         }
         // 音源优选 sheet for the quality badge, shared by the
@@ -753,14 +765,34 @@ struct CodaPlayerSkinView: View {
             // Music-reactive bands only while this skin is on
             // screen (Coda sampling gate, PlayerService.swift:
             // 1223-1225); Reduce Motion keeps the tap off.
+            // Jack 2026-12-25: the loading-open crash is this
+            // skin only, and wanting the spectrum is the one
+            // thing opening it does that the four Yingxia
+            // skins never do — it attaches the audio tap /
+            // HLS feeder to whatever item is current while
+            // the next song is still resolving and the zoom
+            // is mid-flight, then the settle swaps the item
+            // under that install. The spectrum therefore
+            // waits for the load to land (the backdrop rests
+            // on its artwork flow meanwhile, as on an
+            // untappable HLS song); once settled it attaches
+            // to the playing item exactly as before, and a
+            // later track change while open re-gates the
+            // same way instead of installing mid-swap.
             .onAppear {
-                MusicSoundController.shared.setFluidSpectrumWanted(!reduceMotion)
+                MusicSoundController.shared.setFluidSpectrumWanted(
+                    !reduceMotion && !player.isResolving)
             }
             .onDisappear {
                 MusicSoundController.shared.setFluidSpectrumWanted(false)
             }
             .onChange(of: reduceMotion) { _, reduced in
-                MusicSoundController.shared.setFluidSpectrumWanted(!reduced)
+                MusicSoundController.shared.setFluidSpectrumWanted(
+                    !reduced && !player.isResolving)
+            }
+            .onChange(of: player.isResolving) { _, resolving in
+                MusicSoundController.shared.setFluidSpectrumWanted(
+                    !reduceMotion && !resolving)
             }
     }
 
