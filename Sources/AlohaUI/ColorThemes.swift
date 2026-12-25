@@ -935,6 +935,15 @@ struct AlohaWindowGround: ViewModifier {
         final class ProbeView: UIView {
             private final class Stripped {
                 weak var bar: UINavigationBar?
+                /// The transparent appearance we installed;
+                /// while the bar still carries it, apply()
+                /// leaves the bar alone — reassigning all
+                /// four appearances on every root update
+                /// (player progress ticks included) rebuilt
+                /// the bar under the user's finger, so the
+                /// auxiliary … menu sometimes needed a
+                /// second tap (Jack 2026-12-25).
+                var installed: UINavigationBarAppearance?
                 let standard: UINavigationBarAppearance
                 let scrollEdge: UINavigationBarAppearance?
                 let compact: UINavigationBarAppearance?
@@ -980,13 +989,34 @@ struct AlohaWindowGround: ViewModifier {
                     if !stripped.contains(where: { $0.bar === bar }) {
                         stripped.append(Stripped(bar: bar))
                     }
+                    guard let entry = stripped.first(where: { $0.bar === bar }),
+                          entry.installed == nil
+                            || bar.standardAppearance !== entry.installed
+                    else { continue }
+                    // Strip only the background: keep the
+                    // bar's own button / back / done
+                    // appearances and title attributes, so
+                    // the theme tint SwiftUI put on the
+                    // auxiliary … menu survives the
+                    // scroll-edge → standard appearance
+                    // switch instead of flipping to the
+                    // system label colour once the page
+                    // scrolls (Jack 2026-12-25: 在上面时
+                    // 显示配色主题，滑下来又变白色).
+                    let previous = bar.standardAppearance
                     let appearance = UINavigationBarAppearance()
                     appearance.configureWithTransparentBackground()
                     appearance.shadowColor = .clear
+                    appearance.buttonAppearance = previous.buttonAppearance
+                    appearance.doneButtonAppearance = previous.doneButtonAppearance
+                    appearance.backButtonAppearance = previous.backButtonAppearance
+                    appearance.titleTextAttributes = previous.titleTextAttributes
+                    appearance.largeTitleTextAttributes = previous.largeTitleTextAttributes
                     bar.standardAppearance = appearance
                     bar.scrollEdgeAppearance = appearance
                     bar.compactAppearance = appearance
                     bar.compactScrollEdgeAppearance = appearance
+                    entry.installed = appearance
                 }
                 stripped.removeAll { $0.bar == nil }
             }
@@ -1029,6 +1059,7 @@ struct AlohaWindowGround: ViewModifier {
                     bar.scrollEdgeAppearance = entry.scrollEdge
                     bar.compactAppearance = entry.compact
                     bar.compactScrollEdgeAppearance = entry.compactScrollEdge
+                    entry.installed = nil
                 }
                 stripped = []
             }

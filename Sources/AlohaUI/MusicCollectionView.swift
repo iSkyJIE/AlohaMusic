@@ -196,6 +196,7 @@ struct MusicCollectionView: View {
                                          title: collection.title),
             canShuffle: !displayedTracks.isEmpty,
             onShuffle: { playShuffled(displayedTracks) },
+            menuTint: viewModel.settingsStore.settings.themeAccent,
             accent: .primary
         ) {
             if collection.kind == .album,

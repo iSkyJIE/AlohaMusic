@@ -8178,6 +8178,13 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var motionQuery: AlohaDetailMotionQuery? = nil
     var canShuffle = true
     var onShuffle: () -> Void = {}
+    /// Theme tint for the auxiliary-bar … menu (label
+    /// and item icons), stated explicitly so the
+    /// scroll-edge appearance switch cannot flip it
+    /// to the system label colour once the page
+    /// scrolls (Jack 2026-12-25). Nil keeps the
+    /// inherited root tint.
+    var menuTint: Color? = nil
     let accent: Color
     @ViewBuilder var more: () -> More
     @State private var pageWidth: CGFloat = 393
@@ -8221,7 +8228,9 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                         more()
                     } label: {
                         Image(systemName: "ellipsis")
+                            .foregroundStyle(menuTint ?? accent)
                     }
+                    .tint(menuTint ?? accent)
                     .accessibilityLabel(L.string("coda.moreActions"))
                 }
             }
@@ -9568,7 +9577,11 @@ private struct AlohaPluginSongListPage: View {
         } label: {
             if album != nil || playlist != nil {
                 // Native auxiliary-bar form (Jack 2026-12-24).
+                // Explicit theme tint: the inherited page
+                // tint flipped to the system label colour
+                // once the page scrolled (Jack 2026-12-25).
                 Image(systemName: "ellipsis")
+                    .foregroundStyle(highlight)
             } else {
                 Image(systemName: "ellipsis")
                     .font(.title2.weight(.semibold))
@@ -9578,6 +9591,7 @@ private struct AlohaPluginSongListPage: View {
                     .contentShape(Circle())
             }
         }
+        .tint(highlight)
         .accessibilityLabel(L.string("coda.moreActions"))
     }
 

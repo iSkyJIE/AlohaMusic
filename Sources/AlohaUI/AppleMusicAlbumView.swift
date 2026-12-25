@@ -108,6 +108,7 @@ struct AppleMusicAlbumView: View {
                                 durationSeconds: nil,
                                 coverURLString: nil, source: nil,
                                 album: metadata.title)),
+                        menuTint: viewModel.settingsStore.settings.themeAccent,
                         accent: .primary
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {

@@ -5566,6 +5566,7 @@ struct TrackListView: View {
                 onShuffle: { playShuffledShown() },
                 // Coda checkmark is .primary, no accent
                 // tint (PlaylistDetailHero.swift:514).
+                menuTint: viewModel.settingsStore.settings.themeAccent,
                 accent: .primary
             ) {
                 Button(L.string("coda.renamePlaylist")) {
