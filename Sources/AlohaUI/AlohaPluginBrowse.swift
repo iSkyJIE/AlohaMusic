@@ -4535,8 +4535,9 @@ struct AlohaRecommendView: View {
 
     /// ProfileDetailCoverShelf + ProfileDetailArtistCardBody
     /// (ProfileDetailLayout.swift:39-94): single row, spacing
-    /// component=16; cover 80 compact / 100 regular, radius
-    /// artist=12, name headline one line, no subtitle.
+    /// component=16; cover 80 compact / 100 regular, name
+    /// headline one line, no subtitle. Jack 2026-12-25:
+    /// 推荐歌手栏头像圆形 (circle, not radius artist=12).
     private func artistShelf(_ artists: [AlohaPluginArtist],
                              platform: AlohaScriptPlatform) -> some View {
         let side: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 80 : 100
@@ -4564,7 +4565,7 @@ struct AlohaRecommendView: View {
                             }
                             .frame(width: side, height: side)
                             .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(Circle())
                             Text(AlohaContentText.display(artist.name)).font(.headline)
                                 .foregroundStyle(.primary).lineLimit(1)
                         }
@@ -7810,7 +7811,8 @@ private struct AlohaAggregateGridView: View {
                 NavigationLink(value: AlohaBrowseRoute.artist(
                     artist, provider: platform.provider)) {
                     // ProfileDetailArtistCardBody
-                    // (ProfileDetailLayout.swift:73-94).
+                    // (ProfileDetailLayout.swift:73-94); avatar
+                    // circle per Jack 2026-12-25 推荐歌手.
                     VStack(spacing: 8) {
                         Group {
                             if let cover = artist.coverURL {
@@ -7828,7 +7830,7 @@ private struct AlohaAggregateGridView: View {
                         }
                         .aspectRatio(1, contentMode: .fit)
                         .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(Circle())
                         Text(AlohaContentText.display(artist.name)).font(.headline)
                             .foregroundStyle(.primary).lineLimit(1)
                     }
