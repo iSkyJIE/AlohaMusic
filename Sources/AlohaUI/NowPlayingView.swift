@@ -2889,9 +2889,7 @@ struct NowPlayingMoreMenu: View, Equatable {
                 .frame(width: 36, height: 36)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         case .turntable:
-            // 16pt like the rest of the vinyl top row
-            // (Jack 2026-12-24: unify the row's sizes).
-            Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold))
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 40, height: 40)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         case .coda:
