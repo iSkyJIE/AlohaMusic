@@ -144,7 +144,10 @@ private struct StorageCard: View {
 // 没有匹配的歌曲/试试其他歌名、歌手或专辑 minHeight 180
 // (:59-62); rows MusicTrackPanel likedMusic, no like
 // button (:63-71); selection header 已选择 N 首/全选/
-// 移除下载 (:118-151), toolbar 选择/完成 (:92-103),
+// 移除下载 (:118-151), toolbar 完成 only while selecting
+// (:92-103 — `usesPanel` is always true,
+// TrackListScrollView.swift:21, so 选择 lives in the header
+// … menu only, :645-646; Jack 2026-12-25 top 选择 pill),
 // remove alert 移除所选的 N 首下载？/歌曲仍会保留在歌单中。
 // (:110-114). Aloha wiring: songs are the downloads store's
 // finished tracks (Coda: only explicitly retained downloads,
@@ -190,11 +193,6 @@ struct AlohaDownloadedView: View {
     @State private var showCached = false
     @State private var preparedExport: PreparedExport?
     @State private var showExportFailed = false
-    /// Page width for the wide split (Coda PhonePageLayout:
-    /// compact window < 760 is phone form,
-    /// GlassTabBar.swift:29-63).
-    @State private var pageWidth: CGFloat = 0
-    private var isWide: Bool { pageWidth >= 760 }
 
     init(viewModel: AlohaViewModel) {
         self.viewModel = viewModel
@@ -307,7 +305,6 @@ struct AlohaDownloadedView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(AlohaDetailArtworkBackground(
             artworkURL: downloadsStore.tracks.first.flatMap {
@@ -318,18 +315,22 @@ struct AlohaDownloadedView: View {
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // DownloadedMusicView.swift:92-103: 选择/完成;
-            // wide form shows it only while selecting (the
-            // header … menu carries 选择 there).
-            if !isWide || isSelecting {
-            ToolbarItem(placement: .primaryAction) {
-                Button(isSelecting ? L.string("coda.done") : L.string("picker.select")) {
-                    selectedIDs = []
-                    isSelecting.toggle()
+            // DownloadedMusicView.swift:92-103 gates this on
+            // `!usesPanel || isSelecting`, and usesPanel is
+            // always true (TrackListScrollView.swift:21) —
+            // so no top 选择 button; 选择 is in the header …
+            // menu (:645-646, below) and the toolbar only
+            // carries 完成 while selecting. (Was mistranslated
+            // as a wide-screen check, which put a 选择 pill at
+            // the top on phone/Duo — Jack 2026-12-25.)
+            if isSelecting {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(L.string("coda.done")) {
+                        selectedIDs = []
+                        isSelecting = false
+                    }
+                    .accessibilityIdentifier("select-downloads")
                 }
-                .disabled(!isSelecting && displayed.isEmpty)
-                .accessibilityIdentifier("select-downloads")
-            }
             }
         }
         .navigationDestination(isPresented: $showCached) {

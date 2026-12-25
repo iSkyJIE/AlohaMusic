@@ -4103,13 +4103,40 @@ extension View {
         // Menu-pushed routes (查看专辑/查看歌手 Buttons set
         // `browseDestination`), the albumDestination shape:
         // mounted on every stack root, the showing stack
-        // pushes it.
+        // pushes it. Level 0 of the browse stack; each
+        // destination registers the next level itself, so
+        // a route set from inside a pushed page (该歌手
+        // 的其他专辑, Jack 2026-12-25) pushes on top
+        // instead of replacing the single slot in place.
         .navigationDestination(isPresented: Binding(
-            get: { viewModel.browseDestination != nil },
-            set: { if !$0 { viewModel.browseDestination = nil } }
+            get: { !viewModel.browseDestinationStack.isEmpty },
+            set: { if !$0 { viewModel.browseDestinationStack.removeAll() } }
         )) {
-            if let route = viewModel.browseDestination {
-                AlohaBrowseDestination(route: route, viewModel: viewModel)
+            if let route = viewModel.browseDestinationStack.first {
+                AlohaBrowseDestination(route: route, depth: 0,
+                                       viewModel: viewModel)
+            }
+        }
+    }
+
+    /// The next browse-stack level, registered on the
+    /// pushed page itself: when a route is appended
+    /// while this page shows, isPresented flips and the
+    /// stack pushes it; backing out truncates the stack
+    /// to this level.
+    func nextBrowseLevel(depth: Int, viewModel: AlohaViewModel) -> some View {
+        navigationDestination(isPresented: Binding(
+            get: { viewModel.browseDestinationStack.count > depth + 1 },
+            set: {
+                if !$0, viewModel.browseDestinationStack.count > depth + 1 {
+                    viewModel.browseDestinationStack.removeSubrange((depth + 1)...)
+                }
+            }
+        )) {
+            if viewModel.browseDestinationStack.count > depth + 1 {
+                AlohaBrowseDestination(
+                    route: viewModel.browseDestinationStack[depth + 1],
+                    depth: depth + 1, viewModel: viewModel)
             }
         }
     }
@@ -4129,6 +4156,10 @@ extension View {
 
 private struct AlohaBrowseDestination: View {
     let route: AlohaBrowseRoute
+    /// Level in `browseDestinationStack`; this page
+    /// registers level depth+1 (see
+    /// alohaBrowseDestinations).
+    var depth: Int = 0
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var manager = AlohaPluginManager.shared
 
@@ -4139,9 +4170,10 @@ private struct AlohaBrowseDestination: View {
     @ViewBuilder
     var body: some View {
         #if ALOHA_APP
-        destination
+        destination.nextBrowseLevel(depth: depth, viewModel: viewModel)
         #else
         destination.modifier(AlohaPluginGearModifier())
+            .nextBrowseLevel(depth: depth, viewModel: viewModel)
         #endif
     }
 

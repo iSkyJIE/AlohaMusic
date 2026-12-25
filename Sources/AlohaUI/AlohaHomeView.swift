@@ -182,7 +182,27 @@ final class AlohaViewModel: ObservableObject {
     /// on 探索 charts (Jack 2026-12-22: 完全没修改过).
     /// Same shape as `albumDestination` above: the stack
     /// roots own the destination, any page can set it.
-    @Published var browseDestination: AlohaBrowseRoute?
+    /// Setting it PUSHES onto a stack (Jack 2026-12-25:
+    /// 该歌手的其他专辑点击无反应): the old single slot
+    /// meant a route set from inside an already-pushed
+    /// album page replaced the slot in place — the
+    /// destination view kept its loaded state, so the
+    /// page visibly did nothing. Each stack level now
+    /// registers the next (alohaBrowseDestinations), so
+    /// album → other album → … pushes and backs one
+    /// level at a time. Assigning nil clears the stack.
+    @Published var browseDestinationStack: [AlohaBrowseRoute] = []
+    var browseDestination: AlohaBrowseRoute? {
+        get { browseDestinationStack.last }
+        set {
+            if let newValue {
+                guard browseDestinationStack.last != newValue else { return }
+                browseDestinationStack.append(newValue)
+            } else {
+                browseDestinationStack.removeAll()
+            }
+        }
+    }
     /// A track pushed from Now Playing's "more" menu
     /// ("Add to Playlist"): the root view presents the
     /// add-to-playlist sheet for it.

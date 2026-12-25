@@ -811,7 +811,8 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // bottoms pinned: the extra extends above
                 // the hero to the window top, behind the
                 // bar and the pull-down search drawer.
-                cover(width: width, height: heroHeight + top)
+                cover(width: width, height: heroHeight + top,
+                      topInset: top)
                     .frame(width: width, height: heroHeight + top, alignment: .top)
                     .offset(x: -leading)
                     .clipped()
@@ -856,12 +857,32 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         }
     }
 
-    private func cover(width: CGFloat, height: CGFloat) -> some View {
-        let mirrorTop = width * 0.74
+    private func cover(width: CGFloat, height: CGFloat,
+                       topInset: CGFloat) -> some View {
+        // The square artwork anchors at the HERO top, not
+        // the cover top: the cover is taller than the hero
+        // by the top bleed, bottoms pinned, so anchoring
+        // the square at the cover top pushed its top
+        // topInset points above the hero — off the window
+        // top on the detail pages, whose hero already
+        // starts at the screen top — and every album /
+        // playlist / artist cover showed cropped
+        // (Jack 2026-12-25: 封面全都裁了). The bleed strip
+        // above the square is filled by the blurred
+        // extension; the square itself sits whole inside
+        // the hero, and the motion video gets the hero
+        // box alone instead of the taller bleed box,
+        // whose aspect-fill cropped its sides.
+        let mirrorTop = topInset + width * 0.74
         let mirrorHeight = max(width, height - mirrorTop)
         let fadeEnd = min(1, (width * 0.16) / max(mirrorHeight, 1))
         return ZStack(alignment: .top) {
             if let coverURL {
+                CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
+                    placeholder: { Color.secondary.opacity(0.2) }
+                    .frame(width: width, height: height)
+                    .clipped()
+                    .blur(radius: 16)
                 CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
                     placeholder: { Color.secondary.opacity(0.2) }
                     .frame(width: width, height: mirrorHeight)
@@ -883,6 +904,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                         .init(color: .black, location: 0.80),
                         .init(color: .clear, location: 1)],
                         startPoint: .top, endPoint: .bottom))
+                    .offset(y: topInset)
             } else {
                 Color.secondary.opacity(0.2)
             }
@@ -890,8 +912,10 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 AlohaMotionCoverView(url: videoURL,
                                      playing: onScreen && !reduceMotion) { ready = true }
                     .id(videoURL)
-                    .frame(width: width, height: height)
+                    .frame(width: width,
+                           height: max(height - topInset, 1))
                     .clipped()
+                    .offset(y: topInset)
                     .opacity(ready ? 1 : 0)
                     .animation(.easeInOut(duration: 0.35), value: ready)
             }
