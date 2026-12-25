@@ -706,10 +706,12 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // (Jack 2026-12-25, second return worse).
         // Any window in any scene, not keyWindow (same
         // reason as the background bleed below).
-        let windowWidth = UIApplication.shared.connectedScenes
+        let windowBounds = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }
-            .map { $0.bounds.width }.max() ?? pageWidth
+            .map { $0.bounds }
+        let windowWidth = windowBounds.map { $0.width }.max() ?? pageWidth
+        let windowHeight = windowBounds.map { $0.height }.max() ?? windowWidth
         let layoutWidth = min(max(pageWidth, 1), max(windowWidth, 1))
         // Hero height follows the WINDOW width, not the
         // safe-area column: the cover itself is
@@ -719,9 +721,17 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // (Jack 2026-12-25 video: 顶部封面缩了). The
         // title/buttons/content column below keep the
         // layout width, clear of the rail.
+        // Levyra reference (Jack 2026-12-25, album /
+        // playlist / artist pages): portrait hero height
+        // is capped by the viewport, not the artwork —
+        // min(54% of viewport height, width)
+        // (ImmersiveMediaHero.kt:176-179), so the hero
+        // can never take the whole screen and push the
+        // track list off it. Form only; Aloha's Duo
+        // width/bleed and centred title/actions stay.
         let heroHeight = verticalSizeClass == .compact
             ? min(windowWidth * 0.42, 300)
-            : min(max(windowWidth * 0.98, 300), 520)
+            : min(windowWidth, windowHeight * 0.54)
         VStack(spacing: 0) { content() }
             .frame(width: layoutWidth)
             .padding(.bottom, 8)
@@ -873,9 +883,12 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // the hero, and the motion video gets the hero
         // box alone instead of the taller bleed box,
         // whose aspect-fill cropped its sides.
-        let mirrorTop = topInset + width * 0.74
-        let mirrorHeight = max(width, height - mirrorTop)
-        let fadeEnd = min(1, (width * 0.16) / max(mirrorHeight, 1))
+        // Levyra form: one artwork layer over a blurred
+        // wash, scrim to the page base below
+        // (ImmersiveMediaHero.kt:316-345). The mirrored
+        // extension layer is gone — it was the 91
+        // reference's, and its offset arithmetic is what
+        // cropped/shifted the cover on Duo.
         return ZStack(alignment: .top) {
             if let coverURL {
                 CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
@@ -883,18 +896,6 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                     .frame(width: width, height: height)
                     .clipped()
                     .blur(radius: 16)
-                CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
-                    placeholder: { Color.secondary.opacity(0.2) }
-                    .frame(width: width, height: mirrorHeight)
-                    .clipped()
-                    .blur(radius: 16)
-                    .scaleEffect(x: 1, y: -1)
-                    .mask(LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: fadeEnd),
-                        .init(color: .black, location: 1)],
-                        startPoint: .top, endPoint: .bottom))
-                    .offset(y: mirrorTop)
                 CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
                     placeholder: { Color.secondary.opacity(0.2) }
                     .frame(width: width, height: width)
