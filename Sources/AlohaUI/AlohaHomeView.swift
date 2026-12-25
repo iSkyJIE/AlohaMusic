@@ -3277,7 +3277,8 @@ struct AlohaHomeView: View {
                 } label: {
                     MusicTrackRow(track: track, viewModel: viewModel,
                                   showsFavoriteMark: false,
-                                  downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId })
+                                  downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
+                                  liftCoverSource: true)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -4274,7 +4275,8 @@ struct HistoryAllView: View {
                     } label: {
                         MusicTrackRow(track: track, viewModel: viewModel,
                                       showsFavoriteMark: false,
-                                      downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId })
+                                      downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
+                                      liftCoverSource: true)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

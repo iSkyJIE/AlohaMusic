@@ -2,6 +2,7 @@ import Combine
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
+import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -2000,6 +2001,7 @@ struct AlohaPluginSongRow: View {
             .frame(width: detail ? 48 : 44, height: detail ? 48 : 44)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .alohaLiftCoverSource()
             VStack(alignment: .leading, spacing: detail ? 4 : 2) {
                 Text(AlohaContentText.display(song.title)).font(.body.weight(.medium))
                     .foregroundStyle(isCurrent ? accent : Color.primary).lineLimit(1)
@@ -2210,6 +2212,77 @@ struct AlohaSongMenuSpec {
     var panel: Color
     var accent: Color
     var scheme: ColorScheme?
+    /// Album/playlist cards (Jack 2026-12-25): the
+    /// long-press transition lifts only the cover — the
+    /// cover morphs into the preview card's cover and
+    /// the card's own cover disappears while the menu
+    /// is up; dismissing morphs it back into place.
+    /// Every collection card here puts a square cover
+    /// at its top spanning the card width
+    /// (AlohaPluginPlaylistCard, featuredCardBody), so
+    /// the cover rect is the top width-square.
+    var liftsCoverOnly = false
+    /// Album/playlist preview card is a step larger
+    /// than the song card (Jack 2026-12-25 screenshot:
+    /// bigger cover, two-line title).
+    var isCollectionCard = false
+    /// Song rows (Jack 2026-12-25): the same cover
+    /// transition as album/playlist cards — the row's
+    /// cover lifts into the preview card's cover, the
+    /// row's own cover disappears while the menu is
+    /// up, and dismissing morphs it back, instead of
+    /// the whole row popping into the card. The cover
+    /// rect is measured from the row itself
+    /// (alohaLiftCoverSource on the cover), because
+    /// song rows differ (dense 44, detail 48, rank
+    /// rows offset by the number, report rows); a row
+    /// that reports no cover rect keeps the whole-row
+    /// lift rather than masking a guessed rect.
+    var liftsSongCover = false
+}
+
+/// The song row's cover rect, in the menu modifier's
+/// coordinate space, reported by the cover itself.
+struct AlohaLiftCoverRectKey: PreferenceKey {
+    static var defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?,
+                       nextValue: () -> CGRect?) {
+        if value == nil { value = nextValue() }
+    }
+}
+
+extension View {
+    /// Marks this view as the cover a song long press
+    /// lifts into the preview card (Jack 2026-12-25).
+    /// A clear, non-hit-testing background geometry
+    /// reader: it changes no layout and takes no
+    /// touches; the menu modifier reads the rect and
+    /// snapshots/masks exactly that cover.
+    func alohaLiftCoverSource() -> some View {
+        background {
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: AlohaLiftCoverRectKey.self,
+                    value: geo.frame(
+                        in: .named(AlohaSongMenuModifier.coverSpace)))
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// alohaLiftCoverSource only where the row really
+/// carries the immersive song menu, so plain 默认
+/// rows gain no geometry reader at all.
+struct AlohaLiftCoverGate: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled {
+            content.alohaLiftCoverSource()
+        } else {
+            content
+        }
+    }
 }
 
 /// Renders a spec as SwiftUI context-menu items, for the
@@ -2265,22 +2338,29 @@ private struct AlohaSongPreviewCard: View {
         windowWidth: CGFloat,
         traitCollection: UITraitCollection
     ) -> CGSize {
-        let titleFont = UIFontMetrics(forTextStyle: .headline).scaledFont(
-            for: .systemFont(ofSize: 17, weight: .semibold),
+        let collection = spec.isCollectionCard
+        let titleFont = UIFontMetrics(
+            forTextStyle: collection ? .title3 : .headline).scaledFont(
+            for: .systemFont(ofSize: collection ? 20 : 17,
+                             weight: .semibold),
             compatibleWith: traitCollection)
-        let detailFont = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
-            for: .systemFont(ofSize: 15),
+        let detailFont = UIFontMetrics(
+            forTextStyle: collection ? .body : .subheadline).scaledFont(
+            for: .systemFont(ofSize: collection ? 17 : 15),
             compatibleWith: traitCollection)
         func textWidth(_ text: String, _ font: UIFont) -> CGFloat {
             guard !text.isEmpty else { return 0 }
             return ceil((AlohaContentText.display(text) as NSString)
                 .size(withAttributes: [.font: font]).width)
         }
-        // padding 12 x2 + cover 64 + spacing 12
+        // Song: padding 12 x2 + cover 64 + spacing 12.
+        // Collection: padding 16 x2 + cover 88 + spacing 14.
         // (+ chevron gap 8 + chevron 10 when tappable).
-        let chrome: CGFloat = 100 + (spec.openAlbum == nil ? 0 : 18)
-        let maxWidth = min(344, max(232, windowWidth - 32))
-        let minWidth = min(272, maxWidth)
+        let chrome: CGFloat = (collection ? 134 : 100)
+            + (spec.openAlbum == nil ? 0 : 18)
+        let maxWidth = min(collection ? 360 : 344,
+                           max(232, windowWidth - 32))
+        let minWidth = min(collection ? 320 : 272, maxWidth)
         let naturalText = max(
             textWidth(spec.title, titleFont),
             textWidth(spec.artist, detailFont),
@@ -2288,6 +2368,17 @@ private struct AlohaSongPreviewCard: View {
         let width = min(maxWidth, max(minWidth, chrome + naturalText))
         let availableText = max(80, width - chrome)
         var textHeight = ceil(titleFont.lineHeight)
+        if collection {
+            let titleHeight = (AlohaContentText.display(spec.title)
+                as NSString).boundingRect(
+                    with: CGSize(width: availableText,
+                                 height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: titleFont],
+                    context: nil).height
+            textHeight = min(ceil(titleHeight),
+                             ceil(titleFont.lineHeight * 2))
+        }
         if !spec.artist.isEmpty {
             textHeight += 2 + ceil(detailFont.lineHeight)
         }
@@ -2302,12 +2393,14 @@ private struct AlohaSongPreviewCard: View {
             textHeight += 2 + min(
                 ceil(albumHeight), ceil(detailFont.lineHeight * 2))
         }
-        let height = min(140, max(88, textHeight + 24))
+        let height = collection
+            ? min(168, max(120, textHeight + 32))
+            : min(140, max(88, textHeight + 24))
         return CGSize(width: width, height: height)
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: spec.isCollectionCard ? 14 : 12) {
             Group {
                 if let cover = spec.coverURL {
                     CachedCoverImage(url: cover) { image in
@@ -2324,17 +2417,21 @@ private struct AlohaSongPreviewCard: View {
                     }
                 }
             }
-            .frame(width: 64, height: 64)
+            .frame(width: spec.isCollectionCard ? 88 : 64,
+                   height: spec.isCollectionCard ? 88 : 64)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(AlohaContentText.display(spec.title))
-                    .font(.headline.weight(.semibold))
+                    .font(spec.isCollectionCard
+                          ? .title3.weight(.semibold)
+                          : .headline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(spec.isCollectionCard ? 2 : 1)
                 if !spec.artist.isEmpty {
                     Text(AlohaContentText.display(spec.artist))
-                        .font(.subheadline)
+                        .font(spec.isCollectionCard
+                              ? .body : .subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -2348,7 +2445,8 @@ private struct AlohaSongPreviewCard: View {
             }
             .frame(
                 width: max(80, size.width
-                    - (spec.openAlbum == nil ? 100 : 118)),
+                    - ((spec.isCollectionCard ? 134 : 100)
+                       + (spec.openAlbum == nil ? 0 : 18))),
                 alignment: .leading)
             if spec.openAlbum != nil {
                 Image(systemName: "chevron.right")
@@ -2357,7 +2455,7 @@ private struct AlohaSongPreviewCard: View {
                     .frame(width: 10)
             }
         }
-        .padding(12)
+        .padding(spec.isCollectionCard ? 16 : 12)
         .frame(width: size.width, height: size.height, alignment: .leading)
         .background(spec.panel)
     }
@@ -2383,8 +2481,13 @@ private final class AlohaSongMenuTouchView: UIView {
 
 private struct AlohaSongMenuOverlay: UIViewRepresentable {
     let spec: AlohaSongMenuSpec
+    /// Measured cover rect inside the row (song rows);
+    /// nil for collection cards, whose cover is the
+    /// top width-square.
+    var coverRect: CGRect? = nil
     let primary: () -> Void
     @Binding var pressing: Bool
+    @Binding var lifted: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -2402,14 +2505,23 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
 
     func updateUIView(_ view: AlohaSongMenuTouchView, context: Context) {
         context.coordinator.spec = spec
+        context.coordinator.measuredCoverRect = coverRect
         context.coordinator.primary = primary
         context.coordinator.onPressing = { pressing = $0 }
+        context.coordinator.onLifted = { lifted = $0 }
     }
 
     final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
         var spec: AlohaSongMenuSpec?
+        var measuredCoverRect: CGRect?
         var primary: (() -> Void)?
         var onPressing: ((Bool) -> Void)?
+        /// Cover lifted into the preview card: the card
+        /// masks its own cover out while this is true,
+        /// restored only after the dismiss animation
+        /// lands the cover back (Jack 2026-12-25).
+        var onLifted: ((Bool) -> Void)?
+        private var liftGeneration = 0
         private var menuPresented = false
         /// Captured when the menu is configured, so a
         /// SwiftUI update mid-presentation cannot swap or
@@ -2435,7 +2547,33 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         /// Snapshot installed in the row itself (see
         /// targetedPreview).
         private weak var snapshotView: UIImageView?
+        private var snapshotConstraints: [NSLayoutConstraint] = []
+        /// Cover rect inside the card (top width-square)
+        /// for liftsCoverOnly specs; whole bounds else.
+        private var sourceRect: CGRect = .zero
         private weak var touchView: AlohaSongMenuTouchView?
+
+        /// The measured song-cover rect, only when it
+        /// really lies inside this row; anything else
+        /// (untagged row, stale geometry) keeps the
+        /// whole-row lift instead of masking wrong.
+        private var validSongCoverRect: CGRect? {
+            guard let rect = measuredCoverRect, let view = touchView,
+                  rect.width > 1, rect.height > 1,
+                  rect.minX >= -1, rect.minY >= -1,
+                  rect.maxX <= view.bounds.width + 1,
+                  rect.maxY <= view.bounds.height + 1
+            else { return nil }
+            return rect.intersection(view.bounds)
+        }
+
+        /// Cover-only lift: collection cards always,
+        /// song rows when the cover rect was measured.
+        private var liftsCover: Bool {
+            guard let spec else { return false }
+            if spec.liftsCoverOnly { return true }
+            return spec.liftsSongCover && validSongCoverRect != nil
+        }
 
         func attach(to view: AlohaSongMenuTouchView) {
             touchView = view
@@ -2493,6 +2631,16 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             commitPending = false
             menuInteraction = interaction
             captureSnapshot()
+            if liftsCover, snapshot != nil {
+                // Snapshot holds the cover pixels; hide
+                // the card's own cover now so the system
+                // lift is the only cover on screen and it
+                // morphs into the preview card's cover
+                // instead of duplicating over a still-
+                // visible original (Jack 2026-12-25).
+                liftGeneration += 1
+                onLifted?(true)
+            }
             return UIContextMenuConfiguration(
                 identifier: nil,
                 previewProvider: { [weak self] in
@@ -2597,6 +2745,75 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         ) {
             menuPresented = true
             onPressing?(false)
+            if liftsCover, snapshot != nil {
+                onLifted?(true)
+            }
+            applySongMenuDropSettle(animator: animator)
+        }
+
+        /// Song menu drop settle (Jack 2026-12-25 video):
+        /// Apple Music's long-press menu does not just
+        /// pop in — card and menu overshoot upward as
+        /// they appear, then fall back down and settle
+        /// into place. The system entrance alone pops
+        /// here (the targeted preview is only the row's
+        /// cover), so add that fall explicitly: an
+        /// additive spring on transform.translation.y
+        /// from -18 to 0 on the preview card and on the
+        /// menu surface beside it. Additive, so it
+        /// composes with UIKit's own entrance animation
+        /// instead of replacing its transform; the
+        /// dimming background is full-screen and is
+        /// left alone. Song rows only — album/playlist
+        /// cards keep their entrance as-is.
+        private func applySongMenuDropSettle(
+            animator: UIContextMenuInteractionAnimating?
+        ) {
+            guard spec?.liftsSongCover == true,
+                  spec?.isCollectionCard != true,
+                  let previewView = animator?.previewViewController?.view
+            else { return }
+            var surfaces: [UIView] = [previewView]
+            // The menu surface is a sibling of the
+            // preview container at some level of the
+            // context-menu window: card-sized, not the
+            // full-screen dimming view. Collect those
+            // siblings on the way up; if none match,
+            // the card alone still drops.
+            if let window = previewView.window,
+               window !== touchView?.window {
+                var ancestor = previewView
+                while let parent = ancestor.superview,
+                      !(parent is UIWindow) {
+                    for sibling in parent.subviews
+                    where sibling !== ancestor {
+                        let frame = sibling.frame
+                        if frame.width >= 180, frame.width <= 440,
+                           frame.height >= 44,
+                           frame.height < window.bounds.height * 0.9 {
+                            surfaces.append(sibling)
+                        }
+                    }
+                    ancestor = parent
+                }
+            }
+            for surface in surfaces {
+                surface.layer.removeAnimation(
+                    forKey: "alohaSongMenuDropSettle")
+                let drop = CASpringAnimation(
+                    keyPath: "transform.translation.y")
+                drop.fromValue = -18
+                drop.toValue = 0
+                drop.isAdditive = true
+                drop.mass = 1
+                drop.stiffness = 170
+                drop.damping = 21
+                drop.initialVelocity = 0
+                drop.duration = drop.settlingDuration
+                drop.fillMode = .backwards
+                surface.layer.add(drop,
+                                  forKey: "alohaSongMenuDropSettle")
+            }
         }
 
         func contextMenuInteraction(
@@ -2604,8 +2821,26 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             willEndFor configuration: UIContextMenuConfiguration,
             animator: UIContextMenuInteractionAnimating?
         ) {
-            snapshotView?.removeFromSuperview()
-            snapshotView = nil
+            // Restore the card's own cover and drop the
+            // snapshot only once the dismiss animation
+            // has landed the cover back in place —
+            // removing either at willEnd start breaks
+            // the return morph / flashes the original
+            // under the returning cover.
+            let generation = liftGeneration
+            let restore = { [weak self] in
+                guard let self, self.liftGeneration == generation else { return }
+                self.snapshotView?.removeFromSuperview()
+                self.snapshotView = nil
+                self.snapshotConstraints = []
+                self.onLifted?(false)
+            }
+            if let animator {
+                animator.addCompletion(restore)
+            } else {
+                restore()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { restore() }
             // Menu fully ended: now the card's album push
             // lands on an unobstructed navigation stack.
             firePendingCommit()
@@ -2630,7 +2865,17 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
                 snapshot = nil
                 return
             }
-            let rect = view.convert(view.bounds, to: window)
+            if spec?.liftsCoverOnly == true {
+                sourceRect = CGRect(
+                    x: 0, y: 0, width: view.bounds.width,
+                    height: min(view.bounds.width, view.bounds.height))
+            } else if spec?.liftsSongCover == true,
+                      let coverRect = validSongCoverRect {
+                sourceRect = coverRect
+            } else {
+                sourceRect = view.bounds
+            }
+            let rect = view.convert(sourceRect, to: window)
             let renderer = UIGraphicsImageRenderer(size: rect.size)
             snapshot = renderer.image { _ in
                 window.drawHierarchy(
@@ -2643,19 +2888,30 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         private func targetedPreview() -> UITargetedPreview? {
             guard let view = touchView, let snapshot else { return nil }
             // The preview view must live in the window
-            // hierarchy at the row's real rect: the old
+            // hierarchy at the source's real rect: the old
             // detached UIImageView gave the system no
             // anchor, so card and menu popped in place
             // instead of the Apple slide — menu unfolding
             // downward from the card for a row in the
             // upper two-thirds, card and menu sliding up
             // together below it (Jack 2026-12-25 video;
-            // still no slide on device). Install the row
-            // snapshot inside the row overlay itself,
-            // pinned to its bounds, and preview that;
-            // removed in willEndFor. It is the row's own
-            // pixels, so nothing visibly changes under
-            // the finger, and it takes no touches.
+            // still no slide on device). Install the
+            // snapshot inside the overlay itself, pinned
+            // to the source rect, and preview that;
+            // removed after willEndFor's animation. It is
+            // the source's own pixels, so nothing visibly
+            // changes under the finger, and it takes no
+            // touches.
+            // Album/playlist cards preview only the
+            // cover (sourceRect is the top width-square)
+            // with a UIPreviewTarget anchored at its
+            // centre — the shape WebKit uses to highlight
+            // part of a view — so the cover itself lifts
+            // and morphs into the preview card's cover,
+            // and previewForDismissing returns the same
+            // target so it morphs back into place (Jack
+            // 2026-12-25). The card's own cover is masked
+            // out for the whole presentation (onLifted).
             let imageView: UIImageView
             if let existing = snapshotView, existing.superview === view {
                 imageView = existing
@@ -2667,19 +2923,41 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
                 imageView.isUserInteractionEnabled = false
                 imageView.translatesAutoresizingMaskIntoConstraints = false
                 view.addSubview(imageView)
-                NSLayoutConstraint.activate([
-                    imageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                    imageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                    imageView.topAnchor.constraint(equalTo: view.topAnchor),
-                    imageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                ])
                 snapshotView = imageView
             }
+            NSLayoutConstraint.deactivate(snapshotConstraints)
+            snapshotConstraints = [
+                imageView.leadingAnchor.constraint(
+                    equalTo: view.leadingAnchor, constant: sourceRect.minX),
+                imageView.topAnchor.constraint(
+                    equalTo: view.topAnchor, constant: sourceRect.minY),
+                imageView.widthAnchor.constraint(
+                    equalToConstant: sourceRect.width),
+                imageView.heightAnchor.constraint(
+                    equalToConstant: sourceRect.height),
+            ]
+            NSLayoutConstraint.activate(snapshotConstraints)
             view.layoutIfNeeded()
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
+            let coverOnly = liftsCover
+            // Card cover radius: 22 on the 178/featured
+            // cards, width x 0.12 on the 148 card
+            // (AlohaPluginPlaylistCard.radius); song-row
+            // covers are radius 6 (dense/detail/host rows).
+            let radius: CGFloat = spec?.liftsCoverOnly == true
+                ? min(22, max(12, sourceRect.width * 0.1236))
+                : coverOnly ? 6 : 12
             parameters.visiblePath = UIBezierPath(
-                roundedRect: imageView.bounds, cornerRadius: 12)
+                roundedRect: imageView.bounds, cornerRadius: radius)
+            if coverOnly {
+                let target = UIPreviewTarget(
+                    container: view,
+                    center: CGPoint(x: sourceRect.midX, y: sourceRect.midY))
+                return UITargetedPreview(view: imageView,
+                                         parameters: parameters,
+                                         target: target)
+            }
             return UITargetedPreview(view: imageView, parameters: parameters)
         }
 
@@ -2755,22 +3033,69 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
 /// `spec` nil keeps the plain SwiftUI context menu
 /// (`fallback`), as 默认 style's Yingxia menus do.
 struct AlohaSongMenuModifier: ViewModifier {
+    static let coverSpace = "alohaSongMenuCover"
     let spec: AlohaSongMenuSpec?
     let primary: () -> Void
     var fallback: AnyView? = nil
     @State private var pressing = false
+    @State private var lifted = false
+    @State private var coverRect: CGRect?
 
     func body(content: Content) -> some View {
         if let spec {
             content
+                .coordinateSpace(name: Self.coverSpace)
+                .onPreferenceChange(AlohaLiftCoverRectKey.self) {
+                    coverRect = $0
+                }
+                // While the cover is lifted into the
+                // preview card, cut the row's/card's own
+                // cover out of it — collection cards the
+                // top width-square plus its shadow's
+                // reach, song rows the measured cover
+                // rect; title and subtitle stay. Restored
+                // when the dismiss animation lands
+                // (onLifted).
+                .mask {
+                    if lifted, spec.liftsCoverOnly || coverRect != nil {
+                        GeometryReader { geo in
+                            ZStack {
+                                Rectangle()
+                                if spec.liftsCoverOnly {
+                                    RoundedRectangle(
+                                        cornerRadius: min(22, max(12, geo.size.width * 0.1236)),
+                                        style: .continuous)
+                                        .frame(width: geo.size.width,
+                                               height: geo.size.width + 6)
+                                        .position(x: geo.size.width / 2,
+                                                  y: (geo.size.width + 6) / 2)
+                                        .blendMode(.destinationOut)
+                                } else if let coverRect {
+                                    RoundedRectangle(
+                                        cornerRadius: 6, style: .continuous)
+                                        .frame(width: coverRect.width + 1,
+                                               height: coverRect.height + 1)
+                                        .position(x: coverRect.midX,
+                                                  y: coverRect.midY)
+                                        .blendMode(.destinationOut)
+                                }
+                            }
+                            .compositingGroup()
+                        }
+                    } else {
+                        Rectangle()
+                    }
+                }
                 .overlay {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color.primary.opacity(pressing ? 0.08 : 0))
                         .allowsHitTesting(false)
                 }
                 .overlay {
-                    AlohaSongMenuOverlay(spec: spec, primary: primary,
-                                         pressing: $pressing)
+                    AlohaSongMenuOverlay(spec: spec, coverRect: coverRect,
+                                         primary: primary,
+                                         pressing: $pressing,
+                                         lifted: $lifted)
                 }
         } else if let fallback {
             content.contextMenu { fallback }
@@ -2960,7 +3285,7 @@ struct AlohaPluginSongMenu: View {
             artist: song.artists, album: album?.title ?? song.album,
             openAlbum: openAlbum, entries: entries,
             panel: settings.themePanel, accent: settings.themeAccent,
-            scheme: settings.customScheme)
+            scheme: settings.customScheme, liftsSongCover: true)
     }
 
     var body: some View { AlohaSongMenuItemsView(entries: spec.entries) }
@@ -3062,7 +3387,7 @@ struct AlohaHostSongMenu: View {
             artist: track.displayArtist ?? "", album: track.album ?? "",
             openAlbum: openAlbum, entries: entries,
             panel: settings.themePanel, accent: settings.themeAccent,
-            scheme: settings.customScheme)
+            scheme: settings.customScheme, liftsSongCover: true)
     }
 
     var body: some View { AlohaSongMenuItemsView(entries: spec.entries) }
@@ -3127,7 +3452,8 @@ enum AlohaCollectionCardMenu {
                 ?? platform.descriptor.name,
             album: "", openAlbum: open, entries: entries,
             panel: settings.themePanel, accent: settings.themeAccent,
-            scheme: settings.customScheme)
+            scheme: settings.customScheme, liftsCoverOnly: true,
+            isCollectionCard: true)
     }
 
     static func albumSpec(
@@ -3161,7 +3487,8 @@ enum AlohaCollectionCardMenu {
             coverURL: album.coverURL, title: album.title,
             artist: album.artistName, album: "", openAlbum: open,
             entries: entries, panel: settings.themePanel,
-            accent: settings.themeAccent, scheme: settings.customScheme)
+            accent: settings.themeAccent, scheme: settings.customScheme,
+            liftsCoverOnly: true, isCollectionCard: true)
     }
 
     /// Host QQ/NetEase collection card (音乐 page shelves /
@@ -3207,7 +3534,7 @@ enum AlohaCollectionCardMenu {
                 ?? L.platformName(collection.platform),
             album: "", openAlbum: nil, entries: entries,
             panel: settings.themePanel, accent: settings.themeAccent,
-            scheme: settings.customScheme)
+            scheme: settings.customScheme, isCollectionCard: true)
     }
 
     private static func playEntries(
@@ -5935,7 +6262,7 @@ struct AlohaExploreSongMenu: View {
             artist: display.artists, album: album?.title ?? display.album,
             openAlbum: openAlbum, entries: entries,
             panel: settings.themePanel, accent: settings.themeAccent,
-            scheme: settings.customScheme)
+            scheme: settings.customScheme, liftsSongCover: true)
     }
 
     var body: some View { AlohaSongMenuItemsView(entries: spec.entries) }

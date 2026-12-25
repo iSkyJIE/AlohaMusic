@@ -3086,6 +3086,7 @@ private struct AlohaPlayRankingPage: View {
                             }
                             .frame(width: 48, height: 48).clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .alohaLiftCoverSource()
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(AlohaContentText.display(record.song.title)).font(.body.weight(.medium)).lineLimit(1)
                                 Text(AlohaContentText.display([record.song.artists, record.song.album]

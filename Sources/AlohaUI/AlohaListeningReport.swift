@@ -810,6 +810,7 @@ struct AlohaListeningReportView: View {
                 .foregroundStyle(rank <= 3 ? AnyShapeStyle(accent) : AnyShapeStyle(.secondary))
                 .frame(width: 28)
             cover(song.track.coverURLString, size: featured ? 64 : 44, radius: featured ? 12 : 8)
+                .alohaLiftCoverSource()
             VStack(alignment: .leading, spacing: 3) {
                 if featured {
                     Text(L.string("report.favoriteSong")).font(.caption2.weight(.bold)).foregroundStyle(accent)

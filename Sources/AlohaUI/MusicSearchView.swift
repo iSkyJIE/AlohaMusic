@@ -2471,6 +2471,14 @@ struct MusicTrackRow: View {
     /// row menu carries like, as Coda's does).
     var codaDetail = false
     var codaDivider = true
+    /// The row's cover is the long-press lift source
+    /// (Jack 2026-12-25 song cover transition) even
+    /// though the menu spec hangs outside this row and
+    /// the row is not a codaDetail row (home history
+    /// rows in 沉浸). Coda-detail and spec-carrying
+    /// rows report their cover without this flag;
+    /// plain 默认 rows never do, so they are untouched.
+    var liftCoverSource = false
     /// Coda platform mark before the subtitle (Jack
     /// 2026-12-24, 沉浸最近播放): Coda marks each song
     /// with its platform where several are listed
@@ -2492,6 +2500,7 @@ struct MusicTrackRow: View {
          songMenuSpec: AlohaSongMenuSpec? = nil,
          codaDetail: Bool = false, codaDivider: Bool = true,
          codaPlatformMark: Bool = false,
+         liftCoverSource: Bool = false,
          action: (() -> Void)? = nil) {
         self.track = track
         self.viewModel = viewModel
@@ -2506,6 +2515,7 @@ struct MusicTrackRow: View {
         self.codaDetail = codaDetail
         self.codaDivider = codaDivider
         self.codaPlatformMark = codaPlatformMark
+        self.liftCoverSource = liftCoverSource
         self.action = action
         self.player = viewModel.player
     }
@@ -2713,11 +2723,17 @@ struct MusicTrackRow: View {
                 }
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
+                .modifier(AlohaLiftCoverGate(
+                    enabled: codaDetail || songMenuSpec != nil
+                        || liftCoverSource))
             } else {
                 Image(systemName: "music.note")
                     .frame(width: 48, height: 48)
                     .background(Color.secondary.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .modifier(AlohaLiftCoverGate(
+                        enabled: codaDetail || songMenuSpec != nil
+                            || liftCoverSource))
             }
             VStack(alignment: .leading, spacing: codaDetail ? 4 : 3) {
                 Text(AlohaContentText.display(track.title))
