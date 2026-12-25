@@ -3913,6 +3913,13 @@ struct AlohaRecommendView: View {
             // first frame, however far down they sat (perf
             // audit A, 2026-12-14). Spacing unchanged.
             LazyVStack(alignment: .leading, spacing: 32) {
+                // In-page large title (Jack 2026-12-25);
+                // stack spacing 32 folded to Coda's
+                // 12pt gap below the title.
+                AlohaPageLargeTitle(title: L.string("coda.recommend"))
+                    .padding(.horizontal, inset)
+                    .padding(.top, 8)
+                    .padding(.bottom, -20)
                 if platforms.isEmpty {
                     // AggregateHomeView.emptyPage (:65-69).
                     Text(L.string("coda.noContent"))
@@ -3945,8 +3952,11 @@ struct AlohaRecommendView: View {
             AlohaPluginNavPathStore.shared.showSettings = true
         }
         #endif
-        // Coda pageTitle = .largeTitle.bold() (Theme.swift:74),
-        // tab-root title (AggregateHomeView:54 / SearchView:360-362).
+        // Empty bar title: no collapsing title bar
+        // (Jack 2026-12-25); the large title is in
+        // the content above (Coda pageTitle =
+        // .largeTitle.bold(), Theme.swift:74,
+        // tab-root title AggregateHomeView:54).
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await model.load(platforms: platforms, force: true) }
@@ -6333,10 +6343,27 @@ struct AlohaExploreView: View {
         songHits.isEmpty && artistHits.isEmpty && albumHits.isEmpty && playlistHits.isEmpty
     }
 
+    /// The page's large title, dynamic as the old
+    /// navigation title was (SearchView.swift:
+    /// 357-359): 探索 / 全局搜索 empty, the query
+    /// while searching. Embedded under the music
+    /// page there is none — the home title stands.
+    private var pageLargeTitle: String {
+        trimmedQuery.isEmpty
+            ? L.string(searchOnly ? "more.globalSearch" : "coda.explore")
+            : String(format: L.string("coda.search.titleFormat"), searchText)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if embeddedQuery == nil {
+                    // In-page large title (Jack
+                    // 2026-12-25); stack spacing 20
+                    // folded to the 12pt gap below.
+                    AlohaPageLargeTitle(title: pageLargeTitle)
+                        .padding(.horizontal, inset)
+                        .padding(.bottom, -8)
                     searchField
                         .padding(.horizontal, inset)
                 }
@@ -6376,8 +6403,9 @@ struct AlohaExploreView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AlohaExploreBackdrop(immersive: immersive, settings: settingsStore.settings) }
         .tint(accent)
-        // Dynamic title (SearchView.swift:357-359); embedded
-        // under the music page the home title stands.
+        // Empty bar title: no collapsing title bar
+        // (Jack 2026-12-25); the dynamic large
+        // title is in the content above.
         .navigationTitle("")
                          .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -10351,7 +10379,10 @@ private struct AlohaPluginSongListPage: View {
                             ? "coda.menu.switchPlatform"
                             : "coda.menu.switchPlatformSwitching"),
             image: MenuIcon.uiImage("arrow.triangle.2.circlepath"),
-            attributes: platformSwitching != nil ? .disabled : [],
+            // UIMenu has no attributes/disabled (that is
+            // UIAction's); while switching, every child
+            // above is already disabled and the title
+            // reads "switching".
             children: children)
     }
 
@@ -10383,7 +10414,10 @@ private struct AlohaPluginSongListPage: View {
                             ? "coda.menu.switchPlatform"
                             : "coda.menu.switchPlatformSwitching"),
             image: MenuIcon.uiImage("arrow.triangle.2.circlepath"),
-            attributes: artistSwitching != nil ? .disabled : [],
+            // UIMenu has no attributes/disabled (that is
+            // UIAction's); while switching, every child
+            // above is already disabled and the title
+            // reads "switching".
             children: children)
     }
 

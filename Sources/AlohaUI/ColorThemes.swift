@@ -571,12 +571,17 @@ extension View {
     /// On iOS 26 the scroll-edge effect is hidden
     /// too: it paints its own material strip under
     /// the bar even with the toolbar background
-    /// hidden. The title text itself is gone too
+    /// hidden. The bar's title text is gone too
     /// (Jack 2026-12-25, build 576: remove the top
     /// title entirely, not only its background) —
     /// every page sets an empty navigation title,
     /// so only the back button and toolbar items
-    /// remain in the bar.
+    /// remain in the bar. That is only the
+    /// collapsing bar title: a page's own large
+    /// title stays in its content
+    /// (`AlohaPageLargeTitle`, Jack 2026-12-25
+    /// correction — DR had emptied the five
+    /// large-title pages along with the bar).
     @ViewBuilder
     func alohaHiddenNavigationBarBackground() -> some View {
         if #available(iOS 26.0, *) {
@@ -587,6 +592,36 @@ extension View {
         } else {
             toolbarBackground(.hidden, for: .navigationBar)
         }
+    }
+}
+
+/// A page's in-content large title (Jack 2026-12-25:
+/// only the collapsing title bar goes, the page's
+/// large title does not). Coda's own form is
+/// `AppTabRootTitleHeader`
+/// (Features/Shared/AppNavigationBarBackground.swift:
+/// 75-101): first in the scrolling content,
+/// `.largeTitle.bold()` (DesignSystem/Theme.swift:74),
+/// one line, minimumScaleFactor 0.6, header trait,
+/// 12pt gap below (:86), hit testing off. The one
+/// difference is Jack's: Coda's bar then shows the
+/// inline title once the large one scrolls away
+/// (:77-78) — that collapsing bar title is what he
+/// removed, so these pages keep an empty navigation
+/// title and this header simply scrolls away with
+/// the content. Callers pad it to their own inset
+/// and fold their stack spacing into the 12pt gap.
+struct AlohaPageLargeTitle: View {
+    let title: String
+    var body: some View {
+        Text(title)
+            .font(.largeTitle.bold())
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
     }
 }
 

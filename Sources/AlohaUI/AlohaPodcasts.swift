@@ -1022,6 +1022,10 @@ struct AlohaPodcastsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: PodcastMetrics.rowSpacing) {
+                // In-page large title (Jack 2026-12-25);
+                // rowSpacing 2 + 10 = the 12pt gap.
+                AlohaPageLargeTitle(title: L.string("podcast.title"))
+                    .padding(.bottom, 10)
                 if trimmedQuery.isEmpty {
                     home
                 } else {
@@ -1775,6 +1779,10 @@ private struct PodcastAllNewView: View {
         let fresh = store.freshEpisodes
         ScrollView {
             LazyVStack(alignment: .leading, spacing: PodcastMetrics.rowSpacing) {
+                // In-page large title (Jack 2026-12-25);
+                // rowSpacing 2 + 10 = the 12pt gap.
+                AlohaPageLargeTitle(title: L.string("podcast.newEpisodes"))
+                    .padding(.bottom, 10)
                 if fresh.isEmpty {
                     PodcastEmptyResults(symbol: "checkmark.circle",
                                         title: L.string("podcast.allCaughtUp"),

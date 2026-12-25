@@ -860,9 +860,15 @@ struct AlohaLibraryView: View {
         // out, the header stands alone (no empty text).
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                accountHeader
+                // In-page large title (Jack 2026-12-25),
+                // taking the header's old top 16; stack
+                // spacing 20 folded to the 12pt gap.
+                AlohaPageLargeTitle(title: L.string("coda.library"))
                     .padding(.horizontal, contentInset)
                     .padding(.top, 16)
+                    .padding(.bottom, -8)
+                accountHeader
+                    .padding(.horizontal, contentInset)
                 if !signedIn.isEmpty {
                     playlistSection
                     if !model.albums.isEmpty { albumSection }
