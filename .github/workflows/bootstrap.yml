@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchCN-bootstrap.zip', 'batchCN-bootstrap.zip']
+    paths: ['**/batchCO-bootstrap.zip', 'batchCO-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,12 +15,13 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchCN-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchCO-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
           rm -f "$ZIP"
-          echo "2c37a8e5885ae2c8c924c13418a025abb3ad2dd8e6a233fc44547f1d680262f8  Sources/AlohaUI/LyricsView.swift" | sha256sum -c -
+          echo "8e10f4bad4950182e7c3a3d0d2b2a52f3a87bc7b94d9fb2617390e599a900414  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
+          echo "f96207f987a3b92816785d26dd6fb9195e01d1620627882e1be18966102d3ee8  Sources/AlohaUI/MusicArtistView.swift" | sha256sum -c -
           git config user.name iSkyJIE
           git config user.email xpcity@msn.com
           git add -A -- . ':!.github'
@@ -29,7 +30,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "FixBootstrap"
+          git commit -m "SimilarArtists"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev
