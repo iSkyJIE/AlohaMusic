@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 // MARK: - Collection page (album / playlist / chart, 1.0.9 spec §5)
@@ -201,7 +202,28 @@ struct MusicCollectionView: View {
             onShuffle: { playShuffled(displayedTracks) },
             menuTint: viewModel.settingsStore.settings.themeAccent,
             accent: .primary,
-            pageWidth: min(pageWidth, 1240)
+            pageWidth: min(pageWidth, 1240),
+            auxMenuElements: { [self] in
+                var items: [UIMenuElement] = []
+                if collection.kind == .album,
+                   let artist = collection.subtitle, !artist.isEmpty {
+                    items.append(UIAction(
+                        title: L.string("coda.viewArtist"),
+                        image: MenuIcon.uiImage("person.fill")) { _ in
+                        viewModel.artistDestination = artist
+                    })
+                }
+                items.append(AlohaCollectionSort.uiMenu(selection: $sortOrder))
+                if collection.platform != .local {
+                    items.append(UIAction(
+                        title: L.string(downloadMenuState.labelKey),
+                        image: MenuIcon.uiImage(downloadMenuState.icon),
+                        attributes: tracks.isEmpty ? .disabled : []) { _ in
+                        downloadMenuAction()
+                    })
+                }
+                return items
+            }
         ) {
             if collection.kind == .album,
                let artist = collection.subtitle, !artist.isEmpty {
@@ -1207,6 +1229,24 @@ struct AlohaCollectionSortMenu: View {
         } label: {
             Label(L.string("coda.sort"), menuIcon: "arrow.up.arrow.down")
         }
+    }
+}
+
+extension AlohaCollectionSort {
+    /// The sort submenu as a UIMenu for the
+    /// auxiliary-bar \u2026 button: same cases and
+    /// wording as AlohaCollectionSortMenu, current
+    /// order checkmarked (Jack 2026-12-25 one tap).
+    static func uiMenu(selection: Binding<AlohaCollectionSort>) -> UIMenu {
+        UIMenu(title: L.string("coda.sort"),
+               image: MenuIcon.uiImage("arrow.up.arrow.down"),
+               children: allCases.map { order in
+                   UIAction(title: L.string(order.labelKey),
+                            state: selection.wrappedValue == order
+                                ? .on : .off) { _ in
+                       selection.wrappedValue = order
+                   }
+               })
     }
 }
 

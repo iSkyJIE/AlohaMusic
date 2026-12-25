@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 // MARK: - Apple Music album page (metadata only, 1.0.9 spec §5)
@@ -113,7 +114,16 @@ struct AppleMusicAlbumView: View {
                                 album: metadata.title)),
                         menuTint: viewModel.settingsStore.settings.themeAccent,
                         accent: .primary,
-                        pageWidth: min(pageWidth, 1240)
+                        pageWidth: min(pageWidth, 1240),
+                        auxMenuElements: { [self] in
+                            guard let artist = metadata.artist,
+                                  !artist.isEmpty else { return [] }
+                            return [UIAction(
+                                title: L.string("coda.viewArtist"),
+                                image: MenuIcon.uiImage("person.fill")) { _ in
+                                viewModel.artistDestination = artist
+                            }]
+                        }
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {
                             Button { viewModel.artistDestination = artist } label: {
