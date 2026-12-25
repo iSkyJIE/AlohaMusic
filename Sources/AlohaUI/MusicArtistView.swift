@@ -39,6 +39,21 @@ struct MusicArtistView: View {
     @State private var isLoading = false
     @State private var loaded = false
     @State private var loadFailed = false
+    /// 沉浸 resolved onto a platform plugin's artist page
+    /// (Coda ArtistDetailView is single-platform by id,
+    /// ArtistDetailView.swift:3-8, load :137-200): the
+    /// name-only entries (player artist tap, liked
+    /// artists, host search) resolve here first, and the
+    /// whole page is then AlohaPluginArtistView — its
+    /// 热门单曲 is the plugin's getArtistDetail songs in
+    /// returned order (ScriptPlatform+Capabilities.swift:
+    /// 352-367 hotSongs), not a name search merged across
+    /// catalogs, whose relevance order is the old songs
+    /// Jack saw (2026-12-24). No exact platform match:
+    /// the host page below stays as the fallback.
+    @State private var pluginArtist: AlohaPluginArtist?
+    @State private var pluginPlatform: AlohaScriptPlatform?
+    @State private var codaResolutionTried = false
 
     init(name: String, artist: MusicArtist? = nil, viewModel: AlohaViewModel) {
         self.name = name
@@ -79,7 +94,10 @@ struct MusicArtistView: View {
     // error + retry (:66-76). Host gaps, no fake items:
     // no EP 与单曲 split (host album search carries no
     // release type), no 相似歌手 (no host similar-artist
-    // catalog), Apple albums keep their own shelf below
+    // catalog) on this host fallback — a resolved
+    // platform artist takes AlohaPluginArtistView whole
+    // (EP 与单曲 / 相似歌手 / 切换平台 included) —
+    // Apple albums keep their own shelf below
     // 专辑 (host content Coda has no section for), follow
     // is the local liked-artist store (no platform
     // account behind the host page). 经典 below is
@@ -144,6 +162,7 @@ struct MusicArtistView: View {
         .refreshable {
             loaded = false
             loadFailed = false
+            codaResolutionTried = false
             await load()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -363,7 +382,13 @@ struct MusicArtistView: View {
 
     var body: some View {
         if immersive {
-            codaPage
+            if let pluginArtist, let pluginPlatform {
+                AlohaPluginArtistView(artist: pluginArtist,
+                                      platform: pluginPlatform,
+                                      viewModel: viewModel)
+            } else {
+                codaPage
+            }
         } else {
             classicBody
         }
@@ -663,7 +688,30 @@ struct MusicArtistView: View {
     // MARK: Load
 
     private func load() async {
-        guard !loaded, !isLoading else { return }
+        guard !isLoading else { return }
+        // 沉浸 first resolves onto a platform plugin's
+        // artist page (above); only no exact match falls
+        // through to the host search below. 默认 never
+        // resolves — its page is Yingxia's. Resolution
+        // runs once per load even when the classic page
+        // already loaded its search songs (style switch
+        // on this page), and the classic page reloads
+        // its own songs after a plugin-page visit.
+        if immersive, pluginArtist == nil, !codaResolutionTried {
+            codaResolutionTried = true
+            isLoading = true
+            if await resolveCodaArtist() {
+                isLoading = false
+                loaded = true
+                return
+            }
+            isLoading = false
+        }
+        if !immersive, pluginArtist != nil, songs.isEmpty,
+           albums.isEmpty, appleAlbums.isEmpty {
+            loaded = false
+        }
+        guard !loaded else { return }
         // Artist discovery through the channel/global plugins
         // in use, or the host Yingxia catalog behind the added
         // tvbox official source (Jack 2026-12-14 15:44 HST);
@@ -740,6 +788,62 @@ struct MusicArtistView: View {
         if let photoURL {
             await viewModel.setArtistArtwork(photoURL, forArtist: name)
         }
+    }
+
+    /// Resolve the name onto one browsing platform's
+    /// artist (Coda's page is by platform artist id,
+    /// ArtistDetailView.swift:3-8; the platform is the
+    /// one the artist belongs to, :126). Platforms are
+    /// asked in the user's browsing order
+    /// (AggregateMode.browsingProviders), in parallel,
+    /// and the earliest platform with an exact name or
+    /// alias match wins — the same exact-match rule as
+    /// 切换平台 lookup (lookupArtistPlatform); a
+    /// namesake with a different spelling never opens.
+    /// A page opened with a host record asks that
+    /// record's platform first. aloha- channel sources
+    /// stay out, as on 探索 (explorePlatforms): they are
+    /// channel sources, not Coda platform plugins.
+    private func resolveCodaArtist() async -> Bool {
+        if pluginArtist != nil { return true }
+        var platforms = AlohaPluginManager.shared.browsingPlatforms.filter {
+            !$0.provider.hasPrefix("aloha-")
+                && $0.has("search@1", "searchArtists")
+                && $0.has("catalog@1", "getArtistDetail")
+        }
+        if let preferred = artist?.platform?.rawValue,
+           let index = platforms.firstIndex(where: { $0.provider == preferred }) {
+            platforms.insert(platforms.remove(at: index), at: 0)
+        }
+        guard !platforms.isEmpty else { return false }
+        let wanted = MusicMatching.normalize(name)
+        guard !wanted.isEmpty else { return false }
+        let query = name
+        let matches = await withTaskGroup(
+            of: (Int, AlohaPluginArtist?).self
+        ) { group in
+            for (index, platform) in platforms.enumerated() {
+                group.addTask { @MainActor in
+                    let found = (try? await platform.searchArtists(
+                        keyword: query, limit: 20)) ?? []
+                    let match = found.first {
+                        MusicMatching.normalize($0.name) == wanted
+                            || $0.alias.contains {
+                                MusicMatching.normalize($0) == wanted
+                            }
+                    }
+                    return (index, match)
+                }
+            }
+            var collected: [(Int, AlohaPluginArtist?)] = []
+            for await result in group { collected.append(result) }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+        guard let hit = matches.first(where: { $0.1 != nil }),
+              let match = hit.1 else { return false }
+        pluginArtist = match
+        pluginPlatform = platforms[hit.0]
+        return true
     }
 
     /// Apple's artist record for this name: from the record the
