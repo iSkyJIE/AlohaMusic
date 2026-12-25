@@ -661,6 +661,18 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     @State private var videoURL: URL?
     @State private var ready = false
     @State private var onScreen = true
+    /// Layout width plus how far the window extends past
+    /// it on each side (the Duo auxiliary rail eats the
+    /// right safe area, so the page is narrower than the
+    /// screen). The cover bleeds to both window edges;
+    /// the title/buttons stay in the layout width, clear
+    /// of the rail (Jack 2026-12-25).
+    private struct Bleed: Equatable {
+        var layout: CGFloat = 0
+        var left: CGFloat = 0
+        var right: CGFloat = 0
+    }
+    @State private var bleed = Bleed()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("aloha.motionCoverEnabled") private var motionEnabled = false
@@ -672,11 +684,13 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     }
 
     var body: some View {
-        let width = max(pageWidth, 1)
+        let layoutWidth = bleed.layout > 0 ? bleed.layout : max(pageWidth, 1)
+        let width = layoutWidth + bleed.left + bleed.right
         let heroHeight = max(width * 1.26, 480)
         ZStack(alignment: .bottom) {
             cover(width: width, height: heroHeight)
                 .frame(width: width, height: heroHeight, alignment: .top)
+                .offset(x: (bleed.right - bleed.left) / 2)
                 .clipped()
                 .overlay(alignment: .bottom) {
                     if colorScheme == .dark {
@@ -697,10 +711,22 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             VStack(spacing: 0) { content() }
-                .frame(maxWidth: .infinity)
+                .frame(width: layoutWidth)
                 .padding(.bottom, 8)
         }
+        .frame(height: heroHeight, alignment: .bottom)
         .frame(maxWidth: .infinity)
+        .onGeometryChange(for: Bleed.self) { proxy in
+            let frame = proxy.frame(in: .global)
+            let windowWidth = UIApplication.shared.connectedScenes
+                .compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds.width }
+                .max() ?? frame.maxX
+            // Clamped: during a push transition minX is
+            // the slide offset, not a safe-area rail.
+            return Bleed(layout: proxy.size.width,
+                         left: min(160, max(0, frame.minX)),
+                         right: min(160, max(0, windowWidth - frame.maxX)))
+        } action: { bleed = $0 }
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
         .task(id: query.identity + "|\(fetchEnabled)") {

@@ -2145,12 +2145,18 @@ func alohaPluginShareURL(_ song: AlohaPluginSong) -> URL? {
 /// Adding context menus sample; HIG Context menus:
 /// "they can tap the preview to open it"). Coda has no
 /// preview card (TrackList.swift:288 plain contextMenu),
-/// so the card shape is Jack's Apple screenshot, small
-/// box (Jack 2026-12-25: the 380x128 card was far bigger
-/// than Apple's): width 272, padding 12, cover 64 r8,
-/// title headline semibold, artist and album subheadline
-/// secondary, chevron.right tertiary — about the menu's
-/// own width, as in Apple Music.
+/// so the card shape is Jack's Apple screenshot/video:
+/// not one fixed size — Apple sizes the card to its text
+/// (Jack 2026-12-25 video: short titles about 272 wide,
+/// a long album name about 344 wide with the album line
+/// wrapping to two lines and the card growing taller).
+/// Padding 12, cover 64 r8, title headline semibold,
+/// artist and album subheadline secondary, chevron.right
+/// tertiary. The system context-menu preview does the
+/// placement: anchored on the row's targeted preview, a
+/// row in the lower part of the screen (around/below the
+/// two-thirds mark) slides card and menu up together so
+/// both fit, as in Jack's video; no hand-rolled offset.
 /// The overlay forwards a plain tap to the row's primary
 /// action (it covers the Button), shows the press
 /// highlight itself, and snapshots the row for the
@@ -2203,6 +2209,59 @@ struct AlohaSongMenuItemsView: View {
 
 private struct AlohaSongPreviewCard: View {
     let spec: AlohaSongMenuSpec
+    let size: CGSize
+
+    /// Apple sizes this card to its text (Jack 2026-12-25
+    /// video): short titles sit at the 272 floor, longer
+    /// artist/album text widens the card up to 344, and an
+    /// album line that wraps to two lines at that width
+    /// makes the card taller instead of truncating.
+    static func preferredSize(
+        spec: AlohaSongMenuSpec,
+        windowWidth: CGFloat,
+        traitCollection: UITraitCollection
+    ) -> CGSize {
+        let titleFont = UIFontMetrics(forTextStyle: .headline).scaledFont(
+            for: .systemFont(ofSize: 17, weight: .semibold),
+            compatibleWith: traitCollection)
+        let detailFont = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 15),
+            compatibleWith: traitCollection)
+        func textWidth(_ text: String, _ font: UIFont) -> CGFloat {
+            guard !text.isEmpty else { return 0 }
+            return ceil((AlohaContentText.display(text) as NSString)
+                .size(withAttributes: [.font: font]).width)
+        }
+        // padding 12 x2 + cover 64 + spacing 12
+        // (+ chevron gap 8 + chevron 10 when tappable).
+        let chrome: CGFloat = 100 + (spec.openAlbum == nil ? 0 : 18)
+        let maxWidth = min(344, max(232, windowWidth - 32))
+        let minWidth = min(272, maxWidth)
+        let naturalText = max(
+            textWidth(spec.title, titleFont),
+            textWidth(spec.artist, detailFont),
+            textWidth(spec.album, detailFont))
+        let width = min(maxWidth, max(minWidth, chrome + naturalText))
+        let availableText = max(80, width - chrome)
+        var textHeight = ceil(titleFont.lineHeight)
+        if !spec.artist.isEmpty {
+            textHeight += 2 + ceil(detailFont.lineHeight)
+        }
+        if !spec.album.isEmpty {
+            let albumHeight = (AlohaContentText.display(spec.album) as NSString)
+                .boundingRect(
+                    with: CGSize(width: availableText,
+                                 height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: detailFont],
+                    context: nil).height
+            textHeight += 2 + min(
+                ceil(albumHeight), ceil(detailFont.lineHeight * 2))
+        }
+        let height = min(140, max(88, textHeight + 24))
+        return CGSize(width: width, height: height)
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Group {
@@ -2239,18 +2298,23 @@ private struct AlohaSongPreviewCard: View {
                     Text(AlohaContentText.display(spec.album))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 8)
+            .frame(
+                width: max(80, size.width
+                    - (spec.openAlbum == nil ? 100 : 118)),
+                alignment: .leading)
             if spec.openAlbum != nil {
                 Image(systemName: "chevron.right")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.tertiary)
+                    .frame(width: 10)
             }
         }
         .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(width: size.width, height: size.height, alignment: .leading)
         .background(spec.panel)
     }
 }
@@ -2359,13 +2423,24 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
                 previewProvider: { [weak self] in
                     guard let self, let spec = self.spec else { return nil }
                     let windowWidth = self.touchView?.window?.bounds.width ?? 402
-                    let width = min(272, max(232, windowWidth - 48))
+                    let size = AlohaSongPreviewCard.preferredSize(
+                        spec: spec,
+                        windowWidth: windowWidth,
+                        traitCollection: self.touchView?.traitCollection
+                            ?? UITraitCollection.current)
                     let host = UIHostingController(
-                        rootView: AlohaSongPreviewCard(spec: spec)
-                            .frame(width: width, height: 88)
+                        rootView: AlohaSongPreviewCard(spec: spec, size: size)
                             .environment(\.colorScheme,
                                          spec.scheme ?? (self.touchView?.traitCollection.userInterfaceStyle == .dark ? .dark : .light)))
-                    host.preferredContentSize = CGSize(width: width, height: 88)
+                    // The measured size is the preview's own:
+                    // the system lifts it from the row's
+                    // targeted preview and, for a row around
+                    // or below the screen's two-thirds mark,
+                    // slides card and menu up together to fit
+                    // (Jack's Apple Music video) instead of
+                    // pinning the card to the row.
+                    host.preferredContentSize = size
+                    host.sizingOptions = [.intrinsicContentSize]
                     host.view.backgroundColor = UIColor(spec.panel)
                     // Belt and braces (Jack 2026-12-25: card
                     // tap did nothing): if the tap reaches
@@ -7926,6 +8001,42 @@ struct AlohaPluginArtistSectionPage: View {
 /// circle, spacing control=12, row maxWidth 328).
 /// The plugin detail page keeps its own copy of the same
 /// elements; this is the host pages' one.
+
+/// Apple Music detail-page search (Jack 2026-12-25, video):
+/// no search field on entry; pulling the page down reveals
+/// it at the top, over the cover. That is the system
+/// navigation-bar drawer in its automatic display mode —
+/// the same drawer this app already uses with
+/// `displayMode: .always` where the field must stay put
+/// (AlohaHomeView, AlohaDrivePages: "on a pushed page iOS
+/// otherwise tucks the field away until the list is pulled
+/// down"). Automatic is that tucked-away form, so the
+/// fullscreen album/playlist pages take it instead of an
+/// always-visible capsule overlaid on the cover. The
+/// system owns reveal/hide, the clear button and the
+/// cancel affordance while typing; the page keeps filtering
+/// live from the same binding.
+struct AlohaDetailSearchDrawer: ViewModifier {
+    /// Nil (or `enabled` false) leaves the page without a
+    /// drawer: plain lists keep their visible capsule, the
+    /// artist page has no in-page search at all.
+    var text: Binding<String>?
+    var prompt: String
+    var enabled = true
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled, let text {
+            content
+                .searchable(text: text,
+                            placement: .navigationBarDrawer(displayMode: .automatic),
+                            prompt: Text(prompt))
+        } else {
+            content
+        }
+    }
+}
+
 struct AlohaCodaCollectionHeader<More: View>: View {
     var coverURL: URL? = nil
     /// Custom artwork (own playlist photo) instead of coverURL.
@@ -7994,11 +8105,16 @@ struct AlohaCodaCollectionHeader<More: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Search above the hero, Coda's own placement
+            // Fullscreen album/playlist: Apple Music's
+            // pull-down search drawer, hidden on entry
+            // (Jack 2026-12-25: 第一次进去是不显示搜索条，
+            // 下拉才显示搜索条，这是苹果的效果) — see
+            // AlohaDetailSearchDrawer. Pages without the
+            // fullscreen artwork keep Coda's always-visible
+            // capsule above the hero
             // (PlaylistDetailHero.swift:47-65: inset 20, top
-            // small=8). It stays there with the fullscreen
-            // artwork below it (Jack 2026-12-25).
-            if let filter {
+            // small=8).
+            if let filter, motionQuery == nil || artwork != nil {
                 searchBar(filter)
                     .disabled(searchDisabled)
                     .padding(.horizontal, 20)
@@ -8006,6 +8122,10 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             }
             hero
         }
+        .modifier(AlohaDetailSearchDrawer(
+            text: filter,
+            prompt: L.string(searchPlaceholderKey),
+            enabled: motionQuery != nil && artwork == nil))
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .toolbar {
@@ -8510,13 +8630,17 @@ private struct AlohaPluginSongListPage: View {
                     .padding(.bottom, artist != nil ? 8 : -8)
                 content
             }
-            // Content is exactly the scroll viewport wide:
-            // no child (fullscreen artwork included) may
-            // widen the page past the screen and shift the
-            // search bar, rows and shelves off the edges
-            // (Jack 2026-12-25).
-            .containerRelativeFrame(.horizontal, alignment: .leading)
+            // Content is exactly the scroll viewport wide.
+            // containerRelativeFrame measured the WINDOW
+            // (wider than the viewport by the Duo rail's
+            // safe area), so the whole page centred in the
+            // viewport and shifted left (Jack 2026-12-25).
+            // maxWidth infinity takes the viewport proposal;
+            // the hero cover bleeds past it by offset only,
+            // never by layout width.
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollClipDisabled()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
             }
         }
@@ -8820,10 +8944,16 @@ private struct AlohaPluginSongListPage: View {
     /// below. The hero artwork is Apple Music's motion
     /// artwork, extracted Coda's way (Jack 2026-12-25).
     private var header: some View {
-        // Search above the hero (Coda PlaylistDetailHero
-        // .swift:47-65).
+        // Fullscreen album/playlist: Apple Music's
+        // pull-down search drawer, hidden on entry
+        // (Jack 2026-12-25: 第一次进去是不显示搜索条，
+        // 下拉才显示搜索条，这是苹果的效果) — see
+        // AlohaDetailSearchDrawer. No fullscreen artwork
+        // (plain lists) keeps Coda's always-visible capsule
+        // above the hero (PlaylistDetailHero.swift:47-65);
+        // the artist page has no in-page search.
         VStack(spacing: 0) {
-            if artist == nil {
+            if artist == nil, motionQuery == nil {
                 searchBar
                     .disabled(isLoading)
                     .padding(.horizontal, 20)
@@ -8831,6 +8961,10 @@ private struct AlohaPluginSongListPage: View {
             }
             hero
         }
+        .modifier(AlohaDetailSearchDrawer(
+            text: $filter,
+            prompt: L.string(searchPlaceholderKey),
+            enabled: artist == nil && motionQuery != nil))
     }
 
     /// PlaylistSearchBar (:208-239): magnifier title3

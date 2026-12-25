@@ -168,6 +168,7 @@ struct MusicArtistView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollClipDisabled()
         .refreshable {
             loaded = false
             loadFailed = false

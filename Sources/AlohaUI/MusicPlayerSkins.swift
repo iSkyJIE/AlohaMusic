@@ -426,42 +426,57 @@ struct GlassSkinView: View {
                 ZStack(alignment: .topLeading) {
                     scene(canvas: canvas)
                         .frame(width: canvas.width, height: canvas.height)
-                    // Paused once nothing ripples.
-                    TimelineView(.animation(paused: ripples.isEmpty)) { timeline in
-                        let waves = liveRipples(at: timeline.date)
-                        VStack(spacing: 0) {
-                            // Jack 2026-12-20: control panel and
-                            // lyrics up a little — song pane
-                            // 0.38 → 0.36 of the card. Landscape
-                            // (wide, short card): the stacked
-                            // panes left the lyrics box no height
-                            // at all, so no lyric line showed;
-                            // compact landscape compresses both
-                            // panes (song 0.33, tighter control
-                            // spacing) and shows current + next.
-                            let compact = canvas.width > canvas.height && card.height < 560
-                            songPane(roomy: card.height > 560, compact: compact)
-                                .frame(height: card.height * (compact ? 0.33 : 0.36))
-                            controlPane(compact: compact)
+                    // The ripple clock drives only the rings
+                    // overlay below, never the card itself
+                    // (Jack 2026-12-25: tapping "…" was laggy).
+                    // The tap that opens the menu also lands on
+                    // the slab's simultaneous gesture, so a
+                    // ripple always starts with the menu's own
+                    // morph; with the TimelineView wrapped
+                    // around the whole card, every animation
+                    // frame for the ripple's 1.4s re-evaluated
+                    // both panes and re-rendered the liquid
+                    // glass surface (full-canvas scene copy,
+                    // blur, grade, compositing group) under
+                    // the opening menu. The card content does
+                    // not depend on the ripple date, so it
+                    // stays outside the clock.
+                    VStack(spacing: 0) {
+                        // Jack 2026-12-20: control panel and
+                        // lyrics up a little — song pane
+                        // 0.38 → 0.36 of the card. Landscape
+                        // (wide, short card): the stacked
+                        // panes left the lyrics box no height
+                        // at all, so no lyric line showed;
+                        // compact landscape compresses both
+                        // panes (song 0.33, tighter control
+                        // spacing) and shows current + next.
+                        let compact = canvas.width > canvas.height && card.height < 560
+                        songPane(roomy: card.height > 560, compact: compact)
+                            .frame(height: card.height * (compact ? 0.33 : 0.36))
+                        controlPane(compact: compact)
+                    }
+                    .frame(width: card.width, height: card.height)
+                    // Yingxia's own surface, not the system glass
+                    // (Jack 2026-12-25): `.liquidGlass(look, scene:
+                    // canvas: frame: radius: tint:)` redraws the scene
+                    // under the slab and fills the tint at
+                    // `look.alpha(scale:)`, so the tint slider is the
+                    // slab's density (Yingxia
+                    // `App/MusicPlayerSkins.swift:926`,
+                    // `App/LiquidGlass.swift:203-272`). The system
+                    // `.glassSurface` kept its own frost at every
+                    // slider value, which is why the tint read as
+                    // having no effect.
+                    .liquidGlass(glassLook, scene: scene(canvas: canvas), canvas: canvas, frame: card, radius: 34, tint: tintValue)
+                    .overlay {
+                        // Paused once nothing ripples. Only
+                        // the rings re-render per frame.
+                        TimelineView(.animation(paused: ripples.isEmpty)) { timeline in
+                            RippleRings(waves: liveRipples(at: timeline.date))
                         }
-                        .frame(width: card.width, height: card.height)
-                        // Yingxia's own surface, not the system glass
-                        // (Jack 2026-12-25): `.liquidGlass(look, scene:
-                        // canvas: frame: radius: tint:)` redraws the scene
-                        // under the slab and fills the tint at
-                        // `look.alpha(scale:)`, so the tint slider is the
-                        // slab's density (Yingxia
-                        // `App/MusicPlayerSkins.swift:926`,
-                        // `App/LiquidGlass.swift:203-272`). The system
-                        // `.glassSurface` kept its own frost at every
-                        // slider value, which is why the tint read as
-                        // having no effect.
-                        .liquidGlass(glassLook, scene: scene(canvas: canvas), canvas: canvas, frame: card, radius: 34, tint: tintValue)
-                        .overlay {
-                            RippleRings(waves: waves)
-                                .clipShape(RoundedRectangle(cornerRadius: 34, style: .circular))
-                                .allowsHitTesting(false)
-                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+                        .allowsHitTesting(false)
                     }
                     .frame(width: card.width, height: card.height)
                     // Alongside the buttons' own taps, so they still work (Yingxia `MusicGlassPhone.body`).

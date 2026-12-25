@@ -279,13 +279,17 @@ struct AppleMusicAlbumView: View {
         // on all sides, content capped at 1240pt wide — same as
         // the liked page since 1.0.47.
         .padding(immersive ? 0 : 16)
-        // Exactly the scroll viewport wide (capped at
-        // Yingxia's 1240): the fullscreen artwork must not
-        // widen the page past the screen (Jack 2026-12-25).
-        .containerRelativeFrame(.horizontal, alignment: .center) {
-            length, _ in min(length, 1240)
+        // Scroll viewport wide, capped at Yingxia's 1240.
+        // containerRelativeFrame measured the WINDOW
+        // (wider than the viewport by the Duo rail's safe
+        // area), centring the page in the viewport and
+        // shifting it left (Jack 2026-12-25); maxWidth
+        // takes the viewport proposal and caps it. The
+        // hero cover bleeds to the window edges by offset
+        // only, never by layout width.
+        .frame(maxWidth: 1240)
         }
-        }
+        .scrollClipDisabled()
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no
         // opaque section cards and no separators to clear.
