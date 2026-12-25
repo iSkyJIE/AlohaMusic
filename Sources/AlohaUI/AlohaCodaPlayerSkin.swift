@@ -379,9 +379,9 @@ struct CodaPlayerSkinView: View {
                         // (DuoCameraFill), not Coda's
                         // safe-area width. batchBW shrank it
                         // to the safe area; that is reverted.
-                        // Only the controls' vertical
-                        // position drops (Metrics gaps
-                        // below), restoring the cover.
+                        // The controls shrink downward in
+                        // portrait() — row heights and gaps
+                        // together — restoring the cover.
                         // Wide portrait keeps Jack
                         // 2026-12-21: expands right into
                         // the side strip, 16pt clear of
@@ -807,7 +807,30 @@ struct CodaPlayerSkinView: View {
         // so the Coda cap applies only in the narrow form.
         let controlsWidth = isNarrow
             ? max(0, min(width - 16, 420)) : width
-        let metrics = Metrics(width: controlsWidth)
+        // Jack 2026-12-24: the control spacing is too
+        // large — shrink the spacing and the height,
+        // downward. Gaps are the tightened 8/12/2 in
+        // Metrics below, and the whole metric set (row
+        // heights and gaps together) scales by 0.92,
+        // anchored at the bottom of the ZStack below,
+        // so the progress row drops ~69pt from the
+        // full-height Coda metrics at outer fill width
+        // and the cover regains that height. The Duo
+        // fill width above is deliberate and stays;
+        // narrowing to Coda's safe-area width (batchBW)
+        // stays reverted. Duo forms
+        // only (outer 466x678 range or inner short side
+        // over 520, phone idiom — same test as
+        // DuoCameraFill.isDuo in NowPlayingView.swift);
+        // straight iPhone and iPad keep the unshrunk set.
+        let shortSide = min(size.width, size.height)
+        let longSide = max(size.width, size.height)
+        let isDuoPortrait = UIDevice.current.userInterfaceIdiom == .phone
+            && (((430...500).contains(shortSide)
+                    && (600...730).contains(longSide))
+                || shortSide > 520)
+        let metrics = Metrics(scale: Metrics(width: controlsWidth).scale
+            * (isDuoPortrait ? 0.92 : 1))
         let lyricsVisible = !showsArtwork && lyricsEntrancePresented
         // The page behind the artwork stays mounted during the
         // switch, then resets to lyrics (see the task below).
@@ -914,8 +937,8 @@ struct CodaPlayerSkinView: View {
         // Top 34 phone / 64 pad, bottom 8 (Coda
         // NowPlayingView.swift:535-536), as in Jack's
         // Duo-adapted layout before batchBJ/BQ/BW; the
-        // lifted controls came from Coda's gaps at fill
-        // width, fixed in Metrics above.
+        // lifted controls came from full-height metrics
+        // at fill width, shrunk downward above.
         .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 64 : 34)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1625,15 +1648,15 @@ struct CodaPlayerSkinView: View {
 
     private struct Metrics {
         // Rows 52/82/32/50 from Coda ControlMetrics
-        // (NowPlayingView.swift:281-295), but the gaps are
-        // Jack's deliberate Duo adaptation (2026-12-21
-        // move-down, reaffirmed 2026-12-24: controls fill
-        // the Duo window on purpose): tightened 8/12/2
-        // instead of Coda's 24/36/4, total 238*scale.
-        // batchBJ restored Coda's gaps and lifted the
-        // progress row ~47pt at Duo fill width, squeezing
-        // the cover; only the position drops back here,
-        // width/scale/glyphs keep filling.
+        // (NowPlayingView.swift:281-295), gaps tightened
+        // to 8/12/2 instead of Coda's 24/36/4 — Jack
+        // 2026-12-24: the spacing is too large, shrink
+        // the spacing and the height downward. The Duo
+        // portrait caller additionally scales this whole
+        // set by 0.92 (see portrait()), so row heights
+        // and gaps shrink together, anchored at the
+        // bottom, while the fill width stays. Total
+        // 238*scale before that shrink.
         let scale: CGFloat
         init(width: CGFloat) { scale = min(1.15, max(0.95, width / 356)) }
         init(scale: CGFloat) { self.scale = scale }
