@@ -4595,7 +4595,11 @@ struct HistoryAllView: View {
                               showsFavoriteMark: false,
                               downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
                               codaDetail: true,
-                              codaDivider: !isLast)
+                              codaDivider: !isLast,
+                              // Coda local recents mark
+                              // each song's platform
+                              // (LibraryPages.swift:55-61,105).
+                              codaPlatformMark: true)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

@@ -2465,6 +2465,16 @@ struct MusicTrackRow: View {
     /// row menu carries like, as Coda's does).
     var codaDetail = false
     var codaDivider = true
+    /// Coda platform mark before the subtitle (Jack
+    /// 2026-12-24, 沉浸最近播放): Coda marks each song
+    /// with its platform where several are listed
+    /// together — local recents set `trackVersions`
+    /// per song (LibraryPages.swift:55-61,105) and the
+    /// row draws `PlatformMarkRow(size: 14)` before the
+    /// subtitle (TrackList.swift:205-206). Opt-in per
+    /// page: a single-platform page (album/playlist
+    /// detail) sets no versions in Coda, so no mark.
+    var codaPlatformMark = false
     /// (1.0.45) Plain `let`: the player is `@Observable` now, so reads in `body` track without
     /// `@ObservedObject` (and the explicit `ObservedObject` wrapper in `init` is gone).
     private let player: PlayerViewModel
@@ -2474,6 +2484,7 @@ struct MusicTrackRow: View {
          picker: MusicSongPicker? = nil, pickable: [PlaylistTrack] = [],
          menuContent: AnyView? = nil,
          codaDetail: Bool = false, codaDivider: Bool = true,
+         codaPlatformMark: Bool = false,
          action: (() -> Void)? = nil) {
         self.track = track
         self.viewModel = viewModel
@@ -2486,6 +2497,7 @@ struct MusicTrackRow: View {
         self.menuContent = menuContent
         self.codaDetail = codaDetail
         self.codaDivider = codaDivider
+        self.codaPlatformMark = codaPlatformMark
         self.action = action
         self.player = viewModel.player
     }
@@ -2510,6 +2522,48 @@ struct MusicTrackRow: View {
         // Display only (Yingxia `ContentText.display`): the raw
         // artist/album stay what search and matching keep.
         return AlohaContentText.display(parts.joined(separator: codaDetail ? " - " : " · "))
+    }
+
+    /// The platform this track came from, for the Coda
+    /// mark: a platform plugin song carries it in its
+    /// `plugin:<provider>:<id>` videoId and its `.ext`
+    /// catalog id (`<provider>\u{1}<id>`, AlohaPluginSong
+    /// .playlistTrack); a host catalog song in `source`
+    /// (qq/netease/kuwo/migu/youtube/spotify). Nil when
+    /// nothing names a platform — no mark, never a
+    /// guessed one.
+    private var codaMarkProvider: String? {
+        if track.videoId.hasPrefix("plugin:") {
+            let provider = track.videoId.dropFirst("plugin:".count)
+                .split(separator: ":", maxSplits: 1).first.map(String.init)
+            if let provider, !provider.isEmpty { return provider }
+        }
+        if let ext = track.catalogIDs?[.ext],
+           let provider = ext.split(separator: "\u{1}", maxSplits: 1).first.map(String.init),
+           !provider.isEmpty {
+            return provider
+        }
+        return track.effectiveSource == .ext ? nil : track.effectiveSource.rawValue
+    }
+
+    /// Coda `PlatformMarkRow` (PlatformMark.swift:167-180):
+    /// 14pt mark, secondary, fixed size; the glyph is the
+    /// plugin descriptor's own mark, else Coda's legacy
+    /// drawing, else the short name's first letter in a
+    /// ring (PlatformMark.swift:18-32, AlohaPlatformMark).
+    @ViewBuilder
+    private var codaMark: some View {
+        if codaPlatformMark, let provider = codaMarkProvider {
+            let descriptor = AlohaPluginManager.shared.enabledPlatforms
+                .first { $0.provider == provider }?.descriptor
+            AlohaPlatformMark(provider: provider,
+                              glyph: descriptor?.glyph,
+                              shortName: descriptor?.shortName ?? provider,
+                              name: descriptor?.name ?? "",
+                              size: 14)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+        }
     }
 
     /// Version pills (Yingxia `MusicTrackRow`,
@@ -2660,11 +2714,17 @@ struct MusicTrackRow: View {
                     // title takes the theme accent.
                     .foregroundStyle(isCurrent ? player.themeAccent : .primary)
                     .lineLimit(1)
-                if let subtitle = subtitleText {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                // Coda TrackList.swift:205-213: mark +
+                // subtitle in one HStack, spacing
+                // tight(4) + 2 = 6 (Theme.swift:57).
+                HStack(spacing: 6) {
+                    codaMark
+                    if let subtitle = subtitleText {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
             Spacer(minLength: 8)
