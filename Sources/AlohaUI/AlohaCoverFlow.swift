@@ -2399,10 +2399,23 @@ struct AlohaLandscapeChromeBar: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let effectiveWidth = usesAdaptivePlayer
+            // Plugin (solidBacking): derive the wide form
+            // from the bar's own width too. The shared
+            // isWideScreen read can stay stale in the
+            // Gnoix host (no root geometry refresh there),
+            // leaving the phone cell formula (cap 68) on
+            // the Duo inner landscape: both capsules at
+            // full cell width squeezed the centre player
+            // to a sliver (Jack 2026-12-25 screenshots).
+            // The IPA root refreshes on geometry and its
+            // read is live, so only the plugin form adds
+            // the width derivation.
+            let adaptive = usesAdaptivePlayer
+                || (solidBacking && proxy.size.width >= 640)
+            let effectiveWidth = adaptive
                 ? min(proxy.size.width, 1360) : proxy.size.width
             let cell = Self.cellWidth(forBarWidth: effectiveWidth,
-                                      adaptivePlayer: usesAdaptivePlayer,
+                                      adaptivePlayer: adaptive,
                                       duoOuter: orientation.isDuoOuterLandscape,
                                       itemCount: leadingItems.count + trailingItems.count)
             // Duo outer landscape only (Jack 2026-12-21):
@@ -2436,7 +2449,7 @@ struct AlohaLandscapeChromeBar: View {
                         // capsule ends at outer width.
                         // Side capsules/cells keep the
                         // outer tuning above.
-                        if usesAdaptivePlayer
+                        if adaptive
                             || orientation.isDuoOuterLandscape {
                             AlohaAdaptiveCapsulePlayer(player: player, viewModel: viewModel, accent: accent)
                         } else {
@@ -2481,7 +2494,7 @@ struct AlohaLandscapeChromeBar: View {
         // keep Coda's cell width untouched (Jack
         // 2026-12-15). sideInset itself stays for the
         // Cover Flow title/back button (:416-426).
-        .padding(.horizontal, usesAdaptivePlayer ? 20 : 16)
+        .padding(.horizontal, usesAdaptivePlayer || solidBacking ? 20 : 16)
         .padding(.trailing, trailingClearance)
         .padding(.bottom, 12 + bottomClearance)
         .onChange(of: current) { _ in chosen = nil }
@@ -2537,7 +2550,18 @@ struct AlohaLandscapeChromeBar: View {
         let maxCell: CGFloat = duoOuter ? 44 : wideCap
         let minCell: CGFloat = (duoOuter || adaptivePlayer) ? 40 : 46
         let cell = (available * share - insets) / 7
-        return min(max(cell.rounded(), minCell), maxCell)
+        // Centre guarantee: nine cells (five leading +
+        // four trailing, Jack 2026-12-21) against
+        // Coda's seven-cell divisor can starve the
+        // centre player when the wide read is stale or
+        // the host rail narrows the bar. Cap cells so
+        // the centre keeps 300pt whenever that still
+        // leaves a 40pt cell; Duo outer keeps its
+        // tuned 44 (centre ~214 there by design).
+        let centreCap = ((width - 20 - insets - 300)
+            / CGFloat(max(itemCount, 1))).rounded(.down)
+        let capped = centreCap >= 40 ? min(cell, centreCap) : cell
+        return min(max(capped.rounded(), minCell), maxCell)
     }
 
     /// GlassTabBar.swift:537-545.

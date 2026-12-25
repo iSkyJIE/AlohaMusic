@@ -1128,6 +1128,15 @@ struct AlohaRootView: View {
             // here; an inner duplicate on a pushed page is what
             // made Settings visibly re-evaluate (SettingsView
             // appearance page note).
+            // Plugin root geometry refresh, as the IPA
+            // root has (App/AlohaApp.swift onGeometryChange):
+            // rotation/fold inside the Gnoix host must
+            // re-read landscape/wide state, or the chrome
+            // bar keeps the previous form's cell widths
+            // (Jack 2026-12-25 plugin landscape scramble).
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                orientation.refresh()
+            }
             .tint(viewModel.settingsStore.settings.themeAccent)
             #if !ALOHA_APP
             .alohaResolvedColorScheme(settingsStore: viewModel.settingsStore)

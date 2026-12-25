@@ -5131,10 +5131,16 @@ struct AlohaTabBarEditorPage: View {
     /// Yingxia `PhoneTabs.inUse` (MoreView.swift:26-29).
     private var sidebar: Bool {
         #if !ALOHA_APP
-        // Plugin: no tab bar of its own, so the editor is
-        // the plain reorder list only (Jack 2026-12-20);
-        // the order still drives the plugin More page.
-        return true
+        // Plugin: same editor as the IPA (Jack
+        // 2026-12-25: plugin could not edit the tab
+        // bar). The plain reorder list forced here
+        // before had no bar/more boundary to edit, so
+        // the landscape chrome bar's leading capsule
+        // could not be changed from the plugin at all.
+        // The collection editor below is shared code;
+        // its preview is the landscape bar's leading
+        // capsule form.
+        return false
         #else
         if #unavailable(iOS 18) { return false }
         return horizontalSizeClass != .compact
@@ -5176,14 +5182,12 @@ struct AlohaTabBarEditorPage: View {
                 .environment(\.editMode, .constant(.active))
                 .scrollContentBackground(.hidden)
             } else {
-                #if ALOHA_APP
                 AlohaTabBarCollectionView(bar: $bar, more: $more, slots: slots,
                                           footerText: footerText,
                                           accent: settingsStore.settings.themeAccent,
                                           palette: settingsStore.settings.themePalette,
                                           settings: settingsStore.settings)
                     .ignoresSafeArea()
-                #endif
             }
         }
         .background {
@@ -5202,22 +5206,19 @@ struct AlohaTabBarEditorPage: View {
         // Done saves once the page is gone (Yingxia :520-523).
         .onDisappear {
             if done {
-                #if !ALOHA_APP
-                // Plain order: the plugin More page reads
-                // `storedOrder`, which splits on commas
-                // only — a "bar|more" half would drop the
-                // boundary section there.
-                UserDefaults.standard.set(
-                    (bar + more).map(\.rawValue).joined(separator: ","),
-                    forKey: "aloha.tabOrder")
-                #else
+                // One storage form both builds: "bar|more"
+                // with a trailing "more" marking a trimmed
+                // bar. The plugin More page reads
+                // `storedOrder`, which splits on both ","
+                // and "|" and drops ".more", so the
+                // boundary survives there too; the plugin
+                // landscape bar reads `arranged(slots: 4)`.
                 var trimmedBar = bar
                 if bar.count < slots { trimmedBar.append(.more) }
                 UserDefaults.standard.set(
                     trimmedBar.map(\.rawValue).joined(separator: ",")
                         + "|" + more.map(\.rawValue).joined(separator: ","),
                     forKey: "aloha.tabOrder")
-                #endif
             }
         }
         .toolbar(sidebar ? .automatic : .hidden, for: .tabBar)
@@ -5441,7 +5442,6 @@ private struct AlohaTabIconPicker: View {
     }
 }
 
-#if ALOHA_APP
 /// Yingxia `TabBarPreview` (MoreView.swift:153-174).
 private struct AlohaTabBarPreview: View {
     let bar: [AlohaMainTab]
@@ -5706,7 +5706,6 @@ private struct AlohaTabBarCollectionView: UIViewControllerRepresentable {
         }
     }
 }
-#endif
 
 
 // MARK: - 来源与账号 (Yingxia SourcesLibraryView overview
