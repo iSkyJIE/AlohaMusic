@@ -680,7 +680,6 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// the title/buttons stay in the layout width, clear
     /// of the rail (Jack 2026-12-25).
     private struct Bleed: Equatable {
-        var layout: CGFloat = 0
         var left: CGFloat = 0
         var right: CGFloat = 0
     }
@@ -697,12 +696,29 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     }
 
     var body: some View {
-        let layoutWidth = bleed.layout > 0 ? bleed.layout : max(pageWidth, 1)
+        // Layout width is the page viewport the caller
+        // measured, never this view's own size: the cover
+        // bleeds past it to the window edges, and when the
+        // bleed width was a ZStack child it sized the hero,
+        // the geometry probe then read that wider size back
+        // as the layout width, and each pass grew the cover
+        // (and the whole page column under it) again —
+        // KPOPWRLD hero near full screen, song rows stretched
+        // past both edges (Jack 2026-12-25). The cover now
+        // sits in the background, which cannot size the
+        // layout; height follows the layout width too, so
+        // the rail bleed does not inflate the hero.
+        let layoutWidth = max(pageWidth, 1)
         let width = layoutWidth + bleed.left + bleed.right
         let heroHeight = verticalSizeClass == .compact
-            ? min(width * 0.42, 300)
-            : min(max(width * 0.98, 300), 520)
-        ZStack(alignment: .bottom) {
+            ? min(layoutWidth * 0.42, 300)
+            : min(max(layoutWidth * 0.98, 300), 520)
+        VStack(spacing: 0) { content() }
+            .frame(width: layoutWidth)
+            .padding(.bottom, 8)
+        .frame(height: heroHeight, alignment: .bottom)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .bottom) {
             cover(width: width, height: heroHeight)
                 .frame(width: width, height: heroHeight, alignment: .top)
                 .offset(x: (bleed.right - bleed.left) / 2)
@@ -725,12 +741,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                     startPoint: .top, endPoint: .bottom))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            VStack(spacing: 0) { content() }
-                .frame(width: layoutWidth)
-                .padding(.bottom, 8)
         }
-        .frame(height: heroHeight, alignment: .bottom)
-        .frame(maxWidth: .infinity)
         .onGeometryChange(for: Bleed.self) { proxy in
             let frame = proxy.frame(in: .global)
             let windowWidth = UIApplication.shared.connectedScenes
@@ -738,8 +749,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 .max() ?? frame.maxX
             // Clamped: during a push transition minX is
             // the slide offset, not a safe-area rail.
-            return Bleed(layout: proxy.size.width,
-                         left: min(160, max(0, frame.minX)),
+            return Bleed(left: min(160, max(0, frame.minX)),
                          right: min(160, max(0, windowWidth - frame.maxX)))
         } action: { bleed = $0 }
         .onAppear { onScreen = true }
