@@ -265,6 +265,19 @@ struct CodaPlayerSkinView: View {
     /// the same center itself.
     @ObservedObject private var toasts = AlohaPluginToastCenter.shared
     @State private var artworkImage: UIImage?
+    /// Heavy surfaces (fluid Metal backdrop, spectrum tap,
+    /// motion cover) may mount. Jack 2026-12-25, fifth
+    /// report: opening this skin from the mini bar while
+    /// the song loads still crashes on 590, which already
+    /// deferred all three to the settle moment (batchEN).
+    /// That only moved their mount onto the item swap
+    /// itself, possibly mid-zoom. A settled open mounts
+    /// them at once and never crashes, so that path is
+    /// untouched: ready at once when the load has landed.
+    /// A loading open keeps the static palette gradient
+    /// until the load lands AND the presentation has had
+    /// 0.9s to finish, separating mount, swap and zoom.
+    @State private var heavyReady = false
     @State private var controlsCollapsed = false
     /// Lyrics entrance state machine (NowPlayingView.swift:63-65,
     /// :507-555): the panel scales/fades in only once presented.
@@ -478,7 +491,7 @@ struct CodaPlayerSkinView: View {
             // task reloads for the new URL.
             artworkImage = nil
         }
-        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)|\(player.loadSettled)") {
+        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)|\(heavyReady)") {
             // Coda MotionCoverRequest task (NowPlayingView.swift:
             // 140-146): browsing never triggers a lookup.
             // Jack 2026-12-25: opening from the mini bar while
@@ -493,7 +506,7 @@ struct CodaPlayerSkinView: View {
             // skin itself still builds at once — delaying
             // the whole skin was the jump/dead-screen form
             // Jack rejected the same day.
-            guard player.nowPlayingPresented, player.loadSettled else { return }
+            guard player.nowPlayingPresented, heavyReady else { return }
             await motionCover.load(motionCoverActive ? player.currentTrack : nil)
         }
         // 音源优选 sheet for the quality badge, shared by the
@@ -741,7 +754,7 @@ struct CodaPlayerSkinView: View {
         // mounts only once settled, exactly as in a
         // settled open, which Jack confirms never crashes.
         return Group {
-            if player.loadSettled {
+            if heavyReady {
                 AlohaFluidBackground(artwork: artworkImage,
                                      artworkKey: player.currentCoverURL?.absoluteString,
                                      colors: colors,
@@ -756,7 +769,7 @@ struct CodaPlayerSkinView: View {
             }
         }
             .overlay {
-                if let cover = motionCover.cover, portraitLayout, player.loadSettled {
+                if let cover = motionCover.cover, portraitLayout, heavyReady {
                     // Mounted but paused behind the lyrics, so
                     // returning to artwork shows a frame at once.
                     AlohaNowPlayingMotionCover(
@@ -802,18 +815,40 @@ struct CodaPlayerSkinView: View {
             // same way instead of installing mid-swap.
             .onAppear {
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduceMotion && player.loadSettled)
+                    !reduceMotion && heavyReady)
             }
             .onDisappear {
                 MusicSoundController.shared.setFluidSpectrumWanted(false)
             }
             .onChange(of: reduceMotion) { _, reduced in
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduced && player.loadSettled)
+                    !reduced && heavyReady)
             }
-            .onChange(of: player.loadSettled) { _, settled in
+            .onChange(of: heavyReady) { _, ready in
                 MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduceMotion && settled)
+                    !reduceMotion && ready)
+            }
+            .onAppear {
+                // Settled open: the proven path, heavy
+                // surfaces at once. Loading open: stay on
+                // the static gradient until the task below
+                // arms them after the settle.
+                if player.loadSettled { heavyReady = true }
+            }
+            .task(id: player.loadSettled) {
+                guard player.loadSettled else {
+                    // A track change while open re-gates, as
+                    // batchEN did, instead of mounting on
+                    // the next swap.
+                    heavyReady = false
+                    return
+                }
+                guard !heavyReady else { return }
+                do { try await Task.sleep(for: .milliseconds(900)) }
+                catch { return }
+                guard !Task.isCancelled, player.loadSettled,
+                      player.nowPlayingPresented else { return }
+                heavyReady = true
             }
     }
 

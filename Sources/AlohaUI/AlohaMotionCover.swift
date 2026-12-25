@@ -704,13 +704,24 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // the column under it overflows both edges
         // and the song rows sit off the left edge
         // (Jack 2026-12-25, second return worse).
+        // Any window in any scene, not keyWindow (same
+        // reason as the background bleed below).
         let windowWidth = UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
             .map { $0.bounds.width }.max() ?? pageWidth
         let layoutWidth = min(max(pageWidth, 1), max(windowWidth, 1))
+        // Hero height follows the WINDOW width, not the
+        // safe-area column: the cover itself is
+        // window-wide (bleeds under the Duo rail), so
+        // sizing its height from the narrower column
+        // shrank the top cover by the rail width
+        // (Jack 2026-12-25 video: 顶部封面缩了). The
+        // title/buttons/content column below keep the
+        // layout width, clear of the rail.
         let heroHeight = verticalSizeClass == .compact
-            ? min(layoutWidth * 0.42, 300)
-            : min(max(layoutWidth * 0.98, 300), 520)
+            ? min(windowWidth * 0.42, 300)
+            : min(max(windowWidth * 0.98, 300), 520)
         VStack(spacing: 0) { content() }
             .frame(width: layoutWidth)
             .padding(.bottom, 8)
@@ -735,16 +746,48 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             // title/buttons stay in the layout width,
             // clear of the rail.
             GeometryReader { proxy in
-                let frame = proxy.frame(in: .global)
+                // Any window in any scene, not keyWindow:
+                // keyWindow can be nil (overlay/player
+                // window key, scene not yet active), and
+                // the old fallback then made the trailing
+                // bleed zero, so the cover stopped at the
+                // safe-area column edge with an empty
+                // strip under the Duo rail (Jack
+                // 2026-12-25 screenshot, artist page).
                 let window = UIApplication.shared.connectedScenes
-                    .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                    .compactMap { $0 as? UIWindowScene }
+                    .flatMap { $0.windows }
                     .max { $0.bounds.width < $1.bounds.width }
-                let windowWidth = window?.bounds.width ?? frame.maxX
-                // Clamped: during a push transition minX
-                // is the slide offset, not a safe-area rail.
-                let leading = min(160, max(0, frame.minX))
-                let trailing = min(160, max(0, windowWidth - frame.maxX))
-                let width = proxy.size.width + leading + trailing
+                let windowWidth = window?.bounds.width ?? proxy.size.width
+                // Leading bleed from the window's safe-area
+                // insets, NEVER from the hero's live global
+                // frame: during the interactive swipe-back
+                // (and push) the page slides, frame.minX
+                // grows with the slide, and offset(-minX)
+                // cancelled the slide for the cover alone —
+                // the cover stayed pinned to the window
+                // while title/buttons/list slid out from
+                // under it, a ghost double image (Jack
+                // 2026-12-25 video: 侧滑返回重影错位). The
+                // resting hero position is static: left
+                // inset plus centring of the layout column
+                // inside the safe area. With a constant
+                // offset the cover moves with the page.
+                let leftInset = window?.safeAreaInsets.left ?? 0
+                let rightInset = window?.safeAreaInsets.right ?? 0
+                let safeWidth = max(windowWidth - leftInset - rightInset, 1)
+                let leading = leftInset
+                    + max(0, (safeWidth - layoutWidth) / 2)
+                // Cover is exactly window-wide, pinned by
+                // its leading edge to the window's leading
+                // edge (offset -leading from the hero's
+                // leading edge, bottomLeading alignment
+                // below): it extends under the auxiliary
+                // rail to the right window edge in
+                // portrait, under the left rail in
+                // landscape, with no empty strip and no
+                // centre-alignment arithmetic to drift.
+                let width = max(proxy.size.width, windowWidth)
                 // Top bleed is NOT self-measured from the
                 // hero's own frame. The previous form kept
                 // the largest frame.minY ever seen in state
@@ -770,7 +813,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // bar and the pull-down search drawer.
                 cover(width: width, height: heroHeight + top)
                     .frame(width: width, height: heroHeight + top, alignment: .top)
-                    .offset(x: (trailing - leading) / 2)
+                    .offset(x: -leading)
                     .clipped()
                     .overlay(alignment: .bottom) {
                         if colorScheme == .dark {
@@ -789,15 +832,14 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                         .init(color: .clear, location: 1)],
                         startPoint: .top, endPoint: .bottom))
                     .frame(width: proxy.size.width,
-                           height: proxy.size.height, alignment: .bottom)
+                           height: proxy.size.height, alignment: .bottomLeading)
             }
-            // Duo spec (Jack 2026-12-25): the cover is
-            // laid out in the safe-area interface and
-            // extends under the auxiliary rail to the
-            // window edges; content/title/buttons stay
-            // in the safe-area column. Background only,
-            // so this never sizes the layout.
-            .ignoresSafeArea(.container, edges: .horizontal)
+            // No ignoresSafeArea here: expanding the
+            // GeometryReader itself distorts the frame
+            // the bleed is computed from. The cover
+            // extends under the rail by the explicit
+            // window-width frame above; content/title/
+            // buttons stay in the safe-area column.
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }

@@ -5569,27 +5569,7 @@ struct TrackListView: View {
                 // Coda checkmark is .primary, no accent
                 // tint (PlaylistDetailHero.swift:514).
                 menuTint: viewModel.settingsStore.settings.themeAccent,
-                accent: .primary,
-                auxMenuElements: { [self] in
-                    [
-                        UIAction(title: L.string("coda.renamePlaylist")) { _ in
-                            viewModel.playlistPrompt =
-                                MusicPlaylistPrompt(.rename(currentPlaylist.playlistId))
-                        },
-                        UIAction(title: L.string("coda.deletePlaylist"),
-                                 attributes: .destructive) { _ in
-                            deleting = true
-                        },
-                        AlohaCollectionSort.uiMenu(selection: $sortOrder),
-                        UIAction(
-                            title: L.string(downloadMenuState.labelKey),
-                            image: MenuIcon.uiImage(downloadMenuState.icon),
-                            attributes: currentPlaylist.tracks.isEmpty
-                                ? .disabled : []) { _ in
-                            downloadMenuAction()
-                        },
-                    ]
-                }
+                accent: .primary
             ) {
                 Button(L.string("coda.renamePlaylist")) {
                     viewModel.playlistPrompt =

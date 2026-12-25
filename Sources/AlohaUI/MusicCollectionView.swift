@@ -202,28 +202,7 @@ struct MusicCollectionView: View {
             onShuffle: { playShuffled(displayedTracks) },
             menuTint: viewModel.settingsStore.settings.themeAccent,
             accent: .primary,
-            pageWidth: min(pageWidth, 1240),
-            auxMenuElements: { [self] in
-                var items: [UIMenuElement] = []
-                if collection.kind == .album,
-                   let artist = collection.subtitle, !artist.isEmpty {
-                    items.append(UIAction(
-                        title: L.string("coda.viewArtist"),
-                        image: MenuIcon.uiImage("person.fill")) { _ in
-                        viewModel.artistDestination = artist
-                    })
-                }
-                items.append(AlohaCollectionSort.uiMenu(selection: $sortOrder))
-                if collection.platform != .local {
-                    items.append(UIAction(
-                        title: L.string(downloadMenuState.labelKey),
-                        image: MenuIcon.uiImage(downloadMenuState.icon),
-                        attributes: tracks.isEmpty ? .disabled : []) { _ in
-                        downloadMenuAction()
-                    })
-                }
-                return items
-            }
+            pageWidth: min(pageWidth, 1240)
         ) {
             if collection.kind == .album,
                let artist = collection.subtitle, !artist.isEmpty {
@@ -633,7 +612,7 @@ struct MusicCollectionView: View {
         // the liked page since 1.0.47.
         .padding(immersive ? 0 : 16)
         // Pinned to the measured scroll viewport
-        // (ScrollView frame minus safe-area insets),
+        // (the ScrollView's safe-area width),
         // capped at Yingxia's 1240. containerRelativeFrame
         // measured the WINDOW, and maxWidth alone inside
         // the ScrollView did the same on Duo: the column
@@ -643,11 +622,22 @@ struct MusicCollectionView: View {
         // to the window edges by offset only, never by
         // layout width.
         .frame(width: min(pageWidth, 1240))
+        .frame(maxWidth: .infinity,
+               alignment: pageWidth > 1240 ? .center : .leading)
         }
         .scrollClipDisabled()
+        // size.width IS the safe-area viewport width:
+        // the ScrollView frame already excludes the Duo
+        // rail. Subtracting safeAreaInsets again
+        // double-counted the rail, shrinking the whole
+        // album/playlist/artist column by one rail
+        // width and centring it with an empty strip on
+        // the left (Jack 2026-12-25: 专辑页，歌单页，
+        // 内容全缩了; row artwork sat ~52pt from the
+        // edge instead of 20, durations ended a rail
+        // width short of the rail).
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.width - $0.safeAreaInsets.leading
-                - $0.safeAreaInsets.trailing
+            $0.size.width
         } action: { pageWidth = max(1, $0) }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no

@@ -178,11 +178,26 @@ struct MusicArtistView: View {
                 codaContent
             }
             .frame(width: pageWidth, alignment: .leading)
+            // Leading-aligned wrapper: the column is
+            // exactly the safe-area viewport wide and
+            // starts at its leading edge (Jack
+            // 2026-12-25: content shifted right with an
+            // empty strip on the left).
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollClipDisabled()
+        // size.width IS the safe-area viewport width:
+        // the ScrollView frame already excludes the Duo
+        // rail. Subtracting safeAreaInsets again
+        // double-counted the rail, shrinking the whole
+        // album/playlist/artist column by one rail
+        // width and centring it with an empty strip on
+        // the left (Jack 2026-12-25: 专辑页，歌单页，
+        // 内容全缩了; row artwork sat ~52pt from the
+        // edge instead of 20, durations ended a rail
+        // width short of the rail).
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.width - $0.safeAreaInsets.leading
-                - $0.safeAreaInsets.trailing
+            $0.size.width
         } action: { pageWidth = max(1, $0) }
         .refreshable {
             loaded = false
@@ -404,8 +419,9 @@ struct MusicArtistView: View {
 
     /// 相似歌手 (ArtistDetailView.swift:111-124): header
     /// with chevron to the section page, then the artist
-    /// card shelf — cover 80 phone / 100 regular, radius
-    /// 12, name headline one line, spacing 8, shelf
+    /// card shelf — cover 80 phone / 100 regular, avatar
+    /// circle per Jack 2026-12-25 相似歌手, name headline
+    /// one line, spacing 8, shelf
     /// spacing 16, inset 20 (ProfileDetailLayout.swift:
     /// 74-94, as AlohaPluginBrowse's shelf). Only when a
     /// platform returned artists; empty takes no height.
@@ -447,8 +463,7 @@ struct MusicArtistView: View {
                                     }
                                     .frame(width: side, height: side)
                                     .clipped()
-                                    .clipShape(RoundedRectangle(cornerRadius: 12,
-                                                                style: .continuous))
+                                    .clipShape(Circle())
                                     Text(AlohaContentText.display(similar.name))
                                         .font(.headline)
                                         .foregroundStyle(.primary)

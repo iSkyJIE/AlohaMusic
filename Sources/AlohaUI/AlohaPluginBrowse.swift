@@ -8829,8 +8829,7 @@ struct AlohaPluginArtistSectionPage: View {
                                     }
                                     .frame(width: side, height: side)
                                     .clipped()
-                                    .clipShape(RoundedRectangle(cornerRadius: 12,
-                                                                style: .continuous))
+                                    .clipShape(Circle())
                                     Text(AlohaContentText.display(similar.name))
                                         .font(.headline)
                                         .foregroundStyle(.primary)
@@ -8984,65 +8983,6 @@ struct AlohaDetailSearchDrawer: ViewModifier {
     }
 }
 
-/// The auxiliary-bar \u2026 presenter (Jack 2026-12-25:
-/// sometimes one tap opened it, sometimes three,
-/// sometimes six): a UIKit button showing a UIMenu as
-/// its primary action, the EG glass-player shape, in
-/// the secondaryAction rail slot. A SwiftUI Menu in
-/// that slot is re-registered and rebuilt whenever the
-/// page body re-runs (observed downloads / settings /
-/// player state), so taps were consumed re-presenting
-/// a menu whose identity had just changed, and the
-/// count grew the longer the page lived. Here the
-/// button and its menu are created once and never
-/// touched again: updateUIView only swaps the element
-/// builder in the coordinator, and a deferred menu
-/// element asks that builder for fresh items at the
-/// moment the menu opens, so sort checkmarks, platform
-/// answers and download state are current without the
-/// menu identity ever changing under the finger.
-struct AlohaAuxMoreMenuButton: UIViewRepresentable {
-    let tint: Color
-    let elements: () -> [UIMenuElement]
-
-    final class Coordinator {
-        var elements: () -> [UIMenuElement] = { [] }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> UIButton {
-        context.coordinator.elements = elements
-        let button = UIButton(type: .system)
-        button.setImage(UIImage(systemName: "ellipsis"), for: .normal)
-        button.tintColor = UIColor(tint)
-        button.showsMenuAsPrimaryAction = true
-        button.accessibilityLabel = L.string("coda.moreActions")
-        let coordinator = context.coordinator
-        button.menu = UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak coordinator] completion in
-                completion(coordinator?.elements() ?? [])
-            }
-        ])
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
-        // Never assign button.menu here: replacing the
-        // menu on a page update is what ate the taps.
-        context.coordinator.elements = elements
-        button.tintColor = UIColor(tint)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize,
-                      uiView: UIButton,
-                      context: Context) -> CGSize? {
-        // Same 44pt rail cell as the settings gear in
-        // this slot (glassCircleButton, GlassKit.swift).
-        CGSize(width: 44, height: 44)
-    }
-}
-
 struct AlohaCodaCollectionHeader<More: View>: View {
     var coverURL: URL? = nil
     /// Custom artwork (own playlist photo) instead of coverURL.
@@ -9112,7 +9052,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var menuTint: Color? = nil
     let accent: Color
     /// Caller-measured page viewport width (ScrollView
-    /// frame minus safe-area insets). Motion-artwork
+    /// safe-area width). Motion-artwork
     /// pages must pass it: this header used to measure
     /// its own width into state and size the hero from
     /// that state, so the hero's fixed frame made the
@@ -9126,12 +9066,6 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     /// whose artwork is capped at 300 and cannot feed
     /// back into the measured width.
     var pageWidth: CGFloat? = nil
-    /// Auxiliary-bar \u2026 items as UIKit menu elements
-    /// (AlohaAuxMoreMenuButton): shuffle/favourite pages
-    /// pass the same items their `more` builder lists,
-    /// mirrored item for item, so the rail button opens
-    /// on the first tap. Nil keeps the SwiftUI Menu.
-    var auxMenuElements: (() -> [UIMenuElement])? = nil
     @ViewBuilder var more: () -> More
     @State private var measuredWidth: CGFloat = 393
     private var effectiveWidth: CGFloat { pageWidth ?? measuredWidth }
@@ -9173,29 +9107,29 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 // navigation bar, on the cover left of
                 // the rail (Jack 2026-12-25 screenshot).
                 ToolbarItem(placement: .secondaryAction) {
-                    // UIKit UIMenu button, not a SwiftUI
-                    // Menu: the SwiftUI form in this slot
-                    // needed 1/3/6 taps as the page
-                    // re-registered it on body updates
-                    // (Jack 2026-12-25). See
-                    // AlohaAuxMoreMenuButton.
-                    if let auxMenuElements {
-                        AlohaAuxMoreMenuButton(
-                            tint: menuTint ?? accent,
-                            elements: auxMenuElements)
-                    } else {
-                        Menu {
-                            more()
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .foregroundStyle(menuTint ?? accent)
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .tint(menuTint ?? accent)
-                        .accessibilityLabel(L.string("coda.moreActions"))
+                    // Plain Menu + stock Label, no custom
+                    // style: SwiftUI then bridges the item
+                    // to a real UIBarButtonItem menu and
+                    // UIKit owns hit-testing over the
+                    // whole glass platter. The earlier
+                    // forms were hosted as custom bar
+                    // content -- .menuStyle(.button) /
+                    // .buttonStyle(.plain) needed 1/3/6
+                    // taps, and the UIKit-button
+                    // representable that replaced it was
+                    // completely dead (Jack 2026-12-25):
+                    // in custom content the platter is
+                    // decoration and only the glyph's own
+                    // bounds take touches.
+                    Menu {
+                        more()
+                    } label: {
+                        Label(L.string("coda.moreActions"),
+                              systemImage: "ellipsis")
+                            .labelStyle(.iconOnly)
                     }
+                    .tint(menuTint ?? accent)
+                    .accessibilityLabel(L.string("coda.moreActions"))
                 }
             }
         }
@@ -9685,8 +9619,8 @@ private struct AlohaPluginSongListPage: View {
                 content
             }
             // Content is exactly the scroll viewport wide,
-            // pinned to the measured viewport (ScrollView
-            // frame minus safe-area insets below).
+            // pinned to the measured viewport (the
+            // ScrollView's safe-area width below).
             // containerRelativeFrame measured the WINDOW,
             // and frame(maxWidth: .infinity) inside the
             // ScrollView did the same on Duo: the whole
@@ -9697,11 +9631,21 @@ private struct AlohaPluginSongListPage: View {
             // window edges by offset only, never by
             // layout width.
             .frame(width: pageWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollClipDisabled()
+        // size.width IS the safe-area viewport width:
+        // the ScrollView frame already excludes the Duo
+        // rail. Subtracting safeAreaInsets again
+        // double-counted the rail, shrinking the whole
+        // album/playlist/artist column by one rail
+        // width and centring it with an empty strip on
+        // the left (Jack 2026-12-25: 专辑页，歌单页，
+        // 内容全缩了; row artwork sat ~52pt from the
+        // edge instead of 20, durations ended a rail
+        // width short of the rail).
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.width - $0.safeAreaInsets.leading
-                - $0.safeAreaInsets.trailing
+            $0.size.width
         } action: { pageWidth = max(1, $0) }
             }
         }
@@ -9772,16 +9716,27 @@ private struct AlohaPluginSongListPage: View {
                 // in the top bar on the cover, left of
                 // the rail (Jack 2026-12-25 screenshot).
                 ToolbarItem(placement: .secondaryAction) {
-                    // UIKit UIMenu button mirroring
-                    // moreMenu item for item
-                    // (auxMenuElements below): the SwiftUI
-                    // Menu in this slot needed 1/3/6 taps
-                    // (Jack 2026-12-25). Artist / plain
-                    // lists keep moreMenu in the action
-                    // row, classic keeps its own button.
-                    AlohaAuxMoreMenuButton(tint: highlight) {
-                        auxMenuElements
+                    // Plain Menu + stock Label, no custom
+                    // style, so SwiftUI bridges it to a
+                    // real UIBarButtonItem menu with
+                    // full-platter hit-testing. The
+                    // custom-styled Menu needed 1/3/6
+                    // taps and the UIKit-button
+                    // representable was completely dead
+                    // (Jack 2026-12-25): hosted as custom
+                    // bar content, only the glyph bounds
+                    // took touches. Artist / plain lists
+                    // keep moreMenu in the action row,
+                    // classic keeps its own button.
+                    Menu {
+                        moreMenuItems
+                    } label: {
+                        Label(L.string("coda.moreActions"),
+                              systemImage: "ellipsis")
+                            .labelStyle(.iconOnly)
                     }
+                    .tint(highlight)
+                    .accessibilityLabel(L.string("coda.moreActions"))
                 }
             }
         }
@@ -9966,11 +9921,21 @@ private struct AlohaPluginSongListPage: View {
             // the window width on Duo and shifted the
             // column left (Jack 2026-12-25).
             .frame(width: min(pageWidth, 1240))
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity,
+                   alignment: pageWidth > 1240 ? .center : .leading)
         }
+        // size.width IS the safe-area viewport width:
+        // the ScrollView frame already excludes the Duo
+        // rail. Subtracting safeAreaInsets again
+        // double-counted the rail, shrinking the whole
+        // album/playlist/artist column by one rail
+        // width and centring it with an empty strip on
+        // the left (Jack 2026-12-25: 专辑页，歌单页，
+        // 内容全缩了; row artwork sat ~52pt from the
+        // edge instead of 20, durations ended a rail
+        // width short of the rail).
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.width - $0.safeAreaInsets.leading
-                - $0.safeAreaInsets.trailing
+            $0.size.width
         } action: { pageWidth = max(1, $0) }
         .refreshable { await reload?() }
     }
@@ -10509,8 +10474,8 @@ private struct AlohaPluginSongListPage: View {
         isThisListQueue && viewModel.player.isPlaying
     }
 
-    private var moreMenu: some View {
-        Menu {
+    @ViewBuilder
+    private var moreMenuItems: some View {
             if let album, let artistID = album.artistID, !artistID.isEmpty, let platform {
                 NavigationLink(value: AlohaBrowseRoute.artist(
                     AlohaPluginArtist(id: artistID, name: album.artistName,
@@ -10571,6 +10536,11 @@ private struct AlohaPluginSongListPage: View {
                 }
             }
             downloadMenuItems
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            moreMenuItems
         } label: {
             if album != nil || playlist != nil {
                 // Native auxiliary-bar form (Jack 2026-12-24).
@@ -10600,221 +10570,6 @@ private struct AlohaPluginSongListPage: View {
         .menuIndicator(.hidden)
         .tint(highlight)
         .accessibilityLabel(L.string("coda.moreActions"))
-    }
-
-    /// moreMenu mirrored as UIKit menu elements for
-    /// the auxiliary-bar button (Jack 2026-12-25 one
-    /// tap): same items, order, conditions, icons and
-    /// actions as the SwiftUI menu above, which the
-    /// artist / plain-list action row still uses.
-    /// 查看歌手 pushes through browseDestination, the
-    /// menu-button route mounted on every stack root,
-    /// instead of the row menu's NavigationLink.
-    /// Built fresh at menu-open time by the deferred
-    /// element, so platform answers, sort checkmark
-    /// and download state are current.
-    private var auxMenuElements: [UIMenuElement] {
-        func action(_ title: String, _ symbol: String? = nil,
-                    attributes: UIMenuElement.Attributes = [],
-                    state: UIMenuElement.State = .off,
-                    handler: @escaping () -> Void) -> UIAction {
-            UIAction(title: title,
-                     image: symbol.flatMap { MenuIcon.uiImage($0) },
-                     attributes: attributes, state: state) { _ in handler() }
-        }
-        var items: [UIMenuElement] = []
-        if let album, let artistID = album.artistID, !artistID.isEmpty, let platform {
-            items.append(action(L.string("coda.viewArtist"), "person.fill") {
-                viewModel.browseDestination = .artist(
-                    AlohaPluginArtist(id: artistID, name: album.artistName,
-                                      coverURL: album.artistAvatarURL,
-                                      provider: platform.provider),
-                    provider: platform.provider)
-            })
-        }
-        if let descriptionText,
-           !descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           artist == nil {
-            items.append(action(
-                L.string(album != nil ? "coda.albumDescription"
-                         : "coda.playlistDescription"),
-                "text.alignleft") { showDescription = true })
-        }
-        if album != nil, let platformSwitch = platformSwitchUIMenu {
-            items.append(platformSwitch)
-        }
-        if artist != nil, let artistSwitch = artistSwitchUIMenu {
-            items.append(artistSwitch)
-        }
-        if isLikedPlaylist, let platform,
-           platform.descriptor.supports("intelligenceList") {
-            items.append(action(L.string("coda.heartbeat"), "waveform.path.ecg",
-                                attributes: displayed.isEmpty ? .disabled : []) {
-                startHeartbeat()
-            })
-        }
-        if isOwnPlaylist, !isLikedPlaylist, let platform,
-           platform.descriptor.renamesPlaylists {
-            items.append(action(L.string("coda.renamePlaylist"),
-                                attributes: renaming || deleting ? .disabled : []) {
-                renameText = title
-                showRename = true
-            })
-        }
-        if isOwnPlaylist, !isLikedPlaylist, let platform,
-           platform.descriptor.supports("playlistDeletion") {
-            items.append(action(L.string("coda.deletePlaylist"),
-                                attributes: deleting
-                                    ? [.destructive, .disabled] : .destructive) {
-                confirmDelete = true
-            })
-        }
-        if album == nil, artist == nil {
-            items.append(UIMenu(
-                title: L.string("coda.sort"),
-                image: MenuIcon.uiImage("arrow.up.arrow.down"),
-                children: AlohaDetailSort.allCases.map { order in
-                    action(L.string(order.labelKey),
-                           state: sortOrder == order ? .on : .off) {
-                        sortOrder = order
-                    }
-                }))
-        }
-        items.append(contentsOf: downloadUIMenuItems)
-        return items
-    }
-
-    /// platformSwitchMenu as a UIMenu: same platforms,
-    /// checkmark on the current one, missing disabled,
-    /// tap looks up / replaces the page (open()).
-    private var platformSwitchUIMenu: UIMenu? {
-        let platforms = switchPlatforms
-        guard let platform,
-              platforms.contains(where: { $0.provider != platform.provider })
-        else { return nil }
-        let children: [UIMenuElement] = platforms.map { other in
-            if other.provider == platform.provider {
-                return UIAction(title: other.descriptor.name,
-                                image: MenuIcon.uiImage("checkmark")) { _ in }
-            }
-            if platformMissing.contains(other.provider) {
-                return UIAction(
-                    title: String(format: L.string("coda.menu.platformMissingAlbum"),
-                                  other.descriptor.name),
-                    attributes: .disabled) { _ in }
-            }
-            return UIAction(
-                title: other.descriptor.name,
-                attributes: platformSwitching != nil ? .disabled : []) { _ in
-                openAlbumPlatform(other)
-            }
-        }
-        return UIMenu(
-            title: L.string(platformSwitching == nil
-                            ? "coda.menu.switchPlatform"
-                            : "coda.menu.switchPlatformSwitching"),
-            image: MenuIcon.uiImage("arrow.triangle.2.circlepath"),
-            // UIMenu has no attributes/disabled (that is
-            // UIAction's); while switching, every child
-            // above is already disabled and the title
-            // reads "switching".
-            children: children)
-    }
-
-    /// artistSwitchMenu as a UIMenu, same shape.
-    private var artistSwitchUIMenu: UIMenu? {
-        let platforms = artistSwitchPlatforms
-        guard let platform,
-              platforms.contains(where: { $0.provider != platform.provider })
-        else { return nil }
-        let children: [UIMenuElement] = platforms.map { other in
-            if other.provider == platform.provider {
-                return UIAction(title: other.descriptor.name,
-                                image: MenuIcon.uiImage("checkmark")) { _ in }
-            }
-            if artistMissing.contains(other.provider) {
-                return UIAction(
-                    title: String(format: L.string("coda.menu.platformMissingArtist"),
-                                  other.descriptor.name),
-                    attributes: .disabled) { _ in }
-            }
-            return UIAction(
-                title: other.descriptor.name,
-                attributes: artistSwitching != nil ? .disabled : []) { _ in
-                openArtistPlatform(other)
-            }
-        }
-        return UIMenu(
-            title: L.string(artistSwitching == nil
-                            ? "coda.menu.switchPlatform"
-                            : "coda.menu.switchPlatformSwitching"),
-            image: MenuIcon.uiImage("arrow.triangle.2.circlepath"),
-            // UIMenu has no attributes/disabled (that is
-            // UIAction's); while switching, every child
-            // above is already disabled and the title
-            // reads "switching".
-            children: children)
-    }
-
-    /// downloadMenuItems as UIKit elements: quality
-    /// submenu when a fresh download is offered, else
-    /// the primary state item, then the auxiliary
-    /// pause / stop / remove items in Coda's order.
-    private var downloadUIMenuItems: [UIMenuElement] {
-        let state = downloadState
-        let offersQuality = !state.active && !state.resumable
-            && !state.complete && state.canDownloadAll
-            && !songs.isEmpty && !caching
-        var items: [UIMenuElement] = []
-        if offersQuality {
-            items.append(UIMenu(
-                title: L.string("coda.menu.downloadAll"),
-                image: MenuIcon.uiImage("arrow.down.circle"),
-                children: AlohaDownloadQuality.fixedChoices.compactMap { choice in
-                    choice.fixedLevel.map { level in
-                        UIAction(title: qualityTitle(level)) { _ in
-                            cacheAll(quality: level)
-                        }
-                    }
-                }))
-        } else {
-            items.append(UIAction(
-                title: L.string(
-                    state.active ? "coda.menu.stopDownload"
-                        : state.resumable ? "coda.menu.resumeDownload"
-                        : state.complete ? downloadRemovalKey
-                        : "coda.menu.downloadAll"),
-                image: MenuIcon.uiImage(
-                    state.active ? "stop.circle"
-                        : state.complete ? "checkmark.circle"
-                        : "arrow.down.circle"),
-                attributes: caching
-                    || (!state.active && !state.resumable
-                        && (!state.canDownloadAll || songs.isEmpty))
-                    ? .disabled : []) { _ in
-                downloadPrimaryAction(state)
-            })
-        }
-        if state.pausable {
-            items.append(UIAction(
-                title: L.string("coda.menu.pauseDownload")) { _ in
-                pauseDownloads()
-            })
-        }
-        if state.resumable {
-            items.append(UIAction(
-                title: L.string("coda.menu.stopDownload")) { _ in
-                stopDownloads()
-            })
-        }
-        if state.hasSaved && !state.complete {
-            items.append(UIAction(
-                title: L.string(downloadRemovalKey),
-                attributes: .destructive) { _ in
-                confirmRemoveCache = true
-            })
-        }
-        return items
     }
 
     /// Star tap (PlaylistDetailView.swift:426-448,
@@ -11847,7 +11602,8 @@ private struct AlohaPluginSongListPage: View {
     /// the platform returned artists; card is
     /// ProfileDetailArtistCardBody (ProfileDetailLayout
     /// .swift:74-94) — cover 80 phone / 100 regular,
-    /// radius artist=12, name headline one line, spacing
+    /// avatar circle per Jack 2026-12-25 相似歌手, name
+    /// headline one line, spacing
     /// small=8, shelf spacing component=16, inset 20.
     @ViewBuilder
     private var similarArtistShelf: some View {
@@ -11884,8 +11640,7 @@ private struct AlohaPluginSongListPage: View {
                                     }
                                     .frame(width: side, height: side)
                                     .clipped()
-                                    .clipShape(RoundedRectangle(cornerRadius: 12,
-                                                                style: .continuous))
+                                    .clipShape(Circle())
                                     Text(AlohaContentText.display(similar.name)).font(.headline)
                                         .foregroundStyle(.primary).lineLimit(1)
                                 }

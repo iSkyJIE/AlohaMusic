@@ -114,16 +114,7 @@ struct AppleMusicAlbumView: View {
                                 album: metadata.title)),
                         menuTint: viewModel.settingsStore.settings.themeAccent,
                         accent: .primary,
-                        pageWidth: min(pageWidth, 1240),
-                        auxMenuElements: { [self] in
-                            guard let artist = metadata.artist,
-                                  !artist.isEmpty else { return [] }
-                            return [UIAction(
-                                title: L.string("coda.viewArtist"),
-                                image: MenuIcon.uiImage("person.fill")) { _ in
-                                viewModel.artistDestination = artist
-                            }]
-                        }
+                        pageWidth: min(pageWidth, 1240)
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {
                             Button { viewModel.artistDestination = artist } label: {
@@ -295,7 +286,7 @@ struct AppleMusicAlbumView: View {
         // the liked page since 1.0.47.
         .padding(immersive ? 0 : 16)
         // Pinned to the measured scroll viewport
-        // (ScrollView frame minus safe-area insets),
+        // (the ScrollView's safe-area width),
         // capped at Yingxia's 1240. containerRelativeFrame
         // measured the WINDOW, and maxWidth alone inside
         // the ScrollView did the same on Duo: the column
@@ -305,11 +296,22 @@ struct AppleMusicAlbumView: View {
         // to the window edges by offset only, never by
         // layout width.
         .frame(width: min(pageWidth, 1240))
+        .frame(maxWidth: .infinity,
+               alignment: pageWidth > 1240 ? .center : .leading)
         }
         .scrollClipDisabled()
+        // size.width IS the safe-area viewport width:
+        // the ScrollView frame already excludes the Duo
+        // rail. Subtracting safeAreaInsets again
+        // double-counted the rail, shrinking the whole
+        // album/playlist/artist column by one rail
+        // width and centring it with an empty strip on
+        // the left (Jack 2026-12-25: 专辑页，歌单页，
+        // 内容全缩了; row artwork sat ~52pt from the
+        // edge instead of 20, durations ended a rail
+        // width short of the rail).
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.width - $0.safeAreaInsets.leading
-                - $0.safeAreaInsets.trailing
+            $0.size.width
         } action: { pageWidth = max(1, $0) }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no
