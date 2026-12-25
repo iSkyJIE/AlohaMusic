@@ -242,10 +242,32 @@ final class LyricsStore: ObservableObject {
         guard let found = await pluginLyrics(for: track),
               found.lyrics.hasRealWordTimings else { return chosen }
         let donor = found.lyrics
-        let pairs = zip(chosen.lines, donor.lines).filter { !$0.0.text.isEmpty && !$0.1.text.isEmpty }
+        // Jack 2026-12-24: 歌词时间全错乱。The race in
+        // `pluginLyrics` can land a same-title different
+        // recording first; zipping line times alone let it
+        // replace a correctly timed lyric when the two songs'
+        // line structures happened to line up. A donor now
+        // must match the chosen lyric's TEXT line by line as
+        // well as its times, tightly, or the chosen lyric
+        // stays.
+        func normalized(_ text: String) -> String {
+            String(text.lowercased().unicodeScalars.filter {
+                CharacterSet.alphanumerics.contains($0)
+            })
+        }
+        let pairs = zip(chosen.lines, donor.lines).filter {
+            !normalized($0.0.text).isEmpty && !normalized($0.1.text).isEmpty
+        }
         guard pairs.count >= min(chosen.lines.count, donor.lines.count) / 2 else { return chosen }
+        let textMatches = pairs.filter {
+            let a = normalized($0.0.text), b = normalized($0.1.text)
+            return a == b || a.contains(b) || b.contains(a)
+        }.count
+        guard textMatches * 10 >= pairs.count * 7 else { return chosen }
         let offsets = pairs.map { abs($0.0.time - $0.1.time) }.sorted()
-        guard let median = offsets.dropFirst(offsets.count / 2).first, median < 1.5 else { return chosen }
+        guard let median = offsets.dropFirst(offsets.count / 2).first, median < 0.35,
+              let p90 = offsets.dropFirst(offsets.count * 9 / 10).first, p90 < 1.0
+        else { return chosen }
         return chosen.hasTranslation ? donor.mergingTranslation(from: chosen) : donor
     }
 
@@ -274,7 +296,7 @@ final class LyricsStore: ObservableObject {
         guard !providers.isEmpty else { return chosen }
         return await withTaskGroup(of: Lyrics?.self) { group in
             for provider in providers {
-                group.addTask { await pluginLyrics(provider: provider, for: track) }
+                group.addTask { await pluginCandidate(provider: provider, for: track)?.lyrics }
             }
             for await donor in group {
                 guard let donor, donor.hasTranslation else { continue }
@@ -291,59 +313,163 @@ final class LyricsStore: ObservableObject {
         }
     }
 
-    /// Lyrics from platform plugins (Coda AlternativeLyricsAPI:
-    /// every active plugin with `lyrics@1`, enabled or
-    /// matchOnly): the track's own plugin first, then the
-    /// other lyric providers matched by search. Jack
-    /// 2026-12-13: plugin 音源 used globally, lyrics included.
-    /// Returns the first provider with lyrics, with its id so
-    /// translation enrichment does not ask it again.
+    /// One provider's lyric candidate with the metadata Coda
+    /// scores it by (`LyricsCandidate`,
+    /// `LyricsMatching.swift:5-16`): the hit's own title /
+    /// artists / album / duration, and whether it was found by
+    /// the track's own id in that catalog.
+    private struct PluginLyricCandidate {
+        let lyrics: Lyrics
+        let provider: String
+        let title: String
+        let artists: String
+        let album: String
+        let duration: Double
+        let matchedByID: Bool
+    }
+
+    /// Coda `LyricsMatching.qualityScore`
+    /// (`LyricsMatching.swift:48-72`): a lyric whose line
+    /// times run backwards, past the song, or whose word
+    /// timings do not cover their line's text scores nil —
+    /// rejected, never shown with scrambled times. Real word
+    /// coverage and translations add the bonus.
+    private static func lyricQualityScore(_ lyrics: Lyrics, duration: Double) -> Double? {
+        let lines = lyrics.lines.filter {
+            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard !lines.isEmpty else { return nil }
+        func normalized(_ text: String) -> String {
+            String(text.lowercased().unicodeScalars.filter {
+                CharacterSet.alphanumerics.contains($0)
+            })
+        }
+        var previous = -1.0
+        for line in lines {
+            guard line.time.isFinite, line.time >= 0, line.time >= previous,
+                  duration <= 0 || line.time <= duration + 10 else { return nil }
+            previous = line.time
+        }
+        var timed = 0
+        if lyrics.hasRealWordTimings {
+            for line in lines where line.words.count > 1 {
+                var end = line.time
+                var valid = true
+                for word in line.words {
+                    let wordEnd = word.endTime ?? word.time
+                    guard word.time.isFinite, wordEnd > word.time,
+                          word.time >= end - 0.05,
+                          duration <= 0 || wordEnd <= duration + 10 else {
+                        valid = false
+                        break
+                    }
+                    end = wordEnd
+                }
+                if valid,
+                   normalized(line.words.map(\.text).joined()) == normalized(line.text) {
+                    timed += 1
+                }
+            }
+        }
+        let wordBonus = 24 * Double(timed) / Double(lines.count)
+        let translated = lines.filter { $0.translation?.isEmpty == false }.count
+        return wordBonus + 2 * Double(translated) / Double(lines.count)
+    }
+
+    /// Coda `LyricsMatching.score` (`LyricsMatching.swift:86-96`)
+    /// with the `.lyrics` recording policy
+    /// (`RecordingMatcher.swift:60-63,147-161`): found by the
+    /// track's own id scores 100+ and wins; a searched hit
+    /// must name the song, credit the artist, and sit within
+    /// the duration cap `min(12, max(3, duration * 0.04))` or
+    /// it is not this recording and its times are not this
+    /// song's times.
+    private static func lyricCandidateScore(
+        _ candidate: PluginLyricCandidate, for track: PlaylistTrack
+    ) -> Double? {
+        let duration = track.durationSeconds ?? 0
+        guard let quality = lyricQualityScore(candidate.lyrics, duration: duration)
+        else { return nil }
+        if candidate.matchedByID { return 100 + quality }
+        func normalized(_ text: String) -> String {
+            String(text.lowercased().unicodeScalars.filter {
+                CharacterSet.alphanumerics.contains($0)
+            })
+        }
+        let title = normalized(track.title)
+        let hitTitle = normalized(candidate.title)
+        guard !title.isEmpty, !hitTitle.isEmpty,
+              hitTitle == title || hitTitle.contains(title) || title.contains(hitTitle)
+        else { return nil }
+        var score = 40.0 + (hitTitle == title ? 4 : 0)
+        if candidate.duration > 0, duration > 0 {
+            let difference = abs(candidate.duration - duration)
+            guard difference <= min(12, max(3, duration * 0.04)) else { return nil }
+            score += max(0, 18 - difference * 2)
+        } else {
+            score -= 6
+        }
+        let artist = normalized(track.artist ?? "")
+        let hitArtist = normalized(candidate.artists)
+        if !artist.isEmpty, !hitArtist.isEmpty,
+           hitArtist.contains(artist) || artist.contains(hitArtist) {
+            score += 20
+        } else if !artist.isEmpty {
+            return nil
+        }
+        let album = normalized(track.album ?? "")
+        let hitAlbum = normalized(candidate.album)
+        if !album.isEmpty, !hitAlbum.isEmpty {
+            score += hitAlbum == album ? 20 : -10
+        }
+        return score + quality
+    }
+
+    /// Lyrics from platform plugins, Coda's automatic mode
+    /// (`AlternativeLyricsAPI.automatic`,
+    /// `AlternativeLyricsAPI.swift:173-204`): every provider
+    /// runs independently in parallel with a 12 s deadline,
+    /// arrival order does not affect ranking, and the best
+    /// scored candidate so far is reported through `onUpdate`
+    /// as providers land so the panel is not empty while the
+    /// rest answer. Jack 2026-12-24: 歌词时间全错乱 — the
+    /// LyricsFast race let the fastest provider win outright,
+    /// which is the opposite of Coda and landed same-title
+    /// different recordings with another song's times.
     @MainActor
     static func pluginLyrics(
-        for track: PlaylistTrack
+        for track: PlaylistTrack,
+        onUpdate: ((Lyrics) -> Void)? = nil
     ) async -> (lyrics: Lyrics, provider: String)? {
-        // Providers race in parallel (LyricsFast). Serially,
-        // every provider ahead of the answer cost a search plus
-        // a lyric call — each allowed its full 20 s plugin
-        // timeout — and a plain fallback still waited for every
-        // remaining provider in case one had real word timings,
-        // so lyrics could take a minute or never arrive. Now a
-        // real-word lyric wins the moment it lands; a plain one
-        // gives the others a short grace to beat it, then shows.
         let providers = lyricProviders(for: track)
         guard !providers.isEmpty else { return nil }
-        return await withTaskGroup(of: (String, Lyrics?).self) { group in
+        return await withTaskGroup(of: (Bool, PluginLyricCandidate?).self) { group in
             for provider in providers {
-                group.addTask { (provider, await pluginLyrics(provider: provider, for: track)) }
+                group.addTask { (false, await pluginCandidate(provider: provider, for: track)) }
             }
-            var fallback: (lyrics: Lyrics, provider: String)?
-            var graceArmed = false
-            for await (provider, found) in group {
-                // The empty provider is the grace timer.
-                if provider.isEmpty {
-                    if let fallback {
-                        group.cancelAll()
-                        return fallback
-                    }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(12))
+                return (true, nil)
+            }
+            var best: (candidate: PluginLyricCandidate, score: Double)?
+            var remaining = providers.count
+            for await (isDeadline, candidate) in group {
+                if isDeadline { break }
+                guard let candidate else {
+                    remaining -= 1
+                    if remaining <= 0 { break }
                     continue
                 }
-                guard let found else { continue }
-                if found.hasRealWordTimings {
-                    group.cancelAll()
-                    return (found, provider)
+                remaining -= 1
+                if let score = lyricCandidateScore(candidate, for: track),
+                   best == nil || score > best!.score {
+                    best = (candidate, score)
+                    onUpdate?(candidate.lyrics)
                 }
-                if fallback == nil {
-                    fallback = (found, provider)
-                    if !graceArmed {
-                        graceArmed = true
-                        group.addTask {
-                            try? await Task.sleep(for: .milliseconds(1200))
-                            return ("", nil)
-                        }
-                    }
-                }
+                if remaining <= 0 { break }
             }
-            return fallback
+            group.cancelAll()
+            return best.map { ($0.candidate.lyrics, $0.candidate.provider) }
         }
     }
 
@@ -370,16 +496,19 @@ final class LyricsStore: ObservableObject {
     /// without one (YouTube captions) returns lines whose
     /// `translation` is nil throughout.
     @MainActor
-    private static func pluginLyrics(
+    private static func pluginCandidate(
         provider: String, for track: PlaylistTrack
-    ) async -> Lyrics? {
+    ) async -> PluginLyricCandidate? {
         let manager = AlohaPluginManager.shared
         let keyword = [track.title, track.artist ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " ")
+        var matchedByID = false
         var song = track.catalogIDs?[.ext].flatMap { ext -> AlohaPluginSong? in
             let parts = ext.split(separator: "\u{1}", maxSplits: 1).map(String.init)
             guard parts.count == 2, parts[0] == provider else { return nil }
-            return AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1])
+            let own = AlohaPluginSongRegistry.shared.song(provider: parts[0], id: parts[1])
+            matchedByID = own != nil
+            return own
         }
         if song == nil {
             let found = (try? await manager.searchSongs(
@@ -404,7 +533,10 @@ final class LyricsStore: ObservableObject {
             lines = LyricParser.addingTranslation(lines, translation: translation)
         }
         let name = AlohaPluginSourceDirectory.names[provider] ?? provider
-        return Lyrics(lines: lines, sourceLabel: name, synced: synced)
+        return PluginLyricCandidate(
+            lyrics: Lyrics(lines: lines, sourceLabel: name, synced: synced),
+            provider: provider, title: song.title, artists: song.artists,
+            album: song.album, duration: song.duration, matchedByID: matchedByID)
     }
 
     /// Load the lyric for a track (no-op when it is already the
@@ -516,7 +648,9 @@ final class LyricsStore: ObservableObject {
                 let enriched = await Self.enrichingTranslation(current, for: track)
                 if enriched != current, stillCurrent() { lyrics = enriched }
             }
-        } else if stillCurrent(), let found = await Self.pluginLyrics(for: track) {
+        } else if stillCurrent(), let found = await Self.pluginLyrics(for: track, onUpdate: { interim in
+            if stillCurrent() { lyrics = interim; isLoading = false }
+        }) {
             guard stillCurrent() else { return }
             lyrics = found.lyrics
             isLoading = false
