@@ -37,7 +37,6 @@ struct LyricsPickerView: View {
     /// The theme's failure amber (no fixed orange).
     let amber: Color
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
     @State private var source = Source.platforms
     @State private var query = ""
     @State private var ttmlQuery = ""
@@ -219,14 +218,22 @@ struct LyricsPickerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        // The search bar sits on the theme canvas, not
-        // the system background (Jack 2026-12-24).
+        // No canvas of its own (Jack 2026-12-24): the
+        // page already paints the theme canvas + glow
+        // full-bleed (`settingsGlassPage`); painting
+        // `ThemeCanvas` again here squeezed the whole
+        // page gradient into this strip and stopped at
+        // the safe-area trailing edge — the solid
+        // yellow block. Frosted material + the cards'
+        // white veil instead: the page canvas shows
+        // through tinted, rows scrolling under blur
+        // out, and the backing runs under the Duo
+        // status column to the sheet edge like the
+        // canvas does.
         .background {
-            if let settings = store.settingsStore?.settings {
-                ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark)
-            } else {
-                Color(uiColor: .systemBackground)
-            }
+            Rectangle().fill(.ultraThinMaterial)
+                .overlay { SettingsGlassRowView(onGlow: true) }
+                .ignoresSafeArea(edges: .horizontal)
         }
     }
 
