@@ -494,7 +494,7 @@ final class LyricsStore: ObservableObject {
         if let ownSong,
            let candidate = await Self.pluginCandidate(
                provider: provider, song: ownSong, matchedByID: true, for: track),
-           lyricCandidateScore(candidate, for: track) != nil {
+           Self.lyricCandidateScore(candidate, for: track) != nil {
             return [candidate]
         }
         guard manager.canSearchSongs(provider: provider) else { return [] }
@@ -504,7 +504,7 @@ final class LyricsStore: ObservableObject {
         let found = (try? await manager.searchSongs(
             provider: provider, keyword: keyword, limit: 15)) ?? []
         let ranked = found.compactMap { song -> (AlohaPluginSong, Double)? in
-            lyricMetadataScore(
+            Self.lyricMetadataScore(
                 title: song.title, artists: song.artists, album: song.album,
                 duration: song.duration, for: track, instrumental: nil)
                 .map { (song, $0) }
@@ -514,7 +514,7 @@ final class LyricsStore: ObservableObject {
             if Task.isCancelled { break }
             if let candidate = await Self.pluginCandidate(
                 provider: provider, song: song, matchedByID: false, for: track),
-               lyricCandidateScore(candidate, for: track) != nil {
+               Self.lyricCandidateScore(candidate, for: track) != nil {
                 results.append(candidate)
             }
         }

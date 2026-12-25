@@ -383,13 +383,24 @@ public struct ResolvedSource: Sendable {
     /// shows "Lossy quality" for it. False when the preference
     /// did not ask for lossless, or the probe says lossless.
     public let degraded: Bool
+    /// Every candidate's outcome for THIS track (Yingxia
+    /// `MusicPlaybackSelection.attempts`, assigned to the
+    /// session on direct, prepared and handoff starts —
+    /// `MusicPlaybackSession.swift:832,869,880`). Carried on
+    /// the selection, not read back from the resolver: the
+    /// resolver's last attempts are overwritten by preparing
+    /// the NEXT song, so a prepared/handoff song showed the
+    /// Channels sheet empty or the wrong song's rows
+    /// (Jack 2026-12-24).
+    public let attempts: [ResolveAttempt]
 
-    public init(stream: ResolvedSourceStream, candidate: DownloadCandidate, probe: MusicProbeResult? = nil, untried: [MusicCandidate] = [], degraded: Bool = false) {
+    public init(stream: ResolvedSourceStream, candidate: DownloadCandidate, probe: MusicProbeResult? = nil, untried: [MusicCandidate] = [], degraded: Bool = false, attempts: [ResolveAttempt] = []) {
         self.stream = stream
         self.candidate = candidate
         self.probe = probe
         self.untried = untried
         self.degraded = degraded
+        self.attempts = attempts
     }
 }
 
@@ -1508,7 +1519,8 @@ public actor SourceResolver {
             candidate: found.candidate.downloadCandidate,
             probe: found.probe,
             untried: untried,
-            degraded: preference.wantsLossless && !found.probe.format.isLossless)
+            degraded: preference.wantsLossless && !found.probe.format.isLossless,
+            attempts: lastAttempts)
     }
 
     /// Re-resolve one candidate — the recovery refresh
@@ -1539,7 +1551,8 @@ public actor SourceResolver {
                 candidate: candidate.downloadCandidate,
                 probe: probe,
                 untried: [],
-                degraded: preference.wantsLossless && !probe.format.isLossless)
+                degraded: preference.wantsLossless && !probe.format.isLossless,
+                attempts: lastAttempts)
         case .failure(let error):
             recordAttempt(provider: candidate.provider, platform: candidate.platform, songID: candidate.songID,
                           outcome: .failed(error))

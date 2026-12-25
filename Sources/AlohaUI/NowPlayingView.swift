@@ -3796,7 +3796,9 @@ struct ChannelsSheet: View {
                             return false
                         }()
                         Button {
-                            player.chooseChannel(provider: attempt.provider)
+                            player.chooseChannel(provider: attempt.provider,
+                                                 platform: attempt.platform,
+                                                 songID: attempt.songID)
                             dismiss()
                         } label: {
                             HStack(spacing: 12) {
@@ -3830,6 +3832,7 @@ struct ChannelsSheet: View {
             .settingsGlassPage(store: player.themeSettingsStore)
             .navigationTitle(L.string("nowplaying.menu.channels"))
             .navigationBarTitleDisplayMode(.inline)
+            .task { await player.loadChannelAttemptsIfNeeded() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L.string("settings.done")) { dismiss() }

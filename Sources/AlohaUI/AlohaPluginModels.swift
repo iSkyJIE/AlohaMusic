@@ -300,6 +300,7 @@ enum AlohaPluginModels {
         var yrc = value["yrc"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         var translation = value["translation"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let romanization = value["romanization"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        var ttml = false
         if let main = value["main"], let text = main["text"]?.string, !text.isEmpty {
             let format = (main["format"]?.string ?? "lrc").lowercased()
             let encrypted = main["encrypted"]?.bool == true

@@ -2070,6 +2070,10 @@ public final class PlayerViewModel {
         currentProbe = nil
         currentResolvedStream = nil
         currentResolved = nil
+        // Yingxia clears attempts at load start
+        // (`MusicPlaybackSession.swift:817`); the sourced
+        // start below refills them from the selection.
+        channelAttempts = []
         currentDegraded = false
         qualityTask?.cancel()
         qualityTask = nil
@@ -2532,7 +2536,8 @@ public final class PlayerViewModel {
                 // { $0 != candidate }` does.
                 chosen = ResolvedSource(
                     stream: chosen.stream, candidate: chosen.candidate, probe: chosen.probe,
-                    untried: resolved.untried.filter { $0 != candidate }, degraded: chosen.degraded)
+                    untried: resolved.untried.filter { $0 != candidate }, degraded: chosen.degraded,
+                    attempts: chosen.attempts)
                 if isRefresh {
                     // The same channel, a fresh address: resume
                     // where it stopped, as Yingxia does for a
@@ -2581,7 +2586,8 @@ public final class PlayerViewModel {
         if let resolved = currentResolved {
             currentResolved = ResolvedSource(
                 stream: resolved.stream, candidate: candidate.downloadCandidate, probe: resolved.probe,
-                untried: resolved.untried, degraded: resolved.degraded)
+                untried: resolved.untried, degraded: resolved.degraded,
+                attempts: resolved.attempts)
         }
         await handleDeadItem(run: run)
     }
@@ -4078,6 +4084,7 @@ public final class PlayerViewModel {
         currentProbe = resolved.probe
         currentResolvedStream = stream
         currentResolved = resolved
+        if !resolved.attempts.isEmpty { channelAttempts = resolved.attempts }
         currentMountLabel = stream.upstream ?? resolved.candidate.provider
         currentDegraded = resolved.degraded
         trustedDuration = resolved.probe?.duration ?? track.durationSeconds
@@ -4140,7 +4147,40 @@ public final class PlayerViewModel {
     private func refreshChannelAttempts() async {
         let settings = settingsStore?.settings ?? PluginSettings()
         guard let resolver = resolver(for: settings) else { return }
-        channelAttempts = await resolver.lastResolveAttempts()
+        let attempts = await resolver.lastResolveAttempts()
+        // Preparing the next song overwrites the resolver's
+        // last attempts; never let another song's rows replace
+        // the playing song's.
+        if !channelAttempts.isEmpty, let track = currentTrack {
+            let ids = Set(track.allSongIDs.values)
+            let mine = currentResolved.map { [$0.candidate.songID] } ?? []
+            if !attempts.contains(where: { ids.contains($0.songID) || mine.contains($0.songID) }) {
+                return
+            }
+        }
+        channelAttempts = attempts
+    }
+
+    /// Channels sheet opened with no rows — the song is
+    /// playing from cache / a local file / YouTube direct, so
+    /// no channel was ever asked. Ask them now (the listener
+    /// opened the sheet to switch) and fill the rows; the
+    /// playing stream is untouched until a row is tapped.
+    func loadChannelAttemptsIfNeeded() async {
+        guard channelAttempts.isEmpty, let track = currentTrack,
+              !track.isOwn else { return }
+        do {
+            let resolved = try await resolveSourcedTrack(track)
+            guard currentTrack?.videoId == track.videoId else { return }
+            if !resolved.attempts.isEmpty {
+                channelAttempts = resolved.attempts
+            } else {
+                await refreshChannelAttempts()
+            }
+        } catch {
+            guard currentTrack?.videoId == track.videoId else { return }
+            await refreshChannelAttempts()
+        }
     }
 
     /// Play a channel the viewer picked, at the same second when
@@ -4171,8 +4211,13 @@ public final class PlayerViewModel {
         }
         dropPrepared()
         dropIncoming()
-        guard let resolved = currentResolved, currentProbe != nil,
-              let platform = platform ?? resolved.candidate.platform else {
+        // A cached/local copy has no currentResolved, but the
+        // Channels sheet's row carries its platform + songID:
+        // switching from the file to that channel is the
+        // sheet's whole job (Jack 2026-12-24: empty sheet, no
+        // function). Only a pick with neither a resolved
+        // stream nor a named platform fails.
+        guard let platform = platform ?? currentResolved?.candidate.platform else {
             // Coda switch failure keeps the playing stream
             // (PlayerService.swift:835-843,961): never
             // restart the song for a failed pick.
@@ -4184,7 +4229,8 @@ public final class PlayerViewModel {
         let preference = level?.preference ?? effectiveQualityPreference(settings)
         let candidate = MusicCandidate(
             route: MusicRoutes.Route(platform, provider),
-            songID: songID ?? track.allSongIDs[platform] ?? resolved.candidate.songID)
+            songID: songID ?? track.allSongIDs[platform]
+                ?? currentResolved?.candidate.songID ?? track.videoId)
         let at = currentTime
         let run = playGeneration
         changingQuality = true
@@ -4249,7 +4295,8 @@ public final class PlayerViewModel {
                 }
                 chosen = ResolvedSource(
                     stream: chosen.stream, candidate: chosen.candidate, probe: chosen.probe,
-                    untried: resolved.untried.filter { $0 != candidate }, degraded: chosen.degraded)
+                    untried: (self.currentResolved?.untried ?? []).filter { $0 != candidate }, degraded: chosen.degraded,
+                    attempts: chosen.attempts)
                 // Coda resumeAt: position, unconditional
                 // (PlayerService.swift:1045,1085).
                 let resumeAt: Double? = at > 1 ? at : nil
@@ -5314,7 +5361,7 @@ public final class PlayerViewModel {
                     currentResolved = ResolvedSource(
                         stream: stream, candidate: resolved.candidate,
                         probe: resolved.probe, untried: resolved.untried,
-                        degraded: resolved.degraded)
+                        degraded: resolved.degraded, attempts: resolved.attempts)
                 }
                 updateNowPlaying()
                 return
@@ -5371,6 +5418,20 @@ public final class PlayerViewModel {
         currentProbe = resolved.probe
         currentResolvedStream = stream
         currentResolved = resolved
+        // Merge the switch's outcomes into the sheet's rows:
+        // a refresh only re-asks one candidate, the other
+        // rows keep their outcomes.
+        for attempt in resolved.attempts {
+            if let index = channelAttempts.firstIndex(where: {
+                $0.provider == attempt.provider && $0.platform == attempt.platform
+                    && $0.songID == attempt.songID
+            }) {
+                channelAttempts[index].outcome = attempt.outcome
+            } else if channelAttempts.isEmpty {
+                channelAttempts = resolved.attempts
+                break
+            }
+        }
         currentDegraded = resolved.degraded
         resolvedChannelLabel = stream.upstream
         currentTime = seconds ?? 0
@@ -5973,6 +6034,7 @@ public final class PlayerViewModel {
             currentProbe = resolved.probe
             currentResolvedStream = resolved.stream
             currentResolved = resolved
+            if !resolved.attempts.isEmpty { channelAttempts = resolved.attempts }
             currentDegraded = resolved.degraded
             trustedDuration = resolved.probe?.duration ?? track.durationSeconds
         }
