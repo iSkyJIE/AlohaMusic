@@ -1,0 +1,29 @@
+name: Bootstrap batchCL
+on:
+  push:
+    branches: [dev]
+    paths: [".github/workflows/bootstrap-batchCL.yml"]
+permissions:
+  contents: write
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - name: Apply payload
+        run: |
+          set -e
+          rm -rf .bootstrap-tmp
+          mkdir .bootstrap-tmp
+          unzip -q batchCL-bootstrap.zip -d .bootstrap-tmp
+          if [ -d .bootstrap-tmp/payload ]; then cp -a .bootstrap-tmp/payload/. .; fi
+          if [ -f .bootstrap-tmp/delete.txt ]; then while IFS= read -r p || [ -n "$p" ]; do [ -n "$p" ] && rm -rf -- "$p"; done < .bootstrap-tmp/delete.txt; fi
+          if [ -f .bootstrap-tmp/apply.sh ]; then bash .bootstrap-tmp/apply.sh; fi
+          rm -rf .bootstrap-tmp batchCL-bootstrap.zip .github/workflows/bootstrap-batchCL.yml .github/workflows/apply-batchCL.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(batchCL): apply payload (browser upload)" || exit 0
+          git push origin HEAD:dev
