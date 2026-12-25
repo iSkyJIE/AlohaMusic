@@ -118,7 +118,7 @@ struct MusicPlaylistImportView: View {
             .padding(.horizontal, 16)
         }
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(L.string("music.import.title"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
@@ -882,7 +882,7 @@ struct MusicImportChoiceView: View {
             }
             .padding(.horizontal, 16)
         }
-        .navigationTitle(session.items.indices.contains(id) ? session.items[id].song.title : "")
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -8821,7 +8821,7 @@ struct AlohaSourcePickerSheet: View {
             // (PageFormStyle.swift:29-56); the grouped
             // form and every row are unchanged.
             .settingsGlassPage(store: player.themeSettingsStore)
-            .navigationTitle(L.string("coda.sourcePicker.title"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

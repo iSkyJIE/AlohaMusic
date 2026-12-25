@@ -226,7 +226,7 @@ struct LyricsAppearanceView: View {
         // the store is threaded in from every entry,
         // the player … menu included (Jack 2026-12-24).
         .settingsGlassPage(store: settingsStore)
-        .navigationTitle(L.string("lyrics.title"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }

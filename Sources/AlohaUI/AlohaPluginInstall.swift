@@ -256,7 +256,7 @@ struct AlohaPluginsView: View {
                 AlohaPluginDetailView(settingsStore: settingsStore, pluginID: pluginID, flow: flow)
             }
         }
-        .navigationTitle(L.string("plugin.page.title"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaFilePickerHost(fileImporter)
@@ -452,7 +452,7 @@ struct AlohaPluginApprovalView: View {
             }
             .settingsGlassPage(store: settingsStore, glow: true)
         .tint(settingsStore.settings.themeAccent)
-            .navigationTitle(isUpdate ? L.string("plugin.update.title") : L.string("plugin.install.section"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -565,7 +565,7 @@ struct AlohaPluginDetailView: View {
                 Text(L.string("plugin.uninstalled")).foregroundStyle(.secondary)
             }
         }
-        .navigationTitle(manager.plugin(pluginID)?.manifest.name.localized ?? L.string("plugin.page.title"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -777,7 +777,7 @@ struct AlohaPluginIndexesView: View {
         }
         .settingsGlassPage(store: settingsStore, glow: true)
         .tint(settingsStore.settings.themeAccent)
-        .navigationTitle(L.string("plugin.sources.title"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await manager.refreshIndexes() }

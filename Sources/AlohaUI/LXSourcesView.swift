@@ -156,7 +156,7 @@ struct AlohaLXSourcePage: View {
             .settingsGlassRows(store: settingsStore, glow: true)
         }
         .settingsGlassPage(store: settingsStore)
-        .navigationTitle(current.info.name)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(String(format: L.string("lx.removeConfirmQuestion"), current.info.name),
@@ -237,7 +237,7 @@ struct AlohaLXSourcesPageContent: View {
                         }
                         .settingsGlassPage(store: settingsStore)
                         .environment(\.editMode, .constant(.active))
-                        .navigationTitle(L.string("sources.playOrder.title"))
+                        .navigationTitle("")
                         .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                     } label: {
@@ -618,7 +618,7 @@ struct AlohaLXAddSheet: View {
                 }
             }
             .scrollContentBackground(.visible)
-            .navigationTitle(L.string("lx.addPageTitle"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

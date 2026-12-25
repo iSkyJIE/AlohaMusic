@@ -1666,7 +1666,7 @@ struct LyricsSheetView: View {
                     LyricsEmptyView(settings: player.themeSettings)
                 }
             }
-            .navigationTitle(player.currentTrack?.title ?? L.string("lyrics.title"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1975,7 +1975,7 @@ struct LyricsEditorView: View {
             // 2026-12-24): theme canvas + glow behind
             // the editor, theme accent tint.
             .settingsGlassPage(store: store.settingsStore)
-            .navigationTitle(L.string("lyrics.editorTitle"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

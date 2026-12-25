@@ -571,7 +571,12 @@ extension View {
     /// On iOS 26 the scroll-edge effect is hidden
     /// too: it paints its own material strip under
     /// the bar even with the toolbar background
-    /// hidden.
+    /// hidden. The title text itself is gone too
+    /// (Jack 2026-12-25, build 576: remove the top
+    /// title entirely, not only its background) —
+    /// every page sets an empty navigation title,
+    /// so only the back button and toolbar items
+    /// remain in the bar.
     @ViewBuilder
     func alohaHiddenNavigationBarBackground() -> some View {
         if #available(iOS 26.0, *) {
@@ -687,7 +692,7 @@ struct ColorThemeSettingsView: View {
         // including Classic — switching theme here recolours the
         // page live through the settings environment.
         .settingsGlassPage(store: settingsStore)
-        .navigationTitle(L.string("Color Theme"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }

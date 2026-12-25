@@ -412,7 +412,7 @@ struct NowPlayingView: View {
                 NavigationStack {
                     MusicSoundForm(accent: player.themeAccent, amber: player.themeAmber,
                                    settingsStore: viewModel.settingsStore)
-                        .navigationTitle(L.string("sound.title"))
+                        .navigationTitle("")
                         .alohaHiddenNavigationBarBackground()
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
@@ -2343,7 +2343,7 @@ struct SongInfoSheet: View {
             // 2026-12-24): theme canvas + glow under the
             // Yingxia layout, as the settings pages.
             .settingsGlassPage(store: player.themeSettingsStore)
-            .navigationTitle(L.string("nowplaying.menu.songInfo"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -3865,7 +3865,7 @@ struct ChannelsSheet: View {
             // Whole page in the colour theme (Jack
             // 2026-12-24), as SongInfoSheet above.
             .settingsGlassPage(store: player.themeSettingsStore)
-            .navigationTitle(L.string("nowplaying.menu.channels"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .task { await player.loadChannelAttemptsIfNeeded() }

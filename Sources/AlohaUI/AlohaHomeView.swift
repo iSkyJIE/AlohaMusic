@@ -1403,7 +1403,7 @@ private struct AlohaOwnServersView: View {
         }
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .alohaPlayerInset(player: viewModel.player)
-        .navigationTitle(L.string("music.platform.server"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -1500,7 +1500,7 @@ private struct AlohaPluginNavigationPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         .alohaPlayerInset(player: viewModel.player)
-        .navigationTitle(L.string("nav.more"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -2287,7 +2287,7 @@ struct AlohaHomeView: View {
                 }
             }
             #endif
-            .navigationTitle(L.string("plugin.title"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             // The search field floats as a glass capsule under
             // the navigation bar while the page scrolls (Yingxia
@@ -3719,7 +3719,7 @@ struct MyPlaylistsView: View {
                         platformPlaylists[index - viewModel.playlists.count]
                 }
             })
-        .navigationTitle(L.string("home.myPlaylists"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player, contentGap: 16)
@@ -4112,7 +4112,7 @@ struct HistoryAllView: View {
         // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1214):
         // the page is titled "Recently Played", the same as the home
         // section — not "全部最近播放".
-        .navigationTitle(L.string("history.title"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPhoneCoverFlow(
@@ -4990,7 +4990,7 @@ struct TrackListView: View {
         }
         .modifier(AlohaDetailArtworkBackground(
             artworkURL: currentPlaylist.tracks.first?.coverURL, enabled: immersive))
-        .navigationTitle(AlohaContentText.display(currentPlaylist.displayTitle))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.

@@ -75,7 +75,7 @@ struct MusicLocalView: View {
             .frame(maxWidth: .infinity)
         }
         .musicOwnSearch(text: $query, prompt: L.string("own.searchLocal"))
-        .navigationTitle(Self.title)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -315,7 +315,7 @@ struct MusicLocalArtistView: View {
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity)
         }
-        .navigationTitle(title)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)

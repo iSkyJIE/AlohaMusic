@@ -314,7 +314,7 @@ struct AlohaDownloadedView: View {
                 downloadsStore.localArtworkURL(for: $0)
                     ?? $0.coverURLString.flatMap(URL.init(string:))
             }, enabled: true))
-        .navigationTitle(L.string("storage.downloaded"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1003,7 +1003,7 @@ struct MusicDownloadsView: View {
         // the canvas to the whole page.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: player.themeSettings) }
-        .navigationTitle(L.string("downloads.title"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // 沉浸 landscape Cover Flow: Coda's 已下载 is a
@@ -1492,7 +1492,7 @@ private struct MusicDownloadedCollectionView: View {
                 if !immersive { ThemeBackdrop(settings: player.themeSettings) }
             }
             .modifier(AlohaDetailArtworkBackground(artworkURL: collection.artworkURL, enabled: immersive))
-            .navigationTitle(collection.title)
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             // Same Coda page with a collection
@@ -2190,7 +2190,7 @@ struct AlohaDownloadSourcePicker: View {
             }
             .modifier(AlohaCodaPageFormStyle())
             .tint(player.themeAccent)
-            .navigationTitle(L.string("coda.downloadPicker.title"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

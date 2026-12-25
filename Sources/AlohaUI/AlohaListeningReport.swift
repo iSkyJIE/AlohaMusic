@@ -1213,7 +1213,7 @@ struct AlohaReportShareSheet: View {
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { ThemeBackdrop(settings: settings) }
             .tint(accent)
-            .navigationTitle(L.string("report.share")).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .alohaHiddenNavigationBarBackground()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

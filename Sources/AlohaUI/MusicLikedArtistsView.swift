@@ -177,7 +177,7 @@ struct MusicLikedArtistsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(Self.title)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // Yingxia `musicPlayerInset`: this page carries its own

@@ -1042,9 +1042,9 @@ struct AlohaPodcastsView: View {
             artworkURL: store.shows.first?.artworkURLString.flatMap(URL.init(string:)),
             enabled: immersive))
         .tint(accent)
-        .navigationTitle(L.string("podcast.title"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         // Yingxia PodcastsView.swift:141 catalogSearchable
         // (App/GlassKit.swift:11-25: drawer always shown,
         // prompt「搜索播客，或粘贴订阅源链接」) — the plain
@@ -1744,7 +1744,7 @@ private struct PodcastNotesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             }
-            .navigationTitle(L.string("podcast.episodeNotes"))
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1799,9 +1799,9 @@ private struct PodcastAllNewView: View {
         .modifier(AlohaDetailArtworkBackground(
             artworkURL: fresh.first?.show.artworkURLString.flatMap(URL.init(string:)),
             enabled: immersive))
-        .navigationTitle(L.string("podcast.newEpisodes"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
         .refreshable { await store.refreshAll() }
     }
@@ -1925,7 +1925,7 @@ struct PodcastShowView: View {
             artworkURL: show.artworkURLString.flatMap(URL.init(string:)),
             enabled: immersive))
         .tint(accent)
-        .navigationTitle(immersive || titleInView ? "" : show.title)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)

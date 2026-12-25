@@ -177,7 +177,7 @@ struct MusicArtistView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(AlohaDetailArtworkBackground(artworkURL: photoURL, enabled: true))
         .tint(accent)
-        .navigationTitle(name)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -744,7 +744,7 @@ struct MusicArtistView: View {
         // #255), so they now sit on each row / ForEach.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(name)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
@@ -1169,7 +1169,7 @@ struct AlohaHostArtistSongsPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(L.string("coda.artist.hotSongs"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -1204,7 +1204,7 @@ struct AlohaHostArtistAlbumsPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(title)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -1238,7 +1238,7 @@ struct AlohaHostArtistAppleAlbumsPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle(title)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)

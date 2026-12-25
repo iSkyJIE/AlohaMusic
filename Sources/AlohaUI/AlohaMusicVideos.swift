@@ -120,7 +120,7 @@ struct AlohaMusicVideosView: View {
         .modifier(AlohaDetailArtworkBackground(
             artworkURL: tracks.first?.coverURL, enabled: immersive))
         .tint(accent)
-        .navigationTitle(L.string("home.library.mv"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)

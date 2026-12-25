@@ -200,7 +200,7 @@ struct MusicServerView: View {
         .onChange(of: model.section) { _, _ in picker.end() }
         .musicPickerBar(picker, tracks: shownSongs, viewModel: viewModel, player: viewModel.player)
         .navigationDestination(item: $artistPage) { $0.page }
-        .navigationTitle(title)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)
@@ -430,7 +430,7 @@ struct MusicServerArtistView: View {
             .frame(maxWidth: 1240)
             .frame(maxWidth: .infinity)
         }
-        .navigationTitle(name)
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .alohaPlayerInset(player: viewModel.player)

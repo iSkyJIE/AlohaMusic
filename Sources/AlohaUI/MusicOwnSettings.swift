@@ -207,7 +207,7 @@ struct MusicServerEditor: View {
             // (1.0.118) Glass cards on the theme canvas (theme
             // arrives in the environment from Settings).
             .settingsGlassPage(store: settingsStore)
-            .navigationTitle(draft.editing == nil ? L.string("own.addServerTitle") : draft.editing?.displayName ?? "")
+            .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

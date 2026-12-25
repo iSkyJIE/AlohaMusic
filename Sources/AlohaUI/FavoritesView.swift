@@ -367,7 +367,7 @@ struct LikedSongsView: View {
             // to the library root (Jack 2026-12-16).
             isDetail: true, isSongList: true, allowsEmpty: true,
             onPlay: { playFiltered(from: $0) })
-        .navigationTitle(L.string("home.likedSongs"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
@@ -858,7 +858,7 @@ struct LikedCollectionsView: View {
             isDetail: true, allowsEmpty: true,
             onPlay: { openCoverFlow(at: $0) },
             onOpen: { openCoverFlow(at: $0) })
-        .navigationTitle(L.string("home.likedCollections"))
+        .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
