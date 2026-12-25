@@ -1,0 +1,37 @@
+name: Bootstrap
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: ['**/batchCN-bootstrap.zip', 'batchCN-bootstrap.zip']
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - run: |
+          set -eux
+          ZIP="$(find . -name 'batchCN-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          test -n "$ZIP"
+          unzip -l "$ZIP"
+          unzip -o "$ZIP" -x '.github/*'
+          rm -f "$ZIP"
+          echo "2c37a8e5885ae2c8c924c13418a025abb3ad2dd8e6a233fc44547f1d680262f8  Sources/AlohaUI/LyricsView.swift" | sha256sum -c -
+          git config user.name iSkyJIE
+          git config user.email xpcity@msn.com
+          git add -A -- . ':!.github'
+          git diff --cached --stat
+          if git diff --cached --quiet; then
+            echo "payload already landed, nothing to commit"
+            exit 0
+          fi
+          git commit -m "FixBootstrap"
+          for i in 1 2 3; do
+            git push origin dev && exit 0
+            git pull --rebase origin dev
+          done
+          git push origin dev
