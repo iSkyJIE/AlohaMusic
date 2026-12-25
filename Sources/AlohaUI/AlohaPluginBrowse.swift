@@ -3066,6 +3066,12 @@ struct AlohaHostSongMenu: View {
 /// A tile with no action behind it is omitted, never dead:
 /// signed-out / unsupported platforms get no 添加到资料库,
 /// providers with no known share URL get no 分享.
+/// MainActor, as the song-menu spec builders are by
+/// living in Views: every spec reads the @MainActor
+/// viewModel / platform (settings, browseDestination,
+/// isSignedIn, descriptor) and its handler closures
+/// mutate them. Nonisolated, this was Build 583 red.
+@MainActor
 enum AlohaCollectionCardMenu {
     static func playlistSpec(
         _ playlist: AlohaPluginPlaylist, platform: AlohaScriptPlatform,
@@ -3351,6 +3357,7 @@ extension AlohaExploreAlbumHit {
     /// Card menu for plugin album hits; host/Apple hits
     /// keep their plain tap (no plugin actions behind
     /// them), so no spec and no overlay.
+    @MainActor
     func cardMenuSpec(viewModel: AlohaViewModel) -> AlohaSongMenuSpec? {
         guard case .plugin(let hit) = self else { return nil }
         return AlohaCollectionCardMenu.albumSpec(
@@ -3360,6 +3367,7 @@ extension AlohaExploreAlbumHit {
 }
 
 extension AlohaExplorePlaylistHit {
+    @MainActor
     func cardMenuSpec(viewModel: AlohaViewModel) -> AlohaSongMenuSpec? {
         guard case .plugin(let hit) = self else { return nil }
         return AlohaCollectionCardMenu.playlistSpec(
