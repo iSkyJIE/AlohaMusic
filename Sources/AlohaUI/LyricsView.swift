@@ -439,7 +439,7 @@ final class LyricsStore: ObservableObject {
     @MainActor
     static func pluginLyrics(
         for track: PlaylistTrack,
-        onUpdate: ((Lyrics) -> Void)? = nil
+        onUpdate: (@MainActor (Lyrics) -> Void)? = nil
     ) async -> (lyrics: Lyrics, provider: String)? {
         let providers = lyricProviders(for: track)
         guard !providers.isEmpty else { return nil }
@@ -648,15 +648,19 @@ final class LyricsStore: ObservableObject {
                 let enriched = await Self.enrichingTranslation(current, for: track)
                 if enriched != current, stillCurrent() { lyrics = enriched }
             }
-        } else if stillCurrent(), let found = await Self.pluginLyrics(for: track, onUpdate: { interim in
-            if stillCurrent() { lyrics = interim; isLoading = false }
-        }) {
-            guard stillCurrent() else { return }
-            lyrics = found.lyrics
-            isLoading = false
-            let enriched = await Self.enrichingTranslation(
-                found.lyrics, for: track, excluding: [found.provider])
-            if enriched != found.lyrics, stillCurrent() { lyrics = enriched }
+        } else if stillCurrent() {
+            let found = await Self.pluginLyrics(for: track, onUpdate: { [weak self] interim in
+                guard let self, self.loadedTrackKey == key else { return }
+                self.lyrics = interim
+                self.isLoading = false
+            })
+            if let found, stillCurrent() {
+                lyrics = found.lyrics
+                isLoading = false
+                let enriched = await Self.enrichingTranslation(
+                    found.lyrics, for: track, excluding: [found.provider])
+                if enriched != found.lyrics, stillCurrent() { lyrics = enriched }
+            }
         }
         if stillCurrent() { isLoading = false }
     }
