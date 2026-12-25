@@ -7162,9 +7162,19 @@ struct AlohaPluginArtistView: View {
             error = nil
             AlohaPluginSongRegistry.shared.remember(songs)
             albums = (try? await platform.artistAlbums(detail ?? artist, limit: 60)) ?? []
-            // ArtistDetailView.swift:189-195: similar only
-            // when signed in and the platform supports it.
-            if platform.isSignedIn, platform.descriptor.supports("similarArtists") {
+            // 相似歌手 shelf (ArtistDetailView.swift:111-124,
+            // load :189-195): Coda gates on logged-in +
+            // supports(.similarArtists) because its artist
+            // page is the signed-in platform's own. Aloha's
+            // page can resolve onto a guest browsing
+            // platform (resolveCodaArtist), where the
+            // sign-in gate hid the whole shelf Jack saw in
+            // Coda (2026-12-24) even when the plugin answers
+            // similar artists without a session. Ask
+            // whenever the platform supports it; a plugin
+            // that needs login returns empty and the shelf
+            // stays out, as Coda's empty shelf does (:111).
+            if platform.descriptor.supports("similarArtists") {
                 similar = (try? await platform.similarArtists(detail ?? artist)) ?? []
             } else {
                 similar = []

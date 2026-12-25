@@ -54,6 +54,13 @@ struct MusicArtistView: View {
     @State private var pluginArtist: AlohaPluginArtist?
     @State private var pluginPlatform: AlohaScriptPlatform?
     @State private var codaResolutionTried = false
+    /// 相似歌手 on the host fallback page
+    /// (ArtistDetailView.swift:111-124): fetched from a
+    /// browsing platform that supports getSimilarArtists
+    /// when no platform artist page resolved, so the
+    /// shelf Jack saw in Coda is not missing here.
+    @State private var similarArtists: [AlohaPluginArtist] = []
+    @State private var similarPlatform: AlohaScriptPlatform?
 
     init(name: String, artist: MusicArtist? = nil, viewModel: AlohaViewModel) {
         self.name = name
@@ -93,8 +100,8 @@ struct MusicArtistView: View {
     // (:92-105, :258-268), loading skeleton (:52-65) and
     // error + retry (:66-76). Host gaps, no fake items:
     // no EP 与单曲 split (host album search carries no
-    // release type), no 相似歌手 (no host similar-artist
-    // catalog) on this host fallback — a resolved
+    // release type); 相似歌手 comes from a browsing
+    // platform's getSimilarArtists (below) — a resolved
     // platform artist takes AlohaPluginArtistView whole
     // (EP 与单曲 / 相似歌手 / 切换平台 included) —
     // Apple albums keep their own shelf below
@@ -238,6 +245,7 @@ struct MusicArtistView: View {
             if !songs.isEmpty { hotSongsSection }
             if !albums.isEmpty { albumsSection }
             if !appleAlbums.isEmpty { appleAlbumsSection }
+            similarArtistsSection
             if loaded, songs.isEmpty, albums.isEmpty, appleAlbums.isEmpty {
                 Text(L.string("coda.noContentShort"))
                     .foregroundStyle(.secondary)
@@ -377,6 +385,71 @@ struct MusicArtistView: View {
                 .padding(.horizontal, 20)
             }
             .scrollClipDisabled()
+        }
+    }
+
+    /// 相似歌手 (ArtistDetailView.swift:111-124): header
+    /// with chevron to the section page, then the artist
+    /// card shelf — cover 80 phone / 100 regular, radius
+    /// 12, name headline one line, spacing 8, shelf
+    /// spacing 16, inset 20 (ProfileDetailLayout.swift:
+    /// 74-94, as AlohaPluginBrowse's shelf). Only when a
+    /// platform returned artists; empty takes no height.
+    @ViewBuilder
+    private var similarArtistsSection: some View {
+        if !similarArtists.isEmpty, let similarPlatform {
+            let side: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 80 : 100
+            VStack(alignment: .leading, spacing: 16) {
+                sectionHeader(L.string("coda.artist.similarArtists")) {
+                    AlohaPluginArtistSectionPage(
+                        title: L.string("coda.artist.similarArtists"),
+                        artists: similarArtists, platform: similarPlatform,
+                        viewModel: viewModel)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 16) {
+                        ForEach(similarArtists) { similar in
+                            NavigationLink {
+                                AlohaPluginArtistView(
+                                    artist: similar, platform: similarPlatform,
+                                    viewModel: viewModel)
+                            } label: {
+                                VStack(spacing: 8) {
+                                    Group {
+                                        if let cover = similar.coverURL {
+                                            CachedCoverImage(url: cover) { image in
+                                                image.resizable().scaledToFill()
+                                            } placeholder: {
+                                                accent.opacity(0.16)
+                                            }
+                                        } else {
+                                            ZStack {
+                                                accent.opacity(0.16)
+                                                Image(systemName: "music.note")
+                                                    .font(.system(size: 20, weight: .medium))
+                                                    .foregroundStyle(.quaternary)
+                                            }
+                                        }
+                                    }
+                                    .frame(width: side, height: side)
+                                    .clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                                style: .continuous))
+                                    Text(AlohaContentText.display(similar.name))
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: side)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollClipDisabled()
+            }
         }
     }
 
@@ -707,6 +780,9 @@ struct MusicArtistView: View {
             }
             isLoading = false
         }
+        if immersive, pluginArtist == nil, similarArtists.isEmpty {
+            await loadSimilarArtists()
+        }
         if !immersive, pluginArtist != nil, songs.isEmpty,
            albums.isEmpty, appleAlbums.isEmpty {
             loaded = false
@@ -788,6 +864,48 @@ struct MusicArtistView: View {
         if let photoURL {
             await viewModel.setArtistArtwork(photoURL, forArtist: name)
         }
+    }
+
+    /// 相似歌手 for the host fallback page: browsing
+    /// platforms that support getSimilarArtists
+    /// (ArtistDetailView.swift:189-195 capability), exact
+    /// name/alias match as resolveCodaArtist, signed-in
+    /// platforms first (Coda's logged-in gate), earliest
+    /// non-empty answer wins. No sign-in requirement: a
+    /// plugin that needs login returns empty.
+    private func loadSimilarArtists() async {
+        let platforms = AlohaPluginManager.shared.browsingPlatforms.filter {
+            !$0.provider.hasPrefix("aloha-")
+                && $0.has("search@1", "searchArtists")
+                && $0.descriptor.supports("similarArtists")
+        }.sorted { $0.isSignedIn && !$1.isSignedIn }
+        let wanted = MusicMatching.normalize(name)
+        guard !platforms.isEmpty, !wanted.isEmpty else { return }
+        let query = name
+        let answers = await withTaskGroup(
+            of: (Int, [AlohaPluginArtist]).self
+        ) { group in
+            for (index, platform) in platforms.enumerated() {
+                group.addTask { @MainActor in
+                    let found = (try? await platform.searchArtists(
+                        keyword: query, limit: 20)) ?? []
+                    guard let match = found.first(where: {
+                        MusicMatching.normalize($0.name) == wanted
+                            || $0.alias.contains {
+                                MusicMatching.normalize($0) == wanted
+                            }
+                    }) else { return (index, []) }
+                    let similar = (try? await platform.similarArtists(match)) ?? []
+                    return (index, similar)
+                }
+            }
+            var collected: [(Int, [AlohaPluginArtist])] = []
+            for await result in group { collected.append(result) }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+        guard let hit = answers.first(where: { !$0.1.isEmpty }) else { return }
+        similarArtists = hit.1
+        similarPlatform = platforms[hit.0]
     }
 
     /// Resolve the name onto one browsing platform's
