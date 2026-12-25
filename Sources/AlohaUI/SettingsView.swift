@@ -361,7 +361,7 @@ private struct SettingsGlassPageContent<Content: View>: View {
             // grey darkened, no longer near-white).
             .tint(theme.themePalette.accent)
             .background {
-                ThemeCanvas(palette: theme.themePalette, dark: scheme == .dark)
+                ThemeCanvas(palette: theme.themePalette, dark: scheme == .dark, festival: theme.theme.festival)
                     .ignoresSafeArea()
                 if glow { SettingsGlowView(settings: theme) }
             }
@@ -4178,7 +4178,7 @@ struct AlohaDiagnosticsView: View {
         .frame(maxWidth: 1240).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
         .navigationTitle(L.string("settings.diagnostics.title"))
@@ -5188,7 +5188,7 @@ struct AlohaTabBarEditorPage: View {
         }
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
         .navigationTitle(L.string("settings.appearance.editTabBar"))
@@ -5335,7 +5335,7 @@ private struct AlohaTabIconsSheet: View {
             .scrollContentBackground(.hidden)
             .background {
                 ThemeCanvas(palette: settingsStore.settings.themePalette,
-                            dark: colorScheme == .dark).ignoresSafeArea()
+                            dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
                 SettingsGlowView(settings: settingsStore.settings)
             }
             .navigationTitle(L.string("Tab Icons"))
@@ -5400,7 +5400,7 @@ private struct AlohaTabIconPicker: View {
         }
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
         .navigationTitle(section.title)
@@ -5890,7 +5890,7 @@ struct AlohaSourcesAccountsView: View {
         .scrollDismissesKeyboard(.interactively)
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
         .tint(accent)
@@ -6280,7 +6280,7 @@ struct AlohaSourcesAccountsView: View {
         .scrollDismissesKeyboard(.interactively)
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
         .tint(accent)
@@ -7459,7 +7459,7 @@ struct AlohaAddSourceSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .background {
                 ThemeCanvas(palette: settingsStore.settings.themePalette,
-                            dark: colorScheme == .dark).ignoresSafeArea()
+                            dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             }
             .navigationTitle(L.string("sources.add"))
             .navigationBarTitleDisplayMode(.inline)

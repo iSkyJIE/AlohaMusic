@@ -41,10 +41,11 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
     // strip) and four colours for icons.
     case sunshineBeach = "SunshineBeach", watermelon = "Watermelon", tropical = "Tropical", sunsetSky = "SunsetSky"
     case mintLemonade = "MintLemonade", peachSoda = "PeachSoda", neonNight = "NeonNight", aurora = "Aurora"
-    // Holidays: mixed themes with decorations of their own in Yingxia (FestivalOrnaments), worn by
-    // themselves while the holiday lasts there, and there to pick any time
-    // (App/ColorThemes.swift:44-48). Aloha syncs the three palettes; the festival
-    // decorations/auto-wear system is not ported yet.
+    // Holidays: mixed themes with decorations of their own (FestivalOrnaments), worn by themselves while the holiday
+    // lasts in Yingxia (Festivals), and there to pick any time (App/ColorThemes.swift:24-26).
+    // Aloha ports the palettes and the background ornaments (Jack 2026-12-24: the Christmas
+    // theme in Yingxia has snowflakes over the background, ours had none); the auto-wear
+    // system and the launch celebration fall are not ported.
     case christmas = "Christmas", newYear = "NewYear", springFestival = "SpringFestival"
     case custom = "Custom"
 
@@ -87,6 +88,33 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
     /// renders a tile for every theme including Custom, so this must never be nil (1.0.34: tapping
     /// Settings › Color Theme crashed here on the Custom tile's force unwrap).
     var palette: ThemePalette { self == .custom ? ThemePalette.custom([:]) : ThemePalette.all[self]! }
+
+    /// The holiday whose decorations the theme draws over page backgrounds; nil for the everyday themes
+    /// (Yingxia App/ColorThemes.swift:71-79, where the style is `FestivalFeed.Style`,
+    /// Sources/TVCore/FestivalFeed.swift:66-67).
+    var festival: FestivalStyle? {
+        switch self {
+        case .christmas: .christmas
+        case .newYear: .newYear
+        case .springFestival: .springFestival
+        default: nil
+        }
+    }
+}
+
+/// A holiday theme's ornament style (Yingxia `FestivalFeed.Style`,
+/// Sources/TVCore/FestivalFeed.swift:66-67; raw values verbatim, they seed the scatter).
+enum FestivalStyle: String, Sendable {
+    case christmas, newYear, springFestival
+
+    /// The theme wearing this style (Yingxia `ColorTheme.init(_:)`, App/ColorThemes.swift:81-88).
+    var theme: ColorTheme {
+        switch self {
+        case .christmas: .christmas
+        case .newYear: .newYear
+        case .springFestival: .springFestival
+        }
+    }
 }
 
 /// One theme's colours, light and dark (Yingxia `ThemePalette`,
@@ -660,13 +688,122 @@ struct ColorThemeSettingsView: View {
 struct ThemeCanvas: View {
     let palette: ThemePalette
     let dark: Bool
+    /// A holiday theme's ornaments over the canvas (Yingxia `Backdrop`, App/GlassKit.swift:743-750:
+    /// the canvas with `FestivalOrnaments` overlaid when the theme has a festival). Nil — the
+    /// picker swatches, which Yingxia draws plain (`ColorThemeSwatch`, App/ColorThemes.swift:644) —
+    /// draws the canvas alone. In Yingxia a feed can turn a worn holiday's ornaments off
+    /// (`Festivals.drawsOrnaments`, App/Festivals.swift:117-120); Aloha has no festival feed and
+    /// the theme is the one the user picked, which Yingxia always draws (`guard ... else { return true }`).
+    var festival: FestivalStyle? = nil
     var body: some View {
-        if let regions = palette.regions {
-            LinearGradient(colors: dark ? regions.canvasDark : regions.canvasLight, startPoint: .topLeading, endPoint: .bottomTrailing)
-        } else {
-            dark ? palette.backdropDark : palette.backdropLight
+        Group {
+            if let regions = palette.regions {
+                LinearGradient(colors: dark ? regions.canvasDark : regions.canvasLight, startPoint: .topLeading, endPoint: .bottomTrailing)
+            } else {
+                dark ? palette.backdropDark : palette.backdropLight
+            }
+        }
+        .overlay {
+            if let festival {
+                FestivalOrnaments(style: festival, dark: dark)
+            }
         }
     }
+}
+
+/// A holiday theme's ornaments over a page background: a glow or two and scattered flakes, sparkles or diamonds,
+/// faint enough to read over. Still; the same picture each time for a given size.
+/// (Yingxia `FestivalOrnaments`, App/FestivalDecor.swift:8-78, verbatim; only the style type is
+/// Aloha's `FestivalStyle` for `FestivalFeed.Style` and `ColorTheme(style)` is `style.theme`.)
+struct FestivalOrnaments: View {
+    let style: FestivalStyle
+    let dark: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            var random = SeededRandom(seed: style.rawValue.stableHash)
+            let palette = style.theme.palette
+            let decor = palette.regions?.decorDark ?? ThemeRegions.standardDecor
+            // Glows: soft light pooled in two corners.
+            for glow in glows(decor) {
+                let center = CGPoint(x: glow.x * size.width, y: glow.y * size.height)
+                let radius = max(size.width, size.height) * glow.radius
+                context.fill(Path(CGRect(origin: .zero, size: size)),
+                             with: .radialGradient(Gradient(colors: [glow.color.opacity(dark ? 0.26 : 0.14), .clear]),
+                                                   center: center, startRadius: 0, endRadius: radius))
+            }
+            let ink = ink(decor)
+            let symbols = ink.map { color -> GraphicsContext.ResolvedImage in
+                var image = context.resolve(Image(systemName: style == .christmas ? "snowflake" : "sparkle"))
+                image.shading = .color(color)
+                return image
+            }
+            let count = min(80, max(14, Int(size.width * size.height / 16_000)))
+            for _ in 0..<count {
+                let point = CGPoint(x: random.unit() * size.width, y: random.unit() * size.height)
+                let tone = Int(random.unit() * Double(ink.count)) % ink.count
+                context.opacity = (dark ? 0.08 : 0.14) + random.unit() * (dark ? 0.2 : 0.22)
+                switch random.unit() {
+                case ..<0.3:
+                    let side = 9 + random.unit() * 16
+                    context.draw(symbols[tone], in: CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side))
+                case ..<0.45 where style == .springFestival:
+                    // A diamond, as a 福 card hangs.
+                    let side = 5 + random.unit() * 7
+                    var diamond = context
+                    diamond.translateBy(x: point.x, y: point.y)
+                    diamond.rotate(by: .degrees(45))
+                    diamond.fill(Path(CGRect(x: -side / 2, y: -side / 2, width: side, height: side)), with: .color(ink[tone]))
+                default:
+                    let radius = 1.2 + random.unit() * 2.4
+                    context.fill(Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)),
+                                 with: .color(ink[tone]))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func glows(_ decor: [Color]) -> [(x: Double, y: Double, radius: Double, color: Color)] {
+        switch style {
+        case .christmas: [(1, 0, 0.55, decor[0]), (0, 1, 0.5, decor[2])]
+        case .newYear: [(0.5, 0, 0.6, decor[0]), (1, 1, 0.5, decor[2])]
+        case .springFestival: [(1, 0, 0.55, decor[1]), (0, 1, 0.5, decor[2])]
+        }
+    }
+
+    /// The ornaments' colours: snow is white on dark pages and a winter blue on light ones; the others take the
+    /// theme's golds and reds.
+    private func ink(_ decor: [Color]) -> [Color] {
+        switch style {
+        case .christmas: dark ? [.white, Color(red: 0.86, green: 0.94, blue: 1)] : [Color(red: 0.45, green: 0.62, blue: 0.80), decor[0]]
+        case .newYear: [decor[0], decor[1], decor[3]]
+        case .springFestival: [decor[1], decor[0]]
+        }
+    }
+}
+
+/// A repeatable sequence (SplitMix64), so the ornaments land in the same places every time a page draws.
+/// (Yingxia App/FestivalDecor.swift:211-229, verbatim.)
+struct SeededRandom {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    /// A number in 0..<1.
+    mutating func unit() -> Double {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        z ^= z >> 31
+        return Double(z >> 11) / Double(1 << 53)
+    }
+}
+
+private extension String {
+    /// The same number on every launch, unlike `hashValue`.
+    var stableHash: UInt64 { unicodeScalars.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1.value) } }
 }
 
 /// The theme canvas behind one page (Yingxia `Backdrop` /
@@ -683,7 +820,7 @@ struct ThemeBackdrop: View {
     let settings: PluginSettings
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark)
+        ThemeCanvas(palette: settings.themePalette, dark: scheme == .dark, festival: settings.theme.festival)
             .ignoresSafeArea()
     }
 }

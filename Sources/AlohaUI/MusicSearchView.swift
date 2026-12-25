@@ -2454,6 +2454,11 @@ struct MusicTrackRow: View {
     /// picking the menu stays shut, as Yingxia's iOS picking
     /// branch is empty (`:638-642`).
     var menuContent: AnyView? = nil
+    /// Apple preview-card menu spec (Jack 2026-12-24):
+    /// when set (沉浸 Coda rows), the long press is the
+    /// UIKit preview menu instead of `.contextMenu`;
+    /// nil keeps Yingxia's menuContent untouched.
+    var songMenuSpec: AlohaSongMenuSpec? = nil
     /// 沉浸 album/playlist detail row (Jack 2026-12-16:
     /// 沉浸都用 Coda 元素): Coda TrackList detail panel
     /// row (TrackList.swift:184-274) — cover 48 r6 (never
@@ -2483,6 +2488,7 @@ struct MusicTrackRow: View {
          downloadedMark: Bool = false, localCoverURL: URL? = nil,
          picker: MusicSongPicker? = nil, pickable: [PlaylistTrack] = [],
          menuContent: AnyView? = nil,
+         songMenuSpec: AlohaSongMenuSpec? = nil,
          codaDetail: Bool = false, codaDivider: Bool = true,
          codaPlatformMark: Bool = false,
          action: (() -> Void)? = nil) {
@@ -2495,6 +2501,7 @@ struct MusicTrackRow: View {
         self.picker = picker
         self.pickable = pickable
         self.menuContent = menuContent
+        self.songMenuSpec = songMenuSpec
         self.codaDetail = codaDetail
         self.codaDivider = codaDivider
         self.codaPlatformMark = codaPlatformMark
@@ -2652,11 +2659,15 @@ struct MusicTrackRow: View {
                 .buttonStyle(.plain)
                 // Yingxia `MusicTrackRow.row` (`App/MusicView.swift:637-646`,
                 // HEAD 5b02de4): the context menu hangs on the row's Button.
-                .contextMenu {
-                    if !picking {
-                        menuContent
-                    }
-                }
+                // 沉浸 rows pass a spec and get the Apple
+                // preview card instead (Jack 2026-12-24);
+                // while picking both stay shut.
+                .alohaSongMenu(
+                    spec: picking ? nil : songMenuSpec,
+                    primary: {
+                        if picking, let picker { picker.toggle(track) } else { action() }
+                    },
+                    fallback: picking ? nil : menuContent)
                 .accessibilityLabel(Text(AlohaContentText.display([track.title, track.displayArtist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))))
                 .accessibilityAddTraits(picking && picker?.contains(track) == true ? .isSelected : [])
             } else {

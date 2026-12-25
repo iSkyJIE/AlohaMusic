@@ -285,8 +285,9 @@ struct MusicArtistView: View {
                 AlohaHostArtistSongsPage(
                     name: name, songs: songs, viewModel: viewModel,
                     play: { playSongs(from: $0) },
-                    rowMenu: { track, index in
-                        AnyView(codaRowMenu(track: track, index: index))
+                    rowSpec: { track, index in
+                        AlohaHostSongMenu(track: track, viewModel: viewModel,
+                                          play: { playSongs(from: index) }).spec
                     })
             }
             GeometryReader { geometry in
@@ -324,16 +325,7 @@ struct MusicArtistView: View {
                           codaDetail: true)
         }
         .buttonStyle(.plain)
-        .contextMenu { codaRowMenu(track: songs[index], index: index) }
-    }
-
-    /// 沉浸 artist rows take the shared Coda song menu
-    /// (TrackList.swift:545-622), as 专辑/歌单 detail rows
-    /// do; this used to be the Yingxia icon menu under a
-    /// Coda name (Jack 2026-12-22).
-    private func codaRowMenu(track: PlaylistTrack, index: Int) -> some View {
-        AlohaHostSongMenu(track: track, viewModel: viewModel,
-                          play: { playSongs(from: index) })
+        .alohaSongMenu(spec: AlohaHostSongMenu(track: songs[index], viewModel: viewModel, play: { playSongs(from: index) }).spec) { playSongs(from: index) }
     }
 
     private var albumsSection: some View {
@@ -1154,7 +1146,7 @@ struct AlohaHostArtistSongsPage: View {
     let songs: [PlaylistTrack]
     @ObservedObject var viewModel: AlohaViewModel
     let play: (Int) -> Void
-    let rowMenu: (PlaylistTrack, Int) -> AnyView
+    let rowSpec: (PlaylistTrack, Int) -> AlohaSongMenuSpec
 
     var body: some View {
         ScrollView {
@@ -1166,7 +1158,7 @@ struct AlohaHostArtistSongsPage: View {
                             .frame(height: 64)
                     }
                     .buttonStyle(.plain)
-                    .contextMenu { rowMenu(track, index) }
+                    .alohaSongMenu(spec: rowSpec(track, index)) { play(index) }
                 }
             }
             .padding(.horizontal, 8)

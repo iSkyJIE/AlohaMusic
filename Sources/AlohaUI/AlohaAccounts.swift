@@ -946,7 +946,7 @@ struct AlohaAccountsView: View {
         }
         .background {
             ThemeCanvas(palette: settingsStore.settings.themePalette,
-                        dark: colorScheme == .dark).ignoresSafeArea()
+                        dark: colorScheme == .dark, festival: settingsStore.settings.theme.festival).ignoresSafeArea()
             SettingsGlowView(settings: settingsStore.settings)
         }
         .tint(settingsStore.settings.themeAccent)

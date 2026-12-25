@@ -3265,16 +3265,14 @@ struct AlohaHomeView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .contextMenu {
-                    TrackRowMenu(
-                        viewModel: viewModel,
-                        track: track,
-                        play: { viewModel.playHistoryEntry(entry) },
-                        removeFromHistory: {
-                            Task { await viewModel.deleteHistoryEntry(entry) }
-                        }
-                    )
-                }
+                .alohaTrackRowMenu(TrackRowMenu(
+                    viewModel: viewModel,
+                    track: track,
+                    play: { viewModel.playHistoryEntry(entry) },
+                    removeFromHistory: {
+                        Task { await viewModel.deleteHistoryEntry(entry) }
+                    }
+                )) { viewModel.playHistoryEntry(entry) }
                 MusicRowHeart(track: track, viewModel: viewModel)
             }
         }
@@ -4262,19 +4260,17 @@ struct HistoryAllView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .contextMenu {
-                        TrackRowMenu(
-                            viewModel: viewModel,
-                            track: track,
-                            play: { viewModel.playHistoryEntry(entry) },
-                            removeFromHistory: {
-                                Task {
-                                    await viewModel.deleteHistoryEntry(entry)
-                                    entries = await viewModel.loadAllHistory()
-                                }
+                    .alohaTrackRowMenu(TrackRowMenu(
+                        viewModel: viewModel,
+                        track: track,
+                        play: { viewModel.playHistoryEntry(entry) },
+                        removeFromHistory: {
+                            Task {
+                                await viewModel.deleteHistoryEntry(entry)
+                                entries = await viewModel.loadAllHistory()
                             }
-                        )
-                    }
+                        }
+                    )) { viewModel.playHistoryEntry(entry) }
                     MusicRowHeart(track: track, viewModel: viewModel)
                 }
                 }
@@ -4603,22 +4599,24 @@ struct HistoryAllView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu {
-                TrackRowMenu(
-                    viewModel: viewModel,
-                    track: track,
-                    play: {
-                        if let start = displayedTracks.firstIndex(where: { $0.id == track.id }) {
-                            playDisplayed(from: start)
-                        }
-                    },
-                    removeFromHistory: {
-                        Task {
-                            await viewModel.deleteHistoryEntry(entry)
-                            entries = await viewModel.loadAllHistory()
-                        }
+            .alohaTrackRowMenu(TrackRowMenu(
+                viewModel: viewModel,
+                track: track,
+                play: {
+                    if let start = displayedTracks.firstIndex(where: { $0.id == track.id }) {
+                        playDisplayed(from: start)
                     }
-                )
+                },
+                removeFromHistory: {
+                    Task {
+                        await viewModel.deleteHistoryEntry(entry)
+                        entries = await viewModel.loadAllHistory()
+                    }
+                }
+            )) {
+                if let start = displayedTracks.firstIndex(where: { $0.id == track.id }) {
+                    playDisplayed(from: start)
+                }
             }
         }
     }
@@ -4688,6 +4686,14 @@ private struct RowDownloadMark: View {
     }
 }
 
+private extension View {
+    func alohaTrackRowMenu(_ menu: TrackRowMenu,
+                           primary: @escaping () -> Void) -> some View {
+        alohaSongMenu(spec: menu.songMenuSpec, primary: primary,
+                      fallback: menu.fallbackMenu)
+    }
+}
+
 /// Yingxia `MusicTrackRow`'s context menu
 /// (App/MusicView.swift:536-556), in its order: like, play next,
 /// add to up next, add to playlist, go to artist, go to album,
@@ -4705,6 +4711,18 @@ private struct TrackRowMenu: View {
     var removeFromHistory: (() -> Void)?
     var removeFromPlaylist: (() -> Void)?
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
+
+    /// Apple preview-card spec in 沉浸, nil in 默认
+    /// (Yingxia menu as fallback, Jack 2026-12-24).
+    var songMenuSpec: AlohaSongMenuSpec? {
+        miniBarStyle == .coda
+            ? AlohaHostSongMenu(track: track, viewModel: viewModel,
+                                play: play,
+                                removeFromHistory: removeFromHistory,
+                                removeFromPlaylist: removeFromPlaylist).spec
+            : nil
+    }
+    var fallbackMenu: AnyView { AnyView(yingxiaMenu) }
 
     var body: some View {
         // 沉浸: the Coda song menu, removes in Coda's
@@ -5386,15 +5404,17 @@ struct TrackListView: View {
                     playShown(track)
                 }
                     .contentShape(Rectangle())
-                    .contextMenu {
-                        TrackRowMenu(
-                            viewModel: viewModel,
-                            track: track,
-                            play: { playShown(track) },
-                            removeFromPlaylist: {
-                                Task { await viewModel.removeTrack(track, from: currentPlaylist) }
-                            }
-                        )
+                    .alohaTrackRowMenu(TrackRowMenu(
+                        viewModel: viewModel,
+                        track: track,
+                        play: { playShown(track) },
+                        removeFromPlaylist: {
+                            Task { await viewModel.removeTrack(track, from: currentPlaylist) }
+                        }
+                    )) {
+                        // The row Button picks while picking;
+                        // the overlay forwards the same tap.
+                        if picker.active { picker.toggle(track) } else { playShown(track) }
                     }
             }
             // (1.0.47) Yingxia's row rhythm

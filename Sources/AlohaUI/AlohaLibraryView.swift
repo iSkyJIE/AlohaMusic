@@ -3098,12 +3098,14 @@ private struct AlohaPlayRankingPage: View {
                     // (TrackList.swift:288,545-622); Aloha's
                     // hand-built rows had none (Jack
                     // 2026-12-22: 音乐库页面统一菜单).
-                    .contextMenu {
-                        AlohaPluginSongMenu(
-                            song: record.song, songs: records.map(\.song),
-                            index: index,
-                            title: L.string("coda.library.rankingTitle"),
-                            viewModel: viewModel, current: .library)
+                    .alohaSongMenu(spec: AlohaPluginSongMenu(
+                        song: record.song, songs: records.map(\.song),
+                        index: index,
+                        title: L.string("coda.library.rankingTitle"),
+                        viewModel: viewModel, current: .library).spec) {
+                        alohaPlayPluginSongs(records.map(\.song), at: index,
+                                             title: L.string("coda.library.rankingTitle"),
+                                             viewModel: viewModel)
                     }
                 }
             }

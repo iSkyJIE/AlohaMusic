@@ -98,12 +98,12 @@ struct AppleMusicAlbumView: View {
                         // no action row; 查看歌手 rides the
                         // auxiliary-bar … menu (Jack 2026-12-24).
                         showsActions: false,
-                        shuffleFavoriteActions: true,
                         fullscreenArtwork: true,
                         motionQuery: AlohaCollectionMotionQuery(
                             kind: .album, title: metadata.title,
                             artist: metadata.artist,
                             trackTitle: tracks.first?.title),
+                        shuffleFavoriteActions: true,
                         accent: .primary
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {

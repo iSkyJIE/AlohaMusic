@@ -560,6 +560,11 @@ struct AlohaDownloadedView: View {
                               removeDownload: { removeDownload(track) },
                               export: { share(track) }
                           )),
+                          songMenuSpec: AlohaHostSongMenu(
+                              track: playlistTrack, viewModel: viewModel,
+                              play: { player.playLocalTracks(displayedTracks, at: index) },
+                              removeDownload: { removeDownload(track) },
+                              export: { share(track) }).spec,
                           codaDetail: true,
                           codaDivider: !isLast) {
                 if isSelecting {
@@ -972,7 +977,12 @@ struct MusicDownloadsView: View {
                                                   remove: { removeDownload(track) },
                                                   share: { share(track) })
                                           }
-                                      })) {
+                                      }),
+                                      songMenuSpec: immersive ? AlohaHostSongMenu(
+                                          track: playlistTrack, viewModel: viewModel,
+                                          play: { play(track) },
+                                          removeDownload: { removeDownload(track) },
+                                          export: { share(track) }).spec : nil) {
                             play(track)
                         }
                     }
@@ -1455,6 +1465,11 @@ private struct MusicDownloadedCollectionView: View {
                                                       share: { share(track) })
                                               }
                                           }),
+                                          songMenuSpec: immersive ? AlohaHostSongMenu(
+                                              track: track, viewModel: viewModel,
+                                              play: { player.playLocalTracks(displayedTracks, at: index) },
+                                              removeDownload: { removeDownload(track) },
+                                              export: { share(track) }).spec : nil,
                                           codaDetail: immersive,
                                           codaDivider: index + 1 < displayedTracks.count) {
                                 player.playLocalTracks(displayedTracks, at: index)

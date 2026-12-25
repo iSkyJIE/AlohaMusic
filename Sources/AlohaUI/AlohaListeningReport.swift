@@ -783,13 +783,14 @@ struct AlohaListeningReportView: View {
                             // Coda's own report rows carry
                             // no menu; this is his unify
                             // instruction, stated.
-                            .contextMenu {
-                                AlohaHostSongMenu(
-                                    track: song.track, viewModel: viewModel,
-                                    play: {
-                                        viewModel.player.playLocalTracks(
-                                            songs.map(\.track), at: index)
-                                    })
+                            .alohaSongMenu(spec: AlohaHostSongMenu(
+                                track: song.track, viewModel: viewModel,
+                                play: {
+                                    viewModel.player.playLocalTracks(
+                                        songs.map(\.track), at: index)
+                                }).spec) {
+                                viewModel.player.playLocalTracks(
+                                    songs.map(\.track), at: index)
                             }
                         if index < songs.count - 1 {
                             Divider().padding(.leading, index == 0 ? 116 : 96)

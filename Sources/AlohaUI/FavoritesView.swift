@@ -246,12 +246,12 @@ struct LikedSongsView: View {
                                     // full favorites list.
                                     playFiltered(from: index)
                                 }
-                                .contextMenu {
-                                    if immersive {
-                                        AlohaHostSongMenu(
-                                            track: track, viewModel: viewModel,
-                                            play: { playFiltered(from: index) })
-                                    } else {
+                                .alohaSongMenu(
+                                    spec: immersive ? AlohaHostSongMenu(
+                                        track: track, viewModel: viewModel,
+                                        play: { playFiltered(from: index) }).spec : nil,
+                                    primary: { playFiltered(from: index) },
+                                    fallback: AnyView(Group {
                                     // Yingxia's row menu (`MusicView.swift:522-544`):
                                     // Unlike, Play Next, Add to Up Next,
                                     // Add to Playlist, View Artist,
@@ -305,8 +305,7 @@ struct LikedSongsView: View {
                                     } label: {
                                         Label(L.string("search.download"), menuIcon: "arrow.down.to.line")
                                     }
-                                    }
-                                }
+                                    }))
                             // Yingxia `FavoriteHeartButton`
                             // (`FavoriteControls.swift:4-25`): `.title3`,
                             // rose when liked, secondary when not.

@@ -547,6 +547,9 @@ struct MusicCollectionView: View {
                                               remove: { removeDownload(track) },
                                               share: { share(track) }
                                           )),
+                                      songMenuSpec: immersive ? AlohaHostSongMenu(
+                                          track: track, viewModel: viewModel,
+                                          play: { playTracks(from: index, in: displayedTracks) }).spec : nil,
                                       codaDetail: immersive,
                                       codaDivider: index + 1 < displayedTracks.count) {
                             playTracks(from: index, in: displayedTracks)
