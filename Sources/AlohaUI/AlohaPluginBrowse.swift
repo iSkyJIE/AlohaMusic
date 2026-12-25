@@ -10314,6 +10314,14 @@ private struct AlohaPluginSongListPage: View {
         AlohaPluginSongMenu(song: song, songs: displayed, index: index,
                             title: title, viewModel: viewModel, current: current).spec
     }
+
+    /// Classic （默认） rows keep the plain menuContent form —
+    /// no preview card (Jack 2026-12-24); the classic page
+    /// enumerates `songs`, so the menu indexes `songs` too.
+    private func rowMenu(_ song: AlohaPluginSong, index: Int) -> some View {
+        AlohaPluginSongMenu(song: song, songs: songs, index: index,
+                            title: title, viewModel: viewModel, current: current)
+    }
 }
 
 /// PlaylistTrackSort (PlaylistTrackSort.swift:3-26).

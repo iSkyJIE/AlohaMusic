@@ -94,6 +94,9 @@ struct AlohaPluginLyrics: Equatable, Sendable {
     var romanization: String?
     var yrc: String?
     var instrumental = false
+    /// TTML-sourced (Apple): Coda's curated bonus
+    /// (`LyricsMatching.swift:91-93`).
+    var ttml = false
 }
 
 /// Converts between the JSON shapes plugins exchange
@@ -331,6 +334,7 @@ enum AlohaPluginModels {
                     translation = translation ?? parsed.translation
                 }
             case "ttml":
+                ttml = true
                 let parsed = LyricParser.parseTTML(text)
                 if parsed.contains(where: { !$0.words.isEmpty }) {
                     yrc = yrcText(from: parsed)
@@ -351,7 +355,8 @@ enum AlohaPluginModels {
         }
         return AlohaPluginLyrics(lrc: lrc, translation: translation,
                                  romanization: romanization, yrc: yrc,
-                                 instrumental: (lrc?.isEmpty ?? true) && (yrc?.isEmpty ?? true))
+                                 instrumental: (lrc?.isEmpty ?? true) && (yrc?.isEmpty ?? true),
+                                 ttml: ttml)
     }
 
     /// Parsed lines as plain LRC (Coda `lrcLines(fromYRC:)`,

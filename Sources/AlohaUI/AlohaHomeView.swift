@@ -5827,8 +5827,13 @@ struct NowPlayingZoomSourceModifier: ViewModifier {
 /// default animation — safe.
 private struct NowPlayingZoomDestinationModifier: ViewModifier {
     let zoom: Namespace.ID?
+    /// True when opened while the song was still loading
+    /// (`PlayerViewModel.openNowPlaying`): no zoom from a
+    /// mini bar whose centre is about to flip from the
+    /// loading mark to transport; default presentation.
+    var suppressed = false
     func body(content: Content) -> some View {
-        if #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
+        if #available(iOS 18, *), let zoom, !suppressed { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
             content.navigationTransition(.zoom(sourceID: "music.nowPlaying", in: zoom))
         } else {
             content
@@ -5949,7 +5954,7 @@ struct NowPlayingPresenter: View {
             .fullScreenCover(isPresented: $player.nowPlayingPresented) {
                 NowPlayingOpening(player: player, viewModel: viewModel)
                     .playerControlsStyle()
-                    .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace))
+                    .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace, suppressed: player.nowPlayingZoomSuppressed))
                     // Cover ground is the theme canvas, not
                     // the default black the zoom collapse
                     // exposed (Jack 2026-12-13).

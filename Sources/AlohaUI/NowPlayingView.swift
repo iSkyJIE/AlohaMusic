@@ -3552,16 +3552,21 @@ private struct CodaLyricsSourceMenu: View {
     let store: LyricsStore
     let track: PlaylistTrack
 
-    /// Platforms with a real Aloha lyric fetcher, in the
-    /// loader's catalog order.
-    private var candidates: [MusicLyricsCandidate] {
-        [MusicPlatform.qq, .netease, .kuwo].compactMap {
-            MusicLyricsCandidate(track, platform: $0)
+    /// Coda `menuSources` (`AlternativeLyricsAPI.swift:69-76`):
+    /// automatic, AMLL (when enabled), every active lyrics
+    /// plugin, LRCLIB, plus the picked provider when it is no
+    /// longer active.
+    private var providers: [String] {
+        var list = store.menuLyricProviders()
+        if let picked = store.pickedProvider, !list.contains(picked) {
+            list.append(picked)
         }
+        return list
     }
 
     private var isAutomatic: Bool {
-        store.pickedCandidate == nil && !store.hasImportedLyrics
+        store.pickedCandidate == nil && store.pickedProvider == nil
+            && !store.hasImportedLyrics
     }
 
     /// NowPlayingView.swift:2067-2074.
@@ -3576,10 +3581,6 @@ private struct CodaLyricsSourceMenu: View {
                       sourceName(source))
     }
 
-    /// The store's source labels for the catalogs
-    /// (MusicLyrics.swift:668,713,743) in the app's language;
-    /// any other label (AMLL TTML DB, a plugin, a file) is
-    /// shown as it stands.
     private func sourceName(_ label: String) -> String {
         switch label {
         case "QQ": return L.platformName(.qq)
@@ -3600,17 +3601,18 @@ private struct CodaLyricsSourceMenu: View {
                     Text(L.string("coda.menu.autoBest"))
                 }
             }
-            ForEach(candidates) { candidate in
+            ForEach(providers, id: \.self) { provider in
                 Button {
-                    Task { _ = await store.useLyrics(candidate, for: track) }
+                    Task { await store.useLyricProvider(provider, for: track) }
                 } label: {
-                    if store.pickedCandidate?.id == candidate.id {
-                        Label(L.platformName(candidate.platform),
+                    if store.pickedProvider == provider {
+                        Label(LyricsStore.lyricProviderName(provider),
                               menuIcon: "checkmark")
                     } else {
-                        Text(L.platformName(candidate.platform))
+                        Text(LyricsStore.lyricProviderName(provider))
                     }
                 }
+                .disabled(store.sourcesWithoutLyrics.contains(provider))
             }
             if !selectedSourceTitle.isEmpty {
                 Divider()

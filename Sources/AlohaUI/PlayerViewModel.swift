@@ -694,6 +694,13 @@ public final class PlayerViewModel {
     /// Public setter: SwiftUI's fullScreenCover binding writes it
     /// on interactive dismiss.
     public var nowPlayingPresented = false
+    /// Set by `openNowPlaying` when the player is opened
+    /// while the song is still loading: the presenter then
+    /// skips the zoom transition from the mini bar (whose
+    /// centre flips from the loading mark to transport as
+    /// the load lands) and uses the default presentation.
+    /// Reset on every open.
+    public private(set) var nowPlayingZoomSuppressed = false
     /// Full-screen video player presentation. The video player plays
     /// one URL — the track's HLS master, which carries H.264 video
     /// variants plus AAC audio — on the shared AVPlayer, then swaps
@@ -2025,8 +2032,6 @@ public final class PlayerViewModel {
         playGeneration += 1
         loadTask?.cancel()
         loadTask = nil
-        pendingOpenTask?.cancel()
-        pendingOpenTask = nil
         isResolving = false
         cancelStartWatch()
         itemStatusObservation = nil
@@ -5520,48 +5525,26 @@ public final class PlayerViewModel {
         settingsStore?.settings.glassTint(dark: scheme == .dark) ?? 1.0
     }
 
-    /// A mini-bar tap that arrived while the song was still
-    /// loading, waiting for the load to settle before the
-    /// player is presented (see `openNowPlaying`).
-    @ObservationIgnored private var pendingOpenTask: Task<Void, Never>?
-
     /// Open the full-screen Now Playing view. All four styles
     /// are free (1.0.10: no Pro trial, no counting, no refusal).
     ///
-    /// While the current song is still loading, presentation
-    /// waits for the load to settle first (Jack 2026-12-24:
-    /// tapping the mini bar while a song was loading crashed
-    /// at once). Building the full player — skin, fluid
-    /// backdrop, motion cover, lyrics column — over a load
-    /// that has not mounted an item yet, inside the zoom
-    /// transition from a mini bar whose own content is about
-    /// to flip from the loading mark to transport, is the
-    /// crash path; the tap is kept, not dropped, and the
-    /// player opens as soon as the song lands (or fails).
-    /// A load that never settles must not swallow the tap
-    /// forever, so the wait is capped.
+    /// Opens at once even while the song is still loading
+    /// (Jack 2026-12-24: the mini bar could not be tapped
+    /// into the player while loading — the earlier fix for
+    /// the loading-tap crash waited for the load to settle,
+    /// which read as a dead tap). The crash guards stay
+    /// without the wait: `togglePlayPause` still refuses to
+    /// launch a second load over the in-flight one, and an
+    /// open during a load skips the zoom transition from
+    /// the mini bar (its centre flips from the loading mark
+    /// to transport as the load lands, mid-zoom) in favour
+    /// of the default presentation. The player itself shows
+    /// the loading state until the song lands.
     public func openNowPlaying() {
         presentedStyle = settingsStore?.settings.playerStyle ?? .standard
         guard !nowPlayingPresented else { return }
-        guard isResolving || stagedRun != nil else {
-            nowPlayingPresented = true
-            return
-        }
-        guard pendingOpenTask == nil else { return }
-        pendingOpenTask = Task { @MainActor [weak self] in
-            defer { self?.pendingOpenTask = nil }
-            let deadline = Date().addingTimeInterval(30)
-            while let self, self.currentTrack != nil,
-                  self.isResolving || self.stagedRun != nil,
-                  Date() < deadline {
-                try? await Task.sleep(for: .milliseconds(100))
-                if Task.isCancelled { return }
-            }
-            guard let self, self.currentTrack != nil,
-                  !self.nowPlayingPresented else { return }
-            self.presentedStyle = self.settingsStore?.settings.playerStyle ?? .standard
-            self.nowPlayingPresented = true
-        }
+        nowPlayingZoomSuppressed = isResolving || stagedRun != nil
+        nowPlayingPresented = true
     }
 
     /// Switch the Now Playing style: from the settings Picker,
