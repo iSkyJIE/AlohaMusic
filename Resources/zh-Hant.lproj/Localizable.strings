@@ -2270,7 +2270,6 @@
 "settings.motionCover.note" = "每張專輯的影片約 10 MB，僅下載一次，低數據模式下不下載。匹配不到時顯示靜態封面。";
 "settings.motionCover.lock.title" = "鎖屏動態封面";
 "settings.motionCover.lock.detail" = "在鎖屏全屏顯示動態封面（iOS 26 及以上）";
-"settings.experimental" = "實驗性功能";
 "nowplaying.menu.similar" = "播放相似歌曲";
 "nowplaying.similar.title" = "相似歌曲";
 "nowplaying.similar.finding" = "正在尋找相似歌曲…";

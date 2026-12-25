@@ -1422,7 +1422,7 @@ struct SettingsView: View {
     @AppStorage("aloha.motionCoverEnabled") private var motionCoverEnabled = false
     @AppStorage("aloha.lockMotionCoverEnabled") private var lockMotionCoverEnabled = true
 
-    /// Coda SettingsView experimental motion cover
+    /// Coda SettingsView motion cover
     /// (0.1.7): toggle + detail + footer, phone only in
     /// Coda; Aloha keeps the row, video shows in the
     /// immersive portrait large artwork.
@@ -1445,8 +1445,6 @@ struct SettingsView: View {
             }
             .disabled(!motionCoverEnabled)
             .accessibilityIdentifier("settings.motionCover.lock")
-        } header: {
-            Text(L.string("settings.experimental"))
         } footer: {
             Text(L.string("settings.motionCover.note"))
         }
