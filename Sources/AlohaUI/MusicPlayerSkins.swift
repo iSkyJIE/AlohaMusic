@@ -2915,7 +2915,7 @@ struct TurntableSkinView: View {
         HStack(spacing: 0) {
             Button { player.closeNowPlaying() } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .frame(width: 40, height: 40)
                     .glassSurface(.regular, in: Circle())
                     .frame(width: 44, height: 44)
@@ -2964,14 +2964,18 @@ struct TurntableSkinView: View {
     }
 
     /// Yingxia's shared small header button: the glyph at
-    /// 16pt in a 32pt frame, the glass circle on the button
-    /// itself.
+    /// 16pt, the glass circle on the button itself. The
+    /// circle is 40pt like every other top-row button
+    /// (close/deck/menu), not Yingxia's 32 — Jack
+    /// 2026-12-24: the top row's buttons were all
+    /// different sizes; unify them (40 circle, 44 hit,
+    /// 16 glyph across the row).
     private func headerToggleButton(symbol: String, label: String, isSelected: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .medium))
-                .frame(width: 32, height: 32)
-                .background { Color.clear.frame(width: 32, height: 32).glassSurface(.regular, in: Circle()) }
+                .frame(width: 40, height: 40)
+                .background { Color.clear.frame(width: 40, height: 40).glassSurface(.regular, in: Circle()) }
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }

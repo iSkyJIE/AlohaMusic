@@ -2199,7 +2199,7 @@ final class TurntableStageDirector: ObservableObject {
         resumeTask?.cancel()
         let resumed = stage
         resumeTask = Task { [weak self] in
-            for delay in [0.4, 0.6] {
+            for delay in [0.4, 0.6, 1.2] {
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled, let self, self.stage === resumed else { return }
                 self.pace = .moving
@@ -2228,20 +2228,35 @@ final class TurntableStageDirector: ObservableObject {
         inputs.browsing = browsing
         inputs.aside = aside
         let turned = (inputs.aspect < 1) != (size.width < size.height)
+        // Geometry that moved at all — not only a turn:
+        // on Duo the reader size and the measured chrome
+        // land in steps (zoom landing, safe-area settle,
+        // the panel measure arriving after rotation), and
+        // each step used to glide from the previous step's
+        // framing. A paused stage can go still mid-glide,
+        // freezing the deck/shelf displaced in portrait
+        // and shrunk in landscape (Jack 2026-12-24, again).
+        let geometryMoved = turned
+            || abs(inputs.aspect - size.width / size.height) > inputs.aspect * 0.001
+            || abs(inputs.height - size.height) > 0.5
+            || abs(inputs.top - top / size.height) > 0.001
+            || abs(inputs.bottom - bottom / size.height) > 0.001
         inputs.aspect = size.width / size.height
         inputs.height = size.height
         inputs.top = top / size.height
         inputs.bottom = bottom / size.height
         stage.inputs = inputs
-        // A turn of the phone: reframe from scratch NOW,
-        // with the new orientation's inputs already in.
-        // Resuming from the skin's `wide` change fired
-        // before this sync, snapping camera/shelf to the
-        // old orientation's framing; the glide to the new
-        // one then raced a paused stage going still, so
-        // landscape stayed shrunk and portrait came back
-        // shifted down (Jack 2026-12-21).
-        if turned { resume() }
+        // Reframe from scratch NOW, with the new geometry's
+        // inputs already in. Resuming from the skin's
+        // `wide` change fired before this sync, snapping
+        // camera/shelf to the old orientation's framing;
+        // the glide to the new one then raced a paused
+        // stage going still, so landscape stayed shrunk
+        // and portrait came back shifted down
+        // (Jack 2026-12-21). The same snap now covers
+        // every geometry step, so the last sync to land
+        // is the framing on screen, never an intermediate.
+        if geometryMoved { resume() }
         focused = stage.focused
         loadCovers(around: [focused, player.queue?.currentIndex ?? 0], player: player)
     }
