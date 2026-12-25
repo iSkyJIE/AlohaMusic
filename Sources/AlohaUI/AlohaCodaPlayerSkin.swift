@@ -372,42 +372,26 @@ struct CodaPlayerSkinView: View {
                     // ignoresSafeArea (NowPlayingView.swift:89,921)
                     // but our container clip below cropped it.
                     if portraitLayout {
-                        // Coda's GeometryReader respects the
-                        // safe area (NowPlayingView.swift:
-                        // 85-109), so its portrait size on
-                        // Duo outer is the window minus the
-                        // status column. Aloha's container
-                        // ignores the horizontal safe area
-                        // (DuoCameraFill), handing portrait()
-                        // the full 466pt: width 418, controls
-                        // 402, scale 1.129, controls 316pt
-                        // tall — progress lifted ~50pt and
-                        // the cover squeezed versus Coda's
-                        // 382/334/318/0.95/266 (Jack
-                        // 2026-12-24, controls creeping
-                        // higher). Narrow portrait therefore
-                        // takes Coda's safe-area size from
-                        // the window insets and centres in
-                        // that region; the backdrop alone
-                        // bleeds full-window. Wide portrait
-                        // keeps Jack 2026-12-21: expands
-                        // right into the side strip, 16pt
-                        // clear of the status column.
-                        let windowInsets = UIApplication.shared
-                            .appWindowScene?.keyWindow?.safeAreaInsets
-                            ?? .zero
+                        // Jack 2026-12-24 correction: the
+                        // controls are deliberately adapted
+                        // to fill the Duo window — narrow
+                        // portrait takes the full geo width
+                        // (DuoCameraFill), not Coda's
+                        // safe-area width. batchBW shrank it
+                        // to the safe area; that is reverted.
+                        // Only the controls' vertical
+                        // position drops (Metrics gaps
+                        // below), restoring the cover.
+                        // Wide portrait keeps Jack
+                        // 2026-12-21: expands right into
+                        // the side strip, 16pt clear of
+                        // the status column.
                         let reclaim = geo.size.width >= 600
                             ? max(0, geo.safeAreaInsets.trailing - 16) : 0
-                        let safeWidth = geo.size.width >= 600
-                            ? geo.size.width + reclaim
-                            : max(0, geo.size.width
-                                - windowInsets.left - windowInsets.right)
                         portrait(size: CGSize(
-                            width: safeWidth,
+                            width: geo.size.width + reclaim,
                             height: geo.size.height))
-                            .offset(x: geo.size.width >= 600
-                                ? reclaim / 2
-                                : (windowInsets.left - windowInsets.right) / 2)
+                            .offset(x: reclaim / 2)
                     } else {
                         iPadRegularLayout(size: geo.size)
                     }
@@ -927,12 +911,11 @@ struct CodaPlayerSkinView: View {
                 artworkPageFrame = frame
             }
         }
-        // Coda portraitLayoutContent padding verbatim
-        // (NowPlayingView.swift:535-536): top 34 phone /
-        // 64 pad, bottom 8, inside the safe-area
-        // GeometryReader (:85-109). Removing it (batchBQ)
-        // was wrong — Coda carries it; the lifted
-        // controls came from the full-window width above.
+        // Top 34 phone / 64 pad, bottom 8 (Coda
+        // NowPlayingView.swift:535-536), as in Jack's
+        // Duo-adapted layout before batchBJ/BQ/BW; the
+        // lifted controls came from Coda's gaps at fill
+        // width, fixed in Metrics above.
         .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 64 : 34)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1641,24 +1624,28 @@ struct CodaPlayerSkinView: View {
     // MARK: Controls
 
     private struct Metrics {
-        // Coda ControlMetrics verbatim (NowPlayingView.swift:
-        // 281-295): scale from the controls width, rows
-        // 52/82/32/50, gaps 24/36/4, total 280*scale. The
-        // tightened 8/12/2 gaps (Jack 2026-12-21 move-down)
-        // are superseded by his 2026-12-23 align-to-Coda:
-        // controls sat larger and higher than Coda's.
+        // Rows 52/82/32/50 from Coda ControlMetrics
+        // (NowPlayingView.swift:281-295), but the gaps are
+        // Jack's deliberate Duo adaptation (2026-12-21
+        // move-down, reaffirmed 2026-12-24: controls fill
+        // the Duo window on purpose): tightened 8/12/2
+        // instead of Coda's 24/36/4, total 238*scale.
+        // batchBJ restored Coda's gaps and lifted the
+        // progress row ~47pt at Duo fill width, squeezing
+        // the cover; only the position drops back here,
+        // width/scale/glyphs keep filling.
         let scale: CGFloat
         init(width: CGFloat) { scale = min(1.15, max(0.95, width / 356)) }
         init(scale: CGFloat) { self.scale = scale }
         var progressHeight: CGFloat { 52 * scale }
-        var progressGap: CGFloat { 24 * scale }
+        var progressGap: CGFloat { 8 * scale }
         var transportHeight: CGFloat { 82 * scale }
-        var transportGap: CGFloat { 36 * scale }
+        var transportGap: CGFloat { 12 * scale }
         var volumeHeight: CGFloat { 32 * scale }
-        var utilityGap: CGFloat { 4 * scale }
+        var utilityGap: CGFloat { 2 * scale }
         var utilityHeight: CGFloat { 50 * scale }
         var trackHeight: CGFloat { 7 * scale }
-        var totalHeight: CGFloat { 280 * scale }
+        var totalHeight: CGFloat { 238 * scale }
     }
 
     private func controls(width: CGFloat, metrics: Metrics,
