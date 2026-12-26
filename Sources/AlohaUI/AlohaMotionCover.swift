@@ -740,6 +740,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     @State private var stableTopInset: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("aloha.motionCoverEnabled") private var motionEnabled = false
@@ -819,9 +820,31 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // exists any more — sliding/pulling only
         // rides the scroll (search reveal / pull-exit
         // in the header are unchanged).
+        // Portrait compact (Duo outer / straight
+        // iPhone): the side IS the safe-area layout
+        // width, no 54%-of-height cap. The cap made
+        // the square narrower than the safe area on
+        // Duo outer (window ~466x700: side ~378 vs
+        // safe width ~393), centred with a bare strip
+        // on the left (Jack 2026-12-25 18:42 HST:
+        // 左边没占满) — and, worse, the extension
+        // gate below (side >= layoutWidth) then read
+        // false, so backgroundExtensionEffect was
+        // disabled and the right native bar got no
+        // mirrored cover at all （右边的原生导航栏
+        // 没有镜像）. Filling the safe-area width
+        // fixes both with one value: left edge flush,
+        // trailing edge at the rail's safe-area edge,
+        // system mirror under the rail. The 54% cap
+        // stays only on regular-width portrait
+        // (inner screen / iPad), where a full-width
+        // square would swallow the page; landscape
+        // band unchanged.
         let measuredArtworkSide = verticalSizeClass == .compact
             ? min(layoutWidth * 0.42, 300)
-            : min(layoutWidth, windowHeight * 0.54)
+            : horizontalSizeClass == .compact
+                ? layoutWidth
+                : min(layoutWidth, windowHeight * 0.54)
         let artworkSide = stableArtworkSide > 0
             ? stableArtworkSide : measuredArtworkSide
         // Hero height follows the dynamic cover's own
@@ -934,6 +957,11 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             stableArtworkSide = 0
             stableTopInset = 0
         }
+        .onChange(of: horizontalSizeClass) { _, _ in
+            stableLayoutWidth = 0
+            stableArtworkSide = 0
+            stableTopInset = 0
+        }
         .task(id: query.identity + "|\(fetchEnabled)") {
             ready = false; videoURL = nil; videoAspect = 1
             guard fetchEnabled else { return }
@@ -1042,6 +1070,31 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             }
         }
         .frame(width: side, height: height)
+        // Frosted transition into the page below
+        // (Jack 2026-12-25 18:42 HST: 下面没有了
+        // 毛玻璃过度): the artwork's bottom fades
+        // out over its last ~28% into the page's
+        // own blurred-cover backdrop
+        // (AlohaDetailArtworkBackground: blurred
+        // cover at 0.22 over the average colour),
+        // so hero and page melt instead of meeting
+        // at the square's hard bottom edge. This is
+        // a fade of the artwork layer only — title
+        // / actions overlay outside it, the cover
+        // is not cropped (its full square still
+        // lays out and shows through the fade),
+        // and the mirrored copies under the rail
+        // carry the same fade. Not the old bottom
+        // fade masks batchGA deleted: those sat on
+        // a hero shorter than the square and cut
+        // the cover's bottom off entirely.
+        .mask {
+            LinearGradient(stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.72),
+                .init(color: .clear, location: 1)],
+                startPoint: .top, endPoint: .bottom)
+        }
     }
 }
 
