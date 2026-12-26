@@ -1789,6 +1789,17 @@ struct AlohaPluginPlaylistCard: View {
     /// Colour-theme accent for the cover placeholder while
     /// artwork loads / is missing (Jack 2026-12-14).
     var placeholderAccent: Color?
+    /// Cover zoom transition (Jack 2026-12-25 video:
+    /// 从当前封面进去，滑动返回是返回到封面 — the
+    /// detail page expands out of this cover and an
+    /// interactive swipe-back shrinks it back into
+    /// the cover, Apple Music / Yingxia 点播 form).
+    /// The caller passes the route's coverZoomID and
+    /// the root-owned zoom namespace (the same one
+    /// Now Playing zooms in, PlayerViewModel
+    /// .zoomNamespace); nil keeps the plain push.
+    var zoomID: String?
+    var zoomNamespace: Namespace.ID?
 
     private var radius: CGFloat {
         hasBadge || codaCover ? 22 : width.map { max(4, $0 * 0.12) } ?? 12
@@ -1874,6 +1885,8 @@ struct AlohaPluginPlaylistCard: View {
             }
             .shadow(color: .black.opacity(codaCover || hasBadge ? 0 : 0.12),
                     radius: 6, y: 3)
+            .modifier(AlohaCoverZoomSource(id: zoomID,
+                                           namespace: zoomNamespace))
             if hasBadge || codaCover {
                 // CoverCardBody:333-338: body medium, 2 lines
                 // reserving space so double rows align.
@@ -4027,6 +4040,130 @@ final class AlohaRecommendModel: ObservableObject {
 // the same pages as values; the platform travels as its
 // provider id and is resolved back at the destination, as
 // Coda's cases carry ids, not objects (:152-173).
+/// Cover zoom transition (Jack 2026-12-25 video):
+/// tapping a playlist/album cover pushes the detail
+/// page expanding out of that cover, and swiping
+/// back shrinks the page back into the cover —
+/// iOS 18's zoom navigation transition, the form
+/// Yingxia uses for Now Playing
+/// (MusicNowPlayingScreen.swift:631,832 in yx-head:
+/// matchedTransitionSource on the source,
+/// navigationTransition(.zoom) on the destination).
+/// The namespace is the root-owned one Now Playing
+/// already zooms in (NowPlayingPresenter owns it,
+/// PlayerViewModel.zoomNamespace carries the ID);
+/// cover ids are per route, so they never collide
+/// with "music.nowPlaying".
+enum AlohaCoverZoomID {
+    static func playlist(provider: String, id: String) -> String {
+        "cover.playlist.\(provider).\(id)"
+    }
+    static func album(provider: String, id: String) -> String {
+        "cover.album.\(provider).\(id)"
+    }
+    static func collection(provider: String, id: String) -> String {
+        "cover.collection.\(provider).\(id)"
+    }
+}
+
+extension AlohaBrowseRoute {
+    /// The cover this route zooms from/to, when it
+    /// has one (playlist/album detail). Other
+    /// routes keep the plain push.
+    var coverZoomID: String? {
+        switch self {
+        case .playlist(let playlist, let provider, _):
+            AlohaCoverZoomID.playlist(provider: provider, id: playlist.id)
+        case .album(let album, let provider, _):
+            AlohaCoverZoomID.album(provider: provider, id: album.id)
+        case .collection(let collection):
+            AlohaCoverZoomID.collection(
+                provider: collection.platform.rawValue,
+                id: collection.collectionID)
+        case .appleAlbum(let album):
+            AlohaCoverZoomID.album(
+                provider: "apple",
+                id: album.collectionID ?? album.title)
+        case .artist, .songs, .toplists, .providerToplists,
+             .category, .hostArtist, .aggregateGrid, .searchKind:
+            nil
+        }
+    }
+}
+
+/// One matched-transition source per cover id may
+/// exist at a time; the same playlist/album card
+/// can be mounted in several shelves and tabs at
+/// once (kept-alive stacks), and duplicate sources
+/// make the zoom's origin ambiguous — the same
+/// failure the mini-bar registry was built for
+/// (AlohaZoomSourceRegistry). Latest claim wins:
+/// the page the user is looking at appeared last,
+/// so its card owns the source; releasing falls
+/// back to the previous claimant.
+@MainActor
+final class AlohaCoverZoomRegistry: ObservableObject {
+    static let shared = AlohaCoverZoomRegistry()
+    @Published private(set) var owners: [String: UUID] = [:]
+    private var claims: [String: [UUID]] = [:]
+    func claim(_ id: String, token: UUID) {
+        claims[id, default: []].removeAll { $0 == token }
+        claims[id, default: []].append(token)
+        owners[id] = token
+    }
+    func release(_ id: String, token: UUID) {
+        claims[id]?.removeAll { $0 == token }
+        if claims[id]?.isEmpty == true { claims[id] = nil }
+        owners[id] = claims[id]?.last
+    }
+}
+
+/// Marks a card cover as the place its detail page
+/// zooms from/to. Only the elected owner mounts
+/// the source; every other copy of the same cover
+/// stays plain.
+struct AlohaCoverZoomSource: ViewModifier {
+    let id: String?
+    let namespace: Namespace.ID?
+    @State private var token = UUID()
+    @ObservedObject private var registry = AlohaCoverZoomRegistry.shared
+    func body(content: Content) -> some View {
+        Group {
+            if #available(iOS 18, *), let id, let namespace,
+               registry.owners[id] == token {
+                content.matchedTransitionSource(id: id, in: namespace)
+            } else {
+                content
+            }
+        }
+        .onAppear {
+            if let id { registry.claim(id, token: token) }
+        }
+        .onDisappear {
+            if let id { registry.release(id, token: token) }
+        }
+    }
+}
+
+/// The detail page side of the cover zoom: expands
+/// out of the tapped cover on push and shrinks
+/// back into it on swipe-back / back. Routes
+/// without a cover id, and iOS 17, keep the plain
+/// push exactly as before.
+struct AlohaCoverZoomDestination: ViewModifier {
+    let route: AlohaBrowseRoute
+    let namespace: Namespace.ID?
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *), let id = route.coverZoomID,
+           let namespace {
+            content.navigationTransition(.zoom(sourceID: id,
+                                               in: namespace))
+        } else {
+            content
+        }
+    }
+}
+
 enum AlohaBrowseRoute: Hashable {
     case playlist(AlohaPluginPlaylist, provider: String, current: AlohaCoverFlowShortcut)
     case album(AlohaPluginAlbum, provider: String, current: AlohaCoverFlowShortcut)
@@ -4186,7 +4323,11 @@ private struct AlohaBrowseDestination: View {
     @ViewBuilder
     var body: some View {
         #if ALOHA_APP
-        destination.nextBrowseLevel(depth: hostDepth, viewModel: viewModel)
+        destination
+            .modifier(AlohaCoverZoomDestination(
+                route: route,
+                namespace: viewModel.player.zoomNamespace))
+            .nextBrowseLevel(depth: hostDepth, viewModel: viewModel)
             .onAppear { hostAppeared() }
             .onDisappear { hostDisappeared() }
             .onChange(of: route) { _, _ in
@@ -4196,6 +4337,9 @@ private struct AlohaBrowseDestination: View {
             }
         #else
         destination.modifier(AlohaPluginGearModifier())
+            .modifier(AlohaCoverZoomDestination(
+                route: route,
+                namespace: viewModel.player.zoomNamespace))
             .nextBrowseLevel(depth: hostDepth, viewModel: viewModel)
             .onAppear { hostAppeared() }
             .onDisappear { hostDisappeared() }
@@ -4574,6 +4718,11 @@ struct AlohaRecommendView: View {
             NavigationLink(value: AlohaBrowseRoute.playlist(
                 playlist, provider: feature.platform.provider, current: .recommend)) {
                 featuredCardBody(feature)
+                    .modifier(AlohaCoverZoomSource(
+                        id: AlohaCoverZoomID.playlist(
+                            provider: feature.platform.provider,
+                            id: playlist.id),
+                        namespace: viewModel.player.zoomNamespace))
             }
             .buttonStyle(.plain)
             // Apple cover-card menu (Jack 2026-12-25),
@@ -4871,7 +5020,7 @@ struct AlohaRecommendView: View {
                                 ? playlist.data[AlohaPluginModels.copywriterKey]?.string
                                     ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string
                                 : nil,
-                            width: 178, showsPlayCount: true, codaCover: true, placeholderAccent: accent)
+                            width: 178, showsPlayCount: true, codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: platform.provider, id: playlist.id), zoomNamespace: viewModel.player.zoomNamespace)
                     }
                     .buttonStyle(.plain)
                     .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
@@ -4895,7 +5044,7 @@ struct AlohaRecommendView: View {
                                 id: album.id, title: album.title, coverURL: album.coverURL,
                                 trackCount: album.trackCount ?? 0, ownerID: nil,
                                 isOwned: nil, isSubscribed: nil, data: [:], provider: album.provider),
-                            subtitle: album.artistName, width: 178, codaCover: true, placeholderAccent: accent)
+                            subtitle: album.artistName, width: 178, codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: album.id), zoomNamespace: viewModel.player.zoomNamespace)
                     }
                     .buttonStyle(.plain)
                     .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
@@ -7201,7 +7350,7 @@ struct AlohaExploreView: View {
                                                     ? hit.provider : nil,
                                                 badgeLabel: hit.label,
                                                 codaCover: true,
-                                                reservesTitleSpace: false, placeholderAccent: accent)
+                                                reservesTitleSpace: false, placeholderAccent: accent, zoomID: hit.route.coverZoomID, zoomNamespace: viewModel.player.zoomNamespace)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
                                         .alohaSongMenu(spec: hit.cardMenuSpec(viewModel: viewModel)) {
@@ -7226,7 +7375,7 @@ struct AlohaExploreView: View {
                                                 badgeProvider: scopeProvider.isEmpty && hit.badgePlatform == nil
                                                     ? hit.provider : nil,
                                                 badgeLabel: hit.label,
-                                                showsPlayCount: true, codaCover: scopeProvider.isEmpty ? false : true, placeholderAccent: accent)
+                                                showsPlayCount: true, codaCover: scopeProvider.isEmpty ? false : true, placeholderAccent: accent, zoomID: hit.route.coverZoomID, zoomNamespace: viewModel.player.zoomNamespace)
                                         }
                                         .buttonStyle(AlohaExplorePressStyle())
                                         .alohaSongMenu(spec: hit.cardMenuSpec(viewModel: viewModel)) {
@@ -7818,7 +7967,7 @@ private struct AlohaExploreCategoryShelf: View {
                                         item.playlist, provider: item.platform.provider, current: .explore)) {
                                         AlohaPluginPlaylistCard(playlist: item.playlist,
                                                                 width: 178,
-                                                                badgePlatform: item.platform, placeholderAccent: accent)
+                                                                badgePlatform: item.platform, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: item.platform.provider, id: item.playlist.id), zoomNamespace: viewModel.player.zoomNamespace)
                                     }
                                     .buttonStyle(AlohaExplorePressStyle())
                                     .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
@@ -7887,7 +8036,7 @@ struct AlohaExploreCategoryView: View {
                         NavigationLink(value: AlohaBrowseRoute.playlist(
                             item.playlist, provider: item.platform.provider, current: .explore)) {
                             AlohaPluginPlaylistCard(playlist: item.playlist,
-                                                    width: nil, badgePlatform: item.platform, placeholderAccent: accent)
+                                                    width: nil, badgePlatform: item.platform, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: item.platform.provider, id: item.playlist.id), zoomNamespace: viewModel.player.zoomNamespace)
                         }
                         .buttonStyle(AlohaExplorePressStyle())
                         .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
@@ -8000,7 +8149,7 @@ struct AlohaToplistsView: View {
                                                     // by plugin playlists), no badge.
                                                     AlohaPluginPlaylistCard(playlist: charts[index],
                                                                             width: 178,
-                                                                            codaCover: true, placeholderAccent: accent)
+                                                                            codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: platform.provider, id: charts[index].id), zoomNamespace: viewModel.player.zoomNamespace)
                                                 }
                                                 .buttonStyle(AlohaExplorePressStyle())
                                                 .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
@@ -8090,7 +8239,7 @@ private struct AlohaProviderToplistsView: View {
                         ForEach(charts) { chart in
                             NavigationLink(value: AlohaBrowseRoute.playlist(
                                 chart, provider: platform.provider, current: .explore)) {
-                                AlohaPluginPlaylistCard(playlist: chart, width: nil, codaCover: true, placeholderAccent: accent)
+                                AlohaPluginPlaylistCard(playlist: chart, width: nil, codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: platform.provider, id: chart.id), zoomNamespace: viewModel.player.zoomNamespace)
                             }
                             .buttonStyle(AlohaExplorePressStyle())
                             .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
@@ -8187,7 +8336,7 @@ private struct AlohaAggregateGridView: View {
                         playlist: playlist,
                         subtitle: playlist.data[AlohaPluginModels.copywriterKey]?.string
                             ?? playlist.data[AlohaPluginModels.creatorNameKey]?.string,
-                        width: nil, showsPlayCount: true, codaCover: true, placeholderAccent: accent)
+                        width: nil, showsPlayCount: true, codaCover: true, placeholderAccent: accent, zoomID: AlohaCoverZoomID.playlist(provider: platform.provider, id: playlist.id), zoomNamespace: viewModel.player.zoomNamespace)
                 }
                 .buttonStyle(AlohaExplorePressStyle())
                 .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
@@ -8208,7 +8357,7 @@ private struct AlohaAggregateGridView: View {
                             isOwned: nil, isSubscribed: nil, data: [:],
                             provider: album.provider),
                         subtitle: album.artistName, width: nil, codaCover: true,
-                        reservesTitleSpace: false, placeholderAccent: accent)
+                        reservesTitleSpace: false, placeholderAccent: accent, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: album.id), zoomNamespace: viewModel.player.zoomNamespace)
                 }
                 .buttonStyle(AlohaExplorePressStyle())
                 .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
@@ -8374,7 +8523,7 @@ struct AlohaSearchKindView: View {
                             badgeProvider: scope.isEmpty && hit.badgePlatform == nil
                                 ? hit.provider : nil,
                             badgeLabel: hit.label,
-                            codaCover: true, reservesTitleSpace: false, placeholderAccent: accent)
+                            codaCover: true, reservesTitleSpace: false, placeholderAccent: accent, zoomID: hit.route.coverZoomID, zoomNamespace: viewModel.player.zoomNamespace)
                     }
                     .buttonStyle(AlohaExplorePressStyle())
                     .alohaSongMenu(spec: hit.cardMenuSpec(viewModel: viewModel)) {
@@ -8394,7 +8543,7 @@ struct AlohaSearchKindView: View {
                                 ? hit.provider : nil,
                             badgeLabel: hit.label,
                             showsPlayCount: true,
-                            codaCover: scope.isEmpty ? false : true, placeholderAccent: accent)
+                            codaCover: scope.isEmpty ? false : true, placeholderAccent: accent, zoomID: hit.route.coverZoomID, zoomNamespace: viewModel.player.zoomNamespace)
                     }
                     .buttonStyle(AlohaExplorePressStyle())
                     .alohaSongMenu(spec: hit.cardMenuSpec(viewModel: viewModel)) {
@@ -8856,7 +9005,7 @@ struct AlohaPluginArtistSectionPage: View {
                                     },
                                     width: nil, codaCover: true,
                                     reservesTitleSpace: false,
-                                    placeholderAccent: accent)
+                                    placeholderAccent: accent, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: album.id), zoomNamespace: viewModel.player.zoomNamespace)
                             }
                             .buttonStyle(.plain)
                             .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
@@ -9105,15 +9254,31 @@ struct AlohaDetailSearchDrawer: ViewModifier {
     /// offset is exactly this, so entry hides the
     /// row and nothing else.
     static let rowHeight: CGFloat = 52
+
+    func body(content: Content) -> some View {
+        // ScrollPosition is iOS 18+; the deployment
+        // target stays iOS 17 (Jack 2026-12-19), so
+        // the offset lives in an iOS 18 modifier
+        // (Build #605 red on the unguarded form).
+        // Below iOS 18 there is no initial offset:
+        // the search row simply shows on entry.
+        if enabled, #available(iOS 18, *) {
+            content.modifier(AlohaDetailSearchDrawer18())
+        } else {
+            content
+        }
+    }
+}
+
+/// The iOS 18 initial-offset form of
+/// AlohaDetailSearchDrawer; see there.
+@available(iOS 18, *)
+private struct AlohaDetailSearchDrawer18: ViewModifier {
     @State private var position = ScrollPosition(
         point: CGPoint(x: 0, y: AlohaDetailSearchDrawer.rowHeight))
 
     func body(content: Content) -> some View {
-        if enabled {
-            content.scrollPosition($position)
-        } else {
-            content
-        }
+        content.scrollPosition($position)
     }
 }
 
@@ -10063,7 +10228,7 @@ private struct AlohaPluginSongListPage: View {
                                                 isOwned: nil, isSubscribed: nil, data: [:],
                                                 provider: other.provider),
                                             width: 178, reservesTitleSpace: false,
-                                            placeholderAccent: highlight)
+                                            placeholderAccent: highlight, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: other.id), zoomNamespace: viewModel.player.zoomNamespace)
                                     }
                                     .buttonStyle(.plain)
                                     .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
@@ -11665,7 +11830,7 @@ private struct AlohaPluginSongListPage: View {
                                             dateStyle: .medium, timeStyle: .none)
                                     },
                                     width: 178, codaCover: true,
-                                    reservesTitleSpace: false, placeholderAccent: accent)
+                                    reservesTitleSpace: false, placeholderAccent: accent, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: other.id), zoomNamespace: viewModel.player.zoomNamespace)
                             }
                             .buttonStyle(.plain)
                             .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
@@ -11888,7 +12053,7 @@ private struct AlohaPluginSongListPage: View {
                                                         Double($0) / 1000)))
                                     },
                                     width: 178, codaCover: true,
-                                    reservesTitleSpace: false, placeholderAccent: accent)
+                                    reservesTitleSpace: false, placeholderAccent: accent, zoomID: AlohaCoverZoomID.album(provider: platform.provider, id: album.id), zoomNamespace: viewModel.player.zoomNamespace)
                             }
                             .buttonStyle(AlohaExplorePressStyle())
                             .alohaSongMenu(spec: AlohaCollectionCardMenu.albumSpec(
@@ -12006,7 +12171,7 @@ struct AlohaPluginHomeShelves: View {
                             ForEach(playlists) { playlist in
                                 NavigationLink(value: route(platform: platform, playlist: playlist)) {
                                     AlohaPluginPlaylistCard(playlist: playlist, subtitle: platform.descriptor.name,
-                                                           placeholderAccent: viewModel.settingsStore.settings.themeAccent)
+                                                           placeholderAccent: viewModel.settingsStore.settings.themeAccent, zoomID: AlohaCoverZoomID.playlist(provider: platform.provider, id: playlist.id), zoomNamespace: viewModel.player.zoomNamespace)
                                 }
                                 .buttonStyle(.plain)
                                 .alohaSongMenu(spec: AlohaCollectionCardMenu.playlistSpec(
@@ -12099,6 +12264,26 @@ final class AlohaDetailArtworkAssets: @unchecked Sendable {
         self.blue = blue
         self.isDark = isDark
         self.blurredImage = blurredImage
+    }
+
+    /// Page background derived from an average
+    /// colour, static cover or dynamic-cover
+    /// frame alike (Coda DetailArtworkBackground
+    /// .swift:90-94 derivation): muted toward a
+    /// dark/light neutral so text stays readable
+    /// while the whole page carries the cover's
+    /// colour.
+    static func fromAverage(red: Double, green: Double, blue: Double,
+                            blurredImage: CGImage? = nil)
+        -> AlohaDetailArtworkAssets {
+        let isDark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.52
+        let sourceWeight = isDark ? 0.38 : 0.30
+        let neutral = isDark ? 0.055 * 0.62 : 0.94 * 0.70
+        return AlohaDetailArtworkAssets(
+            red: red * sourceWeight + neutral,
+            green: green * sourceWeight + neutral,
+            blue: blue * sourceWeight + neutral,
+            isDark: isDark, blurredImage: blurredImage)
     }
 
     static func fallback(dark: Bool) -> AlohaDetailArtworkAssets {
@@ -12200,9 +12385,24 @@ struct AlohaDetailArtworkBackground: ViewModifier {
     @State private var assets: AlohaDetailArtworkAssets?
     @State private var backgroundID = 0
     @State private var foregroundScheme: ColorScheme?
+    /// Average colour of the dynamic cover's
+    /// current frame, published by the hero
+    /// (Jack 2026-12-25 20:37 HST: 背景颜色是
+    /// 整个页面都跟随动态封面变色). While the
+    /// dynamic cover plays, the whole page
+    /// background follows it; the static-cover
+    /// palette is only the base before the first
+    /// sampled frame and on pages with no
+    /// dynamic cover.
+    @State private var motionColor: AlohaMotionFrameColor?
 
     private var palette: AlohaDetailArtworkAssets {
-        assets ?? .fallback(dark: systemScheme == .dark)
+        if let motionColor {
+            return .fromAverage(red: motionColor.red,
+                                green: motionColor.green,
+                                blue: motionColor.blue)
+        }
+        return assets ?? .fallback(dark: systemScheme == .dark)
     }
 
     func body(content: Content) -> some View {
@@ -12223,6 +12423,27 @@ struct AlohaDetailArtworkBackground: ViewModifier {
                         .clipped()
                     }
                     .ignoresSafeArea().accessibilityHidden(true)
+                }
+            }
+            .onPreferenceChange(AlohaMotionFrameColorKey.self) { color in
+                guard enabled, let color else { return }
+                // Crossfade over the sampling
+                // interval so the page colour drifts
+                // with the cover instead of stepping.
+                withAnimation(reduceMotion ? nil
+                              : .linear(duration: 1.0)) {
+                    motionColor = color
+                }
+                let isDark = color.red * 0.2126
+                    + color.green * 0.7152
+                    + color.blue * 0.0722 < 0.52
+                let scheme: ColorScheme = isDark ? .dark : .light
+                if foregroundScheme != scheme {
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        foregroundScheme = scheme
+                    }
                 }
             }
             .environment(\.colorScheme, enabled ? (foregroundScheme ?? systemScheme) : systemScheme)
@@ -12253,7 +12474,7 @@ struct AlohaDetailArtworkBackground: ViewModifier {
     private func artworkLayer(_ palette: AlohaDetailArtworkAssets, size: CGSize) -> some View {
         ZStack {
             palette.background
-            if let image = palette.blurredImage {
+            if motionColor == nil, let image = palette.blurredImage {
                 Image(decorative: image, scale: 1)
                     .resizable().scaledToFill()
                     .frame(width: size.width, height: size.height)

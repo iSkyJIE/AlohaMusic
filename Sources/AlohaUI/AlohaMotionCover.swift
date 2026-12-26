@@ -5,6 +5,8 @@
 // durationSeconds). Experimental, off by default
 // (SettingsView playback card, above player style).
 import AVFoundation
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
@@ -632,6 +634,27 @@ final class AlohaMotionCoverStore {
 /// What a detail page asks Apple Music for: its own
 /// album (through a representative track, Coda matcher),
 /// playlist or artist page.
+/// Average colour of the dynamic cover's current
+/// frame. The detail hero samples it once a second
+/// while the video plays and publishes it up to
+/// the page background, so the whole page colour
+/// follows the dynamic cover as it changes
+/// (Jack 2026-12-25 20:37 HST: 背景颜色是整个
+/// 页面都跟随动态封面变色).
+struct AlohaMotionFrameColor: Equatable {
+    let red: Double
+    let green: Double
+    let blue: Double
+}
+
+struct AlohaMotionFrameColorKey: PreferenceKey {
+    static let defaultValue: AlohaMotionFrameColor? = nil
+    static func reduce(value: inout AlohaMotionFrameColor?,
+                       nextValue: () -> AlohaMotionFrameColor?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
 struct AlohaDetailMotionQuery: Equatable {
     enum Kind: String { case album, playlist, artist }
     let kind: Kind
@@ -728,6 +751,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     @State private var heroAspect: CGFloat = 1
     @State private var ready = false
     @State private var onScreen = true
+    /// Latest sampled dynamic-cover frame colour,
+    /// published to the page background (above).
+    @State private var motionColor: AlohaMotionFrameColor?
     /// Hero metrics frozen at first layout (reset on
     /// size-class change only): pageWidth / window
     /// insets re-read during a pull, swipe-back or
@@ -992,6 +1018,8 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // re-reads the window/safe area even when the
         // ScrollView size did not change.
         .onChange(of: scenePhase) { _, _ in }
+        .preference(key: AlohaMotionFrameColorKey.self,
+                    value: ready ? motionColor : nil)
         // Freeze hero metrics at first layout; only a
         // size-class change (rotation / fold) re-measures.
         .onAppear {
@@ -1181,6 +1209,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                                          if abs(aspect - videoAspect) > 0.01 {
                                              videoAspect = aspect
                                          }
+                                     },
+                                     onFrameColor: { color in
+                                         motionColor = color
                                      }) { ready = true }
                     .id(videoURL)
                     .frame(width: side, height: height)
@@ -1396,6 +1427,11 @@ struct AlohaMotionCoverView: UIViewRepresentable {
     /// the hero box can take the video's own shape
     /// (whole, uncropped). Player leaves it nil.
     var onAspect: ((CGFloat) -> Void)? = nil
+    /// Detail hero only: average colour of the
+    /// playing frame, sampled once a second, so
+    /// the page background follows the dynamic
+    /// cover. Player leaves it nil (no sampling).
+    var onFrameColor: ((AlohaMotionFrameColor) -> Void)? = nil
     let onReady: () -> Void
     func makeUIView(context: Context) -> AlohaLoopingVideoView {
         let view = AlohaLoopingVideoView(url: url)
@@ -1411,6 +1447,11 @@ struct AlohaMotionCoverView: UIViewRepresentable {
         }
         view.reportAspect()
         view.playing = playing
+        view.onFrameColor = onFrameColor.map { callback in
+            { color in
+                DispatchQueue.main.async { callback(color) }
+            }
+        }
         if view.fitWhole != fitWhole {
             view.fitWhole = fitWhole
             view.setNeedsLayout()
@@ -1437,6 +1478,96 @@ struct AlohaMotionCoverView: UIViewRepresentable {
 final class AlohaLoopingVideoView: UIView {
     var onReady: () -> Void = {}
     var onAspect: ((CGFloat) -> Void)? = nil
+    /// Frame-colour sampling for the detail page
+    /// background follow (Jack 2026-12-25 20:37
+    /// HST). Set only by the detail hero; nil in
+    /// the player, where nothing samples. One
+    /// 1x1 average a second while playing — the
+    /// page crossfades over the same interval, so
+    /// the colour drifts with the cover.
+    var onFrameColor: ((AlohaMotionFrameColor) -> Void)? = nil {
+        didSet {
+            if onFrameColor == nil {
+                stopFrameSampling()
+            } else if oldValue == nil {
+                attachVideoOutput()
+                startFrameSampling()
+            }
+        }
+    }
+    private var videoOutput: AVPlayerItemVideoOutput?
+    private weak var outputItem: AVPlayerItem?
+    private var frameTimer: Timer?
+    private var currentItemObservation: NSKeyValueObservation?
+    private let frameContext = CIContext(
+        options: [.cacheIntermediates: false])
+
+    private func attachVideoOutput() {
+        guard onFrameColor != nil,
+              let item = player.currentItem,
+              item !== outputItem else { return }
+        if let videoOutput, let outputItem {
+            outputItem.remove(videoOutput)
+        }
+        let output = AVPlayerItemVideoOutput(
+            pixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String:
+                    kCVPixelFormatType_32BGRA])
+        item.add(output)
+        videoOutput = output
+        outputItem = item
+    }
+
+    private func startFrameSampling() {
+        guard frameTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0, repeats: true) {
+            [weak self] _ in self?.sampleFrameColor()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        frameTimer = timer
+        sampleFrameColor()
+    }
+
+    private func stopFrameSampling() {
+        frameTimer?.invalidate()
+        frameTimer = nil
+        if let videoOutput, let outputItem {
+            outputItem.remove(videoOutput)
+        }
+        videoOutput = nil
+        outputItem = nil
+    }
+
+    private func sampleFrameColor() {
+        guard playing, let onFrameColor else { return }
+        attachVideoOutput()
+        guard let videoOutput else { return }
+        let hostTime = CACurrentMediaTime()
+        let itemTime = videoOutput.itemTime(forHostTime: hostTime)
+        guard itemTime.isValid,
+              videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
+              let buffer = videoOutput.copyPixelBuffer(
+                  forItemTime: itemTime, itemTimeForDisplay: nil)
+        else { return }
+        // Same area-average as the static-cover
+        // palette (Coda DetailArtworkBackground
+        // .swift:82-89), on the live frame.
+        let image = CIImage(cvPixelBuffer: buffer)
+        let average = CIFilter.areaAverage()
+        average.inputImage = image
+        average.extent = image.extent
+        guard let averageImage = average.outputImage else { return }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        frameContext.render(
+            averageImage, toBitmap: &pixel, rowBytes: 4,
+            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+            format: .RGBA8,
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        onFrameColor(AlohaMotionFrameColor(
+            red: Double(pixel[0]) / 255,
+            green: Double(pixel[1]) / 255,
+            blue: Double(pixel[2]) / 255))
+    }
     /// Report the current item's display aspect once
     /// known (presentationSize already accounts for
     /// the preferred transform).
@@ -1494,6 +1625,14 @@ final class AlohaLoopingVideoView: UIView {
                 self?.reportAspect()
             }
         }
+        // AVPlayerLooper plays copies of the
+        // template item, so the video output must
+        // move to each new current item or frame
+        // sampling stops after the first loop.
+        currentItemObservation = player.observe(
+            \.currentItem, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.attachVideoOutput() }
+        }
         activation = NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main) { [weak self] _ in
@@ -1539,6 +1678,9 @@ final class AlohaLoopingVideoView: UIView {
         CATransaction.commit()
     }
     func stop() {
+        stopFrameSampling()
+        currentItemObservation?.invalidate()
+        currentItemObservation = nil
         looper?.disableLooping(); player.pause(); player.removeAllItems()
         playerLayer.player = nil
     }
