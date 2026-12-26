@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchGP-bootstrap.zip', 'batchGP-bootstrap.zip']
+    paths: ['**/batchGS-bootstrap.zip', 'batchGS-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,7 +15,7 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchGP-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchGS-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
@@ -36,9 +36,9 @@ jobs:
           echo "c2dd5ff424f8b7ac380a1176521fc1ec1d88de9254a84f6c54b393f8a1ab4d2f  Sources/AlohaUI/AlohaLibraryView.swift" | sha256sum -c -
           echo "254eaa25342fe79a7bcbf3dbea1382c89cd29decb760c06b56fa1f9062db0072  Sources/AlohaUI/AlohaListeningReport.swift" | sha256sum -c -
           echo "a6c7974d851d8dc9705ff6bb6aee9ffb9dc7367da14edda854c6b7332d453897  Sources/AlohaUI/AlohaModule.swift" | sha256sum -c -
-          echo "77ace9670e36e47dd37e59bbd0162eb596f28ceb5ee78a3aa87240c41dcb43d1  Sources/AlohaUI/AlohaMotionCover.swift" | sha256sum -c -
+          echo "323ab12862cc2743beb61fbe535fb327cdc457775e194701304e4a91eb156efb  Sources/AlohaUI/AlohaMotionCover.swift" | sha256sum -c -
           echo "6962a59346257d61d6f6b50e4f284fd1cdd22be38f7a59e0b2ee8641e885df2c  Sources/AlohaUI/AlohaMusicVideos.swift" | sha256sum -c -
-          echo "fa1b1e9d0e7ed931b3b60d4c9370fb758e49097bfa022f496ee560d8ff6e6cd8  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
+          echo "4a7b29d5778a2e6247d7d9f599f784a3d2cd93f8a6e0c3eec7b26609c6d361b5  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
           echo "9430a97866c3f2771d0af1ab7026b7827fff2fdbbc04c497e60689e8ad9330ff  Sources/AlohaUI/AlohaPluginInstall.swift" | sha256sum -c -
           echo "600b03171304c6d095ab304971652af9736d724559656bdb7de413a17f63204d  Sources/AlohaUI/AlohaPluginModels.swift" | sha256sum -c -
           echo "af769f952b5ec8ba1ab230ea805765bad253d6cb753faaca52c876698703483a  Sources/AlohaUI/AlohaPodcasts.swift" | sha256sum -c -
@@ -74,7 +74,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "DetailSearchDrawerVideoForm"
+          git commit -m "DetailSearchDrawerIOS18Guard"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev
