@@ -170,10 +170,37 @@ final class AlohaViewModel: ObservableObject {
     /// A collection pushed from "Go to Album" (a track row's
     /// context menu) or an artist page: the root list owns the
     /// navigation destination, any pushed page can set it.
-    @Published var albumDestination: MusicCollection?
+    @Published var albumDestination: MusicCollection? {
+        didSet {
+            if albumDestination != nil, oldValue == nil {
+                albumOwnerStackID = activeBrowseStackID
+            }
+        }
+    }
     /// An artist name pushed from "View Artist": the artist page
     /// looks the artist up itself.
-    @Published var artistDestination: String?
+    @Published var artistDestination: String? {
+        didSet {
+            if artistDestination != nil, oldValue == nil {
+                artistOwnerStackID = activeBrowseStackID
+            }
+        }
+    }
+    /// Which tab stack is showing (the app root keeps this
+    /// current; the plugin has one stack). The global
+    /// destinations below are registered on EVERY tab stack,
+    /// so without an owner every stack presented the same
+    /// detail: tapping another tab in a playlist showed that
+    /// same playlist sliding over itself, tab after tab
+    /// (Jack video 2026-12-25 23:54 HST). A destination
+    /// latches the showing stack as its owner when it is set
+    /// and only that stack presents it; switching tabs shows
+    /// the other tab's own root, switching back finds the
+    /// detail still open in its own stack.
+    var activeBrowseStackID = "plugin"
+    @Published var browseOwnerStackID = "plugin"
+    @Published var albumOwnerStackID = "plugin"
+    @Published var artistOwnerStackID = "plugin"
     /// A browse route pushed from a song menu's 查看专辑/
     /// 查看歌手 row: Coda's menu rows are Buttons calling
     /// `openDestination` (TrackList.swift:600-608), because
@@ -220,9 +247,11 @@ final class AlohaViewModel: ObservableObject {
         set {
             if let newValue {
                 guard browseDestinationStack.last != newValue else { return }
-                if browseDestinationStack.isEmpty,
-                   browseValueHostCount > 0 {
-                    browsePresentedByHost = true
+                if browseDestinationStack.isEmpty {
+                    browseOwnerStackID = activeBrowseStackID
+                    if browseValueHostCount > 0 {
+                        browsePresentedByHost = true
+                    }
                 }
                 browseDestinationStack.append(newValue)
             } else {
@@ -1051,6 +1080,8 @@ struct AlohaRootView: View {
     /// and the playback with it.
     @ObservedObject var viewModel: AlohaViewModel
     var homePath: Binding<NavigationPath>? = nil
+    /// The tab stack this root rides (owner gate above).
+    var browseStackID = "plugin"
     /// Pushed inside another stack (音乐 folded into 更多）:
     /// no stack of its own (see AlohaHomeView.embedded).
     var embedded = false
@@ -1084,9 +1115,10 @@ struct AlohaRootView: View {
         // question, not a fix in this version.
         Group {
             #if ALOHA_APP
-            AlohaHomeView(viewModel: viewModel, externalPath: homePath, embedded: embedded)
+            AlohaHomeView(viewModel: viewModel, externalPath: homePath, embedded: embedded,
+                          browseStackID: browseStackID)
             #else
-            AlohaHomeView(viewModel: viewModel)
+            AlohaHomeView(viewModel: viewModel, browseStackID: browseStackID)
             #endif
         }
             .id(language.tick)
@@ -1827,6 +1859,9 @@ struct AlohaHomeView: View {
     /// open. Embedded, the content rides More's stack and
     /// `externalPath` is More's path.
     var embedded = false
+    /// The tab stack this page rides (owner gate on
+    /// AlohaViewModel); the plugin's one stack is "plugin".
+    var browseStackID = "plugin"
     /// Plugin stack path lives in a shared store, not page
     /// @State: the host rebuilds the root view on rotation,
     /// and a page-owned path took every pushed subpage
@@ -2191,9 +2226,9 @@ struct AlohaHomeView: View {
             // menu-pushed browseDestination alike; the plugin
             // form avoids a second registration in its stack.
             #if ALOHA_APP
-            .alohaBrowseDestinations(viewModel: viewModel)
+            .alohaBrowseDestinations(viewModel: viewModel, stackID: browseStackID)
             #else
-            .alohaBrowseDestinationsInPlugin(viewModel: viewModel)
+            .alohaBrowseDestinationsInPlugin(viewModel: viewModel, stackID: browseStackID)
             #endif
             .alohaHomeDestinations(viewModel: viewModel, path: pathBinding)
             #if !ALOHA_APP
@@ -2486,16 +2521,22 @@ struct AlohaHomeView: View {
             // page) can set them through the shared view model
             // and the stack pushes the page.
             .navigationDestination(isPresented: Binding(
-                get: { viewModel.albumDestination != nil },
-                set: { if !$0 { viewModel.albumDestination = nil } }
+                get: { viewModel.albumDestination != nil
+                    && viewModel.albumOwnerStackID == browseStackID },
+                set: { if !$0, viewModel.albumOwnerStackID == browseStackID {
+                    viewModel.albumDestination = nil
+                } }
             )) {
                 if let collection = viewModel.albumDestination {
                     MusicCollectionView(collection: collection, viewModel: viewModel)
                 }
             }
             .navigationDestination(isPresented: Binding(
-                get: { viewModel.artistDestination != nil },
-                set: { if !$0 { viewModel.artistDestination = nil } }
+                get: { viewModel.artistDestination != nil
+                    && viewModel.artistOwnerStackID == browseStackID },
+                set: { if !$0, viewModel.artistOwnerStackID == browseStackID {
+                    viewModel.artistDestination = nil
+                } }
             )) {
                 if let name = viewModel.artistDestination {
                     MusicArtistView(name: name, viewModel: viewModel)
@@ -5892,9 +5933,15 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
 final class AlohaZoomSourceRegistry: ObservableObject {
     static let shared = AlohaZoomSourceRegistry()
     @Published private(set) var owner: UUID?
-    private var claims: [UUID: Int] = [:]
+    private var claims: [UUID: (priority: Int, order: Int)] = [:]
+    private var claimCounter = 0
     func claim(_ token: UUID, priority: Int) {
-        claims[token] = priority
+        if claims[token] == nil {
+            claimCounter += 1
+            claims[token] = (priority, claimCounter)
+        } else {
+            claims[token]?.priority = priority
+        }
         elect()
     }
     func release(_ token: UUID) {
@@ -5902,7 +5949,19 @@ final class AlohaZoomSourceRegistry: ObservableObject {
         elect()
     }
     private func elect() {
-        owner = claims.max { $0.value < $1.value }?.key
+        // Deterministic: highest priority, earliest claim
+        // on a tie. Dictionary-max ties flipped the
+        // matched source between bars on any claim or
+        // release — including mid-presentation, when
+        // the accessory content flips loading/transport.
+        // Coda has one bar and one source that never
+        // moves (IOSMainWindow.swift:1892-1910).
+        let next = claims.max {
+            $0.value.priority != $1.value.priority
+                ? $0.value.priority < $1.value.priority
+                : $0.value.order > $1.value.order
+        }?.key
+        if next != owner { owner = next }
     }
 }
 
@@ -5945,16 +6004,10 @@ struct NowPlayingZoomSourceModifier: ViewModifier {
 /// (Yingxia `musicNowPlaying`, `App/MusicNowPlayingScreen.swift:627-640`).
 private struct NowPlayingZoomDestinationModifier: ViewModifier {
     let zoom: Namespace.ID?
-    /// Loading immersive open presents plainly, no zoom
-    /// (Jack 2026-12-25, ninth instant crash on that tap;
-    /// see `PlayerViewModel.openedWhileLoading`). The
-    /// plain form was prepared once before and overwritten
-    /// before it ever built, so it has never run on his
-    /// phone. Settled opens keep Coda's zoom from the
-    /// real matched source (IOSMainWindow.swift:925-938).
-    var plain = false
+    // Coda IOSMainWindow.swift:925-938: zoom always,
+    // loading or settled; no plain variant exists.
     func body(content: Content) -> some View {
-        if !plain, #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
+        if #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
             content.navigationTransition(.zoom(
                 sourceID: "music.nowPlaying",
                 in: zoom))
@@ -6078,8 +6131,7 @@ struct NowPlayingPresenter: View {
                 NowPlayingOpening(player: player, viewModel: viewModel)
                     .playerControlsStyle()
                     .modifier(NowPlayingZoomDestinationModifier(
-                        zoom: player.zoomNamespace,
-                        plain: player.openedWhileLoading))
+                        zoom: player.zoomNamespace))
                     // Cover ground is the theme canvas, not
                     // the default black the zoom collapse
                     // exposed (Jack 2026-12-13).

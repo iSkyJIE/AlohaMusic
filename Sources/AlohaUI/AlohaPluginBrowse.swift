@@ -4215,7 +4215,8 @@ extension View {
     /// the plugin/home stack. A platform that is no longer
     /// browsing (switched off since the push) shows Coda's
     /// empty page text instead of a dead destination.
-    func alohaBrowseDestinations(viewModel: AlohaViewModel) -> some View {
+    func alohaBrowseDestinations(viewModel: AlohaViewModel,
+                                 stackID: String = "plugin") -> some View {
         navigationDestination(for: AlohaBrowseRoute.self) { route in
             AlohaBrowseDestination(route: route, valuePushed: true,
                                    viewModel: viewModel)
@@ -4237,8 +4238,11 @@ extension View {
             get: {
                 !viewModel.browseDestinationStack.isEmpty
                     && !viewModel.browsePresentedByHost
+                    && viewModel.browseOwnerStackID == stackID
             },
-            set: { if !$0 { viewModel.browseDestinationStack.removeAll() } }
+            set: { if !$0, viewModel.browseOwnerStackID == stackID {
+                viewModel.browseDestinationStack.removeAll()
+            } }
         )) {
             if let route = viewModel.browseDestinationStack.first {
                 AlohaBrowseDestination(route: route, depth: 0,
@@ -4273,11 +4277,12 @@ extension View {
     /// destinations once per tab stack, and a second
     /// registration in its home stack would shadow it.
     @ViewBuilder
-    func alohaBrowseDestinationsInPlugin(viewModel: AlohaViewModel) -> some View {
+    func alohaBrowseDestinationsInPlugin(viewModel: AlohaViewModel,
+                                         stackID: String = "plugin") -> some View {
         #if ALOHA_APP
         self
         #else
-        alohaBrowseDestinations(viewModel: viewModel)
+        alohaBrowseDestinations(viewModel: viewModel, stackID: stackID)
         #endif
     }
 }
@@ -9241,63 +9246,141 @@ enum AlohaDetailPageWidth {
     }
 }
 
-/// Apple Music album/playlist search (Jack
-/// 2026-12-25 22:20 HST): the earlier capsule
-/// appearance and its shrink/grow animation were
-/// right, only the position was wrong. Restored:
-/// Coda's glass capsule (PlaylistDetailHero.swift:
-/// 208-239), hidden on entry, a pull past the
-/// resting position reveals it with the easeOut
-/// 0.25 opacity/move transition, scrolling back up
-/// shrinks it away while empty and unfocused
-/// (batchFO/GK form). Position corrected to the
-/// video: the row sits IN the layout above the
-/// hero, so revealing it moves the whole cover
-/// down below it and hiding shrinks the row back
-/// -- never an overlay over a stationary cover
-/// (GK), never an always-present row the page
-/// opens scrolled past (GP-GX drawer, no
-/// animation, showing on entry). No pull-down
-/// exit: sliding never returns (Jack 2026-12-25
-/// 18:43 HST).
+/// Apple Music album/playlist search, video form
+/// (Jack 2026-12-25 23:52 HST video): entry shows
+/// no search bar, cover top flush; pulling down
+/// moves the whole page down and the light frosted
+/// capsule (magnifier, 搜索, mic) appears above the
+/// cover following the finger, stays when released;
+/// scrolling up hides it again. The page ScrollView
+/// reports its overscroll pull amount
+/// (alohaDetailSearchDrawer); the header row grows
+/// with the pull, pushing the cover down, latches
+/// open past the threshold, and shrinks away on
+/// scroll-up while empty and unfocused. No
+/// pull-down exit: sliding never returns (Jack
+/// 2026-12-25 18:43 HST).
+private struct AlohaDetailPullKey: EnvironmentKey {
+    static var defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var alohaDetailPull: CGFloat {
+        get { self[AlohaDetailPullKey.self] }
+        set { self[AlohaDetailPullKey.self] = newValue }
+    }
+}
+
 struct AlohaPullDownSearchReveal: ViewModifier {
-    @Binding var revealed: Bool
+    @Binding var progress: CGFloat
+    @Binding var latched: Bool
     var keepVisible: Bool
     var enabled = true
-    @State private var restingTop: CGFloat?
+
+    @Environment(\.alohaDetailPull) private var pull
 
     func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { geometry in
-                geometry.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
-            } action: { top in
-                guard enabled else { return }
-                guard let restingTop else {
-                    self.restingTop = top
-                    return
+        content.onChange(of: pull) { _, pull in
+            guard enabled else { return }
+            if keepVisible {
+                if !latched {
+                    latched = true
+                    progress = 1
                 }
-                if top > restingTop + 28 {
-                    if !revealed {
-                        withAnimation(.easeOut(duration: 0.25)) {
-                            revealed = true
-                        }
-                    }
-                } else if top < restingTop - 12, revealed, !keepVisible {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        revealed = false
-                    }
-                }
+                return
             }
+            if latched {
+                if pull < -24 {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        latched = false
+                        progress = 0
+                    }
+                }
+            } else if pull > 36 {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    latched = true
+                    progress = 1
+                }
+            } else {
+                progress = min(1, max(0, pull / 52))
+            }
+        }
     }
 }
 
 extension View {
-    /// Former initial-offset drawer call sites: the
-    /// reveal now lives in the headers themselves
-    /// (AlohaPullDownSearchReveal), so this is a
-    /// no-op kept for the page ScrollViews.
+    /// Reports the detail page's overscroll pull
+    /// amount (positive pulling down past the top,
+    /// negative scrolled up) for the video-form
+    /// search reveal. Rest offset is the scroll
+    /// geometry's own top inset, never a captured
+    /// first frame (the GY resting-top capture could
+    /// latch a push-transition value the pull never
+    /// exceeded, so the bar never appeared).
     func alohaDetailSearchDrawer(enabled: Bool) -> some View {
-        self
+        modifier(AlohaDetailPullReporter(enabled: enabled))
+    }
+}
+
+private struct AlohaDetailPullReporter: ViewModifier {
+    var enabled: Bool
+    @State private var pull: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if enabled, #available(iOS 18, *) {
+            content
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    -geometry.contentInsets.top - geometry.contentOffset.y
+                } action: { _, newPull in
+                    pull = newPull
+                }
+                .environment(\.alohaDetailPull, pull)
+        } else {
+            content
+        }
+    }
+}
+
+
+/// Video-form search capsule (Jack 2026-12-25
+/// 23:52 HST): light frosted capsule, magnifier,
+/// 搜索 placeholder, mic at the trailing edge
+/// (clear button while text is present).
+struct AlohaVideoSearchCapsule: View {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+    var disabled = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.body)
+                .foregroundStyle(.secondary)
+            TextField(L.string("search.prompt"), text: $text)
+                .focused(focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+            if text.isEmpty {
+                Image(systemName: "mic.fill")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            } else {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.string("coda.clearSearch"))
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 40)
+        .background(.regularMaterial, in: Capsule())
+        .disabled(disabled)
     }
 }
 
@@ -9390,7 +9473,8 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     private var effectiveWidth: CGFloat {
         AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth)
     }
-    @State private var searchRevealed = false
+    @State private var searchProgress: CGFloat = 0
+    @State private var searchLatched = false
     @FocusState private var searchFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -9417,31 +9501,25 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             // Artist page: no search bar at the top,
             // not even pull-down (Jack 2026-12-25
             // 15:43 HST).
-            if let filter, motionQuery?.kind != .artist,
-                motionQuery == nil || artwork != nil
-                    || searchRevealed || searchFocused
-                    || !filter.wrappedValue.isEmpty {
-                searchBar(filter)
-                    .disabled(searchDisabled)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    // Above the hero: the hero's frozen
-                    // top-inset pull-up (AlohaMotionCover
-                    // .swift stableTopInset) runs the
-                    // artwork up behind this row, and as
-                    // the later VStack sibling it drew
-                    // OVER the revealed capsule, covering
-                    // it (Jack 2026-12-25: 专辑页搜索条
-                    // 也不对). The capsule sits over the
-                    // cover top, as the video shows.
+            if let filter, motionQuery?.kind != .artist {
+                let drawer = motionQuery != nil && artwork == nil
+                let shown: CGFloat = drawer ? searchProgress : 1
+                AlohaVideoSearchCapsule(
+                    text: filter, focused: $searchFocused,
+                    disabled: searchDisabled)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .frame(height: 52 * shown, alignment: .top)
+                    .clipped()
+                    .opacity(shown)
+                    .allowsHitTesting(shown > 0.9)
                     .zIndex(1)
-                    .transition(.opacity
-                        .combined(with: .move(edge: .top)))
             }
             hero
         }
         .modifier(AlohaPullDownSearchReveal(
-            revealed: $searchRevealed,
+            progress: $searchProgress,
+            latched: $searchLatched,
             keepVisible: searchFocused
                 || !(filter?.wrappedValue.isEmpty ?? true),
             enabled: artwork == nil
@@ -9488,33 +9566,6 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         }
         .tint(menuTint ?? accent)
         .accessibilityLabel(L.string("coda.moreActions"))
-    }
-
-    /// PlaylistSearchBar (PlaylistDetailHero.swift:208-239).
-    private func searchBar(_ filter: Binding<String>) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-            TextField(L.string(searchPlaceholderKey), text: filter)
-                .focused($searchFocused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-            if !filter.wrappedValue.isEmpty {
-                Button { filter.wrappedValue = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L.string("coda.clearSearch"))
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 44)
-        .glassSurface(.regular.interactive(), in: Capsule())
     }
 
     private var hero: some View {
@@ -9806,7 +9857,8 @@ private struct AlohaPluginSongListPage: View {
     /// and primary elements stay primary in 沉浸.
     private var highlight: Color { settingsStore.settings.themeAccent }
     @State private var filter = ""
-    @State private var searchRevealed = false
+    @State private var searchProgress: CGFloat = 0
+    @State private var searchLatched = false
     /// 经典 picker (Yingxia MusicCollectionView.picker,
     /// MusicView.swift:1037): select songs together.
     @State private var picker = MusicSongPicker(.list)
@@ -10381,58 +10433,27 @@ private struct AlohaPluginSongListPage: View {
         // no search bar at the top, not even
         // pull-down (Jack 2026-12-25 15:43 HST).
         VStack(spacing: 0) {
-            if artist == nil,
-                motionQuery == nil || searchRevealed
-                    || searchFocused || !filter.isEmpty {
-                searchBar
-                    .disabled(isLoading)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    // Above the hero artwork, which the
-                    // frozen top-inset pull-up runs up
-                    // behind this row; as the later
-                    // VStack sibling it drew over the
-                    // revealed capsule (see
-                    // AlohaCodaCollectionHeader).
+            if artist == nil {
+                let drawer = album != nil || playlist != nil
+                let shown: CGFloat = drawer ? searchProgress : 1
+                AlohaVideoSearchCapsule(
+                    text: $filter, focused: $searchFocused,
+                    disabled: isLoading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .frame(height: 52 * shown, alignment: .top)
+                    .clipped()
+                    .opacity(shown)
+                    .allowsHitTesting(shown > 0.9)
                     .zIndex(1)
-                    .transition(.opacity
-                        .combined(with: .move(edge: .top)))
             }
             hero
         }
         .modifier(AlohaPullDownSearchReveal(
-            revealed: $searchRevealed,
+            progress: $searchProgress,
+            latched: $searchLatched,
             keepVisible: searchFocused || !filter.isEmpty,
             enabled: album != nil || playlist != nil))
-    }
-
-    /// PlaylistSearchBar (:208-239): magnifier title3
-    /// secondary, spacing small=8, horizontal component=16,
-    /// height controlHeight=44, glass capsule.
-    private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-            TextField(L.string(searchPlaceholderKey), text: $filter)
-                .focused($searchFocused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-            if !filter.isEmpty {
-                Button { filter = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L.string("coda.clearSearch"))
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 44)
-        .glassSurface(.regular.interactive(), in: Capsule())
     }
 
     /// This page's Apple Music motion artwork query:

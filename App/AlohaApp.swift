@@ -521,6 +521,17 @@ private struct AlohaMainNavigation: View {
             orientation.refresh()
         }
         .onChange(of: slots, initial: true) { _, _ in openLaunchPage() }
+        // The showing stack, for the destination owner gate
+        // (AlohaViewModel.activeBrowseStackID): a folded
+        // section rides More's stack, so More is the owner.
+        .onChange(of: selection, initial: true) { _, _ in
+            viewModel.activeBrowseStackID =
+                (barTabs.contains(selection) ? selection : .more).rawValue
+        }
+        .onChange(of: slots) { _, _ in
+            viewModel.activeBrowseStackID =
+                (barTabs.contains(selection) ? selection : .more).rawValue
+        }
         .onAppear {
             // Direct handler, not only the Published
             // pending below: a Cover Flow capsule tap
@@ -945,7 +956,8 @@ private struct AlohaMainNavigation: View {
             // Embedded in More's stack, riding its path —
             // a stack of its own here would not open
             // (Yingxia RootView.swift:447-452,805-806).
-            AlohaRootView(viewModel: viewModel, homePath: path, embedded: true)
+            AlohaRootView(viewModel: viewModel, homePath: path, embedded: true,
+                          browseStackID: MainTab.more.rawValue)
         // The hosting stack's path, so a playlist row
         // appends its value route (`AlohaHomeRoute`,
         // Coda DestinationsModifier, Navigation.swift:
@@ -1000,43 +1012,44 @@ private struct AlohaMainNavigation: View {
     private func tabContent(_ tab: MainTab) -> some View {
         switch tab {
         case .home:
-            AlohaRootView(viewModel: viewModel, homePath: pathBinding(.home))
+            AlohaRootView(viewModel: viewModel, homePath: pathBinding(.home),
+                          browseStackID: MainTab.home.rawValue)
         case .playlists:
-            tabStack(path: pathBinding(.playlists)) {
+            tabStack(.playlists, path: pathBinding(.playlists)) {
                 MyPlaylistsView(viewModel: viewModel, path: pathBinding(.playlists))
             }
         case .search:
-            tabStack(path: pathBinding(.search)) { AppSearchPage(viewModel: viewModel) }
+            tabStack(.search, path: pathBinding(.search)) { AppSearchPage(viewModel: viewModel) }
         case .history:
-            tabStack(path: pathBinding(.history)) { HistoryAllView(viewModel: viewModel) }
+            tabStack(.history, path: pathBinding(.history)) { HistoryAllView(viewModel: viewModel) }
         case .favorites:
             // In the bar or folded into More, 收藏 is the
             // same collections page (Jack 2026-12-16:
             // 标签栏收藏同步） — liked songs live on its
             // first card, not as the tab's own page.
-            tabStack(path: pathBinding(.favorites)) {
+            tabStack(.favorites, path: pathBinding(.favorites)) {
                 AlohaCollectionsRootView(viewModel: viewModel)
             }
         case .cache:
-            tabStack(path: pathBinding(.cache)) {
+            tabStack(.cache, path: pathBinding(.cache)) {
                 AlohaDownloadsEntryView(viewModel: viewModel)
             }
         case .recommend:
-            tabStack(path: pathBinding(.recommend)) { AlohaRecommendView(viewModel: viewModel) }
+            tabStack(.recommend, path: pathBinding(.recommend)) { AlohaRecommendView(viewModel: viewModel) }
         case .explore:
-            tabStack(path: pathBinding(.explore)) { AlohaExploreView(viewModel: viewModel) }
+            tabStack(.explore, path: pathBinding(.explore)) { AlohaExploreView(viewModel: viewModel) }
         case .report:
-            tabStack(path: pathBinding(.report)) { AlohaListeningReportView(viewModel: viewModel) }
+            tabStack(.report, path: pathBinding(.report)) { AlohaListeningReportView(viewModel: viewModel) }
         case .library:
-            tabStack(path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
+            tabStack(.library, path: pathBinding(.library)) { AlohaLibraryView(viewModel: viewModel) }
         case .settings:
-            tabStack(path: pathBinding(.settings), showsGear: false) { settingsPage(path: pathBinding(.settings)) }
+            tabStack(.settings, path: pathBinding(.settings), showsGear: false) { settingsPage(path: pathBinding(.settings)) }
         case .more:
             // `moreStackID` rebuilds this stack when a
             // stale folded top must not resurface
             // (`openSection`); ordinary switches keep
             // the same stack and its state.
-            tabStack(path: pathBinding(.more)) {
+            tabStack(.more, path: pathBinding(.more)) {
                 AppMorePage(viewModel: viewModel, model: model, entries: moreTabs,
                             path: pathBinding(.more))
             }
@@ -1071,7 +1084,7 @@ private struct AlohaMainNavigation: View {
     /// the add-to-playlist sheet and playlist prompts ride on
     /// every tab, as they do on the home root, so a menu action
     /// on any tab lands on that tab.
-    private func tabStack<Content: View>(path: Binding<NavigationPath>, showsGear: Bool = true, @ViewBuilder content: () -> Content) -> some View {
+    private func tabStack<Content: View>(_ tab: MainTab, path: Binding<NavigationPath>, showsGear: Bool = true, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack(path: path) {
             content()
                 // Settings gear in the iOS auxiliary
@@ -1095,18 +1108,24 @@ private struct AlohaMainNavigation: View {
                 // (Coda DestinationsModifier, Navigation.swift:
                 // 195-203), so rotation rebuilding this stack
                 // restores them instead of the section home.
-                .alohaBrowseDestinations(viewModel: viewModel)
+                .alohaBrowseDestinations(viewModel: viewModel, stackID: tab.rawValue)
                 .navigationDestination(isPresented: Binding(
-                    get: { viewModel.albumDestination != nil },
-                    set: { if !$0 { viewModel.albumDestination = nil } }
+                    get: { viewModel.albumDestination != nil
+                        && viewModel.albumOwnerStackID == tab.rawValue },
+                    set: { if !$0, viewModel.albumOwnerStackID == tab.rawValue {
+                        viewModel.albumDestination = nil
+                    } }
                 )) {
                     if let collection = viewModel.albumDestination {
                         MusicCollectionView(collection: collection, viewModel: viewModel)
                     }
                 }
                 .navigationDestination(isPresented: Binding(
-                    get: { viewModel.artistDestination != nil },
-                    set: { if !$0 { viewModel.artistDestination = nil } }
+                    get: { viewModel.artistDestination != nil
+                        && viewModel.artistOwnerStackID == tab.rawValue },
+                    set: { if !$0, viewModel.artistOwnerStackID == tab.rawValue {
+                        viewModel.artistDestination = nil
+                    } }
                 )) {
                     if let name = viewModel.artistDestination {
                         MusicArtistView(name: name, viewModel: viewModel)
@@ -1238,7 +1257,8 @@ private struct AppMorePage: View {
         // blank page — this switch returned EmptyView for
         // home/playlists). Yingxia More pushes the
         // section's own page (App/MoreView.swift:183-248).
-        case .home: AlohaRootView(viewModel: viewModel, homePath: path, embedded: true)
+        case .home: AlohaRootView(viewModel: viewModel, homePath: path, embedded: true,
+                                  browseStackID: MainTab.more.rawValue)
         case .playlists: MyPlaylistsView(viewModel: viewModel, path: path)
         case .recommend: AlohaRecommendView(viewModel: viewModel)
         case .explore: AlohaExploreView(viewModel: viewModel)

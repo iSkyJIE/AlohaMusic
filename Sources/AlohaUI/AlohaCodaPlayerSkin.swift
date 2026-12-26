@@ -1,31 +1,17 @@
 // MARK: - Coda player skin (Jack 2026-12-13)
 //
-// Jack 2026-12-25: entry/first frame redone against
-// Coda source. Coda mounts every surface at once —
-// touch shield, fluid backdrop, layout
-// (NowPlayingView.swift:85-102), artwork/lyrics/
-// motion tasks (:133-150) — with no loading gate
-// anywhere, and a settled Aloha open does the same.
-// A loading open is the one stated exception, kept
-// on device evidence, not preference: plain
-// presentation + static shell did not crash (606),
-// plain + full skin crashed instantly (608), so the
-// full skin's first-frame live mounts during the
-// load are the isolated suspect set. batchGW then
-// kept the full layout and deferred only the live
-// sub-mounts (mountReady) — Jack's eleventh report
-// (610) crashed instantly again, so the full layout
-// body itself is inside the suspect set and no
-// further first-frame mount is guessed at. A
-// loading open therefore mounts only the proven
-// static shell (batchGO's gate, 606) until settle,
-// redrawn opaque in Coda's own metrics: palette
-// fallback gradient backdrop (NowPlayingView.swift:
-// 201-217), artwork, title/artist, transport. The
-// translucent invented shell Jack rejected in 606
-// is gone; the full skin replaces the shell once
-// the load settles, as it did in 606 without
-// crashing. Settled opens never see the shell.
+// Jack 2026-12-25: mini bar and immersive player,
+// line by line, all Coda. Entry is Coda's: the bar
+// sets showNowPlaying plainly (GlassTabBar.swift:
+// 357-369), the cover zooms from the bar's matched
+// source (IOSMainWindow.swift:925-938, source
+// :1892-1910), and the skin mounts every surface on
+// the first frame (NowPlayingView.swift:85-102) —
+// touch shield, backdrop, layout, artwork/lyrics/
+// motion tasks (:133-150). No loading shell, no
+// plain presentation, no heavy/live mount gate:
+// none exist in Coda; each was added here chasing
+// the loading-open crash and is removed whole.
 //
 // Port of Coda's iOS Now Playing page (Wow-CaiCai/Coda 0.1.7,
 // Sources/Coda/Features/Player/NowPlayingView.swift) as a fifth
@@ -263,8 +249,6 @@ struct CodaPlayerSkinView: View {
         self.player = player
         _viewModel = ObservedObject(wrappedValue: viewModel)
         self.menu = menu
-        _heavyReady = State(initialValue: !player.loadInFlight)
-        _mountReady = State(initialValue: !player.openedWhileLoading)
     }
 
     private enum Panel { case lyrics, queue, comments, playlist }
@@ -301,46 +285,6 @@ struct CodaPlayerSkinView: View {
     /// the same center itself.
     @ObservedObject private var toasts = AlohaPluginToastCenter.shared
     @State private var artworkImage: UIImage?
-    /// Heavy mounts (fluid Metal backdrop, spectrum tap,
-    /// motion-cover video) wait for the load to settle when
-    /// the skin opens mid-load (Jack 2026-12-25, eighth
-    /// loading-open crash). The shell, artwork, lyrics and
-    /// controls mount at once exactly as Coda builds them;
-    /// only the three mounts that race the item swap
-    /// (Metal surface + display link, audio-tap install on
-    /// the incoming item, a second AVPlayer for the motion
-    /// cover) wait until `loadInFlight` — staged, resolving
-    /// AND buffering — has been clear for 0.9s. The earlier
-    /// gates keyed on `stagedRun == nil && !isResolving`,
-    /// which reads settled through buffering, so they
-    /// never engaged at his tap; the corrected gate was
-    /// overwritten before it ever built. Settled opens are
-    /// unchanged: heavyReady starts true, first frame full.
-    @State private var heavyReady: Bool
-    @State private var heavyGeneration = 0
-    /// Live sub-mounts of the full skin (lyrics column,
-    /// MPVolumeView bridge, AVRoutePickerView, controls
-    /// touch observer, artwork swipe surface, header menu,
-    /// artwork load task) wait for settle on a loading
-    /// open only (Jack 2026-12-25, tenth instant crash).
-    /// Device evidence: batchGO plain + static shell did
-    /// not crash (606, interface invented/translucent);
-    /// batchGT plain + full skin crashed instantly again
-    /// (608). Plain presentation is therefore not the
-    /// culprit — the full skin's first-frame live mounts
-    /// during the load are. This keeps the full Coda
-    /// layout, metrics and opaque backdrop from the first
-    /// frame and defers only those live mounts, drawn in
-    /// their exact places, until the load has been clear
-    /// 0.9s. Settled opens and track switches with the
-    /// skin already open mount everything at once,
-    /// unchanged.
-    @State private var mountReady: Bool
-    /// The loading shell has handed over to the full
-    /// skin once (batchGO gate): a later track switch
-    /// re-gating heavyReady never brings the shell
-    /// back over an open player.
-    @State private var loadingShellDone = false
     @State private var controlsCollapsed = false
     /// Lyrics entrance state machine (NowPlayingView.swift:63-65,
     /// :507-555): the panel scales/fades in only once presented.
@@ -395,180 +339,9 @@ struct CodaPlayerSkinView: View {
     private var controlsInteractionActive: Bool { controlsInteractionCount > 0 }
 
     var body: some View {
-        // Coda mounts the full skin on the first frame
-        // (NowPlayingView.swift:85-102); a loading open
-        // does the same. The invented static shell that
-        // briefly replaced it (batchGO) showed a
-        // translucent invented layout over the page
-        // beneath (Jack 2026-12-25 screenshot) — removed.
-        // Crash isolation kept: plain presentation with
-        // no zoom while loading (see
-        // `PlayerViewModel.openedWhileLoading`), the
-        // heavy-mount gate below, and the live-mount gate
-        // (`mountReady`). batchGT proved plain + full
-        // skin still crashes instantly (608), batchGW
-        // proved plain + full layout with live mounts
-        // deferred still crashes instantly (610, eleventh
-        // report), batchGO proved plain + static shell
-        // does not (606) and that the settle swap to the
-        // full skin does not either. So a loading open
-        // mounts only the shell — opaque, Coda metrics —
-        // until settle; no eleventh guess at which
-        // first-frame mount traps without a crash log.
-        Group {
-            if player.openedWhileLoading && !heavyReady && !loadingShellDone {
-                loadingShell
-            } else {
-                fullBody
-            }
-        }
-        .task(id: "mountReady") {
-            guard !mountReady else { return }
-            while !Task.isCancelled {
-                while player.loadInFlight {
-                    do { try await Task.sleep(for: .milliseconds(200)) }
-                    catch { return }
-                }
-                do { try await Task.sleep(for: .milliseconds(900)) }
-                catch { return }
-                if !player.loadInFlight { break }
-            }
-            guard !Task.isCancelled else { return }
-            mountReady = true
-        }
-        // Buffering has no observable flip
-        // (timeControlStatus is not published), so poll
-        // the full loadInFlight definition; then hold
-        // 0.9s past settle so the presentation and the
-        // item swap are both done before the full skin
-        // and its heavy mounts land.
-        .task(id: heavyGeneration) {
-            guard !heavyReady else { return }
-            while player.loadInFlight {
-                do { try await Task.sleep(for: .milliseconds(200)) }
-                catch { return }
-            }
-            do { try await Task.sleep(for: .milliseconds(900)) }
-            catch { return }
-            guard !Task.isCancelled, !player.loadInFlight else {
-                heavyGeneration += 1
-                return
-            }
-            heavyReady = true
-        }
-        .onChange(of: player.currentTrack?.videoId) { _ in
-            // Switching tracks with the skin open re-gates
-            // the heavy mounts for the incoming load, same
-            // as a loading open; a settled switch keeps
-            // them up.
-            if player.loadInFlight, heavyReady {
-                heavyReady = false
-                heavyGeneration += 1
-            }
-        }
-        .onChange(of: heavyReady) { _, ready in
-            if ready { loadingShellDone = true }
-            MusicSoundController.shared.setFluidSpectrumWanted(ready && !reduceMotion)
-        }
-    }
-
-    /// Static shell for a loading open, batchGO's proven
-    /// gate (606: no crash) redrawn opaque in Coda's
-    /// metrics — the 606 shell's translucent black
-    /// gradient showed the page and mini bar beneath
-    /// and its layout was invented (Jack 2026-12-25
-    /// screenshot). Backdrop is Coda's fallback palette
-    /// gradient, fully opaque (NowPlayingView.swift:
-    /// 201-217; ArtworkPalette.swift:6-13); artwork,
-    /// title .title3 semibold / artist .title3 white
-    /// 0.62 spacing 2 (:358-379); transport glyphs
-    /// prev/next 28, play 40 (PlayerBar.swift:978-1107).
-    /// Nothing else mounts: no lyrics column, volume
-    /// bridge, route picker, artwork task, fluid or
-    /// motion cover — the full skin's first-frame
-    /// mounts, inside the suspect set the eleventh
-    /// instant crash (610) left. Tappable at once;
-    /// dismissal is the indicator tap (plain cover, no
-    /// zoom drag), kept for the session by
-    /// `handleTapDismisses`. The full skin replaces
-    /// the shell at settle + 0.9s (heavyReady), the
-    /// swap 606 already survived on device.
-    private var loadingShell: some View {
-        ZStack {
-            LinearGradient(
-                colors: [AlohaReportArtworkColors.fallback.primary,
-                         AlohaReportArtworkColors.fallback.secondary],
-                startPoint: .zero, endPoint: .bottomTrailing)
-                .ignoresSafeArea()
-            VStack(spacing: 24) {
-                Group {
-                    if let cover = player.currentCoverURL {
-                        CachedCoverImage(url: cover) {
-                            $0.resizable().scaledToFill()
-                        } placeholder: {
-                            Color.white.opacity(0.14)
-                        }
-                    } else {
-                        Color.white.opacity(0.14)
-                    }
-                }
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 12,
-                                            style: .continuous))
-                VStack(spacing: 2) {
-                    Text(player.currentTrack?.title ?? "")
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(1)
-                    Text(player.currentTrack?.displayArtist ?? "")
-                        .font(.title3)
-                        .foregroundStyle(.white.opacity(0.62))
-                        .lineLimit(1)
-                }
-                HStack(spacing: 44) {
-                    Button { player.previousTrack() } label: {
-                        Image(systemName: "backward.fill")
-                            .font(.system(size: 28, weight: .semibold))
-                    }
-                    if player.isResolving && !player.isPlaying {
-                        AlohaLoadingMark(size: 40, color: .white)
-                            .frame(width: 44, height: 44)
-                    } else {
-                        Button { player.togglePlayPause() } label: {
-                            Image(systemName: player.isPlaying
-                                  ? "pause.fill" : "play.fill")
-                                .font(.system(size: 40, weight: .semibold))
-                                .frame(width: 44, height: 44)
-                        }
-                    }
-                    Button { player.nextTrack() } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 28, weight: .semibold))
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 24)
-            .frame(maxWidth: 460)
-        }
-        .foregroundStyle(.white)
-        .tint(.white)
-        .environment(\.colorScheme, .dark)
-        .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil : .dark)
-        .presentationDragIndicator(.hidden)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) {
-            Capsule()
-                .fill(.white.opacity(0.52))
-                .frame(width: 60, height: 5)
-                .padding(.top, 8)
-                .frame(width: 180, height: 44, alignment: .top)
-                .contentShape(Rectangle())
-                .onTapGesture { player.closeNowPlaying() }
-                .accessibilityLabel(L.string("coda.player.dismissIndicator"))
-                .accessibilityAction(named: Text(L.string("coda.player.closePlayer"))) {
-                    player.closeNowPlaying()
-                }
-        }
+        // Coda NowPlayingView.swift:85-102: full skin,
+        // first frame, loading or settled.
+        fullBody
     }
 
     private var fullBody: some View {
@@ -652,7 +425,7 @@ struct CodaPlayerSkinView: View {
                     } else {
                         iPadRegularLayout(size: geo.size)
                     }
-                    if mountReady, let store = player.lyricsStore {
+                    if let store = player.lyricsStore {
                         Color.clear.frame(width: 0, height: 0)
                             .onReceive(store.objectWillChange.receive(on: RunLoop.main)) { _ in
                                 lyricsRevision &+= 1
@@ -734,10 +507,10 @@ struct CodaPlayerSkinView: View {
             // task reloads for the new URL.
             artworkImage = nil
         }
-        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)|\(heavyReady)") {
+        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)") {
             // Coda MotionCoverRequest task (NowPlayingView.swift:
             // 140-146): browsing never triggers a lookup.
-            guard player.nowPlayingPresented, heavyReady else { return }
+            guard player.nowPlayingPresented else { return }
             await motionCover.load(motionCoverActive ? player.currentTrack : nil)
         }
         // 音源优选 sheet for the quality badge, shared by the
@@ -959,10 +732,6 @@ struct CodaPlayerSkinView: View {
     }
 
     private var handleTapDismisses: Bool {
-        // A loading open presented plainly (no zoom), so
-        // it has no system drag to dismiss by; the
-        // indicator tap is that session's way out.
-        if player.openedWhileLoading { return true }
         if #available(iOS 18.0, *) { return false }
         return true
     }
@@ -978,22 +747,9 @@ struct CodaPlayerSkinView: View {
             AlohaReportArtworkPalette.extract(
                 from: $0, cacheKey: player.currentCoverURL?.absoluteString ?? "")
         } ?? .fallback
-        let immersive = heavyReady && showsMotionCover(portraitLayout: portraitLayout)
+        let immersive = showsMotionCover(portraitLayout: portraitLayout)
         // The flowing background rests while the motion cover
-        // hides it (Coda backdrop :211-232). While a loading
-        // open settles, the backdrop is the artwork-palette
-        // gradient alone — no Metal surface, no display
-        // link, no motion-cover player racing the item swap.
-        if !heavyReady {
-            return AnyView(
-                LinearGradient(colors: [colors.primary, colors.secondary],
-                               startPoint: .zero, endPoint: .bottomTrailing)
-                    .ignoresSafeArea()
-                    .task(id: "\(mountReady)|\(player.currentCoverURL?.absoluteString ?? "")") {
-                        guard mountReady else { return }
-                        await loadArtwork()
-                    })
-        }
+        // hides it (Coda backdrop :211-232).
         return AnyView(AlohaFluidBackground(artwork: artworkImage,
                                      artworkKey: player.currentCoverURL?.absoluteString,
                                      colors: colors,
@@ -1025,23 +781,20 @@ struct CodaPlayerSkinView: View {
             .environment(\.colorScheme,
                          StudioAppearance.resolved(settings: player.themeSettings))
             .ignoresSafeArea()
-            .task(id: "\(mountReady)|\(player.currentCoverURL?.absoluteString ?? "")") {
-                        guard mountReady else { return }
+            .task(id: player.currentCoverURL?.absoluteString ?? "") {
                 await loadArtwork()
             }
             // Music-reactive bands only while this skin is on
             // screen (Coda sampling gate, PlayerService.swift:
             // 1223-1225); Reduce Motion keeps the tap off.
-            // On a loading open the tap waits with the
-            // other heavy mounts (heavyReady, above).
             .onAppear {
-                MusicSoundController.shared.setFluidSpectrumWanted(heavyReady && !reduceMotion)
+                MusicSoundController.shared.setFluidSpectrumWanted(!reduceMotion)
             }
             .onDisappear {
                 MusicSoundController.shared.setFluidSpectrumWanted(false)
             }
             .onChange(of: reduceMotion) { _, reduced in
-                MusicSoundController.shared.setFluidSpectrumWanted(heavyReady && !reduced)
+                MusicSoundController.shared.setFluidSpectrumWanted(!reduced)
             })
     }
 
@@ -1503,7 +1256,7 @@ struct CodaPlayerSkinView: View {
                         // Compact landscape: the left column has
                         // no room for its footer, so the device
                         // and panel buttons sit in this footer.
-                        AlohaPlaybackDeviceButton(live: mountReady)
+                        AlohaPlaybackDeviceButton()
                         panelButtons(allowsArtwork: false, split: true)
                     }
                     Spacer(minLength: 0)
@@ -1572,7 +1325,7 @@ struct CodaPlayerSkinView: View {
                 transport(width: controlsWidth, height: plan.transportHeight,
                           maxGlyphScale: plan.scale)
                 if plan.showsVolume {
-                    AlohaCodaVolumeRow(live: mountReady, rowHeight: plan.volumeHeight,
+                    AlohaCodaVolumeRow(rowHeight: plan.volumeHeight,
                                        trackHeight: trackHeight,
                                        onInteractionChange: setControlsInteraction)
                         .padding(.top, plan.transportGap)
@@ -1583,7 +1336,7 @@ struct CodaPlayerSkinView: View {
             Spacer(minLength: 16)
             if plan.showsLeftFooter {
                 HStack {
-                    AlohaPlaybackDeviceButton(live: mountReady)
+                    AlohaPlaybackDeviceButton()
                         .layoutPriority(-1)
                     Spacer(minLength: 0)
                     panelButtons(allowsArtwork: false, split: true)
@@ -1640,7 +1393,7 @@ struct CodaPlayerSkinView: View {
             artworkSurface(size: size)
         } else {
         AlohaCodaArtworkSwipe(
-            gesturesEnabled: mountReady,
+            gesturesEnabled: true,
             cardWidth: size,
             canGoPrevious: player.queue?.hasPrevious == true,
             onOpen: openAlbumAction,
@@ -1774,15 +1527,7 @@ struct CodaPlayerSkinView: View {
                 }
                 .id(AlohaSongCommentsStore.key(for: track))
                 .accessibilityIdentifier("iPadAddToPlaylistButton")
-                if mountReady {
-                    menu.equatable().frame(width: 44, height: 44)
-                } else {
-                    // Same 44pt slot, Coda's ellipsis drawn
-                    // statically until settle (mountReady).
-                    Image(systemName: "ellipsis")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                }
+                menu.equatable().frame(width: 44, height: 44)
             }
         }
     }
@@ -1854,12 +1599,6 @@ struct CodaPlayerSkinView: View {
     private func panelPage(_ page: Panel,
                            lyricsPresented: Bool,
                            onLyricsControlsVisibilityChange: ((Bool) -> Void)?) -> some View {
-        if !mountReady {
-            // Loading open: the panel area holds its exact
-            // frame, empty, until settle (see mountReady).
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
         switch page {
         case .playlist:
             if let track = player.currentTrack {
@@ -1885,7 +1624,6 @@ struct CodaPlayerSkinView: View {
             lyricsPage(presented: lyricsPresented,
                        onControlsVisibilityChange: onLyricsControlsVisibilityChange)
                 .transition(.opacity)
-        }
         }
     }
 
@@ -1990,7 +1728,7 @@ struct CodaPlayerSkinView: View {
                 }
                 Color.clear.frame(height: metrics.transportGap)
                 layer(offset: 148, showDelay: 0.075, hideDelay: 0.025) {
-                    AlohaCodaVolumeRow(live: mountReady, rowHeight: metrics.volumeHeight,
+                    AlohaCodaVolumeRow(rowHeight: metrics.volumeHeight,
                                        trackHeight: metrics.trackHeight,
                                        onInteractionChange: setControlsInteraction)
                 }
@@ -2023,7 +1761,7 @@ struct CodaPlayerSkinView: View {
             // dragging, long press) without cancelling the
             // buttons' own touches (NowPlayingView.swift:
             // 702-711, NowPlayingTouchShield.swift:21-104).
-            if panel == .lyrics, mountReady {
+            if panel == .lyrics {
                 AlohaCodaControlsTouchObserver(isEnabled: !controlsCollapsed) { active in
                     setControlsInteraction(active)
                 }
@@ -2233,7 +1971,7 @@ struct CodaPlayerSkinView: View {
 
     private func utilityBar(allowsArtwork: Bool) -> some View {
         HStack(spacing: 0) {
-            AlohaPlaybackDeviceButton(live: mountReady)
+            AlohaPlaybackDeviceButton()
                 .layoutPriority(-1)
             Spacer(minLength: 12)
             panelButtons(allowsArtwork: allowsArtwork)
@@ -5826,10 +5564,6 @@ private struct AlohaCodaScrubber<Badge: View>: View {
 /// VoiceOver (IOSSystemVolumeSlider.swift:23-54); rail drawn
 /// like Coda :61-180, thumb only highlighted.
 private struct AlohaCodaVolumeRow: View {
-    /// False on a loading open until settle: the row is
-    /// drawn in place without the MPVolumeView bridge
-    /// (see CodaPlayerSkinView.mountReady).
-    var live = true
     var rowHeight: CGFloat
     var trackHeight: CGFloat
     var onInteractionChange: (Bool) -> Void
@@ -5837,29 +5571,11 @@ private struct AlohaCodaVolumeRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "speaker.fill").font(.system(size: 13))
-            if live {
                 AlohaSystemVolumeBridge(trackHeight: trackHeight,
                                         onInteractionChange: onInteractionChange)
                     .frame(maxWidth: .infinity)
                     .layoutPriority(1)
                     .frame(height: rowHeight)
-            } else {
-                // Coda's rail drawn statically at the same
-                // height/fill until the bridge mounts.
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.25))
-                        Capsule().fill(.white)
-                            .frame(width: geo.size.width
-                                   * min(max(level, 0), 1))
-                    }
-                    .frame(height: trackHeight)
-                    .frame(maxHeight: .infinity)
-                }
-                .frame(maxWidth: .infinity)
-                .layoutPriority(1)
-                .frame(height: rowHeight)
-            }
             volumeIcon
         }
         .foregroundStyle(.white.opacity(0.6))
@@ -6241,10 +5957,6 @@ private struct AlohaPortraitArtworkFrameKey: PreferenceKey {
 /// likewise; Coda's source reads UIDevice.current.model and the
 /// iphone/ipad symbols, which cannot tell a Duo from a slab.
 private struct AlohaPlaybackDeviceButton: View {
-    /// False on a loading open until settle: label drawn
-    /// in place, no AVRoutePickerView mounted yet (see
-    /// CodaPlayerSkinView.mountReady).
-    var live = true
     // Initial state reads the actual route, so an external
     // output never flashes the Duo glyph / local name and a
     // slab iPhone / iPad never shows them at all: the Duo
@@ -6298,7 +6010,6 @@ private struct AlohaPlaybackDeviceButton: View {
         .frame(minWidth: 44, minHeight: 44)
         .accessibilityHidden(true)
         .overlay {
-            if live {
             #if targetEnvironment(simulator)
             // The simulator's remote route UI can fail to launch
             // and never invoke the dismissal handler, so it gets
@@ -6326,7 +6037,6 @@ private struct AlohaPlaybackDeviceButton: View {
                            deviceName))
                 .accessibilityIdentifier("iPadAirPlayButton")
             #endif
-            }
         }
         .onAppear(perform: updateDeviceName)
         .onChange(of: horizontalSizeClass) { _ in updateDeviceName() }
