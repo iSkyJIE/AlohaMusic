@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchHA-bootstrap.zip', 'batchHA-bootstrap.zip']
+    paths: ['**/batchHB-bootstrap.zip', 'batchHB-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,7 +15,7 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchHA-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchHB-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
@@ -29,7 +29,7 @@ jobs:
           echo "727832d5024b59c6fc2d4b87c7e18bcb9d1694bf0da769d29fcf5fc5831cfc95  Sources/AlohaCore/SourceResolver.swift" | sha256sum -c -
           echo "f3f3d65e9ca5b1ad15eab0383fe549770d4cf3e5b928ded37e260e60a7ca3f29  Sources/AlohaUI/AlohaAccounts.swift" | sha256sum -c -
           echo "691772a08f1500f07f00a1c20506448909a9f3c114bb0650f2630f427acda4a8  Sources/AlohaUI/AlohaAutoMix.swift" | sha256sum -c -
-          echo "a5eab1da7aa79de502c060c67f47b594fe4e73e3cbbeae9a68f11aa48b3477e4  Sources/AlohaUI/AlohaCodaPlayerSkin.swift" | sha256sum -c -
+          echo "4a0a0ed777d5e90d2dfd8f93f1b4a8c8b9456d41804c1e6ee3dcc1229d4330c1  Sources/AlohaUI/AlohaCodaPlayerSkin.swift" | sha256sum -c -
           echo "b947dd8f1fa07c1f6210b66ffb7676099ac84bf08f2c89e45ddbda774f796cf8  Sources/AlohaUI/AlohaCoverFlow.swift" | sha256sum -c -
           echo "c01f7d0eec76dca3aa8b8cdf38fc9aff088e83d91ee97fa77c20b620956a1b22  Sources/AlohaUI/AlohaDrivePages.swift" | sha256sum -c -
           echo "a8802bc1a0ebbbd78875a5ae8bb494ca2efe717a2556a3254c700d47f9eb7af3  Sources/AlohaUI/AlohaHomeView.swift" | sha256sum -c -
@@ -74,7 +74,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "MiniBarCodaSurfaceAndImmersiveEntry"
+          git commit -m "ImmersiveLoadingProvenShellOpaque"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev
