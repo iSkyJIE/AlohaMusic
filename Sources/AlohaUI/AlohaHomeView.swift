@@ -1191,8 +1191,7 @@ struct AlohaRootView: View {
                         current: coverFlowChrome.current ?? coverFlowCenter.top?.current,
                         onSelect: { AlohaCoverFlowChrome.shared.request($0) },
                         currentTab: coverFlowChrome.currentTab,
-                        onSelectTab: { AlohaCoverFlowChrome.shared.requestTab($0) },
-                        hostEmbedded: true)
+                        onSelectTab: { AlohaCoverFlowChrome.shared.requestTab($0) })
                         .frame(maxHeight: .infinity, alignment: .bottom)
                     }
                     // Bottom edge only (Jack 2026-12-25):
