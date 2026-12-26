@@ -301,6 +301,13 @@ struct CodaPlayerSkinView: View {
     /// unchanged: heavyReady starts true, first frame full.
     @State private var heavyReady: Bool
     @State private var heavyGeneration = 0
+    /// A loading open mounts only the static shell until
+    /// the first settle (ninth instant crash, 2026-12-25;
+    /// see `PlayerViewModel.openedWhileLoading`). Once
+    /// the full skin has mounted, a later track switch
+    /// re-gating the heavy mounts never drops back to
+    /// the shell.
+    @State private var loadingShellDone = false
     @State private var controlsCollapsed = false
     /// Lyrics entrance state machine (NowPlayingView.swift:63-65,
     /// :507-555): the panel scales/fades in only once presented.
@@ -355,6 +362,139 @@ struct CodaPlayerSkinView: View {
     private var controlsInteractionActive: Bool { controlsInteractionCount > 0 }
 
     var body: some View {
+        Group {
+            if player.openedWhileLoading && !heavyReady && !loadingShellDone {
+                loadingShell
+            } else {
+                fullBody
+            }
+        }
+        // The settle gate lives on the wrapper, not the
+        // full body, so it runs while only the shell is
+        // mounted. Buffering has no observable flip
+        // (timeControlStatus is not published), so poll
+        // the full loadInFlight definition; then hold
+        // 0.9s past settle so the presentation and the
+        // item swap are both done before the full skin
+        // and its heavy mounts land.
+        .task(id: heavyGeneration) {
+            guard !heavyReady else { return }
+            while player.loadInFlight {
+                do { try await Task.sleep(for: .milliseconds(200)) }
+                catch { return }
+            }
+            do { try await Task.sleep(for: .milliseconds(900)) }
+            catch { return }
+            guard !Task.isCancelled, !player.loadInFlight else {
+                heavyGeneration += 1
+                return
+            }
+            heavyReady = true
+        }
+        .onChange(of: player.currentTrack?.videoId) { _ in
+            // Switching tracks with the skin open re-gates
+            // the heavy mounts for the incoming load, same
+            // as a loading open; a settled switch keeps
+            // them up.
+            if player.loadInFlight, heavyReady {
+                heavyReady = false
+                heavyGeneration += 1
+            }
+        }
+        .onChange(of: heavyReady) { _, ready in
+            if ready { loadingShellDone = true }
+            MusicSoundController.shared.setFluidSpectrumWanted(ready && !reduceMotion)
+        }
+    }
+
+    /// Static shell for a loading open: cover, title,
+    /// transport — nothing else mounts. No lyrics
+    /// column, no volume bridge, no route picker, no
+    /// artwork task, no fluid, no motion cover; those
+    /// are the full skin's first-frame mounts, and the
+    /// ninth instant crash lands in that first frame
+    /// (2026-12-25). The shell is tappable at once and
+    /// the full skin replaces it once the load settles.
+    /// Dismissal is the indicator tap (the plain cover
+    /// has no zoom drag); the full skin keeps that tap
+    /// for this open session (`handleTapDismisses`).
+    private var loadingShell: some View {
+        ZStack {
+            LinearGradient(colors: [.black, .black.opacity(0.85)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            VStack(spacing: 24) {
+                Group {
+                    if let cover = player.currentCoverURL {
+                        CachedCoverImage(url: cover) {
+                            $0.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.white.opacity(0.14)
+                        }
+                    } else {
+                        Color.white.opacity(0.14)
+                    }
+                }
+                .aspectRatio(1, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 12,
+                                            style: .continuous))
+                VStack(spacing: 6) {
+                    Text(player.currentTrack?.title ?? "")
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(1)
+                    Text(player.currentTrack?.displayArtist ?? "")
+                        .font(.body)
+                        .foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(1)
+                }
+                HStack(spacing: 44) {
+                    Button { player.previousTrack() } label: {
+                        Image(systemName: "backward.fill")
+                            .font(.title)
+                    }
+                    if player.isResolving && !player.isPlaying {
+                        AlohaLoadingMark(size: 34, color: .white)
+                            .frame(width: 44, height: 44)
+                    } else {
+                        Button { player.togglePlayPause() } label: {
+                            Image(systemName: player.isPlaying
+                                  ? "pause.fill" : "play.fill")
+                                .font(.largeTitle)
+                                .frame(width: 44, height: 44)
+                        }
+                    }
+                    Button { player.nextTrack() } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.title)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 32)
+            .frame(maxWidth: 460)
+        }
+        .foregroundStyle(.white)
+        .tint(.white)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil : .dark)
+        .presentationDragIndicator(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            Capsule()
+                .fill(.white.opacity(0.52))
+                .frame(width: 60, height: 5)
+                .padding(.top, 8)
+                .frame(width: 180, height: 44, alignment: .top)
+                .contentShape(Rectangle())
+                .onTapGesture { player.closeNowPlaying() }
+                .accessibilityLabel(L.string("coda.player.dismissIndicator"))
+                .accessibilityAction(named: Text(L.string("coda.player.closePlayer"))) {
+                    player.closeNowPlaying()
+                }
+        }
+    }
+
+    private var fullBody: some View {
         // Re-evaluate `lyricsInterface` when the lyrics store
         // publishes; it is not observed through the player.
         let _ = lyricsRevision
@@ -550,37 +690,9 @@ struct CodaPlayerSkinView: View {
         // rows render sharp while the player zooms in and while
         // the app is inactive (switcher scaling).
         .onAppear { AlohaLyricBlurGate.shared.beginTransition() }
-        .task(id: heavyGeneration) {
-            guard !heavyReady else { return }
-            // Buffering has no observable flip (timeControlStatus
-            // is not published), so poll the full loadInFlight
-            // definition; then hold 0.9s past settle so the
-            // zoom and the item swap are both done before the
-            // heavy mounts land.
-            while player.loadInFlight {
-                do { try await Task.sleep(for: .milliseconds(200)) }
-                catch { return }
-            }
-            do { try await Task.sleep(for: .milliseconds(900)) }
-            catch { return }
-            guard !Task.isCancelled, !player.loadInFlight else {
-                heavyGeneration += 1
-                return
-            }
-            heavyReady = true
-        }
-        .onChange(of: player.currentTrack?.videoId) { _ in
-            // Switching tracks with the skin open re-gates the
-            // heavy mounts for the incoming load, same as a
-            // loading open; a settled switch keeps them up.
-            if player.loadInFlight, heavyReady {
-                heavyReady = false
-                heavyGeneration += 1
-            }
-        }
-        .onChange(of: heavyReady) { _, ready in
-            MusicSoundController.shared.setFluidSpectrumWanted(ready && !reduceMotion)
-        }
+        // The settle gate task and its onChanges live on
+        // the body wrapper, so they also run while only
+        // the loading shell is mounted.
         .onDisappear { AlohaLyricBlurGate.shared.beginTransition() }
         .onChange(of: scenePhase) { phase in
             AlohaLyricBlurGate.shared.setInactive(phase != .active)
@@ -770,6 +882,10 @@ struct CodaPlayerSkinView: View {
     }
 
     private var handleTapDismisses: Bool {
+        // A loading open presented plainly (no zoom), so
+        // it has no system drag to dismiss by; the
+        // indicator tap is that session's way out.
+        if player.openedWhileLoading { return true }
         if #available(iOS 18.0, *) { return false }
         return true
     }

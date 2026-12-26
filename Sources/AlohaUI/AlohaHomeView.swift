@@ -5928,17 +5928,16 @@ struct NowPlayingZoomSourceModifier: ViewModifier {
 /// (Yingxia `musicNowPlaying`, `App/MusicNowPlayingScreen.swift:627-640`).
 private struct NowPlayingZoomDestinationModifier: ViewModifier {
     let zoom: Namespace.ID?
+    /// Loading immersive open presents plainly, no zoom
+    /// (Jack 2026-12-25, ninth instant crash on that tap;
+    /// see `PlayerViewModel.openedWhileLoading`). The
+    /// plain form was prepared once before and overwritten
+    /// before it ever built, so it has never run on his
+    /// phone. Settled opens keep Coda's zoom from the
+    /// real matched source (IOSMainWindow.swift:925-938).
+    var plain = false
     func body(content: Content) -> some View {
-        if #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
-            // Always the real matched source, loading or
-            // settled — Coda never varies it
-            // (GlassTabBar.swift:357-369 sets
-            // `showNowPlaying` plainly; IOSMainWindow
-            // .swift:925-938 zooms from the one surface
-            // id). The plain-present loading open batchGB
-            // layered on is removed with the skin gates
-            // (Jack 2026-12-25 complete redo against
-            // Coda source).
+        if !plain, #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
             content.navigationTransition(.zoom(
                 sourceID: "music.nowPlaying",
                 in: zoom))
@@ -6062,7 +6061,8 @@ struct NowPlayingPresenter: View {
                 NowPlayingOpening(player: player, viewModel: viewModel)
                     .playerControlsStyle()
                     .modifier(NowPlayingZoomDestinationModifier(
-                        zoom: player.zoomNamespace))
+                        zoom: player.zoomNamespace,
+                        plain: player.openedWhileLoading))
                     // Cover ground is the theme canvas, not
                     // the default black the zoom collapse
                     // exposed (Jack 2026-12-13).

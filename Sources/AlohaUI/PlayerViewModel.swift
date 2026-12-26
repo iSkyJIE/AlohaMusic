@@ -5629,15 +5629,41 @@ public final class PlayerViewModel {
             || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
     }
 
+    /// Captured at the tap that opens Now Playing: the
+    /// immersive skin opened while a load was in flight.
+    /// Jack 2026-12-25, ninth report: that tap crashes
+    /// instantly (603, with the GL heavy-mount gate and
+    /// the single zoom-source registry already in), while
+    /// a settled immersive open and a loading open of
+    /// every Yingxia skin are fine. Instant means the
+    /// crash is in the presentation's first frame, not
+    /// when the song lands. The two first-frame suspects
+    /// never yet isolated on device are the zoom
+    /// transition itself (the plain-present form was
+    /// overwritten before it ever built) and the skin's
+    /// full first-frame mount (lyrics column, volume
+    /// bridge, route picker, artwork task — the static
+    /// shell form's gate never engaged under the old
+    /// load definition). A loading immersive open now
+    /// takes both isolations together: plain cover, no
+    /// zoom, and the skin mounts only its static shell
+    /// until the load settles; a settled open is Coda's
+    /// form unchanged (GlassTabBar.swift:357-369,
+    /// IOSMainWindow.swift:925-938). Kept until the next
+    /// open overwrites it, so dismissal keeps the same
+    /// transition form it presented with.
+    public private(set) var openedWhileLoading = false
+
     public func openNowPlaying() {
         // Coda `showNowPlaying` (GlassTabBar.swift:357-359):
         // idle, there is no player page to open yet.
         guard currentTrack != nil, !nowPlayingPresented else { return }
         presentedStyle = settingsStore?.settings.playerStyle ?? .standard
+        openedWhileLoading = presentedStyle == .coda && loadInFlight
         // Breadcrumb: if a loading open still crashes on
         // device, the log's last line names the exact
         // state it opened in instead of another guess.
-        log("openNowPlaying style=\(presentedStyle) resolving=\(isResolving) staged=\(stagedRun != nil) waiting=\(player.timeControlStatus == .waitingToPlayAtSpecifiedRate) playing=\(isPlaying))")
+        log("openNowPlaying style=\(presentedStyle) resolving=\(isResolving) staged=\(stagedRun != nil) waiting=\(player.timeControlStatus == .waitingToPlayAtSpecifiedRate) playing=\(isPlaying) loadingOpen=\(openedWhileLoading))")
         nowPlayingPresented = true
     }
 
