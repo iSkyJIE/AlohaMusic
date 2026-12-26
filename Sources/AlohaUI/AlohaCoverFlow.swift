@@ -2892,7 +2892,7 @@ private struct AlohaWideChromeSwipeObserver: UIViewRepresentable {
 /// route picker (CurrentPlaybackDeviceButton).
 /// No FM mode, so no trash button. Glass/zoom/
 /// swipe-up as the phone
-/// mini player (AlohaMiniGlass + zoom source).
+/// mini player (AlohaFloatingGlassSurface + zoom source).
 private struct AlohaAdaptiveCapsulePlayer: View {
     let player: PlayerViewModel
     var viewModel: AlohaViewModel? = nil
@@ -2940,23 +2940,28 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             .frame(width: width, height: 52)
         }
         .frame(height: 52)
-        // Glass as background only, never on the
-        // content: the … Menu lives inside this
-        // capsule, and a Menu presented from inside
-        // interactive glass morphs the whole capsule
-        // into the menu — the mini player vanished
-        // while the menu was up (Jack 2026-12-18).
-        // Background glass keeps the capsule drawn
-        // under the menu; content stays put.
-        // Glass background BEFORE the swipe modifier, so
-        // the drag shrink carries the capsule with the
-        // content; applied after, it sized to the outer
-        // full-width frame and stayed put (Jack dev493).
-        .background {
-            Capsule().fill(Color.clear)
-                .modifier(AlohaMiniGlassSurface(shadow: .black.opacity(0.18)))
-                .accessibilityHidden(true)
-        }
+        // Coda AdaptiveCapsulePlayerBar order verbatim
+        // (PlayerBar.swift:82-95): touch barrier, then
+        // FloatingGlassSurface on the CONTENT, then the
+        // zoom source wrapping the glass, then the
+        // expand gesture. The Aloha background-capsule
+        // glass (glass + shadow on a clear Capsule in
+        // .background, zoom after the swipe anchor
+        // frame) was a second, invented surface stack
+        // under this capsule only — Jack 2026-12-25
+        // screenshot: a rectangular translucent plate
+        // behind the centre capsule, wider than it and
+        // extending below, absent behind both side
+        // capsules. Coda's … menu likewise lives
+        // inside this glass (PlayerBar.swift:254-272);
+        // the 2026-12-18 menu-morph vanishing is a
+        // device check on this form, not a reason to
+        // keep the invented stack.
+        .alohaBlocksTouchPassThrough()
+        .modifier(AlohaFloatingGlassSurface(
+            interactive: true,
+            isZoomSource: player.zoomNamespace != nil))
+        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace, priority: 1))
         .modifier(AlohaMiniSwipe(player: player, height: 52,
                                  coverSize: 40))
         .overlay(alignment: .bottomTrailing) {
@@ -3008,7 +3013,6 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 }
             }
         }
-        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace, priority: 1))
         // Panel open: swipes inside the lyrics/queue
         // panel scroll the panel only; the capsule
         // swipe-up must not open Now Playing through
@@ -3061,6 +3065,45 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         .accessibilityLabel(label)
     }
 
+    /// Coda `PlayerPlayPauseButton` (PlayerBar.swift:
+    /// 1080-1107): one Button, glyph/loading swap
+    /// inside its ZStack; disabled + dimmed with no
+    /// track (PlayerBar.swift:121-124,340-343). The
+    /// loading mark is Jack's settings pick in place
+    /// of Coda's ProgressView; tapping it cannot
+    /// launch a second load — the button is disabled
+    /// only with no track, and togglePlayPause during
+    /// a load is the player's own guard (the compact
+    /// row's live-button second load, Jack
+    /// 2026-12-24, came from the button being a
+    /// different view than the loading mark).
+    private func playPause(size: CGFloat, width: CGFloat) -> some View {
+        let loading = player.isResolving && !player.isPlaying
+        return Button { player.togglePlayPause() } label: {
+            ZStack {
+                if loading {
+                    AlohaLoadingMark(size: 28, color: .primary)
+                } else {
+                    Image(systemName: player.isPlaying
+                          ? "pause.fill" : "play.fill")
+                        .modifier(AlohaCodaSymbolTransition(
+                            symbol: player.isPlaying
+                                ? "pause.fill" : "play.fill"))
+                        .font(.system(size: size, weight: .semibold))
+                        .foregroundStyle(.primary)
+                }
+            }
+            .frame(width: width, height: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(player.currentTrack == nil)
+        .opacity(player.currentTrack == nil ? 0.4 : 1)
+        .accessibilityLabel(L.string(loading
+            ? "coda.player.loading"
+            : (player.isPlaying ? "player.pause" : "player.play")))
+    }
+
     private func leftTransport(full: Bool) -> some View {
         HStack(spacing: 2) {
             if full {
@@ -3071,13 +3114,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
             }
             transport("backward.fill", label: L.string("player.previous"),
                       size: 17, width: 32) { player.previousTrack() }
-            if player.isResolving, !player.isPlaying {
-                AlohaLoadingMark(size: 28, color: .primary).frame(width: 34, height: 36)
-            } else {
-                transport(player.isPlaying ? "pause.fill" : "play.fill",
-                          label: L.string(player.isPlaying ? "player.pause" : "player.play"),
-                          size: 21, width: 34) { player.togglePlayPause() }
-            }
+            playPause(size: 21, width: 34)
             transport("forward.fill", label: L.string("player.next"),
                       size: 17, width: 32) { player.nextTrack() }
             if full {
@@ -3095,17 +3132,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
         HStack(spacing: 0) {
             transport("backward.fill", label: L.string("player.previous"),
                       size: 17, width: 32) { player.previousTrack() }
-            // Loading mark while resolving, as every other
-            // mini form shows: this compact row kept a live
-            // play button over an unmounted load, and tapping
-            // it launched a second load (Jack 2026-12-24).
-            if player.isResolving, !player.isPlaying {
-                AlohaLoadingMark(size: 28, color: .primary).frame(width: 32, height: 36)
-            } else {
-                transport(player.isPlaying ? "pause.fill" : "play.fill",
-                          label: L.string(player.isPlaying ? "player.pause" : "player.play"),
-                          size: 19, width: 32) { player.togglePlayPause() }
-            }
+            playPause(size: 19, width: 32)
             transport("forward.fill", label: L.string("player.next"),
                       size: 17, width: 32) { player.nextTrack() }
         }
@@ -3716,7 +3743,15 @@ private struct AlohaChromeCapsule: View {
         }
         .frame(width: barWidth, height: 52)
         .background { AlohaGlassSchemeReader(scheme: $glassScheme) }
-        .glassSurface(.regular, in: Capsule())
+        // Coda LandscapeShortcutCapsule
+        // (GlassTabBar.swift:593-596): FloatingGlassSurface
+        // non-interactive — clip + shadow r12 y4, the same
+        // surface family as the centre capsule. The
+        // Yingxia glassSurface here drew no shadow and
+        // no glass at all in classic-controls mode, so
+        // only the centre capsule carried a shadow
+        // plate (Jack 2026-12-25 screenshot).
+        .modifier(AlohaFloatingGlassSurface(interactive: false))
         .accessibilityRepresentation {
             HStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -3815,52 +3850,185 @@ private struct AlohaChromeMetalOverlay: View {
 /// pages (`alohaPlayerInset`): Coda's legacyOverlay
 /// capsule above the tab bar (GlassTabBar.swift:226-340,
 /// IOSMainWindow.swift:1845-1856 docked legacy overlay).
-/// The drawn-glass form is Coda's `FloatingGlassSurface`
-/// (GlassSurface.swift:317-390) for this capsule only —
-/// interactive glass + shadow black 0.22 dark / 0.09
-/// light, r12 y4 on iOS 26; below it the material clipped
-/// to the capsule with no shadow (the bar is the zoom
-/// source, :368-375) — plus `blocksTouchPassThrough`
-/// (GlassSurface.swift:475-491, GlassTabBar.swift:256)
-/// so taps in the gaps never reach the page under it.
-/// The shared Yingxia `glassSurface` is untouched, so
-/// 经典 keeps its own surface exactly.
-private struct AlohaMiniGlass: ViewModifier {
-    let draws: Bool
-    @Environment(\.colorScheme) private var scheme
+/// The drawn-glass form is Coda's order verbatim
+/// (GlassTabBar.swift:250-262): content, then
+/// `blocksTouchPassThrough` (GlassSurface.swift:
+/// 475-491), then `FloatingGlassSurface` interactive
+/// with isZoomSource (GlassSurface.swift:317-390),
+/// then the zoom source wrapping the glass — never a
+/// second background, never a GlassEffectContainer
+/// (:252-255). Accessory presentations draw no
+/// background at all: the system owns that surface
+/// and another material is a nested card (:223-225).
+
+/// Coda `FloatingGlassSurface` (DesignSystem/
+/// GlassSurface.swift:317-390), iOS form, capsule
+/// only — the one surface for every capsule of the
+/// 沉浸 chrome bar and the drawn-glass mini player:
+/// iOS 26 interactive glass + shadow black 0.22 dark
+/// / 0.09 light, r12 y4, NO clip (the interactive
+/// branch :356-358); non-interactive glass + clip +
+/// the same shadow (:359-362). Below iOS 26 the
+/// legacy glass background (:25-93, ultraThinMaterial
+/// face/gradient/edge; the iOS press spotlight is
+/// never attached in Coda's iOS body :198-204, so
+/// nothing is drawn at rest) clipped to the capsule,
+/// with the static drop shadow behind it unless this
+/// bar is the system zoom source (:367-375 — on
+/// iOS 18+ the zoom takes only the glass, so a drawn
+/// shadow would stay behind as an empty capsule).
+/// Reduce Transparency swaps the glass for the
+/// window background in the shape (Theme.swift:
+/// 285-296, PlatformCompatibility.swift:114-116).
+/// This replaces the Yingxia `glassSurface` on these
+/// capsules: that surface draws NO glass in
+/// classic-controls mode (GlassKit.swift
+/// GlassSurfaceModifier), a switch Coda's bar does
+/// not have — 沉浸 keeps its glass in every controls
+/// style. 经典 surfaces are untouched.
+private struct AlohaFloatingGlassSurface: ViewModifier {
+    var interactive = false
+    /// The player bar, which the system zoom lifts
+    /// into the player (GlassSurface.swift:320-323).
+    var isZoomSource = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency)
+    private var reduceTransparency
+
+    private var isSystemZoomSource: Bool {
+        if #available(iOS 18.0, *) { return isZoomSource }
+        return false
+    }
+
     @ViewBuilder func body(content: Content) -> some View {
-        if draws {
-            content
-                .background {
-                    Capsule().fill(Color.clear)
-                        .contentShape(Capsule())
-                        .onTapGesture {}
-                        #if os(iOS)
-                        .background(AlohaMiniTouchBarrier())
-                        #endif
-                        .accessibilityHidden(true)
+        if reduceTransparency {
+            content.background(Color(uiColor: .systemBackground),
+                               in: Capsule())
+        } else {
+            nativeSurface(content)
+        }
+    }
+
+    @ViewBuilder
+    private func nativeSurface(_ content: Content) -> some View {
+        let shadow = Color.black.opacity(
+            colorScheme == .dark ? 0.22 : 0.09)
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            if interactive {
+                content.glassEffect(.regular.interactive(),
+                                    in: Capsule())
+                    .shadow(color: shadow, radius: 12, y: 4)
+            } else {
+                content.glassEffect(.regular, in: Capsule())
+                    .clipShape(Capsule())
+                    .shadow(color: shadow, radius: 12, y: 4)
+            }
+        } else {
+            legacySurface(content, shadow: shadow)
+        }
+        #else
+        legacySurface(content, shadow: shadow)
+        #endif
+    }
+
+    @ViewBuilder
+    private func legacySurface(_ content: Content,
+                               shadow: Color) -> some View {
+        content
+            .background { AlohaLegacyGlassBackground() }
+            .clipShape(Capsule())
+            .background {
+                if !isSystemZoomSource {
+                    AlohaStaticDropShadow(color: shadow,
+                                          radius: 12, y: 4)
                 }
-                .modifier(AlohaMiniGlassSurface(shadow: .black.opacity(
-                    scheme == .dark ? 0.22 : 0.09)))
-        } else { content }
+            }
     }
 }
 
-private struct AlohaMiniGlassSurface: ViewModifier {
-    let shadow: Color
-    @ViewBuilder func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            content.glassSurface(.regular.interactive(), in: Capsule())
-                .shadow(color: shadow, radius: 12, y: 4)
-        } else {
-            content.glassSurface(.regular.interactive(), in: Capsule())
-                .clipShape(Capsule())
+/// Coda `LegacyGlassBackground` (GlassSurface.swift:
+/// 25-93), capsule form at rest: ultraThinMaterial,
+/// face black 0.14 dark / white 0.10 light, the
+/// directional gradient, and the 1pt edge highlight
+/// clipped inside the capsule. No spotlight (above).
+private struct AlohaLegacyGlassBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        let dark = colorScheme == .dark
+        Capsule().fill(.ultraThinMaterial)
+            .overlay {
+                Capsule().fill((dark ? Color.black : .white)
+                    .opacity(dark ? 0.14 : 0.10))
+            }
+            .overlay {
+                Capsule().fill(LinearGradient(
+                    colors: [.white.opacity(dark ? 0.07 : 0.18),
+                             .white.opacity(0.01),
+                             .black.opacity(dark ? 0.06 : 0.02)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing))
+            }
+            .overlay {
+                Capsule().stroke(LinearGradient(
+                    colors: [.white.opacity(dark ? 0.28 : 0.58),
+                             .white.opacity(dark ? 0.04 : 0.10),
+                             .white.opacity(dark ? 0.14 : 0.30)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing), lineWidth: 1)
+                    .clipShape(Capsule())
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Coda `StaticDropShadow` (GlassSurface.swift:
+/// 445-472): the capsule's drop shadow without the
+/// capsule, drawn once as a bitmap.
+private struct AlohaStaticDropShadow: View {
+    let color: Color
+    let radius: CGFloat
+    let y: CGFloat
+    var body: some View {
+        // The bitmap must hold the blur's full reach
+        // past the shape.
+        let margin = radius * 2 + abs(y)
+        ZStack {
+            Capsule().fill(.black)
+                .shadow(color: color, radius: radius, y: y)
+            // Only the outside shows: the glass above
+            // stays as translucent as before.
+            Capsule().fill(.black)
+                .blendMode(.destinationOut)
         }
-        #else
-        content.glassSurface(.regular.interactive(), in: Capsule())
-            .clipShape(Capsule())
-        #endif
+        .compositingGroup()
+        .padding(margin)
+        .drawingGroup()
+        .padding(-margin)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private extension View {
+    /// Coda `blocksTouchPassThrough(in:)`
+    /// (GlassSurface.swift:475-491): floating chrome
+    /// owns every touch inside its outline; the clear
+    /// capsule claims the gaps between controls and
+    /// the real UIView behind it ends UIKit hit
+    /// testing before iOS 18. Applied to the bar
+    /// container, never inside a Button's label.
+    func alohaBlocksTouchPassThrough() -> some View {
+        background {
+            Capsule().fill(Color.clear)
+                .contentShape(Capsule())
+                .onTapGesture {}
+                #if os(iOS)
+                .background(AlohaMiniTouchBarrier())
+                #endif
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -3943,6 +4111,17 @@ private struct AlohaMiniAnchorFrame: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The drag-shrink clip, active only mid-drag (see
+/// AlohaMiniSwipe): at rest the bar and its shadow
+/// are unclipped, as Coda's zoom source is
+/// (IOSMainWindow.swift:1893-1896).
+private struct AlohaMiniDragClip: ViewModifier {
+    let active: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if active { content.clipped() } else { content }
     }
 }
 
@@ -4038,7 +4217,22 @@ struct AlohaMiniSwipe: ViewModifier {
                     }
                 }
                 .frame(width: barWidth, alignment: alignment)
-                .clipped()
+                // Clip ONLY while the drag is shrinking
+                // the bar. At rest there is no clip: Coda
+                // keeps the zoom source unclipped because
+                // "a clip applies at rest too and would
+                // cut off the bar's shadow"
+                // (IOSMainWindow.swift:1893-1896). The
+                // resting .clipped() here truncated the
+                // centre capsule's r12/y4 shadow at this
+                // rectangular frame — the translucent
+                // rectangular plate behind the centre
+                // capsule in Jack's 2026-12-25 screenshot,
+                // wider than the capsule and extending
+                // below it, which neither side capsule
+                // had (no shadow, no clip there).
+                .modifier(AlohaMiniDragClip(
+                    active: barWidth != nil))
                 // Anchored edge (Jack 2026-12-23): swipe
                 // left, the leading edge stays put and
                 // the bar contracts toward it; swipe
@@ -4169,6 +4363,38 @@ struct AlohaMiniParkedButton: View {
     }
 }
 
+/// Coda `IOSMiniPlayerBar.playerBarSurface`
+/// (GlassTabBar.swift:249-262) verbatim: drawn-glass
+/// presentations get touch barrier, then
+/// FloatingGlassSurface interactive/isZoomSource on
+/// the content, then the zoom source wrapping the
+/// glass ("the surface travels with the content";
+/// never a GlassEffectContainer — the zoom then
+/// flies a bare bar on an opaque white backing).
+/// Accessory presentations are content only, with the
+/// zoom source Coda's accessory carries
+/// (IOSMainWindow.swift:1872-1880).
+private struct AlohaMiniBarSurface: ViewModifier {
+    let drawsBackground: Bool
+    let zoom: Namespace.ID?
+    let zoomPriority: Int
+    @ViewBuilder func body(content: Content) -> some View {
+        if drawsBackground {
+            content
+                .alohaBlocksTouchPassThrough()
+                .modifier(AlohaFloatingGlassSurface(
+                    interactive: true,
+                    isZoomSource: zoom != nil))
+                .modifier(NowPlayingZoomSourceModifier(
+                    zoom: zoom, priority: zoomPriority))
+        } else {
+            content
+                .modifier(NowPlayingZoomSourceModifier(
+                    zoom: zoom, priority: zoomPriority))
+        }
+    }
+}
+
 struct AlohaCoverFlowMiniPlayer: View {
     /// Coda IOSMiniPlayerBar.Presentation (GlassTabBar.swift:227-237):
     /// legacyOverlay draws own glass; bottom/inline accessory are
@@ -4234,21 +4460,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                 }
                 .transition(presentation.drawsBackground ? .identity : .opacity)
             }
-            Group {
-                if player.isResolving, !player.isPlaying {
-                    AlohaLoadingMark(size: 28, color: ink ?? .primary)
-                        .frame(width: 36, height: 36)
-                } else {
-                    transport(player.isPlaying ? "pause.fill" : "play.fill",
-                              label: L.string(player.isPlaying ? "player.pause" : "player.play")) {
-                        // Coda `togglePlayPause` guards the
-                        // track (PlayerService.swift:699);
-                        // Aloha's resume would launch a load.
-                        guard player.currentTrack != nil else { return }
-                        player.togglePlayPause()
-                    }
-                }
-            }
+            playPauseButton
             if showsTransport {
                 transport("forward.fill", label: L.string("player.next")) {
                     player.nextTrack()
@@ -4258,13 +4470,17 @@ struct AlohaCoverFlowMiniPlayer: View {
         }
         .padding(.horizontal, presentation.isInline ? 8 : 12)
         .padding(.vertical, presentation.isInline ? 3 : 6)
-        .frame(maxWidth: presentation.drawsBackground ? .infinity : nil)
-        .modifier(AlohaMiniGlass(draws: presentation.drawsBackground))
-        // Shrink-to-mini target (Yingxia NowPlayingZoomSource):
-        // every 沉浸 form — portrait capsule, landscape
-        // chrome centre, tab accessory — is the source the
-        // full player zooms back into on pull-down.
-        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace, priority: zoomPriority))
+        // Coda content frame (GlassTabBar.swift:293):
+        // maxWidth .infinity in every presentation; the
+        // accessory slot sizes it there.
+        .frame(maxWidth: .infinity)
+        .modifier(AlohaMiniBarSurface(
+            drawsBackground: presentation.drawsBackground,
+            zoom: player.zoomNamespace,
+            zoomPriority: zoomPriority))
+        // Jack's swipe-to-park wraps the finished Coda
+        // surface; it draws no layer of its own at rest
+        // (see AlohaMiniSwipe: no clip at rest).
         .modifier(AlohaMiniSwipe(player: player,
                                  height: presentation.isInline ? 36 : 52,
                                  coverSize: presentation.isInline ? 30 : 40,
@@ -4279,6 +4495,45 @@ struct AlohaCoverFlowMiniPlayer: View {
                 else { return }
                 player.openNowPlaying()
             })
+    }
+
+    /// Coda `PlayerPlayPauseButton` at mini size
+    /// (PlayerBar.swift:1080-1107): ONE Button whose
+    /// label swaps glyph/loading inside a ZStack, so
+    /// the bar's structure never flips while a load
+    /// starts or lands. The loading mark is Jack's
+    /// settings pick (圆点/经典) in place of Coda's
+    /// ProgressView, same 36pt frame.
+    private var playPauseButton: some View {
+        let loading = player.isResolving && !player.isPlaying
+        return Button {
+            // Coda `togglePlayPause` guards the track
+            // (PlayerService.swift:699); Aloha's resume
+            // would launch a load.
+            guard player.currentTrack != nil else { return }
+            player.togglePlayPause()
+        } label: {
+            ZStack {
+                if loading {
+                    AlohaLoadingMark(size: 28, color: ink ?? .primary)
+                } else {
+                    Image(systemName: player.isPlaying
+                          ? "pause.fill" : "play.fill")
+                        .modifier(AlohaCodaSymbolTransition(
+                            symbol: player.isPlaying
+                                ? "pause.fill" : "play.fill"))
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(ink ?? .primary)
+                }
+            }
+            .frame(width: 36, height: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AlohaCodaTransportButtonStyle(
+            diameter: 36, tint: ink ?? .primary))
+        .accessibilityLabel(L.string(loading
+            ? "coda.player.loading"
+            : (player.isPlaying ? "player.pause" : "player.play")))
     }
 
     private var trackSummary: some View {

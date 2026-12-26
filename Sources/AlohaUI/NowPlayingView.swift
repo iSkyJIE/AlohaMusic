@@ -1490,6 +1490,15 @@ struct NowPlayingOpening: View {
             }
         }
         .background {
+            // Only the wait skins need the landed
+            // signal. 沉浸/标准 mount the skin alone on
+            // the first frame, as Coda mounts its cover
+            // directly (IOSMainWindow.swift:1551-1553
+            // PlayerChromeCover -> :1065 NowPlayingView):
+            // no extra UIKit child, transition
+            // coordinator or fallback task in the
+            // presentation's first frame.
+            if needsWait {
             PresentationLanded {
                 guard phaseStore.phase != .open else { return }
                 if phaseStore.phase == .opening {
@@ -1503,6 +1512,7 @@ struct NowPlayingOpening: View {
                     }
                 }
                 startFade()
+            }
             }
         }
         .onAppear {
@@ -1524,11 +1534,36 @@ struct NowPlayingOpening: View {
             } else if phaseStore.phase == .fading { startFade() }
         }
         .onDisappear { phaseStore.fadeTask?.cancel() }
+        // The average colour only tints the wait
+        // layer; skins without the wait never load it.
         .onAppear {
-            averageColor.load(url: player.currentCoverURL)
+            if needsWait {
+                averageColor.load(url: player.currentCoverURL)
+            }
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
+            if needsWait {
+                averageColor.load(url: player.currentCoverURL)
+            }
+        }
+        // Switching from a no-wait skin （沉浸/标准） to a
+        // wait skin while open: the landed signal was
+        // never mounted, so begin leaving at once
+        // instead of stranding the wait over the
+        // player; the tint loads with it.
+        .onChange(of: player.presentedStyle) { _ in
+            guard needsWait else { return }
             averageColor.load(url: player.currentCoverURL)
+            if phaseStore.phase == .opening {
+                if reduceMotion || LoadingStyle.isClassic {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        phaseStore.phase = .fading
+                    }
+                } else {
+                    phaseStore.phase = .fading
+                }
+                startFade()
+            }
         }
     }
 }

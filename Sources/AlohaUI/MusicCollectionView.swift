@@ -54,6 +54,26 @@ struct MusicCollectionView: View {
     /// Measured scroll viewport width; content column
     /// pinned to it (see collectionContent).
     @State private var pageWidth: CGFloat = 393
+
+    @State private var pageWidthRefreshToken = 0
+
+    /// Rotation/fold settle re-read (Jack 2026-12-25
+    /// 22:24 HST: 旋转后变样、切页才正常): geometry
+    /// fires while window bounds/insets may still be
+    /// the old orientation's and nothing re-reads them
+    /// once settled, so the stored width stuck. Same
+    /// shape as AlohaLandscapeState.refreshSoon.
+    private func refreshPageWidthSoon() {
+        pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+        pageWidthRefreshToken += 1
+        let token = pageWidthRefreshToken
+        for delay in [0.05, 0.45, 0.9] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard pageWidthRefreshToken == token else { return }
+                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+            }
+        }
+    }
     @Environment(\.scenePhase) private var scenePhase
     /// Several songs at once (G1, 1.0.100) — Yingxia
     /// `MusicCollectionView.picker`
@@ -638,15 +658,19 @@ struct MusicCollectionView: View {
         // under the Duo rail — see AlohaDetailPageWidth).
         .onGeometryChange(for: CGFloat.self) {
             AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
-        } action: { pageWidth = $0 }
+        } action: { pageWidth = $0; refreshPageWidthSoon() }
         // Foreground return: re-read the width once the
         // scene is active again (insets restored), since
         // the ScrollView size alone may not change and
         // no geometry change would fire to correct a
         // transient snapshot width (Jack 2026-12-25).
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.orientationDidChangeNotification)) { _ in
+            refreshPageWidthSoon()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+                refreshPageWidthSoon()
             }
         }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):

@@ -9215,7 +9215,17 @@ enum AlohaDetailPageWidth {
             .compactMap { $0 as? UIWindowScene }
         let active = scenes.filter { $0.activationState == .foregroundActive }
         let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
-        guard let window = windows.max(by: { $0.bounds.width < $1.bounds.width })
+        // The key window, never the widest window: during
+        // a rotation/fold another window (or this one
+        // mid-transition) can still report the old,
+        // wider bounds, and picking the widest kept the
+        // column at the pre-rotation width -- content
+        // overflowing both edges until a page switch
+        // forced a re-render (Jack 2026-12-25 22:24 HST:
+        // 旋转屏幕后变这样，切换一次页面才回到正常).
+        guard let window = windows.first(where: { $0.isKeyWindow })
+            ?? windows.first(where: { !$0.isHidden })
+            ?? windows.first
         else { return max(1, fallback) }
         let insets = window.safeAreaInsets
         return max(1, window.bounds.width - insets.left - insets.right)
@@ -9231,185 +9241,63 @@ enum AlohaDetailPageWidth {
     }
 }
 
-/// Apple Music album/playlist search drawer (Jack
-/// 2026-12-25 20:30 HST video): the search row
-/// sits IN the scroll content above the hero, and
-/// the page opens already scrolled past it — the
-/// dynamic cover's top is shifted up hiding the
-/// search bar. Pulling the page down moves the
-/// whole content (cover included) down with the
-/// finger and the search bar appears above the
-/// cover; it rests there, and scrolling back up
-/// carries it off the top again. The batchGK form
-/// (threshold-triggered overlay fading in over a
-/// stationary cover) was wrong: in the video the
-/// cover itself moves. No pull-down exit either:
-/// sliding must never return from the page (Jack
-/// 2026-12-25 18:43 HST).
-struct AlohaDetailSearchDrawer: ViewModifier {
-    var enabled: Bool
-    /// Search row height in the content: 8 top
-    /// padding + the 44 capsule (PlaylistDetailHero
-    /// .swift:44-62, :208-239). The initial scroll
-    /// offset is exactly this, so entry hides the
-    /// row and nothing else.
-    static let rowHeight: CGFloat = 52
-
-    func body(content: Content) -> some View {
-        // ScrollPosition is iOS 18+; the deployment
-        // target stays iOS 17 (Jack 2026-12-19), so
-        // the offset lives in an iOS 18 modifier
-        // (Build #605 red on the unguarded form).
-        // Below iOS 18 there is no initial offset:
-        // the search row simply shows on entry.
-        if enabled, #available(iOS 18, *) {
-            content.modifier(AlohaDetailSearchDrawer18())
-        } else {
-            content
-        }
-    }
-}
-
-/// The iOS 18 initial-offset form of
-/// AlohaDetailSearchDrawer; see there.
-@available(iOS 18, *)
-private struct AlohaDetailSearchDrawer18: ViewModifier {
-    @State private var position = ScrollPosition(
-        point: CGPoint(x: 0, y: AlohaDetailSearchDrawer.rowHeight))
-    /// The user has taken the scroll view by hand;
-    /// the entry offset must never yank it back.
-    @State private var userInteracted = false
-    /// Latest entry geometry, for the entry task
-    /// below; nil until the scroll view reports.
-    @State private var metrics: EntryMetrics?
-    /// When the entry task started; a touch phase
-    /// inside the push transition is the tap that
-    /// opened the page, not a hand on this scroll
-    /// view, so it must not cancel the entry
-    /// offset.
-    @State private var entryStart: Date?
-
-    /// Entry geometry: distance scrolled from the
-    /// top, and how far the content can scroll at
-    /// all right now (GlassKit.swift ScrollStrip
-    /// metrics shape: contentOffset + contentInsets,
-    /// contentSize + insets - containerSize).
-    private struct EntryMetrics: Equatable {
-        var offset: CGFloat
-        var maximum: CGFloat
-    }
+/// Apple Music album/playlist search (Jack
+/// 2026-12-25 22:20 HST): the earlier capsule
+/// appearance and its shrink/grow animation were
+/// right, only the position was wrong. Restored:
+/// Coda's glass capsule (PlaylistDetailHero.swift:
+/// 208-239), hidden on entry, a pull past the
+/// resting position reveals it with the easeOut
+/// 0.25 opacity/move transition, scrolling back up
+/// shrinks it away while empty and unfocused
+/// (batchFO/GK form). Position corrected to the
+/// video: the row sits IN the layout above the
+/// hero, so revealing it moves the whole cover
+/// down below it and hiding shrinks the row back
+/// -- never an overlay over a stationary cover
+/// (GK), never an always-present row the page
+/// opens scrolled past (GP-GX drawer, no
+/// animation, showing on entry). No pull-down
+/// exit: sliding never returns (Jack 2026-12-25
+/// 18:43 HST).
+struct AlohaPullDownSearchReveal: ViewModifier {
+    @Binding var revealed: Bool
+    var keepVisible: Bool
+    var enabled = true
+    @State private var restingTop: CGFloat?
 
     func body(content: Content) -> some View {
         content
-            .scrollPosition($position)
-            .onScrollPhaseChange { _, phase in
-                guard phase == .interacting else { return }
-                if let entryStart,
-                   Date().timeIntervalSince(entryStart) < 0.6,
-                   (metrics?.offset ?? 0)
-                       < AlohaDetailSearchDrawer.rowHeight - 0.5 {
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                geometry.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
+            } action: { top in
+                guard enabled else { return }
+                guard let restingTop else {
+                    self.restingTop = top
                     return
                 }
-                userInteracted = true
-            }
-            // The initial point alone does not hold:
-            // SwiftUI does not keep a point position
-            // when the content size changes (Apple
-            // ScrollPosition docs), and entry is
-            // nothing but size changes — tracks
-            // landing, the hero aspect resolving,
-            // the column width settling — so the
-            // page opened at the top with the search
-            // bar showing (Jack 2026-12-25 22:16
-            // HST, playlist entry). The geometry
-            // action below cannot be the only
-            // re-apply path either: it fires on
-            // change, and a page whose first layout
-            // is already final may never change.
-            // So for a short entry window, actively
-            // re-apply the hide offset until it is
-            // observed landed; a hand on the scroll
-            // view ends it at once and forever —
-            // pulling down then reveals the row and
-            // scrolling up hides it, as the video
-            // shows, with no drawer code in the way.
-            .task {
-                entryStart = Date()
-                for _ in 0..<60 {
-                    if userInteracted || Task.isCancelled { return }
-                    if let metrics {
-                        if metrics.offset
-                            >= AlohaDetailSearchDrawer.rowHeight - 0.5 {
-                            // Landed; keep watching the
-                            // window in case a late size
-                            // change drops it back.
-                        } else if metrics.maximum
-                            >= AlohaDetailSearchDrawer.rowHeight {
-                            position.scrollTo(
-                                y: AlohaDetailSearchDrawer.rowHeight)
+                if top > restingTop + 28 {
+                    if !revealed {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            revealed = true
                         }
-                    } else {
-                        position.scrollTo(
-                            y: AlohaDetailSearchDrawer.rowHeight)
                     }
-                    try? await Task.sleep(for: .milliseconds(100))
+                } else if top < restingTop - 12, revealed, !keepVisible {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        revealed = false
+                    }
                 }
-            }
-            // Album pages open on short content: the
-            // host/Apple album header alone (tracks
-            // still loading, Apple shows no action
-            // row) and a short album's track list can
-            // be shorter than the viewport + the row,
-            // so the initial point above is clamped
-            // back to the top and lost before the
-            // tracks land — the search bar then sits
-            // visible on entry and the drawer never
-            // happens (Jack 2026-12-25: 专辑页搜索条
-            // 也不对). Record the geometry for the
-            // entry task, and re-apply at once when
-            // the content grows tall enough, but
-            // only from the clamped rest position
-            // and only if the user has not scrolled
-            // by hand. No settled latch: a transient
-            // offset past the row during the push
-            // used to latch it and the real entry
-            // offset was never applied.
-            .onScrollGeometryChange(for: EntryMetrics.self) { geometry in
-                EntryMetrics(
-                    offset: geometry.contentOffset.y
-                        + geometry.contentInsets.top,
-                    maximum: max(0, geometry.contentSize.height
-                        + geometry.contentInsets.top
-                        + geometry.contentInsets.bottom
-                        - geometry.containerSize.height))
-            } action: { _, newMetrics in
-                metrics = newMetrics
-                guard !userInteracted,
-                      newMetrics.offset
-                          < AlohaDetailSearchDrawer.rowHeight - 0.5,
-                      newMetrics.maximum
-                          >= AlohaDetailSearchDrawer.rowHeight,
-                      // Only from the clamped rest position
-                      // (the top, or the bottom of content
-                      // too short for the offset) — never
-                      // against a pull already under way.
-                      newMetrics.offset <= 0.5
-                          || newMetrics.offset
-                              >= newMetrics.maximum - 0.5
-                else { return }
-                position.scrollTo(
-                    y: AlohaDetailSearchDrawer.rowHeight)
             }
     }
 }
 
 extension View {
-    /// Initial-offset search drawer for the motion
-    /// album/playlist detail pages; see
-    /// AlohaDetailSearchDrawer. Artist and plain
-    /// lists pass false (no drawer, no offset).
+    /// Former initial-offset drawer call sites: the
+    /// reveal now lives in the headers themselves
+    /// (AlohaPullDownSearchReveal), so this is a
+    /// no-op kept for the page ScrollViews.
     func alohaDetailSearchDrawer(enabled: Bool) -> some View {
-        modifier(AlohaDetailSearchDrawer(enabled: enabled))
+        self
     }
 }
 
@@ -9502,6 +9390,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     private var effectiveWidth: CGFloat {
         AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth)
     }
+    @State private var searchRevealed = false
     @FocusState private var searchFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -9528,7 +9417,10 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             // Artist page: no search bar at the top,
             // not even pull-down (Jack 2026-12-25
             // 15:43 HST).
-            if let filter, motionQuery?.kind != .artist {
+            if let filter, motionQuery?.kind != .artist,
+                motionQuery == nil || artwork != nil
+                    || searchRevealed || searchFocused
+                    || !filter.wrappedValue.isEmpty {
                 searchBar(filter)
                     .disabled(searchDisabled)
                     .padding(.horizontal, 20)
@@ -9543,9 +9435,18 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                     // 也不对). The capsule sits over the
                     // cover top, as the video shows.
                     .zIndex(1)
+                    .transition(.opacity
+                        .combined(with: .move(edge: .top)))
             }
             hero
         }
+        .modifier(AlohaPullDownSearchReveal(
+            revealed: $searchRevealed,
+            keepVisible: searchFocused
+                || !(filter?.wrappedValue.isEmpty ?? true),
+            enabled: artwork == nil
+                && (motionQuery?.kind == .album
+                    || motionQuery?.kind == .playlist)))
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             if pageWidth == nil { measuredWidth = $0 }
@@ -9905,6 +9806,7 @@ private struct AlohaPluginSongListPage: View {
     /// and primary elements stay primary in 沉浸.
     private var highlight: Color { settingsStore.settings.themeAccent }
     @State private var filter = ""
+    @State private var searchRevealed = false
     /// 经典 picker (Yingxia MusicCollectionView.picker,
     /// MusicView.swift:1037): select songs together.
     @State private var picker = MusicSongPicker(.list)
@@ -10102,7 +10004,7 @@ private struct AlohaPluginSongListPage: View {
         // under the Duo rail — see AlohaDetailPageWidth).
         .onGeometryChange(for: CGFloat.self) {
             AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
-        } action: { pageWidth = $0 }
+        } action: { pageWidth = $0; refreshPageWidthSoon() }
         // Foreground return: re-read the width once the
         // scene is active again (insets restored), since
         // the ScrollView size alone may not change and
@@ -10110,10 +10012,14 @@ private struct AlohaPluginSongListPage: View {
         // transient snapshot width (Jack 2026-12-25).
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+                refreshPageWidthSoon()
             }
         }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.orientationDidChangeNotification)) { _ in
+            refreshPageWidthSoon()
         }
         .musicPickerBar(picker, tracks: songs.map(\.playlistTrack),
                         viewModel: viewModel, player: viewModel.player)
@@ -10392,7 +10298,7 @@ private struct AlohaPluginSongListPage: View {
         // under the Duo rail — see AlohaDetailPageWidth).
         .onGeometryChange(for: CGFloat.self) {
             AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
-        } action: { pageWidth = $0 }
+        } action: { pageWidth = $0; refreshPageWidthSoon() }
         // Foreground return: re-read the width once the
         // scene is active again (insets restored), since
         // the ScrollView size alone may not change and
@@ -10400,7 +10306,7 @@ private struct AlohaPluginSongListPage: View {
         // transient snapshot width (Jack 2026-12-25).
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+                refreshPageWidthSoon()
             }
         }
         .refreshable { await reload?() }
@@ -10475,7 +10381,9 @@ private struct AlohaPluginSongListPage: View {
         // no search bar at the top, not even
         // pull-down (Jack 2026-12-25 15:43 HST).
         VStack(spacing: 0) {
-            if artist == nil {
+            if artist == nil,
+                motionQuery == nil || searchRevealed
+                    || searchFocused || !filter.isEmpty {
                 searchBar
                     .disabled(isLoading)
                     .padding(.horizontal, 20)
@@ -10487,9 +10395,15 @@ private struct AlohaPluginSongListPage: View {
                     // revealed capsule (see
                     // AlohaCodaCollectionHeader).
                     .zIndex(1)
+                    .transition(.opacity
+                        .combined(with: .move(edge: .top)))
             }
             hero
         }
+        .modifier(AlohaPullDownSearchReveal(
+            revealed: $searchRevealed,
+            keepVisible: searchFocused || !filter.isEmpty,
+            enabled: album != nil || playlist != nil))
     }
 
     /// PlaylistSearchBar (:208-239): magnifier title3
@@ -10663,6 +10577,33 @@ private struct AlohaPluginSongListPage: View {
     /// Page width for the hero artwork (PlaylistDetailHero
     /// measures its own width, :359-367).
     @State private var pageWidth: CGFloat = 393
+    @State private var pageWidthRefreshToken = 0
+
+    /// Rotation/fold: the geometry change fires while
+    /// the window bounds/insets can still be the old
+    /// orientation's, and once they settle no further
+    /// geometry change comes -- the stored width (and
+    /// the render-time clamp, which only re-reads the
+    /// window when the body re-runs) stayed at the
+    /// pre-rotation value, content overflowing both
+    /// edges until switching pages forced a re-render
+    /// (Jack 2026-12-25 22:24 HST). Same settle shape
+    /// as AlohaLandscapeState.refreshSoon
+    /// (AlohaCoverFlow.swift): re-read now, next turn,
+    /// and after the rotation would have finished;
+    /// each assignment re-runs the body so the clamp
+    /// sees the settled window.
+    private func refreshPageWidthSoon() {
+        pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+        pageWidthRefreshToken += 1
+        let token = pageWidthRefreshToken
+        for delay in [0.05, 0.45, 0.9] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard pageWidthRefreshToken == token else { return }
+                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+            }
+        }
+    }
 
     private var artworkPlaceholder: some View {
         ZStack {

@@ -5913,8 +5913,25 @@ struct NowPlayingZoomSourceModifier: ViewModifier {
     @ObservedObject private var registry = AlohaZoomSourceRegistry.shared
     func body(content: Content) -> some View {
         Group {
-            if #available(iOS 18, *), let zoom, registry.owner == token {
+            // Coda `nowPlayingTransitionSource`
+            // (IOSMainWindow.swift:1892-1910): iOS 26
+            // unclipped — "a clip applies at rest too
+            // and would cut off the bar's shadow,
+            // leaving Liquid Glass without an edge
+            // over a white page"; iOS 18-25 the source
+            // carries its shape (clip r26,
+            // Theme.Layout.iPadChromeCornerRadius,
+            // Theme.swift:145) or "the player lands
+            // square behind the material". Below 18
+            // there is no system zoom source (Coda
+            // reports the frame for its hand zoom;
+            // Aloha presents plainly there).
+            if #available(iOS 26, *), let zoom, registry.owner == token {
                 content.matchedTransitionSource(id: "music.nowPlaying", in: zoom)
+            } else if #available(iOS 18, *), let zoom, registry.owner == token {
+                content.matchedTransitionSource(id: "music.nowPlaying", in: zoom) {
+                    $0.clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                }
             } else {
                 content
             }

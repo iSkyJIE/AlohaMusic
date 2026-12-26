@@ -1,15 +1,27 @@
 // MARK: - Coda player skin (Jack 2026-12-13)
 //
-// Jack 2026-12-25: complete redo against Coda source.
-// Coda mounts every surface at once — touch shield,
-// fluid backdrop, layout (NowPlayingView.swift:85-102),
-// artwork/lyrics/motion tasks (:133-150) — with no
-// loading gate anywhere. The heavyReady static-shell
-// gates layered on in batchEN/FH/FR/GB were Aloha
-// inventions, not Coda form, and are removed whole:
-// fluid, spectrum, motion cover, lyrics panel, volume
-// bridge and route picker all mount on the first frame,
-// loading or settled, exactly as Coda mounts them.
+// Jack 2026-12-25: entry/first frame redone against
+// Coda source. Coda mounts every surface at once —
+// touch shield, fluid backdrop, layout
+// (NowPlayingView.swift:85-102), artwork/lyrics/
+// motion tasks (:133-150) — with no loading gate
+// anywhere, and a settled Aloha open does the same.
+// A loading open is the one stated exception, kept
+// on device evidence, not preference: plain
+// presentation + static shell did not crash (606),
+// plain + full skin crashed instantly (608), so the
+// full skin's first-frame live mounts during the
+// load are the isolated suspect set. The layout,
+// metrics and opaque backdrop are Coda's whole from
+// the first frame; only live sub-mounts wait for
+// settle (mountReady/heavyReady below), drawn in
+// their exact places — volume rail, device label
+// and … ellipsis statically, the panel area empty.
+// That empty panel and the palette-gradient backdrop
+// in place of the fluid field are gaps against
+// Coda, stated here, not Coda form; they close only
+// when a loading open survives on device with the
+// mounts restored, one suspect at a time.
 //
 // Port of Coda's iOS Now Playing page (Wow-CaiCai/Coda 0.1.7,
 // Sources/Coda/Features/Player/NowPlayingView.swift) as a fifth
@@ -900,8 +912,8 @@ struct CodaPlayerSkinView: View {
             // Music-reactive bands only while this skin is on
             // screen (Coda sampling gate, PlayerService.swift:
             // 1223-1225); Reduce Motion keeps the tap off.
-            // Wanted from the first frame, as Coda wants it —
-            // no loading gate (Jack 2026-12-25 redo).
+            // On a loading open the tap waits with the
+            // other heavy mounts (heavyReady, above).
             .onAppear {
                 MusicSoundController.shared.setFluidSpectrumWanted(heavyReady && !reduceMotion)
             }
