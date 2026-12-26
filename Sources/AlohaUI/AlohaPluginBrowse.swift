@@ -2544,21 +2544,39 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         private var menuPresented = false
         /// Captured when the menu is configured, so a
         /// SwiftUI update mid-presentation cannot swap or
-        /// clear the action the card tap must run.
-        private var commitAction: (() -> Void)?
-        private var commitFired = false
-        /// Card tapped; run the album action only once the
-        /// menu has fully ended. Firing it while the menu
-        /// is still presented (the old immediate-fire /
-        /// preview-tap path) sets browseDestination under
-        /// a presented context menu and the push is
-        /// dropped/reverted as the menu dismisses — card
-        /// tap did nothing on device (Jack 2026-12-25,
-        /// still failing after the immediate-fire fix).
-        /// Menu rows work because UIAction handlers run as
-        /// the menu dismisses; the card now waits for the
-        /// same point (animator completion / willEndFor).
-        private var commitPending = false
+        /// clear the action the card tap must run. The
+        /// box is captured strongly by the animator
+        /// completions below, so the action survives
+        /// even if this coordinator (and its row) is
+        /// torn down while the menu dismisses.
+        /// Card tapped; run the album action only once
+        /// the dismissal animation has completed.
+        /// willEndFor is "about to end", not ended:
+        /// firing in its body (the old code) set
+        /// browseDestination under the still-dismissing
+        /// menu, the push was dropped/reverted, and
+        /// commitFired then blocked the animator
+        /// completion that would have landed it — card
+        /// tap did nothing on every page (Jack
+        /// 2026-12-26, screenshot chart song U 87, menu
+        /// 查看专辑 with the same closure worked).
+        /// Proven form (Apple UIContextMenuInteraction-
+        /// Delegate; onmyway133/blog #809): mark pending
+        /// in willPerformPreviewAction / preview tap,
+        /// fire from animator.addCompletion.
+        private final class CommitBox {
+            let action: (() -> Void)?
+            var pending = false
+            var fired = false
+            init(action: (() -> Void)?) { self.action = action }
+            func fire() {
+                guard pending, !fired, let action else { return }
+                pending = false
+                fired = true
+                action()
+            }
+        }
+        private var commitBox: CommitBox?
         private weak var menuInteraction: UIContextMenuInteraction?
         private var touchStarted: Date?
         private var touchStartLocation: CGPoint?
@@ -2647,9 +2665,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             configurationForMenuAtLocation location: CGPoint
         ) -> UIContextMenuConfiguration? {
             guard let spec, !spec.entries.isEmpty else { return nil }
-            commitAction = spec.openAlbum
-            commitFired = false
-            commitPending = false
+            commitBox = CommitBox(action: spec.openAlbum)
             menuInteraction = interaction
             activeTargetedPreview = nil
             captureSnapshot()
@@ -2707,21 +2723,15 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         }
 
         @objc private func previewTapped() {
-            commitPending = true
+            let box = commitBox
+            box?.pending = true
             menuInteraction?.dismissMenu()
             // Fallback if willEndFor never arrives for a
             // programmatic dismiss: by then the menu is
             // gone, so the push is no longer under it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                self?.firePendingCommit()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                box?.fire()
             }
-        }
-
-        private func firePendingCommit() {
-            guard commitPending, !commitFired, let commitAction else { return }
-            commitPending = false
-            commitFired = true
-            commitAction()
         }
 
         // The protocol's real names (Apple
@@ -2752,9 +2762,10 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             // willEndFor as the second path to the same
             // guarded fire.
             animator.preferredCommitStyle = .dismiss
-            commitPending = true
-            animator.addCompletion { [weak self] in
-                self?.firePendingCommit()
+            let box = commitBox
+            box?.pending = true
+            animator.addCompletion {
+                box?.fire()
             }
         }
 
@@ -2853,11 +2864,23 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             // previewForDismissing, whichever order
             // UIKit asks in; the next configuration
             // clears it.
-            _ = animator
             onLifted?(false)
-            // Menu fully ended: now the card's album push
-            // lands on an unobstructed navigation stack.
-            firePendingCommit()
+            // willEndFor only says the menu is about to
+            // end. Fire from the dismissal animator's
+            // completion, when the menu is actually
+            // gone and the album push lands on an
+            // unobstructed navigation stack; the delayed
+            // fallback covers a nil/interrupted animator.
+            // The box's guard keeps it to one navigation
+            // whichever path lands first, and a plain
+            // cancel (pending false) never fires.
+            let box = commitBox
+            animator?.addCompletion {
+                box?.fire()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                box?.fire()
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 self?.menuPresented = false
             }

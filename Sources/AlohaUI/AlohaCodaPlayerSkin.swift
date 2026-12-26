@@ -9714,7 +9714,7 @@ struct AlohaSourcePickerSheet: View {
 /// title with 最佳 capsule, caption detail, red warning,
 /// trailing spinner / checkmark / chevron. Accent is Aloha's
 /// theme accent in place of Coda's Theme.accent.
-private struct AlohaSourceOptionLabel: View {
+struct AlohaSourceOptionLabel: View {
     let title: String
     let detail: String
     var warning: String? = nil
