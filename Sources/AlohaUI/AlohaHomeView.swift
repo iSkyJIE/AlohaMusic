@@ -5861,17 +5861,22 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if miniBarStyle == .coda, landscape {
                     if chromeAtRoot || coverFlowRowUp {
+                        #if !ALOHA_APP
+                        // Plugin Duo inner landscape: the
+                        // bar rides 64pt higher to clear
+                        // the host main navigation bar, so
+                        // page clearance grows with it.
+                        Color.clear.frame(height: orientation.isWideScreen ? 52 + 64 : 52)
+                        #else
                         // Coda's ordinary-page clearance is
                         // the bar's height alone
                         // (IOSMainWindow.swift:1104
                         // contentMargins, :1355 safe-area
                         // inset), not height + bottomInset —
                         // that 64 is Cover Flow's row inset
-                        // (PhoneCoverFlow.swift:211). The
-                        // plugin bar sits at the same bottom
-                        // position as the IPA (Jack
-                        // 2026-12-25), so no extra lift.
+                        // (PhoneCoverFlow.swift:211).
                         Color.clear.frame(height: 52)
+                        #endif
                     } else {
                         // No root bar (a sheet outside the
                         // root): clearance only, never a
@@ -5917,101 +5922,25 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
 
 /// Marks the mini player as the place Now Playing zooms from, where it is shown full screen
 /// (Yingxia `NowPlayingZoomSource`, `App/MusicNowPlayingScreen.swift:828-834`).
-/// One matched-transition source per id may exist at a
-/// time; Aloha mounts several mini bars at once (tab
-/// accessory, per-page inset capsules kept alive in tab /
-/// navigation stacks, landscape chrome, host slot), and
-/// every one carried the same "music.nowPlaying" source.
-/// Coda has exactly one bar and one source
-/// (IOSMainWindow.swift:1897). Duplicate sources make the
-/// zoom destination's source ambiguous — a loading tap,
-/// when the accessory content is also flipping between
-/// the loading mark and transport, is where Jack's crash
-/// lands (2026-12-25, eighth report). This registry
-/// elects a single owner: the system accessory outranks
-/// the landscape chrome, which outranks a page inset.
-@MainActor
-final class AlohaZoomSourceRegistry: ObservableObject {
-    static let shared = AlohaZoomSourceRegistry()
-    @Published private(set) var owner: UUID?
-    private var claims: [UUID: (priority: Int, order: Int)] = [:]
-    private var claimCounter = 0
-    func claim(_ token: UUID, priority: Int) {
-        if claims[token] == nil {
-            claimCounter += 1
-            claims[token] = (priority, claimCounter)
-        } else {
-            claims[token]?.priority = priority
-        }
-        elect()
-    }
-    func release(_ token: UUID) {
-        claims.removeValue(forKey: token)
-        elect()
-    }
-    private func elect() {
-        // Deterministic: highest priority, earliest claim
-        // on a tie. Dictionary-max ties flipped the
-        // matched source between bars on any claim or
-        // release — including mid-presentation, when
-        // the accessory content flips loading/transport.
-        // Coda has one bar and one source that never
-        // moves (IOSMainWindow.swift:1892-1910).
-        let next = claims.max {
-            $0.value.priority != $1.value.priority
-                ? $0.value.priority < $1.value.priority
-                : $0.value.order > $1.value.order
-        }?.key
-        if next != owner { owner = next }
-    }
-}
-
 struct NowPlayingZoomSourceModifier: ViewModifier {
     let zoom: Namespace.ID?
-    var priority = 0
-    @State private var token = UUID()
-    @ObservedObject private var registry = AlohaZoomSourceRegistry.shared
     func body(content: Content) -> some View {
-        Group {
-            // Coda `nowPlayingTransitionSource`
-            // (IOSMainWindow.swift:1892-1910): iOS 26
-            // unclipped — "a clip applies at rest too
-            // and would cut off the bar's shadow,
-            // leaving Liquid Glass without an edge
-            // over a white page"; iOS 18-25 the source
-            // carries its shape (clip r26,
-            // Theme.Layout.iPadChromeCornerRadius,
-            // Theme.swift:145) or "the player lands
-            // square behind the material". Below 18
-            // there is no system zoom source (Coda
-            // reports the frame for its hand zoom;
-            // Aloha presents plainly there).
-            if #available(iOS 26, *), let zoom, registry.owner == token {
-                content.matchedTransitionSource(id: "music.nowPlaying", in: zoom)
-            } else if #available(iOS 18, *), let zoom, registry.owner == token {
-                content.matchedTransitionSource(id: "music.nowPlaying", in: zoom) {
-                    $0.clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                }
-            } else {
-                content
-            }
+        if #available(iOS 18, *), let zoom {
+            content.matchedTransitionSource(id: "music.nowPlaying", in: zoom)
+        } else {
+            content
         }
-        .onAppear { registry.claim(token, priority: priority) }
-        .onDisappear { registry.release(token) }
     }
 }
 
 /// The zoom out of the mini player into Now Playing, on an iPhone on iOS 26 and later
-/// (Yingxia `musicNowPlaying`, `App/MusicNowPlayingScreen.swift:627-640`).
+/// (Yingxia `musicNowPlaying`, `App/MusicNowPlayingScreen.swift:627-640`). Unmatched, it falls back to the
+/// default animation — safe.
 private struct NowPlayingZoomDestinationModifier: ViewModifier {
     let zoom: Namespace.ID?
-    // Coda IOSMainWindow.swift:925-938: zoom always,
-    // loading or settled; no plain variant exists.
     func body(content: Content) -> some View {
         if #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
-            content.navigationTransition(.zoom(
-                sourceID: "music.nowPlaying",
-                in: zoom))
+            content.navigationTransition(.zoom(sourceID: "music.nowPlaying", in: zoom))
         } else {
             content
         }
@@ -6131,8 +6060,7 @@ struct NowPlayingPresenter: View {
             .fullScreenCover(isPresented: $player.nowPlayingPresented) {
                 NowPlayingOpening(player: player, viewModel: viewModel)
                     .playerControlsStyle()
-                    .modifier(NowPlayingZoomDestinationModifier(
-                        zoom: player.zoomNamespace))
+                    .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace))
                     // Cover ground is the theme canvas, not
                     // the default black the zoom collapse
                     // exposed (Jack 2026-12-13).
@@ -6553,6 +6481,20 @@ struct PlayerBar: View {
     /// Aloha's `hasNext` is that same predicate over play
     /// order (PlaybackQueue.swift:103-105).
     private var canAdvance: Bool { player.queue?.hasNext == true }
+    /// Yingxia swipe-previous gate (App/MusicMiniPlayer.swift:102,109):
+    /// `queue.hasPrevious` is plain `index > 0`
+    /// (Sources/TVCore/MusicQueue.swift:30) — no Repeat-All
+    /// wrap. Aloha's play-order position is that index.
+    private var swipePreviousIndex: Int? {
+        guard let queue = player.queue else { return nil }
+        let position = queue.queuePosition.index - 1
+        guard position > 0 else { return nil }
+        return queue.order[position - 1]
+    }
+    /// How far the cover and title follow a sideways swipe, which
+    /// changes the song.
+    @State private var swipe: CGFloat = 0
+
     var body: some View {
         // Yingxia App/MusicMiniPlayer.swift:53-54: spacing
         // 10 inline, 12 floating, both rows.
@@ -6609,6 +6551,8 @@ struct PlayerBar: View {
             // Swipe: the cover and title follow the finger and
             // fade; past the ends of the queue it only gives a
             // little (resistance), as in Yingxia.
+            .offset(x: swipe)
+            .opacity(1 - min(Double(abs(swipe)) / 120, 0.7))
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
             .animation(.easeInOut(duration: 0.35), value: player.currentCoverURL)
@@ -6638,7 +6582,7 @@ struct PlayerBar: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(L.string("player.retry"))
                 } else if player.isResolving, !player.isPlaying {
-                    AlohaLoadingMark(size: 28)
+                    ProgressView()
                         .frame(width: 36, height: 36)
                 } else {
                     Button {
@@ -6700,23 +6644,35 @@ struct PlayerBar: View {
         // `.contentShape(.rect)` + `onTapGesture` on the whole
         // strip — the buttons on it still take their own taps).
         .contentShape(.rect)
-        .onTapGesture {
-            // A sideways pull must not mistap into Now
-            // Playing on release (Jack 2026-12-22);
-            // plain tap still opens.
-            guard !AlohaMiniSwipeState.shared.shouldSuppressOpen
-            else { return }
-            player.openNowPlaying()
-        }
-        // Jack 2026-12-22: sideways swipe shrinks the
-        // strip to the parked capsule (AlohaMiniSwipe),
-        // replacing Yingxia's swipe-changes-song
-        // (App/MusicMiniPlayer.swift:96-115); tap still
-        // opens Now Playing, buttons keep their taps.
-        .modifier(AlohaMiniSwipe(player: player,
-                                 height: inline ? 48 : 56,
-                                 coverSize: coverSize,
-                                 inAccessory: inAccessory))
+        .onTapGesture { player.openNowPlaying() }
+        // A swipe across the strip changes the song: left for the
+        // next, right for the one before.
+        .simultaneousGesture(DragGesture(minimumDistance: 16)
+            .onChanged { drag in
+                let width = drag.translation.width
+                guard abs(width) > abs(drag.translation.height) else { return }
+                // Past the last song (or before the first) it only
+                // gives a little (App/MusicMiniPlayer.swift:101-103):
+                // left gates on `canAdvance`, right on plain
+                // `index > 0` — no Repeat-All wrap for previous.
+                let canMove = width < 0 ? canAdvance : swipePreviousIndex != nil
+                swipe = canMove ? width : width / 4
+            }
+            .onEnded { drag in
+                let width = drag.translation.width
+                if abs(width) > 60, abs(width) > abs(drag.translation.height) * 2 {
+                    if width < 0, canAdvance {
+                        player.nextTrack()
+                    } else if width > 0, let previous = swipePreviousIndex {
+                        // Yingxia jumps straight to index-1
+                        // (App/MusicMiniPlayer.swift:109): no
+                        // wrap, and no restart-if-played-a-while
+                        // (`previousTrack` does both).
+                        player.playTrack(at: previous)
+                    }
+                }
+                withAnimation(.spring(duration: 0.3)) { swipe = 0 }
+            })
         .contextMenu {
             Button(role: .destructive) { player.stop() } label: {
                 Label(L.string("player.stop"), menuIcon: "xmark")

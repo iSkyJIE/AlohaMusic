@@ -1364,7 +1364,7 @@ struct NowPlayingOpening: View {
     /// bypass it, so the state ownership is the adaptation.
     @StateObject private var phaseStore = PhaseStore()
     @StateObject private var averageColor = CoverAverageColor()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// The dots alone, then the player fading in over them,
     /// then the player alone (the spinner and its clock gone).
     /// Internal (not private): `PhaseStore.phase` is an internal
@@ -1379,20 +1379,6 @@ struct NowPlayingOpening: View {
     final class PhaseStore: ObservableObject {
         @Published var phase = Phase.opening
         var fadeTask: Task<Void, Never>?
-        /// When the wait began leaving, for the reveal's
-        /// clock (`DotLeaveMask`).
-        var fadeStarted: Date?
-    }
-
-    /// How long the wait takes to leave: Classic (and
-    /// Reduce Motion) fades in 0.25s as before; the dots
-    /// open by the chosen reveal over the pattern's
-    /// reveal time (Yingxia `PlaybackWaitLayer`,
-    /// DotPatterns.swift:474-526: Classic/reduce-motion
-    /// opacity, else `DotLeave` for `DotLeave.seconds`).
-    private var leaveDuration: TimeInterval {
-        if reduceMotion || LoadingStyle.isClassic { return 0.25 }
-        return DotTuning.current(.current).revealTime
     }
 
     /// (Re)starts the 0.25s fade clock. A re-land while the
@@ -1405,16 +1391,8 @@ struct NowPlayingOpening: View {
     /// stuck in the middle).
     private func startFade() {
         phaseStore.fadeTask?.cancel()
-        if phaseStore.fadeStarted == nil { phaseStore.fadeStarted = Date() }
-        // The reveal clock starts when the cover appears
-        // (below), so a late `landed` must only wait out
-        // what is left of it, not restart the whole reveal
-        // after the zoom (Jack 2026-12-24: every entry sat
-        // on the loading dots, Coda is smooth).
-        let elapsed = phaseStore.fadeStarted.map { Date().timeIntervalSince($0) } ?? 0
-        let duration = max(0, leaveDuration - elapsed)
         phaseStore.fadeTask = Task {
-            try? await Task.sleep(for: .seconds(duration))
+            try? await Task.sleep(for: .seconds(0.25))
             if phaseStore.phase == .fading { phaseStore.phase = .open }
         }
     }
@@ -1431,24 +1409,7 @@ struct NowPlayingOpening: View {
     /// sideways Glass/Studio, which show the standard layout
     /// there; Aloha's skins stay themselves sideways, so
     /// they keep the wait.)
-    private var needsWait: Bool {
-        // 沉浸 is the Coda player: Coda builds its cover
-        // directly with no wait layer (IOSMainWindow.swift
-        // :1551-1553 `PlayerChromeCover`), the zoom itself
-        // carries the player. Gating it behind the dots
-        // was the every-entry loading screen Jack reported
-        // 2026-12-24. Standard likewise (above).
-        // An open tapped while loading gets no extra wait
-        // either (Jack 2026-12-25 video: forcing the wait
-        // on every skin made the screen jump — wait ground
-        // first, skin inserted abruptly at `.open` — and
-        // the interface dead until then, since the skin
-        // was not built yet). The loading state shows in
-        // the player itself; the crash guard is the toggle
-        // guard, not a wait, and the zoom is Coda's plain
-        // matched form (see the destination modifier).
-        player.presentedStyle != .standard && player.presentedStyle != .coda
-    }
+    private var needsWait: Bool { player.presentedStyle != .standard }
 
     var body: some View {
         ZStack {
@@ -1464,106 +1425,32 @@ struct NowPlayingOpening: View {
                 ThemeBackdrop(settings: viewModel.settingsStore.settings)
                     .ignoresSafeArea()
             }
-            // Built at once under the wait, as Coda builds
-            // its cover: the reveal then opens onto a ready
-            // player instead of serialising zoom -> build
-            // -> reveal. The skins relayout on the live
-            // geometry as the zoom lands. Built at once even
-            // when opened while loading:
-            // delaying the build to `.open` left a dead,
-            // skinless screen for the whole reveal and then
-            // inserted the player in one jump (Jack
-            // 2026-12-25 video).
-            NowPlayingView(player: player, viewModel: viewModel)
-                .transition(.opacity)
-            // The wait stays over the player while it
-            // leaves, opening by the chosen reveal onto
-            // it (Yingxia `PlaybackWaitLayer`).
             if needsWait && phaseStore.phase != .open {
-                NowPlayingWait(player: player, tint: averageColor.color, settings: viewModel.settingsStore.settings,
-                               leavingSince: phaseStore.phase == .fading ? phaseStore.fadeStarted : nil,
-                               leaveDuration: leaveDuration)
-                    // Never takes touches: it is a reveal over a
-                    // ready player, and blocking hits while
-                    // opening read as a dead interface.
-                    .allowsHitTesting(false)
+                NowPlayingWait(player: player, tint: averageColor.color, settings: viewModel.settingsStore.settings)
+            }
+            if !needsWait || phaseStore.phase != .opening {
+                NowPlayingView(player: player, viewModel: viewModel)
+                    .transition(.opacity)
             }
         }
         .background {
-            // Only the wait skins need the landed
-            // signal. 沉浸/标准 mount the skin alone on
-            // the first frame, as Coda mounts its cover
-            // directly (IOSMainWindow.swift:1551-1553
-            // PlayerChromeCover -> :1065 NowPlayingView):
-            // no extra UIKit child, transition
-            // coordinator or fallback task in the
-            // presentation's first frame.
-            if needsWait {
             PresentationLanded {
                 guard phaseStore.phase != .open else { return }
                 if phaseStore.phase == .opening {
-                    // Classic fades the player in; the dots
-                    // reveal it through the opening wait, so
-                    // the player itself does not fade.
-                    if reduceMotion || LoadingStyle.isClassic {
-                        withAnimation(.easeOut(duration: 0.25)) { phaseStore.phase = .fading }
-                    } else {
-                        phaseStore.phase = .fading
-                    }
+                    withAnimation(.easeOut(duration: 0.25)) { phaseStore.phase = .fading }
                 }
                 startFade()
-            }
             }
         }
         .onAppear {
-            // Begin leaving as the cover appears, so the
-            // reveal overlaps the zoom transition instead
-            // of starting only once it has landed (Yingxia
-            // lands early via its display link,
-            // MusicNowPlayingScreen.swift:728-820, which
-            // Aloha removed after the teardown crash; the
-            // overlap recovers that head start safely).
-            // `PresentationLanded` remains the backstop.
-            if needsWait && phaseStore.phase == .opening {
-                if reduceMotion || LoadingStyle.isClassic {
-                    withAnimation(.easeOut(duration: 0.25)) { phaseStore.phase = .fading }
-                } else {
-                    phaseStore.phase = .fading
-                }
-                startFade()
-            } else if phaseStore.phase == .fading { startFade() }
+            if phaseStore.phase == .fading { startFade() }
         }
         .onDisappear { phaseStore.fadeTask?.cancel() }
-        // The average colour only tints the wait
-        // layer; skins without the wait never load it.
         .onAppear {
-            if needsWait {
-                averageColor.load(url: player.currentCoverURL)
-            }
+            averageColor.load(url: player.currentCoverURL)
         }
         .onChange(of: player.currentTrack?.videoId) { _ in
-            if needsWait {
-                averageColor.load(url: player.currentCoverURL)
-            }
-        }
-        // Switching from a no-wait skin （沉浸/标准） to a
-        // wait skin while open: the landed signal was
-        // never mounted, so begin leaving at once
-        // instead of stranding the wait over the
-        // player; the tint loads with it.
-        .onChange(of: player.presentedStyle) { _ in
-            guard needsWait else { return }
             averageColor.load(url: player.currentCoverURL)
-            if phaseStore.phase == .opening {
-                if reduceMotion || LoadingStyle.isClassic {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        phaseStore.phase = .fading
-                    }
-                } else {
-                    phaseStore.phase = .fading
-                }
-                startFade()
-            }
         }
     }
 }
@@ -1578,40 +1465,13 @@ private struct NowPlayingWait: View {
     let player: PlayerViewModel
     let tint: Color
     let settings: PluginSettings
-    /// When the wait began leaving, nil while it is
-    /// still the opening wait.
-    var leavingSince: Date? = nil
-    var leaveDuration: TimeInterval = 0.25
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Studio's ground is light only in the light appearance
     /// (Yingxia 1.8.52, `MusicNowPlayingScreen.swift:789-816`).
     private var light: Bool { player.presentedStyle == .studio && StudioAppearance.resolved(settings: settings) == .light }
 
     var body: some View {
-        // Leaving: Classic/reduce-motion fades, the dots
-        // open by the chosen reveal (Yingxia
-        // `PlaybackWaitLayer`, DotPatterns.swift:495-505).
-        if let leavingSince {
-            TimelineView(.animation) { context in
-                let progress = min(1, context.date.timeIntervalSince(leavingSince) / max(leaveDuration, 0.01))
-                if reduceMotion || LoadingStyle.isClassic {
-                    wait.opacity(1 - progress)
-                } else {
-                    let pattern = DotPattern.current
-                    wait.mask {
-                        DotLeaveMask(progress: progress, reveal: .current(for: pattern),
-                                     tuning: .current(pattern))
-                    }
-                }
-            }
-        } else {
-            wait
-        }
-    }
-
-    private var wait: some View {
         ZStack {
             ground.ignoresSafeArea()
             if LoadingStyle.isClassic {

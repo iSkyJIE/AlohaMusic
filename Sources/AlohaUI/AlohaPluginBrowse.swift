@@ -4095,9 +4095,7 @@ extension AlohaBrowseRoute {
 /// exist at a time; the same playlist/album card
 /// can be mounted in several shelves and tabs at
 /// once (kept-alive stacks), and duplicate sources
-/// make the zoom's origin ambiguous — the same
-/// failure the mini-bar registry was built for
-/// (AlohaZoomSourceRegistry). Latest claim wins:
+/// make the zoom's origin ambiguous. Latest claim wins:
 /// the page the user is looking at appeared last,
 /// so its card owns the source; releasing falls
 /// back to the previous claimant.
@@ -9254,12 +9252,20 @@ enum AlohaDetailPageWidth {
 /// cover following the finger, stays when released;
 /// scrolling up hides it again. The page ScrollView
 /// reports its overscroll pull amount
-/// (alohaDetailSearchDrawer); the header row grows
-/// with the pull, pushing the cover down, latches
-/// open past the threshold, and shrinks away on
-/// scroll-up while empty and unfocused. No
-/// pull-down exit: sliding never returns (Jack
-/// 2026-12-25 18:43 HST).
+/// (alohaDetailSearchDrawer); the capsule overlays
+/// the cover's top and slides/fades in with the
+/// pull, latches open past the threshold, and
+/// hides on scroll-up while empty and unfocused.
+/// It must not grow an in-flow row: the growing
+/// row changed the content height while pulling,
+/// the scroll view compensated the offset, the
+/// reported pull flipped sign, and the bar only
+/// appeared after a scroll up/down and vanished
+/// again on a continued pull, sitting in a blank
+/// strip outside the cover (Jack 2026-12-26
+/// 03:42 HST recording). No pull-down exit:
+/// sliding never returns (Jack 2026-12-25
+/// 18:43 HST).
 private struct AlohaDetailPullKey: EnvironmentKey {
     static var defaultValue: CGFloat = 0
 }
@@ -9278,11 +9284,13 @@ struct AlohaPullDownSearchReveal: ViewModifier {
     var enabled = true
 
     @Environment(\.alohaDetailPull) private var pull
+    @State private var hideTask: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content.onChange(of: pull) { _, pull in
             guard enabled else { return }
             if keepVisible {
+                hideTask?.cancel()
                 if !latched {
                     latched = true
                     progress = 1
@@ -9290,11 +9298,34 @@ struct AlohaPullDownSearchReveal: ViewModifier {
                 return
             }
             if latched {
+                // Scrolling up hides it again, but only
+                // once the page is really scrolled up
+                // and stays there: a pull-to-refresh
+                // inset change (the plugin page is
+                // .refreshable) or the bounce back to
+                // rest can dip the reported pull below
+                // the threshold for a moment while the
+                // finger is still pulling down, which
+                // hid the bar mid-pull (Jack 2026-12-26
+                // 03:42 HST recording: 继续下滑又消失).
                 if pull < -24 {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        latched = false
-                        progress = 0
+                    if hideTask == nil {
+                        hideTask = Task { @MainActor in
+                            try? await Task.sleep(
+                                for: .milliseconds(350))
+                            guard !Task.isCancelled else { return }
+                            hideTask = nil
+                            if latched, !keepVisible, pull < -24 {
+                                withAnimation(.easeOut(duration: 0.25)) {
+                                    latched = false
+                                    progress = 0
+                                }
+                            }
+                        }
                     }
+                } else {
+                    hideTask?.cancel()
+                    hideTask = nil
                 }
             } else if pull > 36 {
                 withAnimation(.easeOut(duration: 0.25)) {
@@ -9350,6 +9381,9 @@ struct AlohaVideoSearchCapsule: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     var disabled = false
+    /// In-page placeholder (在专辑中搜索 / 在歌单中搜索),
+    /// never the global search prompt.
+    var placeholderKey = "coda.searchInList"
     /// Colour-theme accent (Jack 2026-12-26): the
     /// frosted capsule carries the theme's tint and
     /// hairline, not plain system material, so it
@@ -9362,7 +9396,7 @@ struct AlohaVideoSearchCapsule: View {
             Image(systemName: "magnifyingglass")
                 .font(.body)
                 .foregroundStyle(.secondary)
-            TextField(L.string("search.prompt"), text: $text)
+            TextField(L.string(placeholderKey), text: $text)
                 .focused(focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
@@ -9510,21 +9544,38 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             // Artist page: no search bar at the top,
             // not even pull-down (Jack 2026-12-25
             // 15:43 HST).
-            if let filter, motionQuery?.kind != .artist {
-                let drawer = motionQuery != nil && artwork == nil
-                let shown: CGFloat = drawer ? searchProgress : 1
+            if let filter, motionQuery?.kind != .artist,
+               !(motionQuery != nil && artwork == nil) {
                 AlohaVideoSearchCapsule(
                     text: filter, focused: $searchFocused,
-                    disabled: searchDisabled, accent: accent)
+                    disabled: searchDisabled,
+                    placeholderKey: searchPlaceholderKey,
+                    accent: accent)
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
-                    .frame(height: 52 * shown, alignment: .top)
-                    .clipped()
-                    .opacity(shown)
-                    .allowsHitTesting(shown > 0.9)
-                    .zIndex(1)
+                    .padding(.bottom, 12)
             }
             hero
+        }
+        // Drawer capsule over the cover's top, inside
+        // the cover, never in a strip outside it
+        // (Jack 2026-12-26 03:42 HST): overlay only,
+        // no in-flow height, so pulling cannot feed
+        // back into the reported pull amount.
+        .overlay(alignment: .top) {
+            if let filter, motionQuery?.kind != .artist,
+               motionQuery != nil, artwork == nil {
+                AlohaVideoSearchCapsule(
+                    text: filter, focused: $searchFocused,
+                    disabled: searchDisabled,
+                    placeholderKey: searchPlaceholderKey,
+                    accent: accent)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .offset(y: -52 * (1 - searchProgress))
+                    .opacity(searchProgress)
+                    .allowsHitTesting(searchProgress > 0.9)
+            }
         }
         .modifier(AlohaPullDownSearchReveal(
             progress: $searchProgress,
@@ -10442,22 +10493,37 @@ private struct AlohaPluginSongListPage: View {
         // no search bar at the top, not even
         // pull-down (Jack 2026-12-25 15:43 HST).
         VStack(spacing: 0) {
-            if artist == nil {
-                let drawer = album != nil || playlist != nil
-                let shown: CGFloat = drawer ? searchProgress : 1
+            if artist == nil, album == nil, playlist == nil {
                 AlohaVideoSearchCapsule(
                     text: $filter, focused: $searchFocused,
                     disabled: isLoading,
+                    placeholderKey: "coda.searchInList",
                     accent: settingsStore.settings.themeAccent)
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
-                    .frame(height: 52 * shown, alignment: .top)
-                    .clipped()
-                    .opacity(shown)
-                    .allowsHitTesting(shown > 0.9)
-                    .zIndex(1)
+                    .padding(.bottom, 12)
             }
             hero
+        }
+        // Drawer capsule over the cover's top, inside
+        // the cover (Jack 2026-12-26 03:42 HST):
+        // overlay only, no in-flow height feeding
+        // back into the reported pull amount.
+        .overlay(alignment: .top) {
+            if artist == nil, album != nil || playlist != nil {
+                AlohaVideoSearchCapsule(
+                    text: $filter, focused: $searchFocused,
+                    disabled: isLoading,
+                    placeholderKey: album != nil
+                        ? "coda.searchInAlbum"
+                        : "coda.searchInPlaylist",
+                    accent: settingsStore.settings.themeAccent)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .offset(y: -52 * (1 - searchProgress))
+                    .opacity(searchProgress)
+                    .allowsHitTesting(searchProgress > 0.9)
+            }
         }
         .modifier(AlohaPullDownSearchReveal(
             progress: $searchProgress,

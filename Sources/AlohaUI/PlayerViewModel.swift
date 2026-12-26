@@ -5601,43 +5601,8 @@ public final class PlayerViewModel {
 
     /// Open the full-screen Now Playing view. All four styles
     /// are free (1.0.10: no Pro trial, no counting, no refusal).
-    ///
-    /// Opens at once, loading or settled — Coda sets
-    /// `showNowPlaying` plainly (GlassTabBar.swift:357-369)
-    /// and the zoom always comes from the real mini-bar
-    /// source (IOSMainWindow.swift:925-938). No loading
-    /// variant of the presentation exists in Coda; the
-    /// plain-present loading open layered on in batchGB
-    /// is removed with the skin gates (Jack 2026-12-25
-    /// complete redo against Coda source). The player
-    /// itself shows the loading state until the song lands.
-    /// A load is in flight in ANY phase: staged (tap made,
-    /// async load not started), resolving (channel/LX lookup),
-    /// or buffering (item set, play() called, AVPlayer still
-    /// waitingToPlayAtSpecifiedRate). The earlier gate read
-    /// `stagedRun == nil && !isResolving` as settled, which
-    /// is true through the whole buffering phase and was
-    /// true before launchLoad staged synchronously — so the
-    /// immersive skin's loading gates could be open at the
-    /// exact tap Jack reports (eighth loading-open crash,
-    /// 2026-12-25; the corrected gate in the first batchGB
-    /// was overwritten by the Coda redo before it ever
-    /// built, so it never reached his phone). A true pause
-    /// is `.paused`, not waiting, and does not count.
-    public var loadInFlight: Bool {
-        stagedRun != nil || isResolving
-            || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-    }
-
     public func openNowPlaying() {
-        // Coda `showNowPlaying` (GlassTabBar.swift:357-359):
-        // idle, there is no player page to open yet.
-        guard currentTrack != nil, !nowPlayingPresented else { return }
         presentedStyle = settingsStore?.settings.playerStyle ?? .standard
-        // Breadcrumb: if a loading open still crashes on
-        // device, the log's last line names the exact
-        // state it opened in instead of another guess.
-        log("openNowPlaying style=\(presentedStyle) resolving=\(isResolving) staged=\(stagedRun != nil) waiting=\(player.timeControlStatus == .waitingToPlayAtSpecifiedRate) playing=\(isPlaying))")
         nowPlayingPresented = true
     }
 
