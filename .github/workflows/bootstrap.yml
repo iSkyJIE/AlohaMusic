@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchGX-bootstrap.zip', 'batchGX-bootstrap.zip']
+    paths: ['**/batchHA-bootstrap.zip', 'batchHA-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,7 +15,7 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchGX-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchHA-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
@@ -29,20 +29,20 @@ jobs:
           echo "727832d5024b59c6fc2d4b87c7e18bcb9d1694bf0da769d29fcf5fc5831cfc95  Sources/AlohaCore/SourceResolver.swift" | sha256sum -c -
           echo "f3f3d65e9ca5b1ad15eab0383fe549770d4cf3e5b928ded37e260e60a7ca3f29  Sources/AlohaUI/AlohaAccounts.swift" | sha256sum -c -
           echo "691772a08f1500f07f00a1c20506448909a9f3c114bb0650f2630f427acda4a8  Sources/AlohaUI/AlohaAutoMix.swift" | sha256sum -c -
-          echo "94dda9cc1a8649ffcc9030296dc80de0d31f9f55454bcd04fa29c590ae44ee92  Sources/AlohaUI/AlohaCodaPlayerSkin.swift" | sha256sum -c -
-          echo "5e249b3ce7b5f2a7e3af35298d2c96313a5f948e73f17b8592912d747f46398c  Sources/AlohaUI/AlohaCoverFlow.swift" | sha256sum -c -
+          echo "a5eab1da7aa79de502c060c67f47b594fe4e73e3cbbeae9a68f11aa48b3477e4  Sources/AlohaUI/AlohaCodaPlayerSkin.swift" | sha256sum -c -
+          echo "b947dd8f1fa07c1f6210b66ffb7676099ac84bf08f2c89e45ddbda774f796cf8  Sources/AlohaUI/AlohaCoverFlow.swift" | sha256sum -c -
           echo "c01f7d0eec76dca3aa8b8cdf38fc9aff088e83d91ee97fa77c20b620956a1b22  Sources/AlohaUI/AlohaDrivePages.swift" | sha256sum -c -
-          echo "e56b16b31b1c1892eedd9e8422b228258bc99e2c42106ebe290d33a42be66ec3  Sources/AlohaUI/AlohaHomeView.swift" | sha256sum -c -
+          echo "a8802bc1a0ebbbd78875a5ae8bb494ca2efe717a2556a3254c700d47f9eb7af3  Sources/AlohaUI/AlohaHomeView.swift" | sha256sum -c -
           echo "c2dd5ff424f8b7ac380a1176521fc1ec1d88de9254a84f6c54b393f8a1ab4d2f  Sources/AlohaUI/AlohaLibraryView.swift" | sha256sum -c -
           echo "254eaa25342fe79a7bcbf3dbea1382c89cd29decb760c06b56fa1f9062db0072  Sources/AlohaUI/AlohaListeningReport.swift" | sha256sum -c -
           echo "a6c7974d851d8dc9705ff6bb6aee9ffb9dc7367da14edda854c6b7332d453897  Sources/AlohaUI/AlohaModule.swift" | sha256sum -c -
           echo "77ace9670e36e47dd37e59bbd0162eb596f28ceb5ee78a3aa87240c41dcb43d1  Sources/AlohaUI/AlohaMotionCover.swift" | sha256sum -c -
           echo "6962a59346257d61d6f6b50e4f284fd1cdd22be38f7a59e0b2ee8641e885df2c  Sources/AlohaUI/AlohaMusicVideos.swift" | sha256sum -c -
-          echo "5a830a036d16dad9855c2c4ba93214609359ac33bc91d333e42b79e1c1f8f28d  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
+          echo "d55188ffe870a39a5962a90d1e119d53045d5ae9464049eab83f7cd00e373c34  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
           echo "9430a97866c3f2771d0af1ab7026b7827fff2fdbbc04c497e60689e8ad9330ff  Sources/AlohaUI/AlohaPluginInstall.swift" | sha256sum -c -
           echo "600b03171304c6d095ab304971652af9736d724559656bdb7de413a17f63204d  Sources/AlohaUI/AlohaPluginModels.swift" | sha256sum -c -
           echo "af769f952b5ec8ba1ab230ea805765bad253d6cb753faaca52c876698703483a  Sources/AlohaUI/AlohaPodcasts.swift" | sha256sum -c -
-          echo "b83a62a9ffc15714869354e02e46a1ca3da8e7d47979881951933d80ba6f463c  Sources/AlohaUI/AppleMusicAlbumView.swift" | sha256sum -c -
+          echo "73e13e610afb58e7282784f2e46eedb611ad406b11773e5bd7857e4fe3075b43  Sources/AlohaUI/AppleMusicAlbumView.swift" | sha256sum -c -
           echo "8161ea0d29323bc073ad59d344dfc9b1e8661c34088969bbb5b1a78441430e60  Sources/AlohaUI/ColorThemes.swift" | sha256sum -c -
           echo "c696d25d8f4705ed2d5e1a48a15de5b58a7cb652582c0b1d405f0871b4bd0298  Sources/AlohaUI/FavoritesView.swift" | sha256sum -c -
           echo "19c1d2092ffb5db3234ec61b94102ad345e30dbdb61901c1a7d6ad7ec6d08ab4  Sources/AlohaUI/GlassKit.swift" | sha256sum -c -
@@ -51,10 +51,10 @@ jobs:
           echo "071c3e8776af3fc0e67028d344964dcced800582caae51c4649dc04b1747a314  Sources/AlohaUI/LyricsAppearanceView.swift" | sha256sum -c -
           echo "abf414c2e238e7730e17b01b3770aabe3b99215675525c8cfc5ee33f37f0e568  Sources/AlohaUI/LyricsPickerView.swift" | sha256sum -c -
           echo "250b862f8be12631d831230e3db229914a2de7071a9d0344287ae3d064e16ed9  Sources/AlohaUI/LyricsView.swift" | sha256sum -c -
-          echo "f74ff8b3127b9f60cdd030dec27b14acc14b826a52353427411375e7e63c1d95  Sources/AlohaUI/MusicArtistView.swift" | sha256sum -c -
+          echo "b6b62fef1226fb9a1e92c0fc8593520c18cfb5bf952fec8f51957cf5f944aebf  Sources/AlohaUI/MusicArtistView.swift" | sha256sum -c -
           echo "f30460919cfc4c87eb04cd0d4bed19c78060fb1a9560f627b23daaefe85417d2  Sources/AlohaUI/MusicAudioTap.swift" | sha256sum -c -
           echo "60384da09f469f151cc6dabb2ad2308f124f59db18080b44151adbc50da1daed  Sources/AlohaUI/MusicBrowseView.swift" | sha256sum -c -
-          echo "25ab4aaa171f101bed2284442c4cd9af65a46ada1e032e58fffb6255f467e967  Sources/AlohaUI/MusicCollectionView.swift" | sha256sum -c -
+          echo "a91086ff45790a4506ba669c1e50ffb045a22fcd690139ca9c33e82d39ea919e  Sources/AlohaUI/MusicCollectionView.swift" | sha256sum -c -
           echo "1718efa539319175c5952503d5fc644e7a2928e506a700d4b85827ddf9a5e6e6  Sources/AlohaUI/MusicDownloadsView.swift" | sha256sum -c -
           echo "b5ba9bfba98caf9616dc4cc4c18e6edfa3ada77b0298dcb93c850f295ae6d17a  Sources/AlohaUI/MusicLikedArtistsView.swift" | sha256sum -c -
           echo "f0660976bd92989c25370d378e487e90826fe769959923a90ec9e1381df43d8e  Sources/AlohaUI/MusicLocalViews.swift" | sha256sum -c -
@@ -63,7 +63,7 @@ jobs:
           echo "4c73fe7e3771f08f28bf235f1eb33508e7e288ca38a2f67793a64e39c34a6cde  Sources/AlohaUI/MusicPlaylistImportView.swift" | sha256sum -c -
           echo "31b23148e53d49639c040055fa56abbefd673bd9c342e000d4e280ef17723aad  Sources/AlohaUI/MusicSearchView.swift" | sha256sum -c -
           echo "a8b68daf12e879982d9c6cb19cd7521b6280f9a8364e3fbcb2a19dcb0b5d9ece  Sources/AlohaUI/MusicServerViews.swift" | sha256sum -c -
-          echo "468864111fa9a24bb92f335e1a8f71430de4cdf4bef86136edd75cebf5e240e6  Sources/AlohaUI/NowPlayingView.swift" | sha256sum -c -
+          echo "4a91f02d7c63ec67ad2cb6712c3dcebadfb640486a1b32fb728ae9077d68d8e7  Sources/AlohaUI/NowPlayingView.swift" | sha256sum -c -
           echo "3f31df929613d3fb7ffc979e80f7908e81f5ff81f807ad4419f886cc60accdb1  Sources/AlohaUI/PlayerViewModel.swift" | sha256sum -c -
           echo "bc97a23aaacb7d65afbe3d24ecc555b16d1730bab579ef7abf45b7c562e82866  Sources/AlohaUI/SettingsView.swift" | sha256sum -c -
           git config user.name iSkyJIE
@@ -74,7 +74,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "DetailSearchDrawerEntryOffsetHold"
+          git commit -m "MiniBarCodaSurfaceAndImmersiveEntry"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev
