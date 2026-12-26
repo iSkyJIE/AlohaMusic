@@ -710,6 +710,22 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     /// 裁剪 — aspect-fill into the square box cut a
     /// tall video's top and bottom off).
     @State private var videoAspect: CGFloat = 1
+    /// Hero aspect frozen before the first frame
+    /// (Jack 2026-12-25 19:07 HST video: 进去的
+    /// 时候动态封面滑一下). The aspect used to
+    /// arrive asynchronously after entry — task
+    /// reset to square, probe returned tall, and
+    /// the hero animated square -> tall, sliding
+    /// the cover and everything under it down.
+    /// Now a cached cover's aspect is read
+    /// synchronously from its file in init and
+    /// the hero height is final on frame one; an
+    /// uncached cover keeps the square hero for
+    /// that entry (video aspect-fits whole inside
+    /// it) and takes its own aspect from the next
+    /// entry, when it is cached. Hero height
+    /// never changes while the page is open.
+    @State private var heroAspect: CGFloat = 1
     @State private var ready = false
     @State private var onScreen = true
     /// Hero metrics frozen at first layout (reset on
@@ -745,6 +761,37 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("aloha.motionCoverEnabled") private var motionEnabled = false
     @AppStorage("aloha.detailMotionCoversEnabled") private var detailEnabled = true
+
+    init(query: AlohaDetailMotionQuery, coverURL: URL?,
+         pageWidth: CGFloat,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.query = query
+        self.coverURL = coverURL
+        self.pageWidth = pageWidth
+        self.content = content
+        // Seed a cached dynamic cover before the
+        // first frame, aspect included, so entry
+        // layout is already final (19:07 HST
+        // video). Gates mirror fetchEnabled with
+        // the synchronous readings available here;
+        // the task below re-checks with the live
+        // environment values.
+        let defaults = UserDefaults.standard
+        let detailOn = defaults.object(
+            forKey: "aloha.detailMotionCoversEnabled") as? Bool ?? true
+        let enabled = defaults.bool(forKey: "aloha.motionCoverEnabled")
+            && detailOn
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && !UIAccessibility.isReduceMotionEnabled
+        if enabled,
+           let cached = AlohaMotionCoverStore.shared
+               .cachedCollection(query) {
+            _videoURL = State(initialValue: cached)
+            let aspect = Self.syncAspect(cached) ?? 1
+            _videoAspect = State(initialValue: aspect)
+            _heroAspect = State(initialValue: aspect)
+        }
+    }
 
     private var fetchEnabled: Bool {
         motionEnabled && detailEnabled
@@ -861,11 +908,13 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // Aspect is probed before the video is shown
         // and never re-measured while sliding, so the
         // cover size is stable in scroll/pull.
-        let artworkHeight = videoURL == nil
-            ? artworkSide
-            : min(artworkSide / min(max(videoAspect, 0.4), 2.5),
-                  windowHeight * (verticalSizeClass == .compact
-                                  ? 0.92 : 0.78))
+        // Frozen heroAspect, never the live probe:
+        // height is final on the first frame and
+        // cannot slide on entry (19:07 HST video).
+        let artworkHeight = min(
+            artworkSide / min(max(heroAspect, 0.4), 2.5),
+            windowHeight * (verticalSizeClass == .compact
+                            ? 0.92 : 0.78))
         let heroHeight = artworkHeight
         // Apple's documented form (Preparing your
         // app for iPhone Duo; backgroundExtension
@@ -913,11 +962,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // hand-drawn cover backing.
         .padding(.top, verticalSizeClass == .compact
                  ? 0 : -stableTopInset)
-        // One smooth expansion when the dynamic
-        // cover's aspect arrives (square -> tall);
-        // heroHeight never changes while sliding.
-        .animation(.easeInOut(duration: 0.35),
-                   value: heroHeight)
+        // No heroHeight animation: the height is
+        // frozen before entry, and animating it
+        // was the entry slide itself (19:07 HST).
         .onGeometryChange(for: CGFloat.self) {
             $0.frame(in: .global).minY
         } action: { minY in
@@ -963,15 +1010,22 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             stableTopInset = 0
         }
         .task(id: query.identity + "|\(fetchEnabled)") {
-            ready = false; videoURL = nil; videoAspect = 1
-            guard fetchEnabled else { return }
+            // Never reset a seeded cached cover:
+            // clearing videoURL/aspect here shrank
+            // the hero to square after the first
+            // frame and the probe then expanded it
+            // again — the entry slide (19:07 HST).
+            guard fetchEnabled else { videoURL = nil; return }
             if let cached = AlohaMotionCoverStore.shared.cachedCollection(query) {
-                videoAspect = await Self.probeAspect(cached)
-                videoURL = cached; return
+                if videoURL != cached { videoURL = cached }
+                return
             }
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
             if let fetched = await AlohaMotionCoverStore.shared.video(forCollection: query) {
-                videoAspect = await Self.probeAspect(fetched)
+                // Square hero stays for this entry
+                // (heroAspect frozen at 1); the video
+                // aspect-fits whole inside it and the
+                // next entry seeds its true aspect.
                 videoURL = fetched
             }
         }
@@ -990,6 +1044,77 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         let rect = CGRect(origin: .zero, size: size).applying(transform)
         guard rect.width > 0, rect.height > 0 else { return 1 }
         return abs(rect.width) / abs(rect.height)
+    }
+
+    /// Synchronous aspect of a cached mp4, read
+    /// from its tkhd box headers only (seeking,
+    /// never loading the file), so init can seed
+    /// the final hero height before frame one.
+    /// Nil when the boxes cannot be read; the
+    /// square hero then stands for that entry.
+    private static func syncAspect(_ url: URL) -> CGFloat? {
+        guard let handle = try? FileHandle(forReadingFrom: url)
+        else { return nil }
+        defer { try? handle.close() }
+        func u32(_ data: Data, _ offset: Int) -> UInt32 {
+            data.withUnsafeBytes {
+                UInt32(bigEndian: $0.loadUnaligned(
+                    fromByteOffset: offset, as: UInt32.self))
+            }
+        }
+        // Walk boxes in [start, end); descend into
+        // moov/trak, read tkhd width/height (16.16
+        // fixed) and its matrix for rotation.
+        func walk(_ start: UInt64, _ end: UInt64) -> CGFloat? {
+            var offset = start
+            while offset + 8 <= end {
+                guard (try? handle.seek(toOffset: offset)) != nil,
+                      let header = try? handle.read(upToCount: 16),
+                      header.count >= 8 else { return nil }
+                var size = UInt64(u32(header, 0))
+                let type = String(bytes: header[4..<8],
+                                  encoding: .ascii) ?? ""
+                var headerSize: UInt64 = 8
+                if size == 1 {
+                    guard header.count >= 16 else { return nil }
+                    size = UInt64(u32(header, 8)) << 32
+                        | UInt64(u32(header, 12))
+                    headerSize = 16
+                } else if size == 0 {
+                    size = end - offset
+                }
+                guard size >= headerSize,
+                      offset + size <= end else { return nil }
+                let body = offset + headerSize
+                let bodyEnd = offset + size
+                if type == "moov" || type == "trak" {
+                    if let found = walk(body, bodyEnd) {
+                        return found
+                    }
+                } else if type == "tkhd", bodyEnd - body >= 84 {
+                    guard (try? handle.seek(toOffset: body)) != nil,
+                          let data = try? handle.read(upToCount: 92),
+                          data.count >= 84 else { return nil }
+                    let version = data[0]
+                    let matrix = version == 1 ? 52 : 40
+                    let widthAt = matrix + 36
+                    let w = CGFloat(u32(data, widthAt)) / 65_536
+                    let h = CGFloat(u32(data, widthAt + 4)) / 65_536
+                    guard w > 0, h > 0 else { return nil }
+                    // Rotated track: matrix b/c carry
+                    // the axes, a/d are ~0 — swap.
+                    let a = Int32(bitPattern: u32(data, matrix))
+                    let b = Int32(bitPattern: u32(data, matrix + 4))
+                    let rotated = abs(b) > abs(a)
+                    return rotated ? h / w : w / h
+                }
+                offset += size
+            }
+            return nil
+        }
+        let fileSize = (try? handle.seekToEnd()) ?? 0
+        guard fileSize > 8 else { return nil }
+        return walk(0, fileSize)
     }
 
     /// The single hero background view the system
@@ -1015,10 +1140,18 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                          height: CGFloat) -> some View {
         ZStack {
             if let coverURL {
+                // Static cover stays its whole square
+                // at the hero top; stretching it to a
+                // taller hero height scaled/cropped it
+                // until the video faded in (19:07 HST
+                // entry slide). The dynamic cover
+                // fills the full hero height over it.
                 CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
                     placeholder: { Color.secondary.opacity(0.2) }
-                    .frame(width: side, height: height)
+                    .frame(width: side, height: side)
                     .clipped()
+                    .frame(width: side, height: height,
+                           alignment: .top)
                     // Once the dynamic cover is showing,
                     // the static square behind it goes:
                     // a letterboxed (cached tall/wide)
@@ -1033,7 +1166,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // Placeholder only inside the artwork
                 // rect, never a window-wide base.
                 Color.secondary.opacity(0.2)
-                    .frame(width: side, height: height)
+                    .frame(width: side, height: side)
+                    .frame(width: side, height: height,
+                           alignment: .top)
             }
             if let videoURL {
                 AlohaMotionCoverView(url: videoURL,
