@@ -2499,6 +2499,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
     /// top width-square.
     var coverRect: CGRect? = nil
     let primary: () -> Void
+    var onTouchDown: (() -> Void)? = nil
     @Binding var pressing: Bool
     @Binding var lifted: Bool
 
@@ -2520,6 +2521,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         context.coordinator.spec = spec
         context.coordinator.measuredCoverRect = coverRect
         context.coordinator.primary = primary
+        context.coordinator.onTouchDown = onTouchDown
         context.coordinator.onPressing = { pressing = $0 }
         context.coordinator.onLifted = { lifted = $0 }
     }
@@ -2528,6 +2530,7 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         var spec: AlohaSongMenuSpec?
         var measuredCoverRect: CGRect?
         var primary: (() -> Void)?
+        var onTouchDown: (() -> Void)?
         var onPressing: ((Bool) -> Void)?
         /// Cover lifted into the preview card: the card
         /// masks its own cover out while this is true.
@@ -2631,6 +2634,11 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         }
 
         func touchDown(at location: CGPoint) {
+            // Latch the showing stack at touch-down, so
+            // a long-press menu action （查看专辑/歌手）
+            // later in this same touch also presents
+            // from the stack the card sits in.
+            onTouchDown?()
             touchStarted = Date()
             touchStartLocation = location
             onPressing?(true)
@@ -3046,6 +3054,37 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
     }
 }
 
+/// The tab stack a card/row actually sits in, tagged
+/// by alohaBrowseDestinations at each stack root, and
+/// the latch that tells the view model that stack is
+/// the showing one. The owner gate (batchHD) read the
+/// showing stack from selection/slots changes in the
+/// app root; a folded 探索/推荐 page can keep showing
+/// in More's stack after a fold changes slots (or the
+/// launch page opens folded), so the latched owner
+/// named a stack that was not showing, the root
+/// destination never presented, and every later cover
+/// tap appended to the same poisoned stack — all
+/// covers on 探索/推荐 dead (Jack 2026-12-26).
+/// The tapped card knows its own stack; it latches
+/// that, not a selection-derived guess.
+private struct AlohaBrowseStackIDKey: EnvironmentKey {
+    static let defaultValue = "plugin"
+}
+private struct AlohaNoteBrowseStackKey: EnvironmentKey {
+    static let defaultValue: ((String) -> Void)? = nil
+}
+extension EnvironmentValues {
+    var alohaBrowseStackID: String {
+        get { self[AlohaBrowseStackIDKey.self] }
+        set { self[AlohaBrowseStackIDKey.self] = newValue }
+    }
+    var alohaNoteBrowseStack: ((String) -> Void)? {
+        get { self[AlohaNoteBrowseStackKey.self] }
+        set { self[AlohaNoteBrowseStackKey.self] = newValue }
+    }
+}
+
 /// Song-row long press with the Apple preview card.
 /// `spec` nil keeps the plain SwiftUI context menu
 /// (`fallback`), as 默认 style's Yingxia menus do.
@@ -3057,6 +3096,8 @@ struct AlohaSongMenuModifier: ViewModifier {
     @State private var pressing = false
     @State private var lifted = false
     @State private var coverRect: CGRect?
+    @Environment(\.alohaBrowseStackID) private var browseStackID
+    @Environment(\.alohaNoteBrowseStack) private var noteBrowseStack
 
     func body(content: Content) -> some View {
         if let spec {
@@ -3111,7 +3152,13 @@ struct AlohaSongMenuModifier: ViewModifier {
                 }
                 .overlay {
                     AlohaSongMenuOverlay(spec: spec, coverRect: coverRect,
-                                         primary: primary,
+                                         primary: {
+                                             noteBrowseStack?(browseStackID)
+                                             primary()
+                                         },
+                                         onTouchDown: {
+                                             noteBrowseStack?(browseStackID)
+                                         },
                                          pressing: $pressing,
                                          lifted: $lifted)
                 }
@@ -4238,7 +4285,11 @@ extension View {
     /// empty page text instead of a dead destination.
     func alohaBrowseDestinations(viewModel: AlohaViewModel,
                                  stackID: String = "plugin") -> some View {
-        navigationDestination(for: AlohaBrowseRoute.self) { route in
+        environment(\.alohaBrowseStackID, stackID)
+        .environment(\.alohaNoteBrowseStack, { [weak viewModel] id in
+            viewModel?.activeBrowseStackID = id
+        })
+        .navigationDestination(for: AlohaBrowseRoute.self) { route in
             AlohaBrowseDestination(route: route, valuePushed: true,
                                    viewModel: viewModel)
         }

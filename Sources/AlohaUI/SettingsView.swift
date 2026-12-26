@@ -587,6 +587,15 @@ struct SettingsView: View {
     @State private var isShowingTTMLMirrorEditor = false
     @State private var isShowingSourcePicker = false
     @State private var isShowingLyricsServerEditor = false
+    /// Account card keychain reload runs once per settings
+    /// entry: the row re-appears on every scroll back to
+    /// the top, and each reload re-read every source's
+    /// keychain record on the main thread and republished
+    /// `accounts`, rebuilding the whole form mid-scroll
+    /// (Jack 2026-12-26: 项目设置页面卡卡的). In-app login
+    /// changes publish `accounts` themselves, so the card
+    /// still refreshes without a reload.
+    @State private var didReloadAccount = false
 
     init(settingsStore: PluginSettingsStore, subscription: CloudMusicSubscription, lxSources: LXSourceLibraryStore? = nil, extSources: ExtLibraryStore? = nil, healthStore: SourceHealthStore? = nil, player: PlayerViewModel? = nil, ownModel: MusicOwnModel? = nil, dataDirectory: URL? = nil, viewModel: AlohaViewModel? = nil, startsAtMusicSettings: Bool = false, startsAtRoute: SettingsRoute? = nil, embedded: Bool = false, preservesRoute: Bool = true, navPath: Binding<NavigationPath>? = nil) {
         self.settingsStore = settingsStore
@@ -639,6 +648,12 @@ struct SettingsView: View {
         .alohaResolvedColorScheme(settingsStore: settingsStore)
         }
         #endif
+    }
+
+    private func reloadAccountOnce() {
+        guard !didReloadAccount else { return }
+        didReloadAccount = true
+        accountStore.reload()
     }
 
     private func pushRoute(_ route: SettingsRoute) {
@@ -771,7 +786,7 @@ struct SettingsView: View {
             .settingsFormRowButton()
             .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityIdentifier("settings.account")
-            .onAppear { accountStore.reload() }
+            .onAppear { reloadAccountOnce() }
         }
     }
 
@@ -1044,7 +1059,7 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityIdentifier("music.settings.accounts")
-            .onAppear { accountStore.reload() }
+            .onAppear { reloadAccountOnce() }
         }
     }
     #endif
@@ -1974,7 +1989,7 @@ struct AlohaStatusTile: View {
     var dotColor: Color? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlyphTile(symbol: artwork, tint: .primary, size: 46)
+            GlyphTile(symbol: artwork, tint: .primary, size: 46, observesPress: false)
             Spacer(minLength: 14)
             Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
             HStack(spacing: 6) {
@@ -2000,7 +2015,7 @@ struct AlohaShortcutTile: View {
     let title: String
     var body: some View {
         VStack(spacing: 10) {
-            GlyphTile(symbol: artwork, tint: .primary, size: 42)
+            GlyphTile(symbol: artwork, tint: .primary, size: 42, observesPress: false)
             Text(title).font(.footnote.weight(.medium)).lineLimit(1)
                 .minimumScaleFactor(0.75).foregroundStyle(.primary)
         }
@@ -2064,7 +2079,7 @@ struct AlohaStorageCard: View {
         }
         .padding(.horizontal, 24).padding(.vertical, 16)
         .contentPanel(cornerRadius: 24)
-        .task { await model.reload() }
+        .task { await model.reload(force: false) }
     }
 
     @ViewBuilder private var legends: some View {
@@ -2169,6 +2184,7 @@ final class AlohaStorageModel: ObservableObject {
     }
 
     @Published private(set) var snapshot: Snapshot?
+    private var lastReloadAt: Date?
     @Published private(set) var isLoading = false
     @Published private(set) var clearing: Item?
     @Published private(set) var message: String?
@@ -2226,8 +2242,18 @@ final class AlohaStorageModel: ObservableObject {
         #endif
     }
 
-    func reload(clearMessage: Bool = true) async {
+    /// `force: false` is the settings-home card: it
+    /// re-appears on every scroll back to the top, and a
+    /// full rescan (data directory, downloads, image
+    /// cache, bundle, temporary directory) each time
+    /// contended with scrolling for I/O and republished
+    /// the snapshot into a whole-form rebuild (Jack
+    /// 2026-12-26). A snapshot younger than a minute is
+    /// reused; the storage detail page and clears force.
+    func reload(clearMessage: Bool = true, force: Bool = true) async {
         guard !isLoading else { return }
+        if !force, snapshot != nil, let lastReloadAt,
+           Date().timeIntervalSince(lastReloadAt) < 60 { return }
         if clearMessage { message = nil }
         isLoading = true
         defer { isLoading = false }
@@ -2271,6 +2297,7 @@ final class AlohaStorageModel: ObservableObject {
             snap.items[.other] = max(0, dataTotal - (downloadsInsideData ? downloadsTotal : 0) - (snap.items[.library] ?? 0) - (snap.items[.musicCache] ?? 0))
             return snap
         }.value
+        lastReloadAt = Date()
     }
 
     func clear(_ item: Item) async {

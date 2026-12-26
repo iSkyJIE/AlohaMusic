@@ -172,7 +172,11 @@ final class AlohaViewModel: ObservableObject {
     /// navigation destination, any pushed page can set it.
     @Published var albumDestination: MusicCollection? {
         didSet {
-            if albumDestination != nil, oldValue == nil {
+            // Latch on every set, not only from nil: a
+            // value left over from another tab kept the
+            // old owner, so the showing stack's gate
+            // stayed shut and the tap did nothing.
+            if albumDestination != nil {
                 albumOwnerStackID = activeBrowseStackID
             }
         }
@@ -181,7 +185,7 @@ final class AlohaViewModel: ObservableObject {
     /// looks the artist up itself.
     @Published var artistDestination: String? {
         didSet {
-            if artistDestination != nil, oldValue == nil {
+            if artistDestination != nil {
                 artistOwnerStackID = activeBrowseStackID
             }
         }
@@ -246,13 +250,26 @@ final class AlohaViewModel: ObservableObject {
         get { browseDestinationStack.last }
         set {
             if let newValue {
-                guard browseDestinationStack.last != newValue else { return }
-                if browseDestinationStack.isEmpty {
+                if browseDestinationStack.isEmpty
+                    || browseOwnerStackID != activeBrowseStackID {
+                    // Fresh push from the showing stack.
+                    // A stack left over under another owner
+                    // (detail open in a tab since left, or
+                    // an owner latched to a stack that
+                    // never presented) must not swallow
+                    // this tap by appending to it: the
+                    // showing stack's gate stayed shut and
+                    // every cover after it was dead too
+                    // (Jack 2026-12-26, 探索/推荐 all
+                    // covers). Same-owner appends (other
+                    // album from inside a detail) keep
+                    // stacking below.
                     browseOwnerStackID = activeBrowseStackID
-                    if browseValueHostCount > 0 {
-                        browsePresentedByHost = true
-                    }
+                    browsePresentedByHost = browseValueHostCount > 0
+                    browseDestinationStack = [newValue]
+                    return
                 }
+                guard browseDestinationStack.last != newValue else { return }
                 browseDestinationStack.append(newValue)
             } else {
                 browseDestinationStack.removeAll()

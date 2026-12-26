@@ -1008,7 +1008,17 @@ struct AlohaWindowGround: ViewModifier {
             view.backgroundColor = .clear
             return view
         }
-        func updateUIView(_ view: ProbeView, context: Context) { view.apply() }
+        func updateUIView(_ view: ProbeView, context: Context) {
+            // Root updates arrive constantly (player
+            // progress ticks); scheduling the 0/0.45s
+            // reapply on every one kept the main runloop
+            // walking the controller tree forever, which
+            // the settings page felt as 卡卡的 (Jack
+            // 2026-12-26). New stacks still arrive through
+            // didMoveToWindow / layout / trait changes,
+            // which schedule unconditionally.
+            if view.apply() { view.scheduleReapply() }
+        }
         static func dismantleUIView(_ view: ProbeView, coordinator: ()) { view.restore() }
 
         final class ProbeView: UIView {
@@ -1037,6 +1047,7 @@ struct AlohaWindowGround: ViewModifier {
             }
 
             private var stripped: [Stripped] = []
+            private var lastBarCount = -1
             private var lastSize: CGSize = .zero
             private var reapplyGeneration = 0
 
@@ -1060,8 +1071,11 @@ struct AlohaWindowGround: ViewModifier {
                 scheduleReapply()
             }
 
-            func apply() {
-                guard let window, let root = window.rootViewController else { return }
+            /// True when a bar was newly stripped.
+            @discardableResult
+            func apply() -> Bool {
+                guard let window, let root = window.rootViewController else { return false }
+                var changed = false
                 var bars: [UINavigationBar] = []
                 collect(root, into: &bars)
                 for bar in bars {
@@ -1096,8 +1110,16 @@ struct AlohaWindowGround: ViewModifier {
                     bar.compactAppearance = appearance
                     bar.compactScrollEdgeAppearance = appearance
                     entry.installed = appearance
+                    changed = true
                 }
                 stripped.removeAll { $0.bar == nil }
+                // A stack mounted since the last update
+                // (a sheet landing) changes the bar count
+                // even when this pass stripped nothing new:
+                // keep the scheduled reapply for it.
+                if bars.count != lastBarCount { changed = true }
+                lastBarCount = bars.count
+                return changed
             }
 
             /// Stacks mounted after this update (a
@@ -1108,7 +1130,7 @@ struct AlohaWindowGround: ViewModifier {
             /// finished, as `WindowGroundProbe`
             /// repaints; a newer schedule supersedes
             /// the pending one.
-            private func scheduleReapply() {
+            func scheduleReapply() {
                 guard window != nil else { return }
                 reapplyGeneration += 1
                 let generation = reapplyGeneration
@@ -1167,6 +1189,8 @@ struct AlohaWindowGround: ViewModifier {
             }
 
             private var ground: UIColor?
+            private var lastLight: UIColor?
+            private var lastDark: UIColor?
             private var painted: [Painted] = []
             private var lastSize: CGSize = .zero
             private var repaintGeneration = 0
@@ -1202,6 +1226,23 @@ struct AlohaWindowGround: ViewModifier {
             func apply(_ palette: ThemePalette) {
                 let light = UIColor(palette.backdropLight)
                 let dark = UIColor(palette.backdropDark)
+                // updateUIView runs on every root update
+                // (player progress ticks included). A fresh
+                // dynamic UIColor each time defeated
+                // paint()'s identity guard, so every update
+                // reassigned backgroundColor on the window
+                // and every container and scheduled two
+                // more paints — constant layer invalidation
+                // under whatever page was showing, the
+                // settings page included (Jack 2026-12-26:
+                // 项目设置页面卡卡的). Same backdrop
+                // colours: nothing to repaint. New
+                // containers still arrive through
+                // didMoveToWindow / layout / trait changes.
+                if ground != nil, lastLight?.isEqual(light) == true,
+                   lastDark?.isEqual(dark) == true { return }
+                lastLight = light
+                lastDark = dark
                 ground = UIColor { traits in
                     traits.userInterfaceStyle == .dark ? dark : light
                 }
