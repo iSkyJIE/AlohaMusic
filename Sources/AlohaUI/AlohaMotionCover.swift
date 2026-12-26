@@ -669,10 +669,28 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     let query: AlohaDetailMotionQuery
     let coverURL: URL?
     let pageWidth: CGFloat
+    /// Live pull-down overscroll measured by the
+    /// header (AlohaPullDownSearchReveal tracks the
+    /// header's own top edge). Album/playlist pass
+    /// it: the search capsule inserts above this
+    /// hero when revealed, so the hero's own top
+    /// edge jumps by the capsule height mid-pull
+    /// and a hero-measured stretch would jump with
+    /// it. Nil keeps the hero's own tracking below.
+    var pullDownOverride: CGFloat? = nil
     @ViewBuilder var content: () -> Content
     @State private var videoURL: URL?
     @State private var ready = false
     @State private var onScreen = true
+    // Pull-down stretch (Jack 2026-12-25 15:50 HST
+    // artist video, 16:06 HST album/playlist):
+    // restingTop is this hero's top edge in the
+    // scroll view at rest, pullDown the live
+    // overscroll past it. All three detail kinds
+    // stretch; album/playlist read the header's
+    // pullDownOverride instead (see above).
+    @State private var restingTop: CGFloat?
+    @State private var pullDown: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
@@ -761,6 +779,32 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         let heroHeight = verticalSizeClass == .compact
             ? min(heroWidth * 0.42, 300)
             : min(heroWidth, windowHeight * 0.54)
+        // Pull-down cover form, portrait only, and
+        // the two kinds differ (Jack 2026-12-25):
+        // artist (15:50 HST video) the cover
+        // background grows above the hero (bottoms
+        // pinned, top stays at the window top while
+        // content slides down) and the artwork
+        // scales up with it, capped at 260 so a
+        // hard rubber-band cannot blow it up.
+        // Album/playlist (16:08 HST correction:
+        // 封面只是一点点的缩进到顶部，下拉出来搜索条)
+        // the cover does NOT keep expanding: it
+        // shrinks just a little toward its top as
+        // the pull brings the search field out —
+        // at most 4% over the first 56pt of pull
+        // (the field reveals at 28pt), top pinned,
+        // then holds; the background height never
+        // grows. Layout height never changes either
+        // way, so title, actions and list simply
+        // ride the scroll. Compact (landscape band)
+        // and Reduce Motion keep the resting cover.
+        let rawPull = verticalSizeClass != .compact && !reduceMotion
+            ? max(pullDownOverride ?? pullDown, 0) : 0
+        let stretch = query.kind == .artist ? min(rawPull, 260) : 0
+        let stretchScale: CGFloat = query.kind == .artist
+            ? (heroHeight > 0 ? (heroHeight + stretch) / heroHeight : 1)
+            : 1 - 0.04 * min(rawPull / 56, 1)
         VStack(spacing: 0) { content() }
             .frame(width: layoutWidth)
             .padding(.bottom, 8)
@@ -855,13 +899,18 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // bottoms pinned: the extra extends above
                 // the hero to the window top, behind the
                 // bar and the pull-down search drawer.
-                cover(width: width, height: heroHeight + top,
+                cover(width: width,
+                      height: heroHeight + top + stretch,
                       topInset: top,
                       artworkWidth: query.kind == .artist
                           ? layoutWidth : width,
                       artworkLeading: query.kind == .artist
-                          ? leading : 0)
-                    .frame(width: width, height: heroHeight + top, alignment: .top)
+                          ? leading : 0,
+                      stretch: stretch,
+                      stretchScale: stretchScale)
+                    .frame(width: width,
+                           height: heroHeight + top + stretch,
+                           alignment: .top)
                     .offset(x: -leading)
                     .clipped()
                     .overlay(alignment: .bottom) {
@@ -871,7 +920,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                                 .init(color: .black.opacity(0.24), location: 0.48),
                                 .init(color: .black.opacity(0.45), location: 1)],
                                 startPoint: .top, endPoint: .bottom)
-                            .frame(height: (heroHeight + top) * 0.42)
+                            .frame(height: (heroHeight + top + stretch) * 0.42)
                         }
                     }
                     .mask(LinearGradient(stops: [
@@ -894,6 +943,30 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         }
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
+        // Live overscroll for the stretch, when the
+        // header does not supply it: same scroll-view
+        // top-edge tracking as
+        // AlohaPullDownSearchReveal. The resting
+        // edge is captured once; pulling past it is
+        // the stretch, scrolling up is zero. A form
+        // change (rotation/fold) drops the capture
+        // so the next resting edge re-reads instead
+        // of stretching from a stale origin.
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
+        } action: { top in
+            guard pullDownOverride == nil else { return }
+            guard let restingTop else {
+                self.restingTop = top
+                return
+            }
+            let pulled = max(top - restingTop, 0)
+            if abs(pulled - pullDown) > 0.5 { pullDown = pulled }
+        }
+        .onChange(of: verticalSizeClass) { _, _ in
+            restingTop = nil
+            pullDown = 0
+        }
         // Reading scenePhase here makes a foreground
         // return re-run body, so the width clamp above
         // re-reads the window/safe area even when the
@@ -913,7 +986,26 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     private func cover(width: CGFloat, height: CGFloat,
                        topInset: CGFloat,
                        artworkWidth: CGFloat,
-                       artworkLeading: CGFloat) -> some View {
+                       artworkLeading: CGFloat,
+                       stretch: CGFloat = 0,
+                       stretchScale: CGFloat = 1) -> some View {
+        // Pull-down form: the artwork scales
+        // uniformly about its top centre (width and
+        // height by stretchScale, leading shifted
+        // by half the change) while its top stays
+        // pinned — keeping the artwork's topInset
+        // unchanged holds its top at the window top
+        // as the content slides down. Artist scale
+        // is above 1 (stretch taller above the
+        // hero, bottoms pinned); album/playlist
+        // scale is at most 4% below 1 with stretch
+        // zero, the slight shrink toward the top
+        // as the search field comes out (Jack
+        // 2026-12-25 16:08 HST). At rest scale is
+        // 1 and every value below is the old one.
+        let scaledArtworkWidth = artworkWidth * stretchScale
+        let scaledArtworkLeading = artworkLeading
+            - (scaledArtworkWidth - artworkWidth) / 2
         // The square artwork anchors at the HERO top, not
         // the cover top: the cover is taller than the hero
         // by the top bleed, bottoms pinned, so anchoring
@@ -953,14 +1045,15 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                     .blur(radius: 16)
                 CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
                     placeholder: { Color.secondary.opacity(0.2) }
-                    .frame(width: artworkWidth, height: artworkWidth)
+                    .frame(width: scaledArtworkWidth,
+                           height: scaledArtworkWidth)
                     .clipped()
                     .mask(LinearGradient(stops: [
                         .init(color: .black, location: 0),
                         .init(color: .black, location: 0.80),
                         .init(color: .clear, location: 1)],
                         startPoint: .top, endPoint: .bottom))
-                    .offset(x: artworkLeading, y: topInset)
+                    .offset(x: scaledArtworkLeading, y: topInset)
             } else {
                 Color.secondary.opacity(0.2)
             }
@@ -968,10 +1061,10 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 AlohaMotionCoverView(url: videoURL,
                                      playing: onScreen && !reduceMotion) { ready = true }
                     .id(videoURL)
-                    .frame(width: artworkWidth,
+                    .frame(width: scaledArtworkWidth,
                            height: max(height - topInset, 1))
                     .clipped()
-                    .offset(x: artworkLeading, y: topInset)
+                    .offset(x: scaledArtworkLeading, y: topInset)
                     .opacity(ready ? 1 : 0)
                     .animation(.easeInOut(duration: 0.35), value: ready)
             }
