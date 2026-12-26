@@ -351,6 +351,10 @@ struct MusicArtistView: View {
                     }
                     .padding(.horizontal, 8)
                 }
+                // Horizontal-scrolling content does not stay
+                // in the safe area (Jack 2026-12-25): the
+                // hot-songs panel bleeds under the Duo rail
+                // like the album/similar shelves below.
                 .scrollClipDisabled()
                 .alohaDuoFullBleedHorizontal()
             }

@@ -9175,7 +9175,12 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             // capsule above the hero
             // (PlaylistDetailHero.swift:47-65: inset 20, top
             // small=8).
-            if let filter, motionQuery == nil || artwork != nil
+            // Artist page: no search bar at the top,
+            // not even pull-down (Jack 2026-12-25
+            // 15:43 HST) — the pull-down reveal is
+            // album/playlist only.
+            if let filter, motionQuery?.kind != .artist,
+                motionQuery == nil || artwork != nil
                 || searchRevealed || searchFocused
                 || !filter.wrappedValue.isEmpty {
                 searchBar(filter)
@@ -10108,8 +10113,11 @@ private struct AlohaPluginSongListPage: View {
         // above the hero (PlaylistDetailHero.swift:47-65);
         // the artist page has no in-page search.
         VStack(spacing: 0) {
-            if artist == nil, motionQuery == nil || searchRevealed
-                || searchFocused || !filter.isEmpty {
+            // Artist page: no search bar at the top,
+            // not even pull-down (Jack 2026-12-25
+            // 15:43 HST).
+            if artist == nil, (motionQuery == nil || searchRevealed
+                || searchFocused || !filter.isEmpty) {
                 searchBar
                     .disabled(isLoading)
                     .padding(.horizontal, 20)
@@ -11696,6 +11704,10 @@ private struct AlohaPluginSongListPage: View {
                         }
                         .padding(.horizontal, 8)
                     }
+                    // Horizontal-scrolling content does not stay
+                    // in the safe area (Jack 2026-12-25): the
+                    // hot-songs panel bleeds under the Duo rail
+                    // like the album/similar shelves below.
                     .scrollClipDisabled()
                     .alohaDuoFullBleedHorizontal()
                 }

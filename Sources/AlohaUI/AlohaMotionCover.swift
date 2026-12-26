@@ -709,8 +709,10 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // reason as the background bleed below).
         // Depend on the scene phase so a foreground
         // return re-renders (and re-clamps below) even
-        // when nothing else changed.
-        _ = scenePhase
+        // when nothing else changed: the onChange at
+        // the end of this body reads scenePhase (a
+        // bare `_ = scenePhase` statement is not valid
+        // in a ViewBuilder body — Build #595 red).
         let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
         let active = scenes.filter { $0.activationState == .foregroundActive }
@@ -746,9 +748,19 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // can never take the whole screen and push the
         // track list off it. Form only; Aloha's Duo
         // width/bleed and centred title/actions stay.
+        // Artist page exception (Jack 2026-12-25
+        // 15:43 HST): no search bar at the top, the
+        // cover itself sits inside the safe area, and
+        // only its mirrored extension reaches the
+        // navigation rail, frosted by the rail's
+        // glass. So the artist hero is sized from the
+        // safe-area layout width, not the window:
+        // album/playlist keep the window-wide cover
+        // and pull-down search above.
+        let heroWidth = query.kind == .artist ? layoutWidth : windowWidth
         let heroHeight = verticalSizeClass == .compact
-            ? min(windowWidth * 0.42, 300)
-            : min(windowWidth, windowHeight * 0.54)
+            ? min(heroWidth * 0.42, 300)
+            : min(heroWidth, windowHeight * 0.54)
         VStack(spacing: 0) { content() }
             .frame(width: layoutWidth)
             .padding(.bottom, 8)
@@ -844,7 +856,11 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // the hero to the window top, behind the
                 // bar and the pull-down search drawer.
                 cover(width: width, height: heroHeight + top,
-                      topInset: top)
+                      topInset: top,
+                      artworkWidth: query.kind == .artist
+                          ? layoutWidth : width,
+                      artworkLeading: query.kind == .artist
+                          ? leading : 0)
                     .frame(width: width, height: heroHeight + top, alignment: .top)
                     .offset(x: -leading)
                     .clipped()
@@ -878,6 +894,11 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         }
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
+        // Reading scenePhase here makes a foreground
+        // return re-run body, so the width clamp above
+        // re-reads the window/safe area even when the
+        // ScrollView size did not change.
+        .onChange(of: scenePhase) { _, _ in }
         .task(id: query.identity + "|\(fetchEnabled)") {
             ready = false; videoURL = nil
             guard fetchEnabled else { return }
@@ -890,7 +911,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     }
 
     private func cover(width: CGFloat, height: CGFloat,
-                       topInset: CGFloat) -> some View {
+                       topInset: CGFloat,
+                       artworkWidth: CGFloat,
+                       artworkLeading: CGFloat) -> some View {
         // The square artwork anchors at the HERO top, not
         // the cover top: the cover is taller than the hero
         // by the top bleed, bottoms pinned, so anchoring
@@ -911,23 +934,33 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // extension layer is gone — it was the 91
         // reference's, and its offset arithmetic is what
         // cropped/shifted the cover on Duo.
-        return ZStack(alignment: .top) {
+        return ZStack(alignment: .topLeading) {
             if let coverURL {
+                // Back wash, window-wide. On the artist
+                // page this is the mirrored cover: the
+                // sharp artwork stops at the safe-area
+                // edge and the mirrored, blurred copy
+                // carries on under the Duo navigation
+                // rail, whose system glass frosts it
+                // (Jack 2026-12-25 15:43 HST). Album /
+                // playlist keep the plain blurred wash
+                // under their window-wide artwork.
                 CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
                     placeholder: { Color.secondary.opacity(0.2) }
                     .frame(width: width, height: height)
                     .clipped()
+                    .scaleEffect(x: query.kind == .artist ? -1 : 1, y: 1)
                     .blur(radius: 16)
                 CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
                     placeholder: { Color.secondary.opacity(0.2) }
-                    .frame(width: width, height: width)
+                    .frame(width: artworkWidth, height: artworkWidth)
                     .clipped()
                     .mask(LinearGradient(stops: [
                         .init(color: .black, location: 0),
                         .init(color: .black, location: 0.80),
                         .init(color: .clear, location: 1)],
                         startPoint: .top, endPoint: .bottom))
-                    .offset(y: topInset)
+                    .offset(x: artworkLeading, y: topInset)
             } else {
                 Color.secondary.opacity(0.2)
             }
@@ -935,10 +968,10 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 AlohaMotionCoverView(url: videoURL,
                                      playing: onScreen && !reduceMotion) { ready = true }
                     .id(videoURL)
-                    .frame(width: width,
+                    .frame(width: artworkWidth,
                            height: max(height - topInset, 1))
                     .clipped()
-                    .offset(y: topInset)
+                    .offset(x: artworkLeading, y: topInset)
                     .opacity(ready ? 1 : 0)
                     .animation(.easeInOut(duration: 0.35), value: ready)
             }
