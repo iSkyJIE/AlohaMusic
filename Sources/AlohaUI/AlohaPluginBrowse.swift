@@ -12350,26 +12350,6 @@ final class AlohaDetailArtworkAssets: @unchecked Sendable {
         self.blurredImage = blurredImage
     }
 
-    /// Page background derived from an average
-    /// colour, static cover or dynamic-cover
-    /// frame alike (Coda DetailArtworkBackground
-    /// .swift:90-94 derivation): muted toward a
-    /// dark/light neutral so text stays readable
-    /// while the whole page carries the cover's
-    /// colour.
-    static func fromAverage(red: Double, green: Double, blue: Double,
-                            blurredImage: CGImage? = nil)
-        -> AlohaDetailArtworkAssets {
-        let isDark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.52
-        let sourceWeight = isDark ? 0.38 : 0.30
-        let neutral = isDark ? 0.055 * 0.62 : 0.94 * 0.70
-        return AlohaDetailArtworkAssets(
-            red: red * sourceWeight + neutral,
-            green: green * sourceWeight + neutral,
-            blue: blue * sourceWeight + neutral,
-            isDark: isDark, blurredImage: blurredImage)
-    }
-
     static func fallback(dark: Bool) -> AlohaDetailArtworkAssets {
         let value = dark ? 0.16 : 0.88
         return AlohaDetailArtworkAssets(red: value, green: value, blue: value,
@@ -12469,24 +12449,9 @@ struct AlohaDetailArtworkBackground: ViewModifier {
     @State private var assets: AlohaDetailArtworkAssets?
     @State private var backgroundID = 0
     @State private var foregroundScheme: ColorScheme?
-    /// Average colour of the dynamic cover's
-    /// current frame, published by the hero
-    /// (Jack 2026-12-25 20:37 HST: 背景颜色是
-    /// 整个页面都跟随动态封面变色). While the
-    /// dynamic cover plays, the whole page
-    /// background follows it; the static-cover
-    /// palette is only the base before the first
-    /// sampled frame and on pages with no
-    /// dynamic cover.
-    @State private var motionColor: AlohaMotionFrameColor?
 
     private var palette: AlohaDetailArtworkAssets {
-        if let motionColor {
-            return .fromAverage(red: motionColor.red,
-                                green: motionColor.green,
-                                blue: motionColor.blue)
-        }
-        return assets ?? .fallback(dark: systemScheme == .dark)
+        assets ?? .fallback(dark: systemScheme == .dark)
     }
 
     func body(content: Content) -> some View {
@@ -12507,27 +12472,6 @@ struct AlohaDetailArtworkBackground: ViewModifier {
                         .clipped()
                     }
                     .ignoresSafeArea().accessibilityHidden(true)
-                }
-            }
-            .onPreferenceChange(AlohaMotionFrameColorKey.self) { color in
-                guard enabled, let color else { return }
-                // Crossfade over the sampling
-                // interval so the page colour drifts
-                // with the cover instead of stepping.
-                withAnimation(reduceMotion ? nil
-                              : .linear(duration: 1.0)) {
-                    motionColor = color
-                }
-                let isDark = color.red * 0.2126
-                    + color.green * 0.7152
-                    + color.blue * 0.0722 < 0.52
-                let scheme: ColorScheme = isDark ? .dark : .light
-                if foregroundScheme != scheme {
-                    var transaction = Transaction(animation: nil)
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        foregroundScheme = scheme
-                    }
                 }
             }
             .environment(\.colorScheme, enabled ? (foregroundScheme ?? systemScheme) : systemScheme)
@@ -12558,7 +12502,7 @@ struct AlohaDetailArtworkBackground: ViewModifier {
     private func artworkLayer(_ palette: AlohaDetailArtworkAssets, size: CGSize) -> some View {
         ZStack {
             palette.background
-            if motionColor == nil, let image = palette.blurredImage {
+            if let image = palette.blurredImage {
                 Image(decorative: image, scale: 1)
                     .resizable().scaledToFill()
                     .frame(width: size.width, height: size.height)
