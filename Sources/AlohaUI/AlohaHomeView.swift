@@ -1118,7 +1118,18 @@ struct AlohaRootView: View {
     @State private var qaOwnPage = false
     #endif
 
-    var body: some View {
+    private var duoSizeClasses: DuoSizeClasses {
+        DuoSizeClasses(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
+    }
+
+    private func handleDuoSizeClasses(_ now: DuoSizeClasses) {
+        let horizontalRegular: Bool = now.horizontal == .regular
+        let verticalRegular: Bool = now.vertical == .regular
+        guard horizontalRegular, verticalRegular else { return }
+        DuoOrientationRefresh.refresh()
+    }
+
+    private var rootContent: some View {
         // The language identity lives on the home view only
         // (1.0.10): on the root view it destroyed the whole root
         // (and, before the shared view model, the player) on
@@ -1241,6 +1252,10 @@ struct AlohaRootView: View {
             #if !ALOHA_APP
             .alohaResolvedColorScheme(settingsStore: viewModel.settingsStore)
             #endif
+    }
+
+    var body: some View {
+        rootContent
             // (1.0.99) The playlist name prompt (G5, Yingxia
             // `MusicPlaylistPromptHost`, `MusicPlaylistViews.swift:90-142`):
             // asked once here, at the root of the window, whenever a
@@ -1298,7 +1313,7 @@ struct AlohaRootView: View {
             // (1.0.54) The root `.safeAreaInset` is gone: it never reached the pages'
             // safe area on device (1.0.53's last rows still slid under the bar), so
             // each page now carries its own strip inset (`alohaPlayerInset`, below).
-            .onChange(of: DuoSizeClasses(horizontal: horizontalSizeClass, vertical: verticalSizeClass)) { now in
+            .onChange(of: duoSizeClasses) { now in
                 // Yingxia RootView #3094 (1.0.16): unfolding Duo
                 // moves the app to the inner display; UIKit can
                 // keep the outer screen's orientation there until
@@ -1313,9 +1328,7 @@ struct AlohaRootView: View {
                 // home screen where the unfold happens — 1.0.15
                 // put the nudge inside the player, so it never
                 // fired at unfold time.
-                if now.horizontal == .regular && now.vertical == .regular {
-                    DuoOrientationRefresh.refresh()
-                }
+                handleDuoSizeClasses(now)
             }
             .onAppear {
                 Task { await viewModel.autoSyncAllIfNeeded() }
