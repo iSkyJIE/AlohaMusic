@@ -670,17 +670,6 @@ public final class PlayerViewModel {
     }
     public private(set) var isPlaying = false
     public private(set) var isResolving = false
-    /// Whether the current load has fully settled: nothing
-    /// staged and nothing resolving (the same pair
-    /// `waitForLoadToSettle` checks). `isResolving` alone
-    /// misses the staged window between `play()` staging
-    /// the run and `playCurrent` consuming it — the
-    /// immersive skin's loading-open gates read this, so
-    /// its spectrum / motion-cover / fluid-Metal mounts
-    /// cannot start in that window either (Jack
-    /// 2026-12-25: loading-open crash is immersive only,
-    /// still crashing after the isResolving-only gate).
-    public var loadSettled: Bool { stagedRun == nil && !isResolving }
     public private(set) var errorKey: String?
     /// A short notice shown in Now Playing's status row (Yingxia
     /// `MusicPlaybackSession.notice`,
@@ -749,6 +738,21 @@ public final class PlayerViewModel {
     /// load still resolving the previous one.
     private func launchLoad(resumePosition: Double? = nil) {
         loadTask?.cancel()
+        // Stage synchronously on EVERY entry point, not
+        // only `play()`/`playLocalTracks`: shuffle play,
+        // queue jumps, next/previous, retry and resume
+        // launched unstaged, leaving a window where
+        // `stagedRun == nil && !isResolving` read as
+        // settled while the load had not even started —
+        // a mini-bar tap there opened the immersive skin
+        // with every loading gate open (Jack 2026-12-25,
+        // seventh loading-open crash report). Staging
+        // here is the same prologue `playCurrent` ran
+        // first thing; it now just runs in the caller's
+        // transaction, as `play()` always did.
+        if stagedRun == nil {
+            stagedRun = stageCurrentTrack()
+        }
         loadTask = Task { await playCurrent(resumePosition: resumePosition) }
     }
     /// The per-item `status` KVO (1.0.86, Yingxia `setItem`,
@@ -5598,19 +5602,15 @@ public final class PlayerViewModel {
     /// Open the full-screen Now Playing view. All four styles
     /// are free (1.0.10: no Pro trial, no counting, no refusal).
     ///
-    /// Opens at once even while the song is still loading
-    /// (Jack 2026-12-24: the mini bar could not be tapped
-    /// into the player while loading — the earlier fix for
-    /// the loading-tap crash waited for the load to settle,
-    /// which read as a dead tap). The crash guards stay
-    /// without the wait: `togglePlayPause` still refuses to
-    /// launch a second load over the in-flight one. The
-    /// presentation itself is Coda's plain form, loading or
-    /// not — the zoom always comes from the real mini-bar
-    /// source (see `NowPlayingZoomDestinationModifier`);
-    /// the unmatched-id suppression only a loading open
-    /// took is gone. The player itself shows the loading
-    /// state until the song lands.
+    /// Opens at once, loading or settled — Coda sets
+    /// `showNowPlaying` plainly (GlassTabBar.swift:357-369)
+    /// and the zoom always comes from the real mini-bar
+    /// source (IOSMainWindow.swift:925-938). No loading
+    /// variant of the presentation exists in Coda; the
+    /// plain-present loading open layered on in batchGB
+    /// is removed with the skin gates (Jack 2026-12-25
+    /// complete redo against Coda source). The player
+    /// itself shows the loading state until the song lands.
     public func openNowPlaying() {
         // Coda `showNowPlaying` (GlassTabBar.swift:357-359):
         // idle, there is no player page to open yet.
@@ -5619,7 +5619,7 @@ public final class PlayerViewModel {
         // Breadcrumb: if a loading open still crashes on
         // device, the log's last line names the exact
         // state it opened in instead of another guess.
-        log("openNowPlaying style=\(presentedStyle) resolving=\(isResolving) staged=\(stagedRun != nil) playing=\(isPlaying)")
+        log("openNowPlaying style=\(presentedStyle) resolving=\(isResolving) staged=\(stagedRun != nil) waiting=\(player.timeControlStatus == .waitingToPlayAtSpecifiedRate) playing=\(isPlaying))")
         nowPlayingPresented = true
     }
 

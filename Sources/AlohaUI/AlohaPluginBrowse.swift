@@ -9032,26 +9032,20 @@ enum AlohaDetailPageWidth {
 /// hides it again while it is empty and unfocused.
 ///
 /// Two-stage pull (Jack 2026-12-25 16:06 HST, album /
-/// playlist video; calibrated 16:08 HST): pulling
-/// down brings the search field out and the cover
-/// only shrinks a little toward its top — it does
-/// not keep expanding (the live pull amount is
-/// published through `pullDown` for that slight
-/// shrink); once the search
-/// field is showing, a further pull-down swipe on the
-/// cover exits the page. The exit arms only when the
-/// search field was already showing as the pull began
-/// — the pull that reveals it never exits in the same
-/// gesture, however far it is held — and fires once
-/// per pull past the exit threshold.
+/// playlist video): pulling down brings the search
+/// field out; once it is showing, a further
+/// pull-down swipe on the cover exits the page. The
+/// cover itself never scales on pull (Jack
+/// 2026-12-25 17:33 HST: 滑动时还是扩大 — the earlier
+/// stretch/shrink forms are gone). The exit arms
+/// only when the search field was already showing
+/// as the pull began — the pull that reveals it
+/// never exits in the same gesture, however far it
+/// is held — and fires once per pull past the exit
+/// threshold.
 struct AlohaPullDownSearchReveal: ViewModifier {
     @Binding var revealed: Bool
     var keepVisible: Bool
-    /// Live overscroll past the resting top, for the
-    /// hero cover's slight pull-down shrink. The header's top edge does
-    /// not move when the search capsule inserts above
-    /// the hero, so this stays continuous mid-pull.
-    var pullDown: Binding<CGFloat>? = nil
     /// Album/playlist pages only; artist and plain
     /// lists never exit on pull.
     var exitEnabled = false
@@ -9073,15 +9067,10 @@ struct AlohaPullDownSearchReveal: ViewModifier {
                     return
                 }
                 let pulled = top - restingTop
-                if let pullDown,
-                   abs(max(pulled, 0) - pullDown.wrappedValue) > 0.5 {
-                    pullDown.wrappedValue = max(pulled, 0)
-                }
                 // Snapshot before the reveal below can
                 // flip `revealed` in this same update: a
                 // pull that starts with the search field
-                // hidden only reveals it and stretches
-                // the cover, it never exits.
+                // hidden only reveals it, it never exits.
                 if pulled <= 2 {
                     exitArmed = nil
                     exitFired = false
@@ -9191,9 +9180,6 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth)
     }
     @State private var searchRevealed = false
-    /// Live pull-down overscroll for the hero cover
-    /// stretch (AlohaPullDownSearchReveal).
-    @State private var pullDown: CGFloat = 0
     @FocusState private var searchFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -9228,7 +9214,6 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             revealed: $searchRevealed,
             keepVisible: searchFocused
                 || !(filter?.wrappedValue.isEmpty ?? true),
-            pullDown: $pullDown,
             // Album/playlist fullscreen cover only
             // (Jack 2026-12-25 16:06 HST): search
             // showing, pull down again exits the page.
@@ -9312,7 +9297,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         let size = min(effectiveWidth * 0.68, 300)
         return Group {
             if let motionQuery, artwork == nil {
-                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: effectiveWidth, pullDownOverride: pullDown) {
+                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: effectiveWidth) {
             Text(AlohaContentText.display(title))
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
@@ -10172,7 +10157,6 @@ private struct AlohaPluginSongListPage: View {
         .modifier(AlohaPullDownSearchReveal(
             revealed: $searchRevealed,
             keepVisible: searchFocused || !filter.isEmpty,
-            pullDown: $pullDown,
             // Album/playlist only (Jack 2026-12-25
             // 16:06 HST); artist/plain lists and the
             // classic Yingxia page never exit on pull.
@@ -10247,8 +10231,7 @@ private struct AlohaPluginSongListPage: View {
         return Group {
             if let motionQuery {
                 AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL,
-                                             pageWidth: AlohaDetailPageWidth.clamped(pageWidth),
-                                             pullDownOverride: pullDown) {
+                                             pageWidth: AlohaDetailPageWidth.clamped(pageWidth)) {
                 Text(AlohaContentText.display(title))
                     .font(.title2.bold())
                     .multilineTextAlignment(.center)
@@ -10355,9 +10338,6 @@ private struct AlohaPluginSongListPage: View {
     /// measures its own width, :359-367).
     @State private var pageWidth: CGFloat = 393
     @State private var searchRevealed = false
-    /// Live pull-down overscroll for the hero cover
-    /// stretch (AlohaPullDownSearchReveal).
-    @State private var pullDown: CGFloat = 0
 
     private var artworkPlaceholder: some View {
         ZStack {

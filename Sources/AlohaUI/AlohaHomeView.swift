@@ -5866,22 +5866,14 @@ private struct NowPlayingZoomDestinationModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18, *), let zoom { // Coda IOSMainWindow.swift:925-938: zoom iOS 18+, any idiom
             // Always the real matched source, loading or
-            // not — Coda never varies it (`GlassTabBar
-            // .swift:357-369` sets `showNowPlaying` plainly;
-            // `IOSMainWindow.swift:925-938` zooms from the
-            // one surface id). The loading-open suppression
-            // this replaced pointed the zoom at an id no
-            // source carries, on the assumption that an
-            // unmatched zoom falls back to the default
-            // presentation; that form was ours, not Coda's
-            // or Yingxia's, and it was the one path only a
-            // loading open took — settled opens zoomed from
-            // the real source and did not crash, loading
-            // opens still crashed on device (Jack
-            // 2026-12-25). The mini bar's centre flipping
-            // from the loading mark to transport mid-zoom
-            // is inside the matched capsule; the capsule
-            // itself, the source, never changes identity.
+            // settled — Coda never varies it
+            // (GlassTabBar.swift:357-369 sets
+            // `showNowPlaying` plainly; IOSMainWindow
+            // .swift:925-938 zooms from the one surface
+            // id). The plain-present loading open batchGB
+            // layered on is removed with the skin gates
+            // (Jack 2026-12-25 complete redo against
+            // Coda source).
             content.navigationTransition(.zoom(
                 sourceID: "music.nowPlaying",
                 in: zoom))
@@ -6004,7 +5996,8 @@ struct NowPlayingPresenter: View {
             .fullScreenCover(isPresented: $player.nowPlayingPresented) {
                 NowPlayingOpening(player: player, viewModel: viewModel)
                     .playerControlsStyle()
-                    .modifier(NowPlayingZoomDestinationModifier(zoom: player.zoomNamespace))
+                    .modifier(NowPlayingZoomDestinationModifier(
+                        zoom: player.zoomNamespace))
                     // Cover ground is the theme canvas, not
                     // the default black the zoom collapse
                     // exposed (Jack 2026-12-13).

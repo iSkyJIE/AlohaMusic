@@ -161,12 +161,12 @@ enum AppleMusicPage {
 
     /// Playlist page header video fallback, read the same
     /// way as the album header (Coda AppleMusicWebCatalog
-    /// .swift:87-112): the header item's tallVideoArtwork
-    /// (motionDetailTall) first, videoArtwork
-    /// (motionDetailSquare) second, or an editorialVideo
-    /// object on the item (Manzana core/api/playlist.py:
-    /// 29-36 shape: editorialVideo.motionDetailTall /
-    /// motionDetailSquare, each with a video HLS URL).
+    /// .swift:87-112), but square first: the detail cover
+    /// is a safe-area square and must not be cropped
+    /// (Jack 2026-12-25 17:33 HST), so videoArtwork
+    /// (motionDetailSquare) wins over tallVideoArtwork
+    /// (motionDetailTall), likewise editorialVideo
+    /// (Manzana core/api/playlist.py:29-36 shape).
     static func detailVideo(_ html: String, kind: String)
         -> (id: String, title: String, playlist: URL?)? {
         guard let sections = sections(in: html) else { return nil }
@@ -180,10 +180,10 @@ enum AppleMusicPage {
                   let title = item["title"] as? String, !title.isEmpty
             else { continue }
             let editorial = item["editorialVideo"] as? Object
-            let playlist = video(item["tallVideoArtwork"], "motionDetailTall")
-                ?? editorialVideo(editorial, "motionDetailTall")
-                ?? video(item["videoArtwork"], "motionDetailSquare")
+            let playlist = video(item["videoArtwork"], "motionDetailSquare")
                 ?? editorialVideo(editorial, "motionDetailSquare")
+                ?? video(item["tallVideoArtwork"], "motionDetailTall")
+                ?? editorialVideo(editorial, "motionDetailTall")
             return (found.id, title, playlist)
         }
         return nil
@@ -301,7 +301,11 @@ enum AlohaMotionCoverMatcher {
                 guard let album = AppleMusicPage.album(try await albumPage(id)),
                       accepts(album, track: track) else { continue }
                 matched = true
-                if let p = album.tallVideo ?? album.squareVideo { return .video(albumID: album.id, playlist: p) }
+                // Square first: the detail cover is a
+                // safe-area square, never cropped (Jack
+                // 2026-12-25 17:33 HST); tall is fallback
+                // and is shown whole (aspect-fit).
+                if let p = album.squareVideo ?? album.tallVideo { return .video(albumID: album.id, playlist: p) }
             }
             return nil
         }
@@ -443,10 +447,11 @@ final class AlohaMotionCoverStore {
                 // Manzana core/api/aplm.py:249-258 +
                 // playlist.py:29-36: catalog playlists/{id}
                 // with extend=editorialVideo, then
-                // attributes.editorialVideo.motionDetailTall
-                // / motionDetailSquare .video. The public
-                // page header (detailVideo) is the fallback
-                // when the API route fails.
+                // attributes.editorialVideo.motionDetailSquare
+                // / motionDetailTall .video (square first:
+                // safe-area square cover, never cropped).
+                // The public page header (detailVideo) is
+                // the fallback when the API route fails.
                 var video: URL?
                 var detailID = id
                 if let api = await playlistEditorialVideo(id: id, title: query.title) {
@@ -481,9 +486,10 @@ final class AlohaMotionCoverStore {
     /// GET amp-api.music.apple.com/v1/catalog/{storefront}/
     /// playlists/{id}?extend=editorialVideo with the web
     /// access token; attributes.name must match exactly,
-    /// editorialVideo tall first, square second
-    /// (playlist.py:29-36). Nil = route failed, caller
-    /// falls back to the public page header.
+    /// editorialVideo square first, tall second (the
+    /// detail cover is a safe-area square, never
+    /// cropped; playlist.py:29-36 shape). Nil = route
+    /// failed, caller falls back to the public page header.
     private func playlistEditorialVideo(id: String, title: String)
         async -> (matched: Bool, video: URL?)? {
         for attempt in 0..<2 {
@@ -511,8 +517,8 @@ final class AlohaMotionCoverStore {
                     == AlohaMotionCoverMatcher.normalized(title)
             else { return (false, nil) }
             let editorial = attributes["editorialVideo"] as? [String: Any]
-            let video = AppleMusicPage.editorialVideo(editorial, "motionDetailTall")
-                ?? AppleMusicPage.editorialVideo(editorial, "motionDetailSquare")
+            let video = AppleMusicPage.editorialVideo(editorial, "motionDetailSquare")
+                ?? AppleMusicPage.editorialVideo(editorial, "motionDetailTall")
             return (true, video)
         }
         return nil
@@ -636,61 +642,42 @@ struct AlohaDetailMotionQuery: Equatable {
     }
 }
 
-/// Detail full-bleed hero, form after 91vrvd/Coda
-/// PlaylistDetailHero.swift:311-451 (Jack 2026-12-25
-/// reference) but sized by Aloha's own Duo dimensions,
-/// not the reference's: that repo is not adapted to
-/// iPhone Duo, so its heroHeight max(width*1.26, 480)
-/// (587pt on the 466pt outer screen, actions pushed to
-/// the screen bottom) is not copied. Ours is this
-/// hero's original Duo sizing from before the reference
-/// landed: portrait about a square of the width,
-/// min(max(width*0.98, 300), 520), so title + actions
-/// still peek on the Duo outer screen; compact height
-/// (landscape) keeps the header a band,
-/// min(width*0.42, 300), not the whole screen
-/// (Jack 2026-12-25: 不能全抄他的尺寸，按我们原本的尺寸).
-/// Square cover at top width x width
-/// masked black/black@0.80/clear; below 0.74*width a
-/// mirrored preblurred (256px, radius 16) extension fading
-/// in; whole cover masked black/black@0.68/black0.62@0.85/
-/// clear; dark scheme bottom shade black 0.24@0.48 ->
-/// 0.45 over lower 42%; motion video full hero height,
-/// fade 0.35 when ready, pauses off-screen / player open /
-/// reduce motion. Title/subtitle/metadata/actions overlay
-/// the bottom (content). Playlist motion comes from
+/// Detail hero cover (Jack 2026-12-25 17:33 HST,
+/// superseding the window-wide/full-bleed forms):
+/// the sharp cover AND the dynamic (motion) cover
+/// sit inside the safe area on every detail kind
+/// (album / playlist / artist), as one whole square
+/// that is never cropped — no bottom fade mask, no
+/// hero height shorter than the square, video shown
+/// whole (aspect-fit, square variant preferred at
+/// extraction). Sliding/pulling never enlarges or
+/// shrinks it: there is no pull scale at all, the
+/// cover only rides the scroll. Only the blurred
+/// wash behind it bleeds window-wide under the Duo
+/// navigation rail (mirrored on the artist page,
+/// frosted by the rail glass; plain wash on album /
+/// playlist), and up behind the bar / pull-down
+/// search capsule. Portrait square side is the
+/// safe-area layout width, capped at 54% of window
+/// height on wide/short forms and centred in the
+/// safe area then; landscape (compact height) keeps
+/// a band, min(layoutWidth*0.42, 300), square side
+/// = band height, centred in the safe area.
+/// Title/subtitle/metadata/actions overlay the
+/// bottom (content). Playlist motion comes from
 /// Apple editorialVideo (Manzana playlist.py, Jack
-/// 2026-12-25; the 91 reference passes no motionCoverURL
-/// for playlists, this is the agreed exception);
-/// album/artist/playlist fetch gated motion+detail toggles, low
-/// power, reduce motion (Album/ArtistDetailView:38-42),
-/// cached first then 600ms delay.
+/// 2026-12-25); album/artist/playlist fetch gated
+/// motion+detail toggles, low power, reduce motion
+/// (Album/ArtistDetailView:38-42), cached first
+/// then 600ms delay; video fades 0.35 when ready.
 struct AlohaDetailMotionArtwork<Content: View>: View {
     let query: AlohaDetailMotionQuery
     let coverURL: URL?
     let pageWidth: CGFloat
-    /// Live pull-down overscroll measured by the
-    /// header (AlohaPullDownSearchReveal tracks the
-    /// header's own top edge). Album/playlist pass
-    /// it: the search capsule inserts above this
-    /// hero when revealed, so the hero's own top
-    /// edge jumps by the capsule height mid-pull
-    /// and a hero-measured stretch would jump with
-    /// it. Nil keeps the hero's own tracking below.
-    var pullDownOverride: CGFloat? = nil
     @ViewBuilder var content: () -> Content
     @State private var videoURL: URL?
     @State private var ready = false
     @State private var onScreen = true
-    // Pull-down stretch (Jack 2026-12-25 15:50 HST
-    // artist video, 16:06 HST album/playlist):
-    // restingTop is this hero's top edge in the
-    // scroll view at rest, pullDown the live
-    // overscroll past it. All three detail kinds
-    // stretch; album/playlist read the header's
-    // pullDownOverride instead (see above).
-    @State private var restingTop: CGFloat?
-    @State private var pullDown: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
@@ -736,8 +723,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         let active = scenes.filter { $0.activationState == .foregroundActive }
         let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
         let window = windows.max { $0.bounds.width < $1.bounds.width }
-        let windowWidth = window?.bounds.width ?? pageWidth
-        let windowHeight = window?.bounds.height ?? windowWidth
+        let windowHeight = window?.bounds.height ?? pageWidth
         // Clamp to the SAFE width, not just the window:
         // a stale pageWidth from the home-screen
         // snapshot (rail insets momentarily zero) laid
@@ -750,61 +736,31 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 - $0.safeAreaInsets.right, 1)
         } ?? max(pageWidth, 1)
         let layoutWidth = min(max(pageWidth, 1), safeWidth)
-        // Hero height follows the WINDOW width, not the
-        // safe-area column: the cover itself is
-        // window-wide (bleeds under the Duo rail), so
-        // sizing its height from the narrower column
-        // shrank the top cover by the rail width
-        // (Jack 2026-12-25 video: 顶部封面缩了). The
-        // title/buttons/content column below keep the
-        // layout width, clear of the rail.
-        // Levyra reference (Jack 2026-12-25, album /
-        // playlist / artist pages): portrait hero height
-        // is capped by the viewport, not the artwork —
-        // min(54% of viewport height, width)
-        // (ImmersiveMediaHero.kt:176-179), so the hero
-        // can never take the whole screen and push the
-        // track list off it. Form only; Aloha's Duo
-        // width/bleed and centred title/actions stay.
-        // Artist page exception (Jack 2026-12-25
-        // 15:43 HST): no search bar at the top, the
-        // cover itself sits inside the safe area, and
-        // only its mirrored extension reaches the
-        // navigation rail, frosted by the rail's
-        // glass. So the artist hero is sized from the
-        // safe-area layout width, not the window:
-        // album/playlist keep the window-wide cover
-        // and pull-down search above.
-        let heroWidth = query.kind == .artist ? layoutWidth : windowWidth
-        let heroHeight = verticalSizeClass == .compact
-            ? min(heroWidth * 0.42, 300)
-            : min(heroWidth, windowHeight * 0.54)
-        // Pull-down cover form, portrait only, and
-        // the two kinds differ (Jack 2026-12-25):
-        // artist (15:50 HST video) the cover
-        // background grows above the hero (bottoms
-        // pinned, top stays at the window top while
-        // content slides down) and the artwork
-        // scales up with it, capped at 260 so a
-        // hard rubber-band cannot blow it up.
-        // Album/playlist (16:08 HST correction:
-        // 封面只是一点点的缩进到顶部，下拉出来搜索条)
-        // the cover does NOT keep expanding: it
-        // shrinks just a little toward its top as
-        // the pull brings the search field out —
-        // at most 4% over the first 56pt of pull
-        // (the field reveals at 28pt), top pinned,
-        // then holds; the background height never
-        // grows. Layout height never changes either
-        // way, so title, actions and list simply
-        // ride the scroll. Compact (landscape band)
-        // and Reduce Motion keep the resting cover.
-        let rawPull = verticalSizeClass != .compact && !reduceMotion
-            ? max(pullDownOverride ?? pullDown, 0) : 0
-        let stretch = query.kind == .artist ? min(rawPull, 260) : 0
-        let stretchScale: CGFloat = query.kind == .artist
-            ? (heroHeight > 0 ? (heroHeight + stretch) / heroHeight : 1)
-            : 1 - 0.04 * min(rawPull / 56, 1)
+        // Cover + dynamic cover inside the SAFE area,
+        // whole and uncropped, on every kind (Jack
+        // 2026-12-25 17:33 HST: 封面仍然裁剪、滑动时
+        // 还是扩大、封面动态封面不是放在安全区).
+        // The old form sized album/playlist artwork
+        // window-wide (under the Duo rail) and capped
+        // hero height at 54% of window height while
+        // the artwork stayed a full square, so the
+        // clipped hero + bottom fade masks cut the
+        // square's bottom off; pull-down then scaled
+        // it (artist stretch, album/playlist shrink).
+        // Now: one square side for artwork, video and
+        // hero height, never wider than the safe-area
+        // layout width. Portrait side = layout width,
+        // capped at 54% of window height only on
+        // wide/short forms (centred in the safe area
+        // then, still whole); landscape band side =
+        // min(layoutWidth*0.42, 300). No pull scale
+        // exists any more — sliding/pulling only
+        // rides the scroll (search reveal / pull-exit
+        // in the header are unchanged).
+        let artworkSide = verticalSizeClass == .compact
+            ? min(layoutWidth * 0.42, 300)
+            : min(layoutWidth, windowHeight * 0.54)
+        let heroHeight = artworkSide
         VStack(spacing: 0) { content() }
             .frame(width: layoutWidth)
             .padding(.bottom, 8)
@@ -861,20 +817,16 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 let safeWidth = max(windowWidth - leftInset - rightInset, 1)
                 let leading = leftInset
                     + max(0, (safeWidth - layoutWidth) / 2)
-                // Cover is exactly window-wide, pinned by
-                // its leading edge to the window's leading
-                // edge (offset -leading from the hero's
-                // leading edge, bottomLeading alignment
-                // below): it extends under the auxiliary
-                // rail to the right window edge in
-                // portrait, under the left rail in
-                // landscape, with no empty strip and no
-                // centre-alignment arithmetic to drift.
-                // Exactly window-wide, never the hero
+                // Only the blurred wash is window-wide
+                // (under the auxiliary rail, frosted by
+                // its glass); the sharp cover and the
+                // dynamic cover are the safe-area square
+                // below, centred in the layout column
+                // (Jack 2026-12-25 17:33 HST). Wash width
+                // is exactly the window, never the hero
                 // proxy's width: a stale wide column made
-                // the proxy (and so the square artwork)
-                // wider than the screen on foreground
-                // return (Jack 2026-12-25).
+                // the proxy wider than the screen on
+                // foreground return (Jack 2026-12-25).
                 let width = windowWidth
                 // Top bleed is NOT self-measured from the
                 // hero's own frame. The previous form kept
@@ -899,17 +851,24 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // bottoms pinned: the extra extends above
                 // the hero to the window top, behind the
                 // bar and the pull-down search drawer.
+                // Artwork square inside the safe area:
+                // cover coordinates start at the window
+                // leading edge (offset -leading below),
+                // so its leading is the safe-area column
+                // leading plus centring of the square in
+                // that column. Portrait Duo: side =
+                // layout width, square fills the safe
+                // area exactly, right edge stops before
+                // the rail; landscape: square centred in
+                // the safe area, clear of the left rail.
                 cover(width: width,
-                      height: heroHeight + top + stretch,
+                      height: heroHeight + top,
                       topInset: top,
-                      artworkWidth: query.kind == .artist
-                          ? layoutWidth : width,
-                      artworkLeading: query.kind == .artist
-                          ? leading : 0,
-                      stretch: stretch,
-                      stretchScale: stretchScale)
+                      artworkSide: artworkSide,
+                      artworkLeading: leading
+                          + max(0, (layoutWidth - artworkSide) / 2))
                     .frame(width: width,
-                           height: heroHeight + top + stretch,
+                           height: heroHeight + top,
                            alignment: .top)
                     .offset(x: -leading)
                     .clipped()
@@ -920,53 +879,34 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                                 .init(color: .black.opacity(0.24), location: 0.48),
                                 .init(color: .black.opacity(0.45), location: 1)],
                                 startPoint: .top, endPoint: .bottom)
-                            .frame(height: (heroHeight + top + stretch) * 0.42)
+                            .frame(height: (heroHeight + top) * 0.42)
                         }
                     }
-                    .mask(LinearGradient(stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.68),
-                        .init(color: .black.opacity(0.62), location: 0.85),
-                        .init(color: .clear, location: 1)],
-                        startPoint: .top, endPoint: .bottom))
+                    // No bottom fade mask: it faded the
+                    // square's lower third out, which is
+                    // the cover looking cropped (Jack
+                    // 2026-12-25 17:33 HST). The whole
+                    // square shows; the hero ends at its
+                    // bottom edge.
                     .frame(width: proxy.size.width,
                            height: proxy.size.height, alignment: .bottomLeading)
             }
             // No ignoresSafeArea here: expanding the
             // GeometryReader itself distorts the frame
-            // the bleed is computed from. The cover
-            // extends under the rail by the explicit
-            // window-width frame above; content/title/
+            // the bleed is computed from. Only the
+            // blurred wash extends under the rail by
+            // the explicit window-width frame above;
+            // cover, dynamic cover, content, title and
             // buttons stay in the safe-area column.
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
-        // Live overscroll for the stretch, when the
-        // header does not supply it: same scroll-view
-        // top-edge tracking as
-        // AlohaPullDownSearchReveal. The resting
-        // edge is captured once; pulling past it is
-        // the stretch, scrolling up is zero. A form
-        // change (rotation/fold) drops the capture
-        // so the next resting edge re-reads instead
-        // of stretching from a stale origin.
-        .onGeometryChange(for: CGFloat.self) { geometry in
-            geometry.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
-        } action: { top in
-            guard pullDownOverride == nil else { return }
-            guard let restingTop else {
-                self.restingTop = top
-                return
-            }
-            let pulled = max(top - restingTop, 0)
-            if abs(pulled - pullDown) > 0.5 { pullDown = pulled }
-        }
-        .onChange(of: verticalSizeClass) { _, _ in
-            restingTop = nil
-            pullDown = 0
-        }
+        // No pull tracking here at all: sliding /
+        // pulling never scales the cover (Jack
+        // 2026-12-25 17:33 HST). Search reveal and
+        // pull-exit live in the header modifier.
         // Reading scenePhase here makes a foreground
         // return re-run body, so the width clamp above
         // re-reads the window/safe area even when the
@@ -985,47 +925,20 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
 
     private func cover(width: CGFloat, height: CGFloat,
                        topInset: CGFloat,
-                       artworkWidth: CGFloat,
-                       artworkLeading: CGFloat,
-                       stretch: CGFloat = 0,
-                       stretchScale: CGFloat = 1) -> some View {
-        // Pull-down form: the artwork scales
-        // uniformly about its top centre (width and
-        // height by stretchScale, leading shifted
-        // by half the change) while its top stays
-        // pinned — keeping the artwork's topInset
-        // unchanged holds its top at the window top
-        // as the content slides down. Artist scale
-        // is above 1 (stretch taller above the
-        // hero, bottoms pinned); album/playlist
-        // scale is at most 4% below 1 with stretch
-        // zero, the slight shrink toward the top
-        // as the search field comes out (Jack
-        // 2026-12-25 16:08 HST). At rest scale is
-        // 1 and every value below is the old one.
-        let scaledArtworkWidth = artworkWidth * stretchScale
-        let scaledArtworkLeading = artworkLeading
-            - (scaledArtworkWidth - artworkWidth) / 2
-        // The square artwork anchors at the HERO top, not
-        // the cover top: the cover is taller than the hero
-        // by the top bleed, bottoms pinned, so anchoring
-        // the square at the cover top pushed its top
-        // topInset points above the hero — off the window
-        // top on the detail pages, whose hero already
-        // starts at the screen top — and every album /
-        // playlist / artist cover showed cropped
-        // (Jack 2026-12-25: 封面全都裁了). The bleed strip
-        // above the square is filled by the blurred
-        // extension; the square itself sits whole inside
-        // the hero, and the motion video gets the hero
-        // box alone instead of the taller bleed box,
-        // whose aspect-fill cropped its sides.
-        // Levyra form: one artwork layer over a blurred
-        // wash, scrim to the page base below
-        // (ImmersiveMediaHero.kt:316-345). The mirrored
-        // extension layer is gone — it was the 91
-        // reference's, and its offset arithmetic is what
-        // cropped/shifted the cover on Duo.
+                       artworkSide: CGFloat,
+                       artworkLeading: CGFloat) -> some View {
+        // One whole safe-area square, never cropped,
+        // never scaled by sliding/pulling (Jack
+        // 2026-12-25 17:33 HST): artwork side = hero
+        // height, anchored at the hero top (the wash
+        // bleed strip above it is blurred wash only),
+        // no bottom fade mask on the artwork, and
+        // the dynamic cover gets the same square box
+        // shown whole (fitWhole aspect-fit; square
+        // variant preferred at extraction, a cached
+        // tall/wide video letterboxes over the wash
+        // instead of cropping). Only the blurred
+        // wash is window-wide, under the Duo rail.
         return ZStack(alignment: .topLeading) {
             if let coverURL {
                 // Back wash, window-wide. On the artist
@@ -1035,8 +948,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // carries on under the Duo navigation
                 // rail, whose system glass frosts it
                 // (Jack 2026-12-25 15:43 HST). Album /
-                // playlist keep the plain blurred wash
-                // under their window-wide artwork.
+                // playlist keep the plain blurred wash;
+                // their sharp artwork is the same
+                // safe-area square now (17:33 HST).
                 CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
                     placeholder: { Color.secondary.opacity(0.2) }
                     .frame(width: width, height: height)
@@ -1045,26 +959,20 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                     .blur(radius: 16)
                 CachedCoverImage(url: coverURL) { $0.resizable().scaledToFill() }
                     placeholder: { Color.secondary.opacity(0.2) }
-                    .frame(width: scaledArtworkWidth,
-                           height: scaledArtworkWidth)
+                    .frame(width: artworkSide, height: artworkSide)
                     .clipped()
-                    .mask(LinearGradient(stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.80),
-                        .init(color: .clear, location: 1)],
-                        startPoint: .top, endPoint: .bottom))
-                    .offset(x: scaledArtworkLeading, y: topInset)
+                    .offset(x: artworkLeading, y: topInset)
             } else {
                 Color.secondary.opacity(0.2)
             }
             if let videoURL {
                 AlohaMotionCoverView(url: videoURL,
-                                     playing: onScreen && !reduceMotion) { ready = true }
+                                     playing: onScreen && !reduceMotion,
+                                     fitWhole: true) { ready = true }
                     .id(videoURL)
-                    .frame(width: scaledArtworkWidth,
-                           height: max(height - topInset, 1))
+                    .frame(width: artworkSide, height: artworkSide)
                     .clipped()
-                    .offset(x: scaledArtworkLeading, y: topInset)
+                    .offset(x: artworkLeading, y: topInset)
                     .opacity(ready ? 1 : 0)
                     .animation(.easeInOut(duration: 0.35), value: ready)
             }
@@ -1207,13 +1115,24 @@ struct AlohaNowPlayingMotionCover: View {
 struct AlohaMotionCoverView: UIViewRepresentable {
     let url: URL
     let playing: Bool
+    /// Detail hero only: show the whole video inside
+    /// its safe-area square (aspect-fit, never
+    /// cropped, Jack 2026-12-25 17:33 HST). The
+    /// player keeps aspect-fill fullscreen.
+    var fitWhole = false
     let onReady: () -> Void
     func makeUIView(context: Context) -> AlohaLoopingVideoView {
-        AlohaLoopingVideoView(url: url)
+        let view = AlohaLoopingVideoView(url: url)
+        view.fitWhole = fitWhole
+        return view
     }
     func updateUIView(_ view: AlohaLoopingVideoView, context: Context) {
         view.onReady = onReady
         view.playing = playing
+        if view.fitWhole != fitWhole {
+            view.fitWhole = fitWhole
+            view.setNeedsLayout()
+        }
     }
     /// Exactly the proposed box (screen/hero width x hero
     /// height); an unspecified dimension is zero, never
@@ -1231,6 +1150,9 @@ struct AlohaMotionCoverView: UIViewRepresentable {
 
 final class AlohaLoopingVideoView: UIView {
     var onReady: () -> Void = {}
+    /// Aspect-fit whole video (detail square) instead
+    /// of aspect-fill crop (player fullscreen).
+    var fitWhole = false
     var playing = false {
         didSet { if playing != oldValue { playing ? player.play() : player.pause() } }
     }
@@ -1278,17 +1200,16 @@ final class AlohaLoopingVideoView: UIView {
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     deinit { if let activation { NotificationCenter.default.removeObserver(activation) } }
-    /// Scale the video by its own aspect ratio to cover
-    /// this view's bounds — whose width is the screen /
-    /// hero width SwiftUI proposed: scaled width =
-    /// max(bounds width, bounds height x video ratio),
-    /// height follows the ratio, centred horizontally
-    /// and pinned to the top so the cover's composition
-    /// (and the search drawer over it) keeps the video's
-    /// top, excess cropped at the bottom by
-    /// clipsToBounds. Rotation / resize re-runs this, so
-    /// the video always matches the current screen width
-    /// instead of sitting at natural size.
+    /// Scale the video by its own aspect ratio against
+    /// this view's bounds (the box SwiftUI proposed,
+    /// never natural size). Player (fitWhole false):
+    /// aspect-fill cover, centred horizontally, top
+    /// pinned, excess cropped by clipsToBounds.
+    /// Detail hero (fitWhole true): aspect-fit, the
+    /// whole video inside its safe-area square,
+    /// centred both ways, nothing cropped (Jack
+    /// 2026-12-25 17:33 HST). Rotation / resize
+    /// re-runs this.
     override func layoutSubviews() {
         super.layoutSubviews()
         let box = bounds.size
@@ -1299,14 +1220,18 @@ final class AlohaLoopingVideoView: UIView {
         guard video.width > 0, video.height > 0 else {
             playerLayer.frame = bounds; return
         }
-        let scale = max(box.width / video.width,
-                        box.height / video.height)
+        let scale = fitWhole
+            ? min(box.width / video.width,
+                  box.height / video.height)
+            : max(box.width / video.width,
+                  box.height / video.height)
         let scaled = CGSize(width: video.width * scale,
                             height: video.height * scale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         playerLayer.frame = CGRect(
-            x: (box.width - scaled.width) / 2, y: 0,
+            x: (box.width - scaled.width) / 2,
+            y: fitWhole ? (box.height - scaled.height) / 2 : 0,
             width: scaled.width, height: scaled.height)
         CATransaction.commit()
     }

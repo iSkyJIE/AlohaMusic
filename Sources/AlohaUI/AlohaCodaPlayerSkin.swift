@@ -1,5 +1,16 @@
 // MARK: - Coda player skin (Jack 2026-12-13)
 //
+// Jack 2026-12-25: complete redo against Coda source.
+// Coda mounts every surface at once — touch shield,
+// fluid backdrop, layout (NowPlayingView.swift:85-102),
+// artwork/lyrics/motion tasks (:133-150) — with no
+// loading gate anywhere. The heavyReady static-shell
+// gates layered on in batchEN/FH/FR/GB were Aloha
+// inventions, not Coda form, and are removed whole:
+// fluid, spectrum, motion cover, lyrics panel, volume
+// bridge and route picker all mount on the first frame,
+// loading or settled, exactly as Coda mounts them.
+//
 // Port of Coda's iOS Now Playing page (Wow-CaiCai/Coda 0.1.7,
 // Sources/Coda/Features/Player/NowPlayingView.swift) as a fifth
 // player style, selectable in the player's "…" menu beside
@@ -236,11 +247,6 @@ struct CodaPlayerSkinView: View {
         self.player = player
         _viewModel = ObservedObject(wrappedValue: viewModel)
         self.menu = menu
-        // Settled open: heavy surfaces live from the first
-        // frame, exactly the proven path. Loading open:
-        // static shell until the load lands (heavyReady
-        // task in the backdrop arms them after the settle).
-        _heavyReady = State(initialValue: player.loadSettled)
     }
 
     private enum Panel { case lyrics, queue, comments, playlist }
@@ -277,24 +283,6 @@ struct CodaPlayerSkinView: View {
     /// the same center itself.
     @ObservedObject private var toasts = AlohaPluginToastCenter.shared
     @State private var artworkImage: UIImage?
-    /// Live surfaces may mount. Jack 2026-12-25, sixth
-    /// report: opening this skin from the mini bar while
-    /// the song loads still crashes on 594, which already
-    /// deferred the fluid Metal backdrop, spectrum tap
-    /// and motion cover past the settle (batchEN/FH) — so
-    /// the crash is in what still mounted at once, which
-    /// only this skin has: the lyrics column behind the
-    /// artwork (karaoke/blur/scroll machinery), the
-    /// MPVolumeView volume row, the AVRoutePickerView
-    /// device button and the artwork load, all built
-    /// during the zoom while the resolve/item swap runs.
-    /// A loading open now builds only the static shell —
-    /// artwork slot, metadata, scrubber, transport,
-    /// utility bar — and every live surface above mounts
-    /// once the load has landed AND the presentation has
-    /// had 0.9s to finish. A settled open is ready from
-    /// the first frame (init), the proven path untouched.
-    @State private var heavyReady = false
     @State private var controlsCollapsed = false
     /// Lyrics entrance state machine (NowPlayingView.swift:63-65,
     /// :507-555): the panel scales/fades in only once presented.
@@ -395,6 +383,10 @@ struct CodaPlayerSkinView: View {
                     // NowPlayingTouchShield.swift:8-19).
                     AlohaCodaTouchShield()
                         .ignoresSafeArea()
+                    // Coda backdrop sits in the ZStack between
+                    // shield and layout (NowPlayingView.swift:
+                    // 89-102), not in .background.
+                    backdrop(portraitLayout: portraitLayout)
                     // Backdrop bleeds past the safe area to the
                     // full Duo window (Jack 2026-12-14: right/
                     // bottom strips uncovered); controls stay
@@ -481,7 +473,6 @@ struct CodaPlayerSkinView: View {
             // drag/scale/clip: layering ours over the system
             // zoom deformed the page into a double layer
             // (Jack 2026-12-14 screenshots).
-            .background { backdrop(portraitLayout: portraitLayout).ignoresSafeArea() }
         }
         .foregroundStyle(.white)
         .tint(.white)
@@ -508,22 +499,10 @@ struct CodaPlayerSkinView: View {
             // task reloads for the new URL.
             artworkImage = nil
         }
-        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)|\(heavyReady)") {
+        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)") {
             // Coda MotionCoverRequest task (NowPlayingView.swift:
             // 140-146): browsing never triggers a lookup.
-            // Jack 2026-12-25: opening from the mini bar while
-            // the song is still loading crashes in this skin
-            // only — the four Yingxia skins open fine. This
-            // skin alone starts a motion-cover lookup (and
-            // mounts its video) in the same moment the zoom
-            // presentation and the track settle collide, so
-            // the lookup waits for the load to land; the
-            // static cover shows meanwhile and the dynamic
-            // one fades in on the existing animation. The
-            // skin itself still builds at once — delaying
-            // the whole skin was the jump/dead-screen form
-            // Jack rejected the same day.
-            guard player.nowPlayingPresented, heavyReady else { return }
+            guard player.nowPlayingPresented else { return }
             await motionCover.load(motionCoverActive ? player.currentTrack : nil)
         }
         // 音源优选 sheet for the quality badge, shared by the
@@ -760,33 +739,12 @@ struct CodaPlayerSkinView: View {
         let immersive = showsMotionCover(portraitLayout: portraitLayout)
         // The flowing background rests while the motion cover
         // hides it (Coda backdrop :211-232).
-        // Jack 2026-12-25 (584 still crashes): the fluid
-        // Metal surface itself mounted during the loading
-        // open — first renderer/texture/display-link work
-        // in the same moment as the zoom and the item
-        // swap, which none of the four Yingxia skins do.
-        // While the load is unsettled the backdrop is the
-        // same palette as a plain gradient (the fluid
-        // view's own fallback colours); the Metal surface
-        // mounts only once settled, exactly as in a
-        // settled open, which Jack confirms never crashes.
-        return Group {
-            if heavyReady {
-                AlohaFluidBackground(artwork: artworkImage,
+        return AlohaFluidBackground(artwork: artworkImage,
                                      artworkKey: player.currentCoverURL?.absoluteString,
                                      colors: colors,
                                      playing: player.isPlaying && !immersive)
-            } else {
-                LinearGradient(colors: [colors.primary, colors.secondary],
-                               startPoint: .zero, endPoint: .bottomTrailing)
-                    .opacity(0.9)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .ignoresSafeArea()
-            }
-        }
             .overlay {
-                if let cover = motionCover.cover, portraitLayout, heavyReady {
+                if let cover = motionCover.cover, portraitLayout {
                     // Mounted but paused behind the lyrics, so
                     // returning to artwork shows a frame at once.
                     AlohaNowPlayingMotionCover(
@@ -812,63 +770,22 @@ struct CodaPlayerSkinView: View {
             .environment(\.colorScheme,
                          StudioAppearance.resolved(settings: player.themeSettings))
             .ignoresSafeArea()
-            .task(id: "\(player.currentCoverURL?.absoluteString ?? "")|\(heavyReady)") {
-                guard heavyReady else { return }
+            .task(id: player.currentCoverURL?.absoluteString ?? "") {
                 await loadArtwork()
             }
             // Music-reactive bands only while this skin is on
             // screen (Coda sampling gate, PlayerService.swift:
             // 1223-1225); Reduce Motion keeps the tap off.
-            // Jack 2026-12-25: the loading-open crash is this
-            // skin only, and wanting the spectrum is the one
-            // thing opening it does that the four Yingxia
-            // skins never do — it attaches the audio tap /
-            // HLS feeder to whatever item is current while
-            // the next song is still resolving and the zoom
-            // is mid-flight, then the settle swaps the item
-            // under that install. The spectrum therefore
-            // waits for the load to land (the backdrop rests
-            // on its artwork flow meanwhile, as on an
-            // untappable HLS song); once settled it attaches
-            // to the playing item exactly as before, and a
-            // later track change while open re-gates the
-            // same way instead of installing mid-swap.
+            // Wanted from the first frame, as Coda wants it —
+            // no loading gate (Jack 2026-12-25 redo).
             .onAppear {
-                MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduceMotion && heavyReady)
+                MusicSoundController.shared.setFluidSpectrumWanted(!reduceMotion)
             }
             .onDisappear {
                 MusicSoundController.shared.setFluidSpectrumWanted(false)
             }
             .onChange(of: reduceMotion) { _, reduced in
-                MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduced && heavyReady)
-            }
-            .onChange(of: heavyReady) { _, ready in
-                MusicSoundController.shared.setFluidSpectrumWanted(
-                    !reduceMotion && ready)
-            }
-            .onAppear {
-                // Settled open: the proven path, heavy
-                // surfaces at once. Loading open: stay on
-                // the static gradient until the task below
-                // arms them after the settle.
-                if player.loadSettled { heavyReady = true }
-            }
-            .task(id: player.loadSettled) {
-                guard player.loadSettled else {
-                    // A track change while open re-gates, as
-                    // batchEN did, instead of mounting on
-                    // the next swap.
-                    heavyReady = false
-                    return
-                }
-                guard !heavyReady else { return }
-                do { try await Task.sleep(for: .milliseconds(900)) }
-                catch { return }
-                guard !Task.isCancelled, player.loadSettled,
-                      player.nowPlayingPresented else { return }
-                heavyReady = true
+                MusicSoundController.shared.setFluidSpectrumWanted(!reduced)
             }
     }
 
@@ -1330,7 +1247,7 @@ struct CodaPlayerSkinView: View {
                         // Compact landscape: the left column has
                         // no room for its footer, so the device
                         // and panel buttons sit in this footer.
-                        AlohaPlaybackDeviceButton(live: heavyReady)
+                        AlohaPlaybackDeviceButton()
                         panelButtons(allowsArtwork: false, split: true)
                     }
                     Spacer(minLength: 0)
@@ -1400,7 +1317,7 @@ struct CodaPlayerSkinView: View {
                           maxGlyphScale: plan.scale)
                 if plan.showsVolume {
                     AlohaCodaVolumeRow(rowHeight: plan.volumeHeight,
-                                       trackHeight: trackHeight, live: heavyReady,
+                                       trackHeight: trackHeight,
                                        onInteractionChange: setControlsInteraction)
                         .padding(.top, plan.transportGap)
                 }
@@ -1410,7 +1327,7 @@ struct CodaPlayerSkinView: View {
             Spacer(minLength: 16)
             if plan.showsLeftFooter {
                 HStack {
-                    AlohaPlaybackDeviceButton(live: heavyReady)
+                    AlohaPlaybackDeviceButton()
                         .layoutPriority(-1)
                     Spacer(minLength: 0)
                     panelButtons(allowsArtwork: false, split: true)
@@ -1659,15 +1576,9 @@ struct CodaPlayerSkinView: View {
                               lyricsPresented: Bool = true,
                               onLyricsControlsVisibilityChange: ((Bool) -> Void)? = nil) -> some View {
         ZStack {
-            // Loading open: no panel mounts behind the
-            // artwork until heavyReady (see heavyReady).
-            if heavyReady {
-                panelPage(page, lyricsPresented: lyricsPresented,
-                          onLyricsControlsVisibilityChange: onLyricsControlsVisibilityChange)
-                    .transition(.opacity)
-            } else {
-                Color.clear
-            }
+            panelPage(page, lyricsPresented: lyricsPresented,
+                      onLyricsControlsVisibilityChange: onLyricsControlsVisibilityChange)
+                .transition(.opacity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(animated ? .easeInOut(duration: 0.24) : nil,
@@ -1808,7 +1719,7 @@ struct CodaPlayerSkinView: View {
                 Color.clear.frame(height: metrics.transportGap)
                 layer(offset: 148, showDelay: 0.075, hideDelay: 0.025) {
                     AlohaCodaVolumeRow(rowHeight: metrics.volumeHeight,
-                                       trackHeight: metrics.trackHeight, live: heavyReady,
+                                       trackHeight: metrics.trackHeight,
                                        onInteractionChange: setControlsInteraction)
                 }
                 Color.clear.frame(height: metrics.utilityGap)
@@ -2050,7 +1961,7 @@ struct CodaPlayerSkinView: View {
 
     private func utilityBar(allowsArtwork: Bool) -> some View {
         HStack(spacing: 0) {
-            AlohaPlaybackDeviceButton(live: heavyReady)
+            AlohaPlaybackDeviceButton()
                 .layoutPriority(-1)
             Spacer(minLength: 12)
             panelButtons(allowsArtwork: allowsArtwork)
@@ -5642,30 +5553,16 @@ private struct AlohaCodaScrubber<Badge: View>: View {
 private struct AlohaCodaVolumeRow: View {
     var rowHeight: CGFloat
     var trackHeight: CGFloat
-    /// False during a loading open: the MPVolumeView
-    /// bridge does not mount until the load lands
-    /// (see CodaPlayerSkinView.heavyReady); the row
-    /// keeps its exact height with a static rail.
-    var live: Bool = true
     var onInteractionChange: (Bool) -> Void
     @State private var level = Double(AVAudioSession.sharedInstance().outputVolume)
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "speaker.fill").font(.system(size: 13))
-            if live {
-                AlohaSystemVolumeBridge(trackHeight: trackHeight,
-                                        onInteractionChange: onInteractionChange)
-                    .frame(maxWidth: .infinity)
-                    .layoutPriority(1)
-                    .frame(height: rowHeight)
-            } else {
-                Capsule()
-                    .fill(.white.opacity(0.3))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: max(1, trackHeight))
-                    .frame(height: rowHeight)
-                    .layoutPriority(1)
-            }
+            AlohaSystemVolumeBridge(trackHeight: trackHeight,
+                                    onInteractionChange: onInteractionChange)
+                .frame(maxWidth: .infinity)
+                .layoutPriority(1)
+                .frame(height: rowHeight)
             volumeIcon
         }
         .foregroundStyle(.white.opacity(0.6))
@@ -6047,11 +5944,6 @@ private struct AlohaPortraitArtworkFrameKey: PreferenceKey {
 /// likewise; Coda's source reads UIDevice.current.model and the
 /// iphone/ipad symbols, which cannot tell a Duo from a slab.
 private struct AlohaPlaybackDeviceButton: View {
-    /// False during a loading open: the AVRoutePickerView
-    /// overlay does not mount until the load lands
-    /// (see CodaPlayerSkinView.heavyReady); the label
-    /// itself is static text/icon and stays.
-    var live: Bool = true
     // Initial state reads the actual route, so an external
     // output never flashes the Duo glyph / local name and a
     // slab iPhone / iPad never shows them at all: the Duo
@@ -6126,13 +6018,11 @@ private struct AlohaPlaybackDeviceButton: View {
                 Text("当前为 iOS 模拟器，声音通过 Mac 输出。请在 Mac 的声音设置中切换输出设备；AirPlay 和蓝牙设备选择需在 iPhone 或 iPad 真机上使用。")
             }
             #else
-            if live {
             AlohaRoutePicker()
                 .accessibilityLabel(
                     String(format: L.string("coda.player.airPlayCurrentDevice"),
                            deviceName))
                 .accessibilityIdentifier("iPadAirPlayButton")
-            }
             #endif
         }
         .onAppear(perform: updateDeviceName)
