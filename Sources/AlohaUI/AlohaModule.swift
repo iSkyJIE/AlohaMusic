@@ -399,6 +399,12 @@ public final class AlohaModule: GnoixModule, ObservableObject {
             // indicators too (Jack 2026-12-25).
             .scrollIndicators(.hidden)
             .background { AlohaSceneScrollGuardProbe() }
+            // Same theme ground + root tint as the
+            // plugin root (Jack 2026-12-26): the host
+            // settings entry is its own root, so without
+            // this its sheets and rotation strips showed
+            // the host/system ground, not the theme.
+            .modifier(AlohaWindowGround(settingsStore: settingsStore))
             .alohaUpdatePrompt(accent: settingsStore.settings.themeAccent))
     }
 

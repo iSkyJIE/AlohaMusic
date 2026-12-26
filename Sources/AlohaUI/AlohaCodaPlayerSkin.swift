@@ -7788,7 +7788,11 @@ struct AlohaCodaAddToPlaylistSheet: View {
                    alignment: .top)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
-            .presentationBackground(.regularMaterial)
+            // Theme canvas, not system material (Jack
+            // 2026-12-26: 配色主题全应用统一).
+            .presentationBackground {
+                ThemeBackdrop(settings: viewModel.settingsStore.settings)
+            }
     }
 }
 
@@ -10353,21 +10357,6 @@ struct AlohaSourceOptionLabel: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
-    }
-}
-
-/// pageFormRows + pageFormStyle, iOS branch
-/// (PageFormStyle.swift:29-56).
-struct AlohaCodaPageFormStyle: ViewModifier {
-    func body(content: Content) -> some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            content
-                .listRowBackground(Color(uiColor: .secondarySystemBackground))
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
-        } else {
-            content.formStyle(.grouped)
-        }
     }
 }
 

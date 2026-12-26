@@ -549,6 +549,7 @@ struct AlohaLXAddSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     HStack(spacing: 8) {
                         Image(systemName: "link").foregroundStyle(.secondary)
@@ -565,7 +566,7 @@ struct AlohaLXAddSheet: View {
                                 }
                             }
                             .labelStyle(.iconOnly).buttonBorderShape(.capsule)
-                            .tint(.pink)
+                            .tint(settingsStore.settings.themeAccent)
                         }
                     }
                 } footer: {
@@ -616,8 +617,14 @@ struct AlohaLXAddSheet: View {
                             .foregroundStyle(settingsStore.settings.themeAmber)
                     }
                 }
+                }
+                .settingsGlassRows(store: settingsStore)
             }
-            .scrollContentBackground(.visible)
+            // Theme canvas + glass rows like every
+            // settings page (Jack 2026-12-26); the old
+            // form kept the system grouped ground and a
+            // pink paste button whatever the theme.
+            .settingsGlassPage(store: settingsStore)
             .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)

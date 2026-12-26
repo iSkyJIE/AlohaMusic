@@ -2165,6 +2165,7 @@ struct AlohaDownloadSourcePicker: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.title).font(.headline).lineLimit(2)
@@ -2188,9 +2189,14 @@ struct AlohaDownloadSourcePicker: View {
                 ForEach(player.customSourceSections) { section in
                     customSection(section)
                 }
+                }
+                .settingsGlassRows(store: viewModel.settingsStore)
             }
-            .modifier(AlohaCodaPageFormStyle())
-            .tint(player.themeAccent)
+            // Theme canvas + glass rows (Jack
+            // 2026-12-26), the 音源优选 page's
+            // construction; Coda's pageFormStyle kept
+            // the system grouped ground here.
+            .settingsGlassPage(store: viewModel.settingsStore)
             .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)

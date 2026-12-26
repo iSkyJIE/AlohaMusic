@@ -9350,6 +9350,12 @@ struct AlohaVideoSearchCapsule: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     var disabled = false
+    /// Colour-theme accent (Jack 2026-12-26): the
+    /// frosted capsule carries the theme's tint and
+    /// hairline, not plain system material, so it
+    /// belongs to the page's theme in both schemes.
+    /// Form, size and reveal are the video's, unchanged.
+    var accent: Color = .secondary
 
     var body: some View {
         HStack(spacing: 8) {
@@ -9380,6 +9386,9 @@ struct AlohaVideoSearchCapsule: View {
         .padding(.horizontal, 16)
         .frame(height: 40)
         .background(.regularMaterial, in: Capsule())
+        .background(accent.opacity(0.10), in: Capsule())
+        .overlay(Capsule().strokeBorder(accent.opacity(0.22), lineWidth: 0.5))
+        .tint(accent)
         .disabled(disabled)
     }
 }
@@ -9506,7 +9515,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 let shown: CGFloat = drawer ? searchProgress : 1
                 AlohaVideoSearchCapsule(
                     text: filter, focused: $searchFocused,
-                    disabled: searchDisabled)
+                    disabled: searchDisabled, accent: accent)
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
                     .frame(height: 52 * shown, alignment: .top)
@@ -10438,7 +10447,8 @@ private struct AlohaPluginSongListPage: View {
                 let shown: CGFloat = drawer ? searchProgress : 1
                 AlohaVideoSearchCapsule(
                     text: $filter, focused: $searchFocused,
-                    disabled: isLoading)
+                    disabled: isLoading,
+                    accent: settingsStore.settings.themeAccent)
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
                     .frame(height: 52 * shown, alignment: .top)

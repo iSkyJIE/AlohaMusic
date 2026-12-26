@@ -1080,11 +1080,11 @@ struct AlohaRootView: View {
     /// and the playback with it.
     @ObservedObject var viewModel: AlohaViewModel
     var homePath: Binding<NavigationPath>? = nil
-    /// The tab stack this root rides (owner gate above).
-    var browseStackID = "plugin"
     /// Pushed inside another stack (音乐 folded into 更多）:
     /// no stack of its own (see AlohaHomeView.embedded).
     var embedded = false
+    /// The tab stack this root rides (owner gate above).
+    var browseStackID = "plugin"
     @StateObject private var language = LanguageRefresh()
     @AppStorage(AlohaMiniBarStyle.key) private var miniBarStyle = AlohaMiniBarStyle.coda
     @ObservedObject private var orientation = AlohaLandscapeState.shared
@@ -2013,10 +2013,11 @@ struct AlohaHomeView: View {
         )
     }
 
-    init(viewModel: AlohaViewModel, externalPath: Binding<NavigationPath>? = nil, embedded: Bool = false) {
+    init(viewModel: AlohaViewModel, externalPath: Binding<NavigationPath>? = nil, embedded: Bool = false, browseStackID: String = "plugin") {
         self.viewModel = viewModel
         self.externalPath = externalPath
         self.embedded = embedded
+        self.browseStackID = browseStackID
         _downloadsStore = ObservedObject(wrappedValue: viewModel.downloadsStore)
     }
 

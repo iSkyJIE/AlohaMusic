@@ -961,6 +961,16 @@ struct AlohaWindowGround: ViewModifier {
     @ObservedObject var settingsStore: PluginSettingsStore
     func body(content: Content) -> some View {
         content
+            // Theme accent at the root itself (Jack
+            // 2026-12-26: 配色主题乱七八糟): this modifier
+            // is observed, so a theme picked in Settings
+            // retints every control, sheet and presenter
+            // at once. Tint only inside the navigation
+            // (the old form) left root sheets, the player
+            // presenter and the disclaimer/update prompts
+            // on the system accent, and a stale accent
+            // captured when the root first rendered.
+            .tint(settingsStore.settings.themeAccent)
             .background { ThemeBackdrop(settings: settingsStore.settings) }
             .background(WindowGroundProbe(palette: settingsStore.settings.themePalette))
             .background(NavigationBarBackgroundProbe())

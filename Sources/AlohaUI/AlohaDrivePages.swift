@@ -893,6 +893,7 @@ struct AlohaXunleiSignInView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     VStack(spacing: 10) {
                         GlyphTile(symbol: AlohaDriveProvider.xunlei.alohaKubai,
@@ -948,7 +949,12 @@ struct AlohaXunleiSignInView: View {
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+                }
+                .settingsGlassRows(store: settingsStore)
             }
+            // Theme canvas + glass rows (Jack
+            // 2026-12-26), not the system grouped ground.
+            .settingsGlassPage(store: settingsStore)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1003,6 +1009,7 @@ struct AlohaDriveManualSignIn: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     fields
                 } footer: {
@@ -1011,10 +1018,13 @@ struct AlohaDriveManualSignIn: View {
                 if let error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(settingsStore.settings.themeAmber)
                     }
                 }
+                }
+                .settingsGlassRows(store: settingsStore)
             }
+            .settingsGlassPage(store: settingsStore)
             .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
@@ -1608,6 +1618,7 @@ struct AlohaAListServerForm: View {
 
     private var form: some View {
             Form {
+                Group {
                 if offersPlexLink {
                     Section {
                         plexLinkButton
@@ -1692,11 +1703,14 @@ struct AlohaAListServerForm: View {
                 if let error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(settingsStore.settings.themeAmber)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                }
+                .settingsGlassRows(store: settingsStore)
             }
+            .settingsGlassPage(store: settingsStore)
             .navigationTitle("")
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
