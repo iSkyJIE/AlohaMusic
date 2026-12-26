@@ -9014,6 +9014,22 @@ enum AlohaDetailPageWidth {
     static func clamped(_ width: CGFloat) -> CGFloat {
         min(max(width, 1), safeWidth(fallback: width))
     }
+
+    /// Window top safe-area inset, same foreground-
+    /// active window rule as safeWidth. The detail
+    /// hero now sits at the window top (no empty
+    /// strip above the cover, Jack 2026-12-25
+    /// 17:40 HST), so the pull-down search capsule
+    /// overlaying its top must clear the status
+    /// area itself.
+    static func topInset() -> CGFloat {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let active = scenes.filter { $0.activationState == .foregroundActive }
+        let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
+        return windows.max(by: { $0.bounds.width < $1.bounds.width })?
+            .safeAreaInsets.top ?? 0
+    }
 }
 
 /// Apple Music detail-page search (Jack 2026-12-25):
@@ -9081,11 +9097,19 @@ struct AlohaPullDownSearchReveal: ViewModifier {
                     exitFired = true
                     onPullExit()
                 }
-                if top > restingTop + 28 {
-                    if !revealed { withAnimation(.easeOut(duration: 0.25)) { revealed = true } }
-                } else if top < restingTop - 12, revealed, !keepVisible {
-                    withAnimation(.easeOut(duration: 0.25)) { revealed = false }
+                if top > restingTop + 28, !revealed {
+                    revealed = true
                 }
+                // Never hidden again (Jack 2026-12-25
+                // 17:41 HST: 你还直接把搜索条整个删除了):
+                // the hidden-on-entry pull reveal never
+                // fired on his device, so the capsule is
+                // restored always-visible (Coda
+                // PlaylistDetailHero.swift:47-65) and
+                // this modifier only keeps the pull-down
+                // exit. keepVisible is retained for the
+                // call sites but no longer gates hiding.
+                _ = keepVisible
             }
     }
 }
@@ -9179,7 +9203,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     private var effectiveWidth: CGFloat {
         AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth)
     }
-    @State private var searchRevealed = false
+    @State private var searchRevealed = true
     @FocusState private var searchFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -9199,16 +9223,38 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             // not even pull-down (Jack 2026-12-25
             // 15:43 HST) — the pull-down reveal is
             // album/playlist only.
+            // Motion album/playlist: the pull-down
+            // capsule OVERLAYS the hero top, never
+            // inserts into the layout. Inserting it
+            // pushed the whole hero (dynamic cover,
+            // title, buttons) down 52pt the moment a
+            // pull revealed it and back up when it
+            // hid on scroll — the cover visibly
+            // shifted/rescaled while sliding (Jack
+            // 2026-12-25 17:39 HST video). Plain
+            // pages keep Coda's in-flow capsule.
             if let filter, motionQuery?.kind != .artist,
-                motionQuery == nil || artwork != nil
-                || searchRevealed || searchFocused
-                || !filter.wrappedValue.isEmpty {
+                motionQuery == nil || artwork != nil {
                 searchBar(filter)
                     .disabled(searchDisabled)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
             hero
+                .overlay(alignment: .top) {
+                    // Always visible, restored (Jack
+                    // 2026-12-25 17:41 HST): overlaying
+                    // the hero top so showing it never
+                    // shifts the cover.
+                    if let filter, artwork == nil,
+                        motionQuery?.kind == .album
+                            || motionQuery?.kind == .playlist {
+                        searchBar(filter)
+                            .disabled(searchDisabled)
+                            .padding(.horizontal, 20)
+                            .padding(.top, AlohaDetailPageWidth.topInset() + 8)
+                    }
+                }
         }
         .modifier(AlohaPullDownSearchReveal(
             revealed: $searchRevealed,
@@ -10145,14 +10191,27 @@ private struct AlohaPluginSongListPage: View {
             // Artist page: no search bar at the top,
             // not even pull-down (Jack 2026-12-25
             // 15:43 HST).
-            if artist == nil, (motionQuery == nil || searchRevealed
-                || searchFocused || !filter.isEmpty) {
+            if artist == nil, motionQuery == nil {
                 searchBar
                     .disabled(isLoading)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
             hero
+                .overlay(alignment: .top) {
+                    // Album/playlist: always visible,
+                    // restored (Jack 2026-12-25
+                    // 17:41 HST), overlaying the hero
+                    // top like the host header so it
+                    // never shifts the cover; artist
+                    // page has no search bar.
+                    if artist == nil, motionQuery != nil {
+                        searchBar
+                            .disabled(isLoading)
+                            .padding(.horizontal, 20)
+                            .padding(.top, AlohaDetailPageWidth.topInset() + 8)
+                    }
+                }
         }
         .modifier(AlohaPullDownSearchReveal(
             revealed: $searchRevealed,
@@ -10337,7 +10396,7 @@ private struct AlohaPluginSongListPage: View {
     /// Page width for the hero artwork (PlaylistDetailHero
     /// measures its own width, :359-367).
     @State private var pageWidth: CGFloat = 393
-    @State private var searchRevealed = false
+    @State private var searchRevealed = true
 
     private var artworkPlaceholder: some View {
         ZStack {
