@@ -865,8 +865,8 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // then, still whole); landscape band side =
         // min(layoutWidth*0.42, 300). No pull scale
         // exists any more — sliding/pulling only
-        // rides the scroll (search reveal / pull-exit
-        // in the header are unchanged).
+        // rides the scroll (the album/playlist search
+        // drawer is the scroll position itself).
         // Portrait compact (Duo outer / straight
         // iPhone): the side IS the safe-area layout
         // width, no 54%-of-height cap. The cap made
@@ -957,9 +957,12 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // height shrinks by the same amount, so
         // the content below follows and no empty
         // strip is left at the top or under the
-        // hero. The pull-down reveal gap shows the
-        // mirrored extension / page background, no
-        // hand-drawn cover backing.
+        // hero. On album/playlist the search row
+        // sits above the hero in the content and
+        // this pull-up runs the artwork behind it,
+        // so the revealed capsule sits over the
+        // cover top (Jack 2026-12-25 20:30 HST
+        // video), no hand-drawn cover backing.
         .padding(.top, verticalSizeClass == .compact
                  ? 0 : -stableTopInset)
         // No heroHeight animation: the height is
@@ -982,8 +985,8 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         .onDisappear { onScreen = false }
         // No pull tracking here at all: sliding /
         // pulling never scales the cover (Jack
-        // 2026-12-25 17:33 HST). Search reveal and
-        // pull-exit live in the header modifier.
+        // 2026-12-25 17:33 HST). The search drawer
+        // is the page's initial scroll offset.
         // Reading scenePhase here makes a foreground
         // return re-run body, so the width clamp above
         // re-reads the window/safe area even when the

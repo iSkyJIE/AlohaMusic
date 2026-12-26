@@ -9080,62 +9080,50 @@ enum AlohaDetailPageWidth {
     static func clamped(_ width: CGFloat) -> CGFloat {
         min(max(width, 1), safeWidth(fallback: width))
     }
+}
 
-    /// Window top safe-area inset, same foreground-
-    /// active window rule as safeWidth. The detail
-    /// hero now sits at the window top (no empty
-    /// strip above the cover, Jack 2026-12-25
-    /// 17:40 HST), so the pull-down search capsule
-    /// overlaying its top must clear the status
-    /// area itself.
-    static func topInset() -> CGFloat {
-        let scenes = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-        let active = scenes.filter { $0.activationState == .foregroundActive }
-        let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
-        return windows.max(by: { $0.bounds.width < $1.bounds.width })?
-            .safeAreaInsets.top ?? 0
+/// Apple Music album/playlist search drawer (Jack
+/// 2026-12-25 20:30 HST video): the search row
+/// sits IN the scroll content above the hero, and
+/// the page opens already scrolled past it — the
+/// dynamic cover's top is shifted up hiding the
+/// search bar. Pulling the page down moves the
+/// whole content (cover included) down with the
+/// finger and the search bar appears above the
+/// cover; it rests there, and scrolling back up
+/// carries it off the top again. The batchGK form
+/// (threshold-triggered overlay fading in over a
+/// stationary cover) was wrong: in the video the
+/// cover itself moves. No pull-down exit either:
+/// sliding must never return from the page (Jack
+/// 2026-12-25 18:43 HST).
+struct AlohaDetailSearchDrawer: ViewModifier {
+    var enabled: Bool
+    /// Search row height in the content: 8 top
+    /// padding + the 44 capsule (PlaylistDetailHero
+    /// .swift:44-62, :208-239). The initial scroll
+    /// offset is exactly this, so entry hides the
+    /// row and nothing else.
+    static let rowHeight: CGFloat = 52
+    @State private var position = ScrollPosition(
+        point: CGPoint(x: 0, y: AlohaDetailSearchDrawer.rowHeight))
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.scrollPosition($position)
+        } else {
+            content
+        }
     }
 }
 
-/// Apple Music album/playlist search (Jack
-/// 2026-12-25 18:48 HST): hidden on entry, pulling
-/// the page down reveals it over the cover, and
-/// scrolling back up hides it again while it is
-/// empty and unfocused. This restores the earlier
-/// show/hide effect Jack confirmed was right, at
-/// the current overlay position he confirmed is
-/// right. It deliberately has no pull-down exit:
-/// sliding must never return from the page (Jack
-/// 2026-12-25 18:43 HST).
-struct AlohaPullDownSearchReveal: ViewModifier {
-    @Binding var revealed: Bool
-    var keepVisible: Bool
-    var enabled = true
-    @State private var restingTop: CGFloat?
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { geometry in
-                geometry.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
-            } action: { top in
-                guard enabled else { return }
-                guard let restingTop else {
-                    self.restingTop = top
-                    return
-                }
-                if top > restingTop + 28 {
-                    if !revealed {
-                        withAnimation(.easeOut(duration: 0.25)) {
-                            revealed = true
-                        }
-                    }
-                } else if top < restingTop - 12, revealed, !keepVisible {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        revealed = false
-                    }
-                }
-            }
+extension View {
+    /// Initial-offset search drawer for the motion
+    /// album/playlist detail pages; see
+    /// AlohaDetailSearchDrawer. Artist and plain
+    /// lists pass false (no drawer, no offset).
+    func alohaDetailSearchDrawer(enabled: Bool) -> some View {
+        modifier(AlohaDetailSearchDrawer(enabled: enabled))
     }
 }
 
@@ -9228,71 +9216,40 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     private var effectiveWidth: CGFloat {
         AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth)
     }
-    @State private var searchRevealed = false
     @FocusState private var searchFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: 0) {
-            // Fullscreen album/playlist: Apple Music's
-            // pull-down search, hidden on entry
-            // (Jack 2026-12-25: 第一次进去是不显示搜索条，
-            // 下拉才显示搜索条，这是苹果的效果) — see
-            // Pages without the
-            // fullscreen artwork keep Coda's always-visible
-            // capsule above the hero
-            // (PlaylistDetailHero.swift:47-65: inset 20, top
-            // small=8).
+            // Search capsule in the scroll content
+            // above the hero (PlaylistDetailHero
+            // .swift:47-65: inset 20, top small=8).
+            // Motion album/playlist: this row is the
+            // Apple Music drawer — the page opens
+            // scrolled past it, cover top shifted up
+            // hiding it, and pulling down moves the
+            // whole content down to reveal it above
+            // the cover (Jack 2026-12-25 20:30 HST
+            // video; AlohaDetailSearchDrawer on the
+            // page's ScrollView carries the initial
+            // offset). The hero artwork still pulls
+            // up behind the row, so the revealed
+            // capsule sits over the cover's top like
+            // the video, never over a blank strip.
+            // Pages without the fullscreen artwork
+            // keep the same row always visible.
             // Artist page: no search bar at the top,
             // not even pull-down (Jack 2026-12-25
-            // 15:43 HST) — the pull-down reveal is
-            // album/playlist only.
-            // Motion album/playlist: the pull-down
-            // capsule OVERLAYS the hero top, never
-            // inserts into the layout. Inserting it
-            // pushed the whole hero (dynamic cover,
-            // title, buttons) down 52pt the moment a
-            // pull revealed it and back up when it
-            // hid on scroll — the cover visibly
-            // shifted/rescaled while sliding (Jack
-            // 2026-12-25 17:39 HST video). Plain
-            // pages keep Coda's in-flow capsule.
-            if let filter, motionQuery?.kind != .artist,
-                motionQuery == nil || artwork != nil {
+            // 15:43 HST).
+            if let filter, motionQuery?.kind != .artist {
                 searchBar(filter)
                     .disabled(searchDisabled)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
             hero
-                .overlay(alignment: .top) {
-                    // Hidden on entry, pull-down reveals
-                    // it (Jack 2026-12-25 18:48 HST),
-                    // overlaying the hero top at the
-                    // current position so showing or
-                    // hiding it never shifts the cover.
-                    if let filter, artwork == nil,
-                        motionQuery?.kind == .album
-                            || motionQuery?.kind == .playlist,
-                        searchRevealed || searchFocused
-                            || !filter.wrappedValue.isEmpty {
-                        searchBar(filter)
-                            .disabled(searchDisabled)
-                            .padding(.horizontal, 20)
-                            .padding(.top, AlohaDetailPageWidth.topInset() + 8)
-                            .transition(.opacity
-                                .combined(with: .move(edge: .top)))
-                    }
-                }
         }
-        .modifier(AlohaPullDownSearchReveal(
-            revealed: $searchRevealed,
-            keepVisible: searchFocused
-                || !(filter?.wrappedValue.isEmpty ?? true),
-            enabled: artwork == nil
-                && (motionQuery?.kind == .album
-                    || motionQuery?.kind == .playlist)))
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             if pageWidth == nil { measuredWidth = $0 }
@@ -9836,6 +9793,12 @@ private struct AlohaPluginSongListPage: View {
                    alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // Album/playlist search drawer: open scrolled
+        // past the search row, pull down to reveal
+        // (Jack 2026-12-25 20:30 HST video). Artist
+        // and plain lists open at the top.
+        .alohaDetailSearchDrawer(
+            enabled: album != nil || playlist != nil)
         .scrollClipDisabled()
         // Column width from the window's bounds minus
         // its horizontal safe-area insets, never the
@@ -10203,49 +10166,27 @@ private struct AlohaPluginSongListPage: View {
     /// below. The hero artwork is Apple Music's motion
     /// artwork, extracted Coda's way (Jack 2026-12-25).
     private var header: some View {
-        // Fullscreen album/playlist: Apple Music's
-        // pull-down search, hidden on entry
-        // (Jack 2026-12-25: 第一次进去是不显示搜索条，
-        // 下拉才显示搜索条，这是苹果的效果) — see
-        // No fullscreen artwork
-        // (plain lists) keeps Coda's always-visible capsule
-        // above the hero (PlaylistDetailHero.swift:47-65);
-        // the artist page has no in-page search.
+        // Search capsule in the scroll content above
+        // the hero (PlaylistDetailHero.swift:47-65).
+        // Album/playlist: the Apple Music drawer —
+        // page opens scrolled past the row, cover
+        // top shifted up hiding it, pulling down
+        // moves the whole content down to reveal it
+        // above the cover (Jack 2026-12-25 20:30 HST
+        // video; AlohaDetailSearchDrawer on the
+        // page's ScrollView). Plain lists keep the
+        // row always visible; the artist page has
+        // no search bar at the top, not even
+        // pull-down (Jack 2026-12-25 15:43 HST).
         VStack(spacing: 0) {
-            // Artist page: no search bar at the top,
-            // not even pull-down (Jack 2026-12-25
-            // 15:43 HST).
-            if artist == nil, motionQuery == nil {
+            if artist == nil {
                 searchBar
                     .disabled(isLoading)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
             hero
-                .overlay(alignment: .top) {
-                    // Album/playlist: hidden on entry,
-                    // pull-down reveals it (Jack
-                    // 2026-12-25 18:48 HST), overlaying
-                    // the hero top at the current
-                    // position like the host header so
-                    // it never shifts the cover; artist
-                    // page has no search bar.
-                    if artist == nil, motionQuery != nil,
-                        searchRevealed || searchFocused
-                            || !filter.isEmpty {
-                        searchBar
-                            .disabled(isLoading)
-                            .padding(.horizontal, 20)
-                            .padding(.top, AlohaDetailPageWidth.topInset() + 8)
-                            .transition(.opacity
-                                .combined(with: .move(edge: .top)))
-                    }
-                }
         }
-        .modifier(AlohaPullDownSearchReveal(
-            revealed: $searchRevealed,
-            keepVisible: searchFocused || !filter.isEmpty,
-            enabled: album != nil || playlist != nil))
     }
 
     /// PlaylistSearchBar (:208-239): magnifier title3
@@ -10419,7 +10360,6 @@ private struct AlohaPluginSongListPage: View {
     /// Page width for the hero artwork (PlaylistDetailHero
     /// measures its own width, :359-367).
     @State private var pageWidth: CGFloat = 393
-    @State private var searchRevealed = false
 
     private var artworkPlaceholder: some View {
         ZStack {
