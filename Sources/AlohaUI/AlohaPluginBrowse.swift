@@ -9276,14 +9276,18 @@ struct AlohaDetailSearchDrawer: ViewModifier {
 private struct AlohaDetailSearchDrawer18: ViewModifier {
     @State private var position = ScrollPosition(
         point: CGPoint(x: 0, y: AlohaDetailSearchDrawer.rowHeight))
-    /// The entry offset has actually landed (the
-    /// scroll view reported resting at/past the
-    /// search row); after that the drawer never
-    /// touches the position again.
-    @State private var settled = false
     /// The user has taken the scroll view by hand;
     /// the entry offset must never yank it back.
     @State private var userInteracted = false
+    /// Latest entry geometry, for the entry task
+    /// below; nil until the scroll view reports.
+    @State private var metrics: EntryMetrics?
+    /// When the entry task started; a touch phase
+    /// inside the push transition is the tap that
+    /// opened the page, not a hand on this scroll
+    /// view, so it must not cancel the entry
+    /// offset.
+    @State private var entryStart: Date?
 
     /// Entry geometry: distance scrolled from the
     /// top, and how far the content can scroll at
@@ -9299,7 +9303,57 @@ private struct AlohaDetailSearchDrawer18: ViewModifier {
         content
             .scrollPosition($position)
             .onScrollPhaseChange { _, phase in
-                if phase == .interacting { userInteracted = true }
+                guard phase == .interacting else { return }
+                if let entryStart,
+                   Date().timeIntervalSince(entryStart) < 0.6,
+                   (metrics?.offset ?? 0)
+                       < AlohaDetailSearchDrawer.rowHeight - 0.5 {
+                    return
+                }
+                userInteracted = true
+            }
+            // The initial point alone does not hold:
+            // SwiftUI does not keep a point position
+            // when the content size changes (Apple
+            // ScrollPosition docs), and entry is
+            // nothing but size changes — tracks
+            // landing, the hero aspect resolving,
+            // the column width settling — so the
+            // page opened at the top with the search
+            // bar showing (Jack 2026-12-25 22:16
+            // HST, playlist entry). The geometry
+            // action below cannot be the only
+            // re-apply path either: it fires on
+            // change, and a page whose first layout
+            // is already final may never change.
+            // So for a short entry window, actively
+            // re-apply the hide offset until it is
+            // observed landed; a hand on the scroll
+            // view ends it at once and forever —
+            // pulling down then reveals the row and
+            // scrolling up hides it, as the video
+            // shows, with no drawer code in the way.
+            .task {
+                entryStart = Date()
+                for _ in 0..<60 {
+                    if userInteracted || Task.isCancelled { return }
+                    if let metrics {
+                        if metrics.offset
+                            >= AlohaDetailSearchDrawer.rowHeight - 0.5 {
+                            // Landed; keep watching the
+                            // window in case a late size
+                            // change drops it back.
+                        } else if metrics.maximum
+                            >= AlohaDetailSearchDrawer.rowHeight {
+                            position.scrollTo(
+                                y: AlohaDetailSearchDrawer.rowHeight)
+                        }
+                    } else {
+                        position.scrollTo(
+                            y: AlohaDetailSearchDrawer.rowHeight)
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
             }
             // Album pages open on short content: the
             // host/Apple album header alone (tracks
@@ -9311,16 +9365,15 @@ private struct AlohaDetailSearchDrawer18: ViewModifier {
             // tracks land — the search bar then sits
             // visible on entry and the drawer never
             // happens (Jack 2026-12-25: 专辑页搜索条
-            // 也不对; a long playlist is tall enough
-            // at first layout, so its offset held).
-            // Re-apply the entry offset the moment
-            // the content can actually scroll that
-            // far, but only until it lands once and
-            // only if the user has not scrolled by
-            // hand — after that, pulling down reveals
-            // the row and scrolling up hides it, as
-            // the video shows, with no drawer code
-            // in the way.
+            // 也不对). Record the geometry for the
+            // entry task, and re-apply at once when
+            // the content grows tall enough, but
+            // only from the clamped rest position
+            // and only if the user has not scrolled
+            // by hand. No settled latch: a transient
+            // offset past the row during the push
+            // used to latch it and the real entry
+            // offset was never applied.
             .onScrollGeometryChange(for: EntryMetrics.self) { geometry in
                 EntryMetrics(
                     offset: geometry.contentOffset.y
@@ -9329,22 +9382,23 @@ private struct AlohaDetailSearchDrawer18: ViewModifier {
                         + geometry.contentInsets.top
                         + geometry.contentInsets.bottom
                         - geometry.containerSize.height))
-            } action: { _, metrics in
-                guard !settled, !userInteracted else { return }
-                if metrics.offset
-                    >= AlohaDetailSearchDrawer.rowHeight - 0.5 {
-                    settled = true
-                } else if metrics.maximum
-                    >= AlohaDetailSearchDrawer.rowHeight,
-                    // Only from the clamped rest position
-                    // (the top, or the bottom of content
-                    // too short for the offset) — never
-                    // against a pull already under way.
-                    metrics.offset <= 0.5
-                        || metrics.offset >= metrics.maximum - 0.5 {
-                    position.scrollTo(
-                        y: AlohaDetailSearchDrawer.rowHeight)
-                }
+            } action: { _, newMetrics in
+                metrics = newMetrics
+                guard !userInteracted,
+                      newMetrics.offset
+                          < AlohaDetailSearchDrawer.rowHeight - 0.5,
+                      newMetrics.maximum
+                          >= AlohaDetailSearchDrawer.rowHeight,
+                      // Only from the clamped rest position
+                      // (the top, or the bottom of content
+                      // too short for the offset) — never
+                      // against a pull already under way.
+                      newMetrics.offset <= 0.5
+                          || newMetrics.offset
+                              >= newMetrics.maximum - 0.5
+                else { return }
+                position.scrollTo(
+                    y: AlohaDetailSearchDrawer.rowHeight)
             }
     }
 }
