@@ -301,13 +301,6 @@ struct CodaPlayerSkinView: View {
     /// unchanged: heavyReady starts true, first frame full.
     @State private var heavyReady: Bool
     @State private var heavyGeneration = 0
-    /// A loading open mounts only the static shell until
-    /// the first settle (ninth instant crash, 2026-12-25;
-    /// see `PlayerViewModel.openedWhileLoading`). Once
-    /// the full skin has mounted, a later track switch
-    /// re-gating the heavy mounts never drops back to
-    /// the shell.
-    @State private var loadingShellDone = false
     @State private var controlsCollapsed = false
     /// Lyrics entrance state machine (NowPlayingView.swift:63-65,
     /// :507-555): the panel scales/fades in only once presented.
@@ -362,16 +355,18 @@ struct CodaPlayerSkinView: View {
     private var controlsInteractionActive: Bool { controlsInteractionCount > 0 }
 
     var body: some View {
-        Group {
-            if player.openedWhileLoading && !heavyReady && !loadingShellDone {
-                loadingShell
-            } else {
-                fullBody
-            }
-        }
-        // The settle gate lives on the wrapper, not the
-        // full body, so it runs while only the shell is
-        // mounted. Buffering has no observable flip
+        // Coda mounts the full skin on the first frame
+        // (NowPlayingView.swift:85-102); a loading open
+        // does the same. The invented static shell that
+        // briefly replaced it (batchGO) showed a
+        // translucent invented layout over the page
+        // beneath (Jack 2026-12-25 screenshot) — removed.
+        // Crash isolation kept: plain presentation with
+        // no zoom while loading (see
+        // `PlayerViewModel.openedWhileLoading`) plus the
+        // heavy-mount gate below.
+        fullBody
+        // Buffering has no observable flip
         // (timeControlStatus is not published), so poll
         // the full loadInFlight definition; then hold
         // 0.9s past settle so the presentation and the
@@ -402,95 +397,7 @@ struct CodaPlayerSkinView: View {
             }
         }
         .onChange(of: heavyReady) { _, ready in
-            if ready { loadingShellDone = true }
             MusicSoundController.shared.setFluidSpectrumWanted(ready && !reduceMotion)
-        }
-    }
-
-    /// Static shell for a loading open: cover, title,
-    /// transport — nothing else mounts. No lyrics
-    /// column, no volume bridge, no route picker, no
-    /// artwork task, no fluid, no motion cover; those
-    /// are the full skin's first-frame mounts, and the
-    /// ninth instant crash lands in that first frame
-    /// (2026-12-25). The shell is tappable at once and
-    /// the full skin replaces it once the load settles.
-    /// Dismissal is the indicator tap (the plain cover
-    /// has no zoom drag); the full skin keeps that tap
-    /// for this open session (`handleTapDismisses`).
-    private var loadingShell: some View {
-        ZStack {
-            LinearGradient(colors: [.black, .black.opacity(0.85)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-            VStack(spacing: 24) {
-                Group {
-                    if let cover = player.currentCoverURL {
-                        CachedCoverImage(url: cover) {
-                            $0.resizable().scaledToFill()
-                        } placeholder: {
-                            Color.white.opacity(0.14)
-                        }
-                    } else {
-                        Color.white.opacity(0.14)
-                    }
-                }
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 12,
-                                            style: .continuous))
-                VStack(spacing: 6) {
-                    Text(player.currentTrack?.title ?? "")
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(1)
-                    Text(player.currentTrack?.displayArtist ?? "")
-                        .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
-                        .lineLimit(1)
-                }
-                HStack(spacing: 44) {
-                    Button { player.previousTrack() } label: {
-                        Image(systemName: "backward.fill")
-                            .font(.title)
-                    }
-                    if player.isResolving && !player.isPlaying {
-                        AlohaLoadingMark(size: 34, color: .white)
-                            .frame(width: 44, height: 44)
-                    } else {
-                        Button { player.togglePlayPause() } label: {
-                            Image(systemName: player.isPlaying
-                                  ? "pause.fill" : "play.fill")
-                                .font(.largeTitle)
-                                .frame(width: 44, height: 44)
-                        }
-                    }
-                    Button { player.nextTrack() } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.title)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 32)
-            .frame(maxWidth: 460)
-        }
-        .foregroundStyle(.white)
-        .tint(.white)
-        .environment(\.colorScheme, .dark)
-        .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil : .dark)
-        .presentationDragIndicator(.hidden)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) {
-            Capsule()
-                .fill(.white.opacity(0.52))
-                .frame(width: 60, height: 5)
-                .padding(.top, 8)
-                .frame(width: 180, height: 44, alignment: .top)
-                .contentShape(Rectangle())
-                .onTapGesture { player.closeNowPlaying() }
-                .accessibilityLabel(L.string("coda.player.dismissIndicator"))
-                .accessibilityAction(named: Text(L.string("coda.player.closePlayer"))) {
-                    player.closeNowPlaying()
-                }
         }
     }
 

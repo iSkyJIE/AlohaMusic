@@ -9276,9 +9276,76 @@ struct AlohaDetailSearchDrawer: ViewModifier {
 private struct AlohaDetailSearchDrawer18: ViewModifier {
     @State private var position = ScrollPosition(
         point: CGPoint(x: 0, y: AlohaDetailSearchDrawer.rowHeight))
+    /// The entry offset has actually landed (the
+    /// scroll view reported resting at/past the
+    /// search row); after that the drawer never
+    /// touches the position again.
+    @State private var settled = false
+    /// The user has taken the scroll view by hand;
+    /// the entry offset must never yank it back.
+    @State private var userInteracted = false
+
+    /// Entry geometry: distance scrolled from the
+    /// top, and how far the content can scroll at
+    /// all right now (GlassKit.swift ScrollStrip
+    /// metrics shape: contentOffset + contentInsets,
+    /// contentSize + insets - containerSize).
+    private struct EntryMetrics: Equatable {
+        var offset: CGFloat
+        var maximum: CGFloat
+    }
 
     func body(content: Content) -> some View {
-        content.scrollPosition($position)
+        content
+            .scrollPosition($position)
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { userInteracted = true }
+            }
+            // Album pages open on short content: the
+            // host/Apple album header alone (tracks
+            // still loading, Apple shows no action
+            // row) and a short album's track list can
+            // be shorter than the viewport + the row,
+            // so the initial point above is clamped
+            // back to the top and lost before the
+            // tracks land — the search bar then sits
+            // visible on entry and the drawer never
+            // happens (Jack 2026-12-25: 专辑页搜索条
+            // 也不对; a long playlist is tall enough
+            // at first layout, so its offset held).
+            // Re-apply the entry offset the moment
+            // the content can actually scroll that
+            // far, but only until it lands once and
+            // only if the user has not scrolled by
+            // hand — after that, pulling down reveals
+            // the row and scrolling up hides it, as
+            // the video shows, with no drawer code
+            // in the way.
+            .onScrollGeometryChange(for: EntryMetrics.self) { geometry in
+                EntryMetrics(
+                    offset: geometry.contentOffset.y
+                        + geometry.contentInsets.top,
+                    maximum: max(0, geometry.contentSize.height
+                        + geometry.contentInsets.top
+                        + geometry.contentInsets.bottom
+                        - geometry.containerSize.height))
+            } action: { _, metrics in
+                guard !settled, !userInteracted else { return }
+                if metrics.offset
+                    >= AlohaDetailSearchDrawer.rowHeight - 0.5 {
+                    settled = true
+                } else if metrics.maximum
+                    >= AlohaDetailSearchDrawer.rowHeight,
+                    // Only from the clamped rest position
+                    // (the top, or the bottom of content
+                    // too short for the offset) — never
+                    // against a pull already under way.
+                    metrics.offset <= 0.5
+                        || metrics.offset >= metrics.maximum - 0.5 {
+                    position.scrollTo(
+                        y: AlohaDetailSearchDrawer.rowHeight)
+                }
+            }
     }
 }
 
@@ -9412,6 +9479,16 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                     .disabled(searchDisabled)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
+                    // Above the hero: the hero's frozen
+                    // top-inset pull-up (AlohaMotionCover
+                    // .swift stableTopInset) runs the
+                    // artwork up behind this row, and as
+                    // the later VStack sibling it drew
+                    // OVER the revealed capsule, covering
+                    // it (Jack 2026-12-25: 专辑页搜索条
+                    // 也不对). The capsule sits over the
+                    // cover top, as the video shows.
+                    .zIndex(1)
             }
             hero
         }
@@ -10349,6 +10426,13 @@ private struct AlohaPluginSongListPage: View {
                     .disabled(isLoading)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
+                    // Above the hero artwork, which the
+                    // frozen top-inset pull-up runs up
+                    // behind this row; as the later
+                    // VStack sibling it drew over the
+                    // revealed capsule (see
+                    // AlohaCodaCollectionHeader).
+                    .zIndex(1)
             }
             hero
         }
