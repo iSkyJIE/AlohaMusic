@@ -26,6 +26,7 @@ struct AppleMusicAlbumView: View {
     /// Measured scroll viewport width; content column
     /// pinned to it (see body).
     @State private var pageWidth: CGFloat = 393
+    @Environment(\.scenePhase) private var scenePhase
     /// 沉浸: Coda album interface (Jack 2026-12-16);
     /// 经典 keeps Yingxia's album page. Metadata only:
     /// the action row shows for the … menu's 查看歌手
@@ -295,24 +296,28 @@ struct AppleMusicAlbumView: View {
         // 2026-12-25 artist page). The hero cover bleeds
         // to the window edges by offset only, never by
         // layout width.
-        .frame(width: min(pageWidth, 1240))
+        .frame(width: min(AlohaDetailPageWidth.clamped(pageWidth), 1240))
         .frame(maxWidth: .infinity,
                alignment: pageWidth > 1240 ? .center : .leading)
         }
         .scrollClipDisabled()
-        // size.width IS the safe-area viewport width:
-        // the ScrollView frame already excludes the Duo
-        // rail. Subtracting safeAreaInsets again
-        // double-counted the rail, shrinking the whole
-        // album/playlist/artist column by one rail
-        // width and centring it with an empty strip on
-        // the left (Jack 2026-12-25: 专辑页，歌单页，
-        // 内容全缩了; row artwork sat ~52pt from the
-        // edge instead of 20, durations ended a rail
-        // width short of the rail).
+        // Column width from the window's bounds minus
+        // its horizontal safe-area insets, never the
+        // ScrollView geometry size (full window width
+        // under the Duo rail — see AlohaDetailPageWidth).
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.width
-        } action: { pageWidth = max(1, $0) }
+            AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
+        } action: { pageWidth = $0 }
+        // Foreground return: re-read the width once the
+        // scene is active again (insets restored), since
+        // the ScrollView size alone may not change and
+        // no geometry change would fire to correct a
+        // transient snapshot width (Jack 2026-12-25).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+            }
+        }
         // The theme canvas (1.0.35, Yingxia `screenBackdrop`):
         // the ScrollView sits on it directly — no List, so no
         // opaque section cards and no separators to clear.

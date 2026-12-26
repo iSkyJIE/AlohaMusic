@@ -71,6 +71,7 @@ struct MusicArtistView: View {
     /// past this width to the window edges by offset
     /// only, never by layout width.
     @State private var pageWidth: CGFloat = 393
+    @Environment(\.scenePhase) private var scenePhase
 
     init(name: String, artist: MusicArtist? = nil, viewModel: AlohaViewModel) {
         self.name = name
@@ -177,7 +178,8 @@ struct MusicArtistView: View {
                 .padding(.bottom, 8)
                 codaContent
             }
-            .frame(width: pageWidth, alignment: .leading)
+            .frame(width: AlohaDetailPageWidth.clamped(pageWidth),
+                   alignment: .leading)
             // Leading-aligned wrapper: the column is
             // exactly the safe-area viewport wide and
             // starts at its leading edge (Jack
@@ -186,19 +188,23 @@ struct MusicArtistView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollClipDisabled()
-        // size.width IS the safe-area viewport width:
-        // the ScrollView frame already excludes the Duo
-        // rail. Subtracting safeAreaInsets again
-        // double-counted the rail, shrinking the whole
-        // album/playlist/artist column by one rail
-        // width and centring it with an empty strip on
-        // the left (Jack 2026-12-25: 专辑页，歌单页，
-        // 内容全缩了; row artwork sat ~52pt from the
-        // edge instead of 20, durations ended a rail
-        // width short of the rail).
+        // Column width from the window's bounds minus
+        // its horizontal safe-area insets, never the
+        // ScrollView geometry size (full window width
+        // under the Duo rail — see AlohaDetailPageWidth).
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.width
-        } action: { pageWidth = max(1, $0) }
+            AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
+        } action: { pageWidth = $0 }
+        // Foreground return: re-read the width once the
+        // scene is active again (insets restored), since
+        // the ScrollView size alone may not change and
+        // no geometry change would fire to correct a
+        // transient snapshot width (Jack 2026-12-25).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+            }
+        }
         .refreshable {
             loaded = false
             loadFailed = false

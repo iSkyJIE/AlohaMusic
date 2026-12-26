@@ -8980,38 +8980,94 @@ struct AlohaPluginArtistSectionPage: View {
 /// The plugin detail page keeps its own copy of the same
 /// elements; this is the host pages' one.
 
-/// Apple Music detail-page search (Jack 2026-12-25, video):
-/// no search field on entry; pulling the page down reveals
-/// it at the top, over the cover. That is the system
-/// navigation-bar drawer in its automatic display mode —
-/// the same drawer this app already uses with
-/// `displayMode: .always` where the field must stay put
-/// (AlohaHomeView, AlohaDrivePages: "on a pushed page iOS
-/// otherwise tucks the field away until the list is pulled
-/// down"). Automatic is that tucked-away form, so the
-/// fullscreen album/playlist pages take it instead of an
-/// always-visible capsule overlaid on the cover. The
-/// system owns reveal/hide, the clear button and the
-/// cancel affordance while typing; the page keeps filtering
-/// live from the same binding.
-struct AlohaDetailSearchDrawer: ViewModifier {
-    /// Nil (or `enabled` false) leaves the page without a
-    /// drawer: plain lists keep their visible capsule, the
-    /// artist page has no in-page search at all.
-    var text: Binding<String>?
-    var prompt: String
-    var enabled = true
+/// Detail page content-column width: the window width
+/// minus the window's own horizontal safe-area insets
+/// (the Duo auxiliary rail on one side). Never derived
+/// from the ScrollView's geometry size: on Duo that size
+/// is the full window width (the scroll view extends
+/// under the rail), so taking it as the column width
+/// made the column a rail wider than the safe viewport
+/// and SwiftUI centred the overflow — row artwork
+/// clipped at the left edge, durations under the rail,
+/// and the hero cover, offset from the shifted column,
+/// stopping half a rail short of the right window edge
+/// with an empty strip beside it (Jack 2026-12-25
+/// screenshot, playlist page). Subtracting the
+/// ScrollView geometry's safeAreaInsets from its size
+/// was the opposite error on pages where the size
+/// already excluded the rail. The window's bounds and
+/// insets are unambiguous in both forms; geometry
+/// change is only the trigger to re-read them
+/// (rotation, fold, foreground return).
+enum AlohaDetailPageWidth {
+    static func safeWidth(fallback: CGFloat) -> CGFloat {
+        // Foreground-active scenes only when there are
+        // any: on the trip to the home screen the scene
+        // leaves the active state and its window's safe
+        // area can read as zero (snapshot layout), so a
+        // width read then is the full window, rail
+        // included. Stored in page state it stuck --
+        // the ScrollView size does not change when the
+        // insets come back, so no geometry change fired
+        // to correct it -- and the column came back a
+        // rail too wide, centred overflow, rows off
+        // both edges, hero artwork enlarged to the
+        // column (Jack 2026-12-25: 退桌面再进内容撑大、
+        // 封面没了只剩底色、行全错位).
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let active = scenes.filter { $0.activationState == .foregroundActive }
+        let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
+        guard let window = windows.max(by: { $0.bounds.width < $1.bounds.width })
+        else { return max(1, fallback) }
+        let insets = window.safeAreaInsets
+        return max(1, window.bounds.width - insets.left - insets.right)
+    }
 
-    @ViewBuilder
+    /// A stored page width, clamped synchronously to
+    /// the window's current safe width at render time:
+    /// even if the state holds a stale transient value,
+    /// the column and hero never lay out wider than
+    /// the safe viewport.
+    static func clamped(_ width: CGFloat) -> CGFloat {
+        min(max(width, 1), safeWidth(fallback: width))
+    }
+}
+
+/// Apple Music detail-page search (Jack 2026-12-25):
+/// no search field on entry; pulling the page down
+/// reveals it at the top, over the cover. The system
+/// navigation-bar drawer in its automatic display mode
+/// does not do this here: with an inline (empty) title
+/// it sits visible under the bar on entry and only
+/// collapses once the page scrolls (Jack 2026-12-25
+/// screenshot: search field showing on entry). So the
+/// reveal is the page's own: the header tracks its top
+/// edge in the scroll view, a pull past the resting
+/// position reveals Coda's search capsule
+/// (PlaylistDetailHero.swift:208-239) above the hero,
+/// and scrolling back up past the resting position
+/// hides it again while it is empty and unfocused.
+struct AlohaPullDownSearchReveal: ViewModifier {
+    @Binding var revealed: Bool
+    var keepVisible: Bool
+    @State private var restingTop: CGFloat?
+
     func body(content: Content) -> some View {
-        if enabled, let text {
-            content
-                .searchable(text: text,
-                            placement: .navigationBarDrawer(displayMode: .automatic),
-                            prompt: Text(prompt))
-        } else {
-            content
-        }
+        content
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                geometry.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
+            } action: { top in
+                guard let restingTop else {
+                    self.restingTop = top
+                    return
+                }
+                if top > restingTop + 28 {
+                    if !revealed { withAnimation(.easeOut(duration: 0.25)) { revealed = true } }
+                } else if top < restingTop - 12, revealed, !keepVisible {
+                    withAnimation(.easeOut(duration: 0.25)) { revealed = false }
+                }
+            }
     }
 }
 
@@ -9063,7 +9119,8 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     /// Album/playlist actions (Jack 2026-12-24): shuffle
     /// left of Play, favourite (star) right of Play, and
     /// the … menu leaves the row for the native auxiliary
-    /// navigation bar (secondaryAction toolbar). Artist,
+    /// navigation bar (visible toolbar item,
+    /// vertical-bar preferred on Duo). Artist,
     /// liked, recents, downloads, podcast and plain lists
     /// keep Coda's star / play / … row.
     var shuffleFavoriteActions = false
@@ -9100,22 +9157,27 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     var pageWidth: CGFloat? = nil
     @ViewBuilder var more: () -> More
     @State private var measuredWidth: CGFloat = 393
-    private var effectiveWidth: CGFloat { pageWidth ?? measuredWidth }
+    private var effectiveWidth: CGFloat {
+        AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth)
+    }
+    @State private var searchRevealed = false
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: 0) {
             // Fullscreen album/playlist: Apple Music's
-            // pull-down search drawer, hidden on entry
+            // pull-down search, hidden on entry
             // (Jack 2026-12-25: 第一次进去是不显示搜索条，
             // 下拉才显示搜索条，这是苹果的效果) — see
-            // AlohaDetailSearchDrawer. Pages without the
+            // AlohaPullDownSearchReveal. Pages without the
             // fullscreen artwork keep Coda's always-visible
             // capsule above the hero
             // (PlaylistDetailHero.swift:47-65: inset 20, top
             // small=8).
-            if let filter, motionQuery == nil || artwork != nil {
+            if let filter, motionQuery == nil || artwork != nil
+                || searchRevealed || searchFocused
+                || !filter.wrappedValue.isEmpty {
                 searchBar(filter)
                     .disabled(searchDisabled)
                     .padding(.horizontal, 20)
@@ -9123,48 +9185,51 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             }
             hero
         }
-        .modifier(AlohaDetailSearchDrawer(
-            text: filter,
-            prompt: L.string(searchPlaceholderKey),
-            enabled: motionQuery != nil && artwork == nil))
+        .modifier(AlohaPullDownSearchReveal(
+            revealed: $searchRevealed,
+            keepVisible: searchFocused
+                || !(filter?.wrappedValue.isEmpty ?? true)))
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             if pageWidth == nil { measuredWidth = $0 }
         }
         .toolbar {
             if shuffleFavoriteActions {
-                // secondaryAction is the Duo auxiliary
-                // rail slot (same slot as the landscape
-                // gear): primaryAction lands in the top
-                // navigation bar, on the cover left of
-                // the rail (Jack 2026-12-25 screenshot).
-                ToolbarItem(placement: .secondaryAction) {
-                    // Plain Menu + stock Label, no custom
-                    // style: SwiftUI then bridges the item
-                    // to a real UIBarButtonItem menu and
-                    // UIKit owns hit-testing over the
-                    // whole glass platter. The earlier
-                    // forms were hosted as custom bar
-                    // content -- .menuStyle(.button) /
-                    // .buttonStyle(.plain) needed 1/3/6
-                    // taps, and the UIKit-button
-                    // representable that replaced it was
-                    // completely dead (Jack 2026-12-25):
-                    // in custom content the platter is
-                    // decoration and only the glyph's own
-                    // bounds take touches.
-                    Menu {
-                        more()
-                    } label: {
-                        Label(L.string("coda.moreActions"),
-                              systemImage: "ellipsis")
-                            .labelStyle(.iconOnly)
+                // Visible primary action, vertical-bar
+                // preferred on Duo (iOS 27.1 axisBehavior):
+                // .secondaryAction lives in the system
+                // overflow menu by default, so a Menu there
+                // became an overflow submenu row -- the
+                // huge "more actions" pill needing a second
+                // tap to expand (Jack 2026-12-25). The
+                // label is Coda's icon-only form
+                // (PlaylistDetailView.swift:384-397:
+                // PlaylistMoreLabel, no title text, the
+                // words are only the accessibility label),
+                // so the menu opens straight on its items
+                // with no title row.
+                if #available(iOS 27.1, *) {
+                    ToolbarItem(placement: .primaryAction) {
+                        auxMoreMenu
                     }
-                    .tint(menuTint ?? accent)
-                    .accessibilityLabel(L.string("coda.moreActions"))
+                    .axisBehavior(.verticalPreferred)
+                } else {
+                    ToolbarItem(placement: .primaryAction) {
+                        auxMoreMenu
+                    }
                 }
             }
         }
+    }
+
+    private var auxMoreMenu: some View {
+        Menu {
+            more()
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .tint(menuTint ?? accent)
+        .accessibilityLabel(L.string("coda.moreActions"))
     }
 
     /// PlaylistSearchBar (PlaylistDetailHero.swift:208-239).
@@ -9534,6 +9599,7 @@ private struct AlohaPluginSongListPage: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     init(title: String, subtitle: String, coverURL: URL?,
          songs: [AlohaPluginSong], isLoading: Bool, error: String?,
@@ -9662,23 +9728,28 @@ private struct AlohaPluginSongListPage: View {
             // hero cover bleeds past this width to the
             // window edges by offset only, never by
             // layout width.
-            .frame(width: pageWidth, alignment: .leading)
+            .frame(width: AlohaDetailPageWidth.clamped(pageWidth),
+                   alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollClipDisabled()
-        // size.width IS the safe-area viewport width:
-        // the ScrollView frame already excludes the Duo
-        // rail. Subtracting safeAreaInsets again
-        // double-counted the rail, shrinking the whole
-        // album/playlist/artist column by one rail
-        // width and centring it with an empty strip on
-        // the left (Jack 2026-12-25: 专辑页，歌单页，
-        // 内容全缩了; row artwork sat ~52pt from the
-        // edge instead of 20, durations ended a rail
-        // width short of the rail).
+        // Column width from the window's bounds minus
+        // its horizontal safe-area insets, never the
+        // ScrollView geometry size (full window width
+        // under the Duo rail — see AlohaDetailPageWidth).
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.width
-        } action: { pageWidth = max(1, $0) }
+            AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
+        } action: { pageWidth = $0 }
+        // Foreground return: re-read the width once the
+        // scene is active again (insets restored), since
+        // the ScrollView size alone may not change and
+        // no geometry change would fire to correct a
+        // transient snapshot width (Jack 2026-12-25).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+            }
+        }
             }
         }
         .musicPickerBar(picker, tracks: songs.map(\.playlistTrack),
@@ -9743,32 +9814,28 @@ private struct AlohaPluginSongListPage: View {
             // plain lists keep it in the action row, and
             // the classic page keeps Yingxia's own buttons.
             if immersive, album != nil || playlist != nil {
-                // secondaryAction: the Duo auxiliary
-                // rail slot. primaryAction put the …
-                // in the top bar on the cover, left of
-                // the rail (Jack 2026-12-25 screenshot).
-                ToolbarItem(placement: .secondaryAction) {
-                    // Plain Menu + stock Label, no custom
-                    // style, so SwiftUI bridges it to a
-                    // real UIBarButtonItem menu with
-                    // full-platter hit-testing. The
-                    // custom-styled Menu needed 1/3/6
-                    // taps and the UIKit-button
-                    // representable was completely dead
-                    // (Jack 2026-12-25): hosted as custom
-                    // bar content, only the glyph bounds
-                    // took touches. Artist / plain lists
-                    // keep moreMenu in the action row,
-                    // classic keeps its own button.
-                    Menu {
-                        moreMenuItems
-                    } label: {
-                        Label(L.string("coda.moreActions"),
-                              systemImage: "ellipsis")
-                            .labelStyle(.iconOnly)
+                // Visible primary action, vertical-bar
+                // preferred on Duo (iOS 27.1 axisBehavior):
+                // .secondaryAction lives in the system
+                // overflow menu by default, so a Menu there
+                // became an overflow submenu row -- the
+                // huge "more actions" pill needing a second
+                // tap to expand (Jack 2026-12-25). Label is
+                // Coda's icon-only form
+                // (PlaylistDetailView.swift:384-397), words
+                // only as the accessibility label, so the
+                // menu opens straight on its items. Artist /
+                // plain lists keep moreMenu in the action
+                // row, classic keeps its own button.
+                if #available(iOS 27.1, *) {
+                    ToolbarItem(placement: .primaryAction) {
+                        auxMoreMenu
                     }
-                    .tint(highlight)
-                    .accessibilityLabel(L.string("coda.moreActions"))
+                    .axisBehavior(.verticalPreferred)
+                } else {
+                    ToolbarItem(placement: .primaryAction) {
+                        auxMoreMenu
+                    }
                 }
             }
         }
@@ -9952,23 +10019,27 @@ private struct AlohaPluginSongListPage: View {
             // immersive page above: maxWidth alone took
             // the window width on Duo and shifted the
             // column left (Jack 2026-12-25).
-            .frame(width: min(pageWidth, 1240))
+            .frame(width: min(AlohaDetailPageWidth.clamped(pageWidth), 1240))
             .frame(maxWidth: .infinity,
                    alignment: pageWidth > 1240 ? .center : .leading)
         }
-        // size.width IS the safe-area viewport width:
-        // the ScrollView frame already excludes the Duo
-        // rail. Subtracting safeAreaInsets again
-        // double-counted the rail, shrinking the whole
-        // album/playlist/artist column by one rail
-        // width and centring it with an empty strip on
-        // the left (Jack 2026-12-25: 专辑页，歌单页，
-        // 内容全缩了; row artwork sat ~52pt from the
-        // edge instead of 20, durations ended a rail
-        // width short of the rail).
+        // Column width from the window's bounds minus
+        // its horizontal safe-area insets, never the
+        // ScrollView geometry size (full window width
+        // under the Duo rail — see AlohaDetailPageWidth).
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.width
-        } action: { pageWidth = max(1, $0) }
+            AlohaDetailPageWidth.safeWidth(fallback: $0.size.width)
+        } action: { pageWidth = $0 }
+        // Foreground return: re-read the width once the
+        // scene is active again (insets restored), since
+        // the ScrollView size alone may not change and
+        // no geometry change would fire to correct a
+        // transient snapshot width (Jack 2026-12-25).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                pageWidth = AlohaDetailPageWidth.safeWidth(fallback: pageWidth)
+            }
+        }
         .refreshable { await reload?() }
     }
 
@@ -10029,15 +10100,16 @@ private struct AlohaPluginSongListPage: View {
     /// artwork, extracted Coda's way (Jack 2026-12-25).
     private var header: some View {
         // Fullscreen album/playlist: Apple Music's
-        // pull-down search drawer, hidden on entry
+        // pull-down search, hidden on entry
         // (Jack 2026-12-25: 第一次进去是不显示搜索条，
         // 下拉才显示搜索条，这是苹果的效果) — see
-        // AlohaDetailSearchDrawer. No fullscreen artwork
+        // AlohaPullDownSearchReveal. No fullscreen artwork
         // (plain lists) keeps Coda's always-visible capsule
         // above the hero (PlaylistDetailHero.swift:47-65);
         // the artist page has no in-page search.
         VStack(spacing: 0) {
-            if artist == nil, motionQuery == nil {
+            if artist == nil, motionQuery == nil || searchRevealed
+                || searchFocused || !filter.isEmpty {
                 searchBar
                     .disabled(isLoading)
                     .padding(.horizontal, 20)
@@ -10045,10 +10117,9 @@ private struct AlohaPluginSongListPage: View {
             }
             hero
         }
-        .modifier(AlohaDetailSearchDrawer(
-            text: $filter,
-            prompt: L.string(searchPlaceholderKey),
-            enabled: artist == nil && motionQuery != nil))
+        .modifier(AlohaPullDownSearchReveal(
+            revealed: $searchRevealed,
+            keepVisible: searchFocused || !filter.isEmpty))
     }
 
     /// PlaylistSearchBar (:208-239): magnifier title3
@@ -10112,10 +10183,11 @@ private struct AlohaPluginSongListPage: View {
     /// at top small=8, actions at top component=16; hero
     /// top section=20, bottom 0 in the header.
     private var hero: some View {
-        let size = min(pageWidth * 0.68, 300)
+        let size = min(AlohaDetailPageWidth.clamped(pageWidth) * 0.68, 300)
         return Group {
             if let motionQuery {
-                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: pageWidth) {
+                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL,
+                                             pageWidth: AlohaDetailPageWidth.clamped(pageWidth)) {
                 Text(AlohaContentText.display(title))
                     .font(.title2.bold())
                     .multilineTextAlignment(.center)
@@ -10221,6 +10293,7 @@ private struct AlohaPluginSongListPage: View {
     /// Page width for the hero artwork (PlaylistDetailHero
     /// measures its own width, :359-367).
     @State private var pageWidth: CGFloat = 393
+    @State private var searchRevealed = false
 
     private var artworkPlaceholder: some View {
         ZStack {
@@ -10568,6 +10641,16 @@ private struct AlohaPluginSongListPage: View {
                 }
             }
             downloadMenuItems
+    }
+
+    private var auxMoreMenu: some View {
+        Menu {
+            moreMenuItems
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .tint(highlight)
+        .accessibilityLabel(L.string("coda.moreActions"))
     }
 
     private var moreMenu: some View {

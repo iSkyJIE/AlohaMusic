@@ -675,6 +675,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     @State private var onScreen = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("aloha.motionCoverEnabled") private var motionEnabled = false
     @AppStorage("aloha.detailMotionCoversEnabled") private var detailEnabled = true
@@ -706,13 +707,29 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // (Jack 2026-12-25, second return worse).
         // Any window in any scene, not keyWindow (same
         // reason as the background bleed below).
-        let windowBounds = UIApplication.shared.connectedScenes
+        // Depend on the scene phase so a foreground
+        // return re-renders (and re-clamps below) even
+        // when nothing else changed.
+        _ = scenePhase
+        let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .map { $0.bounds }
-        let windowWidth = windowBounds.map { $0.width }.max() ?? pageWidth
-        let windowHeight = windowBounds.map { $0.height }.max() ?? windowWidth
-        let layoutWidth = min(max(pageWidth, 1), max(windowWidth, 1))
+        let active = scenes.filter { $0.activationState == .foregroundActive }
+        let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
+        let window = windows.max { $0.bounds.width < $1.bounds.width }
+        let windowWidth = window?.bounds.width ?? pageWidth
+        let windowHeight = window?.bounds.height ?? windowWidth
+        // Clamp to the SAFE width, not just the window:
+        // a stale pageWidth from the home-screen
+        // snapshot (rail insets momentarily zero) laid
+        // the hero out a rail too wide on return, the
+        // square artwork scaled to the column and only
+        // its top wash showed (Jack 2026-12-25:
+        // 退桌面再进封面没了只剩底色).
+        let safeWidth = window.map {
+            max($0.bounds.width - $0.safeAreaInsets.left
+                - $0.safeAreaInsets.right, 1)
+        } ?? max(pageWidth, 1)
+        let layoutWidth = min(max(pageWidth, 1), safeWidth)
         // Hero height follows the WINDOW width, not the
         // safe-area column: the cover itself is
         // window-wide (bleeds under the Duo rail), so
@@ -797,7 +814,12 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // portrait, under the left rail in
                 // landscape, with no empty strip and no
                 // centre-alignment arithmetic to drift.
-                let width = max(proxy.size.width, windowWidth)
+                // Exactly window-wide, never the hero
+                // proxy's width: a stale wide column made
+                // the proxy (and so the square artwork)
+                // wider than the screen on foreground
+                // return (Jack 2026-12-25).
+                let width = windowWidth
                 // Top bleed is NOT self-measured from the
                 // hero's own frame. The previous form kept
                 // the largest frame.minY ever seen in state
