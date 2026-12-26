@@ -2517,11 +2517,17 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         var primary: (() -> Void)?
         var onPressing: ((Bool) -> Void)?
         /// Cover lifted into the preview card: the card
-        /// masks its own cover out while this is true,
-        /// restored only after the dismiss animation
-        /// lands the cover back (Jack 2026-12-25).
+        /// masks its own cover out while this is true.
+        /// Set only when the menu displays (the cover
+        /// has lifted into the card by then) and
+        /// cleared the moment dismissal begins, so the
+        /// returning cover lands on the original —
+        /// masking from configuration time blanked the
+        /// cover before any transition could be seen,
+        /// and restoring in the animator completion
+        /// left a blank hole after the menu had already
+        /// retracted (Jack 2026-12-25 video).
         var onLifted: ((Bool) -> Void)?
-        private var liftGeneration = 0
         private var menuPresented = false
         /// Captured when the menu is configured, so a
         /// SwiftUI update mid-presentation cannot swap or
@@ -2544,10 +2550,12 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         private var touchStarted: Date?
         private var touchStartLocation: CGPoint?
         private var snapshot: UIImage?
-        /// Snapshot installed in the row itself (see
-        /// targetedPreview).
-        private weak var snapshotView: UIImageView?
-        private var snapshotConstraints: [NSLayoutConstraint] = []
+        /// The highlight targeted preview, returned
+        /// again for dismissal: the proven form
+        /// (WebKit's portion highlight) caches it, so
+        /// the card morphs back to the exact preview
+        /// it came from instead of a rebuilt one.
+        private var activeTargetedPreview: UITargetedPreview?
         /// Cover rect inside the card (top width-square)
         /// for liftsCoverOnly specs; whole bounds else.
         private var sourceRect: CGRect = .zero
@@ -2630,17 +2638,16 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             commitFired = false
             commitPending = false
             menuInteraction = interaction
+            activeTargetedPreview = nil
             captureSnapshot()
-            if liftsCover, snapshot != nil {
-                // Snapshot holds the cover pixels; hide
-                // the card's own cover now so the system
-                // lift is the only cover on screen and it
-                // morphs into the preview card's cover
-                // instead of duplicating over a still-
-                // visible original (Jack 2026-12-25).
-                liftGeneration += 1
-                onLifted?(true)
-            }
+            // Do not mask the card's own cover yet:
+            // configuration runs before the highlight
+            // lift, so masking here blanks the cover
+            // before the transition starts and there is
+            // no cover left to see morph into the card
+            // (Jack 2026-12-25 video). The mask goes on
+            // in willDisplayMenuFor, once the cover has
+            // lifted into the preview card.
             return UIContextMenuConfiguration(
                 identifier: nil,
                 previewProvider: { [weak self] in
@@ -2821,26 +2828,20 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             willEndFor configuration: UIContextMenuConfiguration,
             animator: UIContextMenuInteractionAnimating?
         ) {
-            // Restore the card's own cover and drop the
-            // snapshot only once the dismiss animation
-            // has landed the cover back in place —
-            // removing either at willEnd start breaks
-            // the return morph / flashes the original
-            // under the returning cover.
-            let generation = liftGeneration
-            let restore = { [weak self] in
-                guard let self, self.liftGeneration == generation else { return }
-                self.snapshotView?.removeFromSuperview()
-                self.snapshotView = nil
-                self.snapshotConstraints = []
-                self.onLifted?(false)
-            }
-            if let animator {
-                animator.addCompletion(restore)
-            } else {
-                restore()
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { restore() }
+            // Restore the card's own cover the moment
+            // dismissal begins: the returning cover is
+            // the same pixels landing on the original,
+            // so there is no flash — while waiting for
+            // the animator completion (plus a 0.9s
+            // fallback) left the masked blank hole on
+            // screen after the menu had already
+            // retracted (Jack 2026-12-25 video). The
+            // cached targeted preview stays for
+            // previewForDismissing, whichever order
+            // UIKit asks in; the next configuration
+            // clears it.
+            _ = animator
+            onLifted?(false)
             // Menu fully ended: now the card's album push
             // lands on an unobstructed navigation stack.
             firePendingCommit()
@@ -2852,12 +2853,26 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction,
             previewForHighlightingMenuWith configuration: UIContextMenuConfiguration
-        ) -> UITargetedPreview? { targetedPreview() }
+        ) -> UITargetedPreview? {
+            let preview = targetedPreview()
+            activeTargetedPreview = preview
+            return preview
+        }
 
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction,
             previewForDismissingMenuWith configuration: UIContextMenuConfiguration
-        ) -> UITargetedPreview? { targetedPreview() }
+        ) -> UITargetedPreview? {
+            // The same instance the highlight used, so
+            // the card morphs back into the cover it
+            // came from. Rebuilding here (the old code)
+            // also re-added the snapshot view to the
+            // overlay after UIKit had taken it into its
+            // own container, killing the return morph
+            // and leaving the masked blank behind
+            // (Jack 2026-12-25 video).
+            activeTargetedPreview ?? targetedPreview()
+        }
 
         private func captureSnapshot() {
             guard let view = touchView, let window = view.window,
@@ -2887,78 +2902,44 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
 
         private func targetedPreview() -> UITargetedPreview? {
             guard let view = touchView, let snapshot else { return nil }
-            // The preview view must live in the window
-            // hierarchy at the source's real rect: the old
-            // detached UIImageView gave the system no
-            // anchor, so card and menu popped in place
-            // instead of the Apple slide — menu unfolding
-            // downward from the card for a row in the
-            // upper two-thirds, card and menu sliding up
-            // together below it (Jack 2026-12-25 video;
-            // still no slide on device). Install the
-            // snapshot inside the overlay itself, pinned
-            // to the source rect, and preview that;
-            // removed after willEndFor's animation. It is
-            // the source's own pixels, so nothing visibly
-            // changes under the finger, and it takes no
-            // touches.
-            // Album/playlist cards preview only the
-            // cover (sourceRect is the top width-square)
-            // with a UIPreviewTarget anchored at its
-            // centre — the shape WebKit uses to highlight
-            // part of a view — so the cover itself lifts
-            // and morphs into the preview card's cover,
-            // and previewForDismissing returns the same
-            // target so it morphs back into place (Jack
-            // 2026-12-25). The card's own cover is masked
-            // out for the whole presentation (onLifted).
-            let imageView: UIImageView
-            if let existing = snapshotView, existing.superview === view {
-                imageView = existing
-                imageView.image = snapshot
-            } else {
-                snapshotView?.removeFromSuperview()
-                imageView = UIImageView(image: snapshot)
-                imageView.contentMode = .scaleToFill
-                imageView.isUserInteractionEnabled = false
-                imageView.translatesAutoresizingMaskIntoConstraints = false
-                view.addSubview(imageView)
-                snapshotView = imageView
-            }
-            NSLayoutConstraint.deactivate(snapshotConstraints)
-            snapshotConstraints = [
-                imageView.leadingAnchor.constraint(
-                    equalTo: view.leadingAnchor, constant: sourceRect.minX),
-                imageView.topAnchor.constraint(
-                    equalTo: view.topAnchor, constant: sourceRect.minY),
-                imageView.widthAnchor.constraint(
-                    equalToConstant: sourceRect.width),
-                imageView.heightAnchor.constraint(
-                    equalToConstant: sourceRect.height),
-            ]
-            NSLayoutConstraint.activate(snapshotConstraints)
-            view.layoutIfNeeded()
+            // The proven portion-highlight form (WebKit,
+            // Chromium's web_menu_runner_ios): the
+            // preview view is a detached snapshot of
+            // just the portion — here the cover, or the
+            // whole row when no cover rect was measured
+            // — never added to the hierarchy, and the
+            // UIPreviewTarget anchors its centre at the
+            // portion's centre inside the source view.
+            // UIKit then lifts that snapshot and morphs
+            // it into the preview card, and back on
+            // dismissal. Installing the snapshot inside
+            // the overlay at the source rect and also
+            // anchoring by target centre (the old code)
+            // double-anchored it: no visible cover
+            // transition, the card just faded in while
+            // the masked original sat blank (Jack
+            // 2026-12-25 video).
+            let imageView = UIImageView(image: snapshot)
+            imageView.frame = CGRect(origin: .zero, size: sourceRect.size)
+            imageView.contentMode = .scaleToFill
+            imageView.isUserInteractionEnabled = false
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
-            let coverOnly = liftsCover
             // Card cover radius: 22 on the 178/featured
             // cards, width x 0.12 on the 148 card
             // (AlohaPluginPlaylistCard.radius); song-row
             // covers are radius 6 (dense/detail/host rows).
             let radius: CGFloat = spec?.liftsCoverOnly == true
                 ? min(22, max(12, sourceRect.width * 0.1236))
-                : coverOnly ? 6 : 12
+                : liftsCover ? 6 : 12
             parameters.visiblePath = UIBezierPath(
                 roundedRect: imageView.bounds, cornerRadius: radius)
-            if coverOnly {
-                let target = UIPreviewTarget(
-                    container: view,
-                    center: CGPoint(x: sourceRect.midX, y: sourceRect.midY))
-                return UITargetedPreview(view: imageView,
-                                         parameters: parameters,
-                                         target: target)
-            }
-            return UITargetedPreview(view: imageView, parameters: parameters)
+            let target = UIPreviewTarget(
+                container: view,
+                center: CGPoint(x: sourceRect.midX, y: sourceRect.midY))
+            return UITargetedPreview(view: imageView,
+                                     parameters: parameters,
+                                     target: target)
         }
 
         private func makeMenu() -> UIMenu? {
@@ -3053,9 +3034,10 @@ struct AlohaSongMenuModifier: ViewModifier {
                 // cover out of it — collection cards the
                 // top width-square plus its shadow's
                 // reach, song rows the measured cover
-                // rect; title and subtitle stay. Restored
-                // when the dismiss animation lands
-                // (onLifted).
+                // rect; title and subtitle stay. Masked
+                // only while the menu is up (willDisplay
+                // to willEnd), never before the lift or
+                // after the retract (onLifted).
                 .mask {
                     if lifted, spec.liftsCoverOnly || coverRect != nil {
                         GeometryReader { geo in
