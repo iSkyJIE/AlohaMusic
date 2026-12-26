@@ -191,12 +191,39 @@ final class AlohaViewModel: ObservableObject {
     /// registers the next (alohaBrowseDestinations), so
     /// album → other album → … pushes and backs one
     /// level at a time. Assigning nil clears the stack.
-    @Published var browseDestinationStack: [AlohaBrowseRoute] = []
+    @Published var browseDestinationStack: [AlohaBrowseRoute] = [] {
+        didSet {
+            if browseDestinationStack.isEmpty {
+                browsePresentedByHost = false
+            }
+        }
+    }
+    /// Value-pushed browse pages currently showing
+    /// （推荐歌单列表 aggregateGrid, category, artist…):
+    /// they are in the NavigationStack path, not in
+    /// browseDestinationStack. A route set from one of
+    /// them （列表里点歌单） must push on top of that
+    /// page; the root-anchored isPresented destination
+    /// instead presents from the stack root and pops
+    /// the list, so back landed on 主页 (Jack
+    /// 2026-12-25: 进入推荐歌单列表再进去歌单，返回
+    /// 被返回主页）. The showing host page registers
+    /// the push itself (nextBrowseLevel from its
+    /// baseline); browsePresentedByHost latches that
+    /// choice at append time so the root destination
+    /// stays out of the way even after the host page
+    /// disappears under the pushed page.
+    var browseValueHostCount = 0
+    @Published var browsePresentedByHost = false
     var browseDestination: AlohaBrowseRoute? {
         get { browseDestinationStack.last }
         set {
             if let newValue {
                 guard browseDestinationStack.last != newValue else { return }
+                if browseDestinationStack.isEmpty,
+                   browseValueHostCount > 0 {
+                    browsePresentedByHost = true
+                }
                 browseDestinationStack.append(newValue)
             } else {
                 browseDestinationStack.removeAll()
@@ -5848,14 +5875,52 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
 
 /// Marks the mini player as the place Now Playing zooms from, where it is shown full screen
 /// (Yingxia `NowPlayingZoomSource`, `App/MusicNowPlayingScreen.swift:828-834`).
+/// One matched-transition source per id may exist at a
+/// time; Aloha mounts several mini bars at once (tab
+/// accessory, per-page inset capsules kept alive in tab /
+/// navigation stacks, landscape chrome, host slot), and
+/// every one carried the same "music.nowPlaying" source.
+/// Coda has exactly one bar and one source
+/// (IOSMainWindow.swift:1897). Duplicate sources make the
+/// zoom destination's source ambiguous — a loading tap,
+/// when the accessory content is also flipping between
+/// the loading mark and transport, is where Jack's crash
+/// lands (2026-12-25, eighth report). This registry
+/// elects a single owner: the system accessory outranks
+/// the landscape chrome, which outranks a page inset.
+@MainActor
+final class AlohaZoomSourceRegistry: ObservableObject {
+    static let shared = AlohaZoomSourceRegistry()
+    @Published private(set) var owner: UUID?
+    private var claims: [UUID: Int] = [:]
+    func claim(_ token: UUID, priority: Int) {
+        claims[token] = priority
+        elect()
+    }
+    func release(_ token: UUID) {
+        claims.removeValue(forKey: token)
+        elect()
+    }
+    private func elect() {
+        owner = claims.max { $0.value < $1.value }?.key
+    }
+}
+
 struct NowPlayingZoomSourceModifier: ViewModifier {
     let zoom: Namespace.ID?
+    var priority = 0
+    @State private var token = UUID()
+    @ObservedObject private var registry = AlohaZoomSourceRegistry.shared
     func body(content: Content) -> some View {
-        if #available(iOS 18, *), let zoom {
-            content.matchedTransitionSource(id: "music.nowPlaying", in: zoom)
-        } else {
-            content
+        Group {
+            if #available(iOS 18, *), let zoom, registry.owner == token {
+                content.matchedTransitionSource(id: "music.nowPlaying", in: zoom)
+            } else {
+                content
+            }
         }
+        .onAppear { registry.claim(token, priority: priority) }
+        .onDisappear { registry.release(token) }
     }
 }
 

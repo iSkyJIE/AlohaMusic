@@ -247,6 +247,7 @@ struct CodaPlayerSkinView: View {
         self.player = player
         _viewModel = ObservedObject(wrappedValue: viewModel)
         self.menu = menu
+        _heavyReady = State(initialValue: !player.loadInFlight)
     }
 
     private enum Panel { case lyrics, queue, comments, playlist }
@@ -283,6 +284,23 @@ struct CodaPlayerSkinView: View {
     /// the same center itself.
     @ObservedObject private var toasts = AlohaPluginToastCenter.shared
     @State private var artworkImage: UIImage?
+    /// Heavy mounts (fluid Metal backdrop, spectrum tap,
+    /// motion-cover video) wait for the load to settle when
+    /// the skin opens mid-load (Jack 2026-12-25, eighth
+    /// loading-open crash). The shell, artwork, lyrics and
+    /// controls mount at once exactly as Coda builds them;
+    /// only the three mounts that race the item swap
+    /// (Metal surface + display link, audio-tap install on
+    /// the incoming item, a second AVPlayer for the motion
+    /// cover) wait until `loadInFlight` — staged, resolving
+    /// AND buffering — has been clear for 0.9s. The earlier
+    /// gates keyed on `stagedRun == nil && !isResolving`,
+    /// which reads settled through buffering, so they
+    /// never engaged at his tap; the corrected gate was
+    /// overwritten before it ever built. Settled opens are
+    /// unchanged: heavyReady starts true, first frame full.
+    @State private var heavyReady: Bool
+    @State private var heavyGeneration = 0
     @State private var controlsCollapsed = false
     /// Lyrics entrance state machine (NowPlayingView.swift:63-65,
     /// :507-555): the panel scales/fades in only once presented.
@@ -499,10 +517,10 @@ struct CodaPlayerSkinView: View {
             // task reloads for the new URL.
             artworkImage = nil
         }
-        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)") {
+        .task(id: "\(motionCoverActive)|\(player.currentTrack?.videoId ?? "")|\(player.nowPlayingPresented)|\(heavyReady)") {
             // Coda MotionCoverRequest task (NowPlayingView.swift:
             // 140-146): browsing never triggers a lookup.
-            guard player.nowPlayingPresented else { return }
+            guard player.nowPlayingPresented, heavyReady else { return }
             await motionCover.load(motionCoverActive ? player.currentTrack : nil)
         }
         // 音源优选 sheet for the quality badge, shared by the
@@ -532,6 +550,37 @@ struct CodaPlayerSkinView: View {
         // rows render sharp while the player zooms in and while
         // the app is inactive (switcher scaling).
         .onAppear { AlohaLyricBlurGate.shared.beginTransition() }
+        .task(id: heavyGeneration) {
+            guard !heavyReady else { return }
+            // Buffering has no observable flip (timeControlStatus
+            // is not published), so poll the full loadInFlight
+            // definition; then hold 0.9s past settle so the
+            // zoom and the item swap are both done before the
+            // heavy mounts land.
+            while player.loadInFlight {
+                do { try await Task.sleep(for: .milliseconds(200)) }
+                catch { return }
+            }
+            do { try await Task.sleep(for: .milliseconds(900)) }
+            catch { return }
+            guard !Task.isCancelled, !player.loadInFlight else {
+                heavyGeneration += 1
+                return
+            }
+            heavyReady = true
+        }
+        .onChange(of: player.currentTrack?.videoId) { _ in
+            // Switching tracks with the skin open re-gates the
+            // heavy mounts for the incoming load, same as a
+            // loading open; a settled switch keeps them up.
+            if player.loadInFlight, heavyReady {
+                heavyReady = false
+                heavyGeneration += 1
+            }
+        }
+        .onChange(of: heavyReady) { _, ready in
+            MusicSoundController.shared.setFluidSpectrumWanted(ready && !reduceMotion)
+        }
         .onDisappear { AlohaLyricBlurGate.shared.beginTransition() }
         .onChange(of: scenePhase) { phase in
             AlohaLyricBlurGate.shared.setInactive(phase != .active)
@@ -736,10 +785,22 @@ struct CodaPlayerSkinView: View {
             AlohaReportArtworkPalette.extract(
                 from: $0, cacheKey: player.currentCoverURL?.absoluteString ?? "")
         } ?? .fallback
-        let immersive = showsMotionCover(portraitLayout: portraitLayout)
+        let immersive = heavyReady && showsMotionCover(portraitLayout: portraitLayout)
         // The flowing background rests while the motion cover
-        // hides it (Coda backdrop :211-232).
-        return AlohaFluidBackground(artwork: artworkImage,
+        // hides it (Coda backdrop :211-232). While a loading
+        // open settles, the backdrop is the artwork-palette
+        // gradient alone — no Metal surface, no display
+        // link, no motion-cover player racing the item swap.
+        if !heavyReady {
+            return AnyView(
+                LinearGradient(colors: [colors.primary, colors.secondary],
+                               startPoint: .zero, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
+                    .task(id: player.currentCoverURL?.absoluteString ?? "") {
+                        await loadArtwork()
+                    })
+        }
+        return AnyView(AlohaFluidBackground(artwork: artworkImage,
                                      artworkKey: player.currentCoverURL?.absoluteString,
                                      colors: colors,
                                      playing: player.isPlaying && !immersive)
@@ -779,14 +840,14 @@ struct CodaPlayerSkinView: View {
             // Wanted from the first frame, as Coda wants it —
             // no loading gate (Jack 2026-12-25 redo).
             .onAppear {
-                MusicSoundController.shared.setFluidSpectrumWanted(!reduceMotion)
+                MusicSoundController.shared.setFluidSpectrumWanted(heavyReady && !reduceMotion)
             }
             .onDisappear {
                 MusicSoundController.shared.setFluidSpectrumWanted(false)
             }
             .onChange(of: reduceMotion) { _, reduced in
-                MusicSoundController.shared.setFluidSpectrumWanted(!reduced)
-            }
+                MusicSoundController.shared.setFluidSpectrumWanted(heavyReady && !reduced)
+            })
     }
 
     private func loadArtwork() async {

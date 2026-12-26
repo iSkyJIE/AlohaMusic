@@ -1836,7 +1836,7 @@ private struct AlohaClassicAccessoryContent: View {
     var body: some View {
         PlayerBar(player: player, inline: placement == .inline, inAccessory: true,
                   showsInlineTransport: orientation.isWidePortrait)
-            .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
+            .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace, priority: 2))
     }
 }
 @available(iOS 26.0, *)
@@ -1854,6 +1854,7 @@ private struct AlohaMiniAccessoryContent: View {
         AlohaCoverFlowMiniPlayer(player: player,
             presentation: (placement.map { $0 == .inline } ?? true) ? .inlineAccessory : .bottomAccessory,
             ink: ink.color,
-            showsInlineTransport: orientation.isWidePortrait)
+            showsInlineTransport: orientation.isWidePortrait,
+            zoomPriority: 2)
     }
 }

@@ -4080,7 +4080,8 @@ extension View {
     /// empty page text instead of a dead destination.
     func alohaBrowseDestinations(viewModel: AlohaViewModel) -> some View {
         navigationDestination(for: AlohaBrowseRoute.self) { route in
-            AlohaBrowseDestination(route: route, viewModel: viewModel)
+            AlohaBrowseDestination(route: route, valuePushed: true,
+                                   viewModel: viewModel)
         }
         // Menu-pushed routes (查看专辑/查看歌手 Buttons set
         // `browseDestination`), the albumDestination shape:
@@ -4090,8 +4091,16 @@ extension View {
         // a route set from inside a pushed page (该歌手
         // 的其他专辑, Jack 2026-12-25) pushes on top
         // instead of replacing the single slot in place.
+        // A route set from a value-pushed page （推荐歌单
+        // 列表里点歌单） is presented by that page, not
+        // here: presenting from the root popped the
+        // list and back landed on 主页 (Jack
+        // 2026-12-25).
         .navigationDestination(isPresented: Binding(
-            get: { !viewModel.browseDestinationStack.isEmpty },
+            get: {
+                !viewModel.browseDestinationStack.isEmpty
+                    && !viewModel.browsePresentedByHost
+            },
             set: { if !$0 { viewModel.browseDestinationStack.removeAll() } }
         )) {
             if let route = viewModel.browseDestinationStack.first {
@@ -4142,21 +4151,78 @@ private struct AlohaBrowseDestination: View {
     /// registers level depth+1 (see
     /// alohaBrowseDestinations).
     var depth: Int = 0
+    /// Pushed as a NavigationStack path value
+    /// （推荐歌单列表 aggregateGrid, category,
+    /// artist…), so this page is not itself in
+    /// browseDestinationStack. It hosts the next
+    /// browse push from the stack count it appeared
+    /// with (baseline): a route appended after that
+    /// pushes on top of this page and backing out
+    /// returns here, instead of the root-anchored
+    /// presentation popping this page and landing
+    /// back on 主页 (Jack 2026-12-25).
+    var valuePushed = false
     @ObservedObject var viewModel: AlohaViewModel
     @ObservedObject private var manager = AlohaPluginManager.shared
+    @State private var baseline: Int?
+    @State private var countedAsHost = false
 
     private func platform(_ provider: String) -> AlohaScriptPlatform? {
         manager.browsingPlatforms.first { $0.provider == provider }
     }
 
+    /// nextBrowseLevel(depth:) presents stack[depth+1]
+    /// and truncates back to depth+1; a value-pushed
+    /// host presents stack[baseline] and truncates
+    /// back to baseline, i.e. depth baseline-1. Before
+    /// the first appearance there is no baseline and
+    /// nothing may present from here yet.
+    private var hostDepth: Int {
+        guard valuePushed else { return depth }
+        guard let baseline else { return Int.max / 2 }
+        return baseline - 1
+    }
+
     @ViewBuilder
     var body: some View {
         #if ALOHA_APP
-        destination.nextBrowseLevel(depth: depth, viewModel: viewModel)
+        destination.nextBrowseLevel(depth: hostDepth, viewModel: viewModel)
+            .onAppear { hostAppeared() }
+            .onDisappear { hostDisappeared() }
+            .onChange(of: route) { _, _ in
+                if valuePushed {
+                    baseline = viewModel.browseDestinationStack.count
+                }
+            }
         #else
         destination.modifier(AlohaPluginGearModifier())
-            .nextBrowseLevel(depth: depth, viewModel: viewModel)
+            .nextBrowseLevel(depth: hostDepth, viewModel: viewModel)
+            .onAppear { hostAppeared() }
+            .onDisappear { hostDisappeared() }
+            .onChange(of: route) { _, _ in
+                if valuePushed {
+                    baseline = viewModel.browseDestinationStack.count
+                }
+            }
         #endif
+    }
+
+    private func hostAppeared() {
+        guard valuePushed else { return }
+        if baseline == nil {
+            baseline = viewModel.browseDestinationStack.count
+        }
+        if !countedAsHost {
+            countedAsHost = true
+            viewModel.browseValueHostCount += 1
+        }
+    }
+
+    private func hostDisappeared() {
+        guard valuePushed, countedAsHost else { return }
+        countedAsHost = false
+        viewModel.browseValueHostCount =
+            max(0, viewModel.browseValueHostCount - 1)
     }
 
     @ViewBuilder
@@ -9032,84 +9098,43 @@ enum AlohaDetailPageWidth {
     }
 }
 
-/// Apple Music detail-page search (Jack 2026-12-25):
-/// no search field on entry; pulling the page down
-/// reveals it at the top, over the cover. The system
-/// navigation-bar drawer in its automatic display mode
-/// does not do this here: with an inline (empty) title
-/// it sits visible under the bar on entry and only
-/// collapses once the page scrolls (Jack 2026-12-25
-/// screenshot: search field showing on entry). So the
-/// reveal is the page's own: the header tracks its top
-/// edge in the scroll view, a pull past the resting
-/// position reveals Coda's search capsule
-/// (PlaylistDetailHero.swift:208-239) above the hero,
-/// and scrolling back up past the resting position
-/// hides it again while it is empty and unfocused.
-///
-/// Two-stage pull (Jack 2026-12-25 16:06 HST, album /
-/// playlist video): pulling down brings the search
-/// field out; once it is showing, a further
-/// pull-down swipe on the cover exits the page. The
-/// cover itself never scales on pull (Jack
-/// 2026-12-25 17:33 HST: 滑动时还是扩大 — the earlier
-/// stretch/shrink forms are gone). The exit arms
-/// only when the search field was already showing
-/// as the pull began — the pull that reveals it
-/// never exits in the same gesture, however far it
-/// is held — and fires once per pull past the exit
-/// threshold.
+/// Apple Music album/playlist search (Jack
+/// 2026-12-25 18:48 HST): hidden on entry, pulling
+/// the page down reveals it over the cover, and
+/// scrolling back up hides it again while it is
+/// empty and unfocused. This restores the earlier
+/// show/hide effect Jack confirmed was right, at
+/// the current overlay position he confirmed is
+/// right. It deliberately has no pull-down exit:
+/// sliding must never return from the page (Jack
+/// 2026-12-25 18:43 HST).
 struct AlohaPullDownSearchReveal: ViewModifier {
     @Binding var revealed: Bool
     var keepVisible: Bool
-    /// Album/playlist pages only; artist and plain
-    /// lists never exit on pull.
-    var exitEnabled = false
-    var onPullExit: () -> Void = {}
+    var enabled = true
     @State private var restingTop: CGFloat?
-    /// Whether this pull may exit: snapshotted as the
-    /// pull begins (search already showing), nil
-    /// between pulls.
-    @State private var exitArmed: Bool?
-    @State private var exitFired = false
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { geometry in
                 geometry.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
             } action: { top in
+                guard enabled else { return }
                 guard let restingTop else {
                     self.restingTop = top
                     return
                 }
-                let pulled = top - restingTop
-                // Snapshot before the reveal below can
-                // flip `revealed` in this same update: a
-                // pull that starts with the search field
-                // hidden only reveals it, it never exits.
-                if pulled <= 2 {
-                    exitArmed = nil
-                    exitFired = false
-                } else if exitArmed == nil, pulled > 4 {
-                    exitArmed = exitEnabled && revealed
+                if top > restingTop + 28 {
+                    if !revealed {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            revealed = true
+                        }
+                    }
+                } else if top < restingTop - 12, revealed, !keepVisible {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        revealed = false
+                    }
                 }
-                if exitArmed == true, !exitFired, pulled > 110 {
-                    exitFired = true
-                    onPullExit()
-                }
-                if top > restingTop + 28, !revealed {
-                    revealed = true
-                }
-                // Never hidden again (Jack 2026-12-25
-                // 17:41 HST: 你还直接把搜索条整个删除了):
-                // the hidden-on-entry pull reveal never
-                // fired on his device, so the capsule is
-                // restored always-visible (Coda
-                // PlaylistDetailHero.swift:47-65) and
-                // this modifier only keeps the pull-down
-                // exit. keepVisible is retained for the
-                // call sites but no longer gates hiding.
-                _ = keepVisible
             }
     }
 }
@@ -9203,7 +9228,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     private var effectiveWidth: CGFloat {
         AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth)
     }
-    @State private var searchRevealed = true
+    @State private var searchRevealed = false
     @FocusState private var searchFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -9214,7 +9239,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             // pull-down search, hidden on entry
             // (Jack 2026-12-25: 第一次进去是不显示搜索条，
             // 下拉才显示搜索条，这是苹果的效果) — see
-            // AlohaPullDownSearchReveal. Pages without the
+            // Pages without the
             // fullscreen artwork keep Coda's always-visible
             // capsule above the hero
             // (PlaylistDetailHero.swift:47-65: inset 20, top
@@ -9242,17 +9267,22 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             }
             hero
                 .overlay(alignment: .top) {
-                    // Always visible, restored (Jack
-                    // 2026-12-25 17:41 HST): overlaying
-                    // the hero top so showing it never
-                    // shifts the cover.
+                    // Hidden on entry, pull-down reveals
+                    // it (Jack 2026-12-25 18:48 HST),
+                    // overlaying the hero top at the
+                    // current position so showing or
+                    // hiding it never shifts the cover.
                     if let filter, artwork == nil,
                         motionQuery?.kind == .album
-                            || motionQuery?.kind == .playlist {
+                            || motionQuery?.kind == .playlist,
+                        searchRevealed || searchFocused
+                            || !filter.wrappedValue.isEmpty {
                         searchBar(filter)
                             .disabled(searchDisabled)
                             .padding(.horizontal, 20)
                             .padding(.top, AlohaDetailPageWidth.topInset() + 8)
+                            .transition(.opacity
+                                .combined(with: .move(edge: .top)))
                     }
                 }
         }
@@ -9260,15 +9290,9 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             revealed: $searchRevealed,
             keepVisible: searchFocused
                 || !(filter?.wrappedValue.isEmpty ?? true),
-            // Album/playlist fullscreen cover only
-            // (Jack 2026-12-25 16:06 HST): search
-            // showing, pull down again exits the page.
-            // Not while typing in the search field.
-            exitEnabled: artwork == nil
+            enabled: artwork == nil
                 && (motionQuery?.kind == .album
-                    || motionQuery?.kind == .playlist)
-                && !searchFocused,
-            onPullExit: { dismiss() }))
+                    || motionQuery?.kind == .playlist)))
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             if pageWidth == nil { measuredWidth = $0 }
@@ -10183,7 +10207,7 @@ private struct AlohaPluginSongListPage: View {
         // pull-down search, hidden on entry
         // (Jack 2026-12-25: 第一次进去是不显示搜索条，
         // 下拉才显示搜索条，这是苹果的效果) — see
-        // AlohaPullDownSearchReveal. No fullscreen artwork
+        // No fullscreen artwork
         // (plain lists) keeps Coda's always-visible capsule
         // above the hero (PlaylistDetailHero.swift:47-65);
         // the artist page has no in-page search.
@@ -10199,30 +10223,29 @@ private struct AlohaPluginSongListPage: View {
             }
             hero
                 .overlay(alignment: .top) {
-                    // Album/playlist: always visible,
-                    // restored (Jack 2026-12-25
-                    // 17:41 HST), overlaying the hero
-                    // top like the host header so it
-                    // never shifts the cover; artist
+                    // Album/playlist: hidden on entry,
+                    // pull-down reveals it (Jack
+                    // 2026-12-25 18:48 HST), overlaying
+                    // the hero top at the current
+                    // position like the host header so
+                    // it never shifts the cover; artist
                     // page has no search bar.
-                    if artist == nil, motionQuery != nil {
+                    if artist == nil, motionQuery != nil,
+                        searchRevealed || searchFocused
+                            || !filter.isEmpty {
                         searchBar
                             .disabled(isLoading)
                             .padding(.horizontal, 20)
                             .padding(.top, AlohaDetailPageWidth.topInset() + 8)
+                            .transition(.opacity
+                                .combined(with: .move(edge: .top)))
                     }
                 }
         }
         .modifier(AlohaPullDownSearchReveal(
             revealed: $searchRevealed,
             keepVisible: searchFocused || !filter.isEmpty,
-            // Album/playlist only (Jack 2026-12-25
-            // 16:06 HST); artist/plain lists and the
-            // classic Yingxia page never exit on pull.
-            // Not while typing in the search field.
-            exitEnabled: (album != nil || playlist != nil)
-                && !searchFocused,
-            onPullExit: { dismiss() }))
+            enabled: album != nil || playlist != nil))
     }
 
     /// PlaylistSearchBar (:208-239): magnifier title3
@@ -10396,7 +10419,7 @@ private struct AlohaPluginSongListPage: View {
     /// Page width for the hero artwork (PlaylistDetailHero
     /// measures its own width, :359-367).
     @State private var pageWidth: CGFloat = 393
-    @State private var searchRevealed = true
+    @State private var searchRevealed = false
 
     private var artworkPlaceholder: some View {
         ZStack {

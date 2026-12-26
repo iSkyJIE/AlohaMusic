@@ -248,10 +248,27 @@ public final class MusicAudioTap: @unchecked Sendable {
     /// async installs (fluid attach + settings push) must not
     /// each assign.
     @MainActor private weak var installedItem: AVPlayerItem?
+    @MainActor private weak var installingItem: AVPlayerItem?
 
     @MainActor public func install(on item: AVPlayerItem) async -> Bool {
         if installedItem === item { return true }
+        // Two async installs racing the same incoming item
+        // (fluid-spectrum attach beside playback + Sound's
+        // own install, settings push, Studio listen) both
+        // passed the installedItem check before either
+        // awaited loadTracks, then both assigned audioMix —
+        // rebuilding the audio chain twice on an item that
+        // is still buffering. The second caller waits for
+        // the first instead of assigning again.
+        while installingItem === item {
+            do { try await Task.sleep(for: .milliseconds(50)) }
+            catch { return installedItem === item }
+            if installedItem === item { return true }
+        }
+        installingItem = item
+        defer { if installingItem === item { installingItem = nil } }
         guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first, let mix = audioMix(for: track) else { return false }
+        if installedItem === item { return true }
         item.audioMix = mix
         installedItem = item
         return true

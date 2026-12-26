@@ -2449,7 +2449,8 @@ struct AlohaLandscapeChromeBar: View {
                             AlohaAdaptiveCapsulePlayer(player: player, viewModel: viewModel, accent: accent)
                         } else {
                             AlohaCoverFlowMiniPlayer(player: player,
-                                                     presentation: .legacyOverlay)
+                                                     presentation: .legacyOverlay,
+                                                     zoomPriority: 1)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -3007,7 +3008,7 @@ private struct AlohaAdaptiveCapsulePlayer: View {
                 }
             }
         }
-        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
+        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace, priority: 1))
         // Panel open: swipes inside the lyrics/queue
         // panel scroll the panel only; the capsule
         // swipe-up must not open Now Playing through
@@ -4189,6 +4190,9 @@ struct AlohaCoverFlowMiniPlayer: View {
     /// Coda GlassTabBar.swift:274,285 hides them inline
     /// on a phone, where there is no room).
     var showsInlineTransport = false
+    /// Zoom-source election rank (AlohaZoomSourceRegistry):
+    /// system accessory 2, landscape chrome 1, page inset 0.
+    var zoomPriority = 0
     private var showsTransport: Bool {
         (!presentation.isInline || showsInlineTransport)
             && abs(swipe.dragOffset) < 70
@@ -4260,7 +4264,7 @@ struct AlohaCoverFlowMiniPlayer: View {
         // every 沉浸 form — portrait capsule, landscape
         // chrome centre, tab accessory — is the source the
         // full player zooms back into on pull-down.
-        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace))
+        .modifier(NowPlayingZoomSourceModifier(zoom: player.zoomNamespace, priority: zoomPriority))
         .modifier(AlohaMiniSwipe(player: player,
                                  height: presentation.isInline ? 36 : 52,
                                  coverSize: presentation.isInline ? 30 : 40,
