@@ -10137,6 +10137,30 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // pop the blurred cover away and
                 // expose the solid ground.
                 if let motionQuery, scrollY < heroHeight * 1.3 {
+                  // Blur edge seam (batchKK, Jack
+                  // 2026-12-27 10:06 HST #654: 右边
+                  // 会露缝，封面和实色的衔接分两层):
+                  // blur(radius:) alone permits
+                  // transparency in the output (Apple
+                  // blur(radius:opaque:) docs), so
+                  // the blurred cover thinned at its
+                  // right edge and the sampled ground
+                  // showed as a seam where the rail
+                  // mirror begins -- removing the
+                  // plain fade exposed it, the fade
+                  // used to melt that edge; and the
+                  // foot fade left sharp over the
+                  // blurred video read as a second
+                  // layer at the join. Video and foot
+                  // fade now composite as one layer,
+                  // overscan by the blur radius on
+                  // each side (overflow cropped by
+                  // the container/mirror form), and
+                  // blur opaque together: no edge
+                  // thins, no ground seam, foot joins
+                  // in the same blur. The mirror
+                  // copies this same composite.
+                  ZStack(alignment: .top) {
                     AlohaDetailMotionArtwork(
                         query: motionQuery, coverURL: nil,
                         pageWidth: width,
@@ -10188,7 +10212,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     // heroHeight, anchor top
                     // (DiscoverArtwork.swift:318).
                     .offset(y: -max(0, scrollY) * 0.78)
-                    .blur(radius: coverBlur)
                     .allowsHitTesting(false)
                     // The foot fade over the video
                     // (batchKD above), registered
@@ -10219,6 +10242,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     .animation(.easeInOut(duration: 0.35),
                                value: motionReady)
                     .allowsHitTesting(false)
+                  }
+                  .scaleEffect(1 + coverBlur * 2
+                               / max(width, 1))
+                  .blur(radius: coverBlur, opaque: true)
+                  .allowsHitTesting(false)
                 }
             }
             .frame(width: width, height: frameHeight,
@@ -10308,6 +10336,17 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // Clip tall art overflow to its frame.
             .clipped()
             .frame(width: width, height: heroHeight, alignment: .top)
+            // Sampled ground behind the still
+            // inside its own frame (batchKK
+            // above): square art leaves the hero
+            // box's lower part transparent, and
+            // an opaque blur over transparency
+            // would invent colour there; filled
+            // with the same paint colour the
+            // ground layer carries, still + foot
+            // + ground composite as one opaque
+            // layer before the blur.
+            .background(paint.color)
             // No foot overlay: the painter bakes
             // the foot fade into the sampled colour
             // (batchKC above) and the ground layer
@@ -10321,9 +10360,17 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // heights, opacity held at 1 so the
             // ground never shows as a solid
             // block; static and dynamic alike.
+            // Overscan + opaque (batchKK above):
+            // the layer grows by the blur radius
+            // on each side before blurring, so
+            // the right edge never thins into a
+            // ground seam at the rail mirror.
+            .scaleEffect(1 + (min(1, max(0, scrollY
+                / max(heroHeight * 0.55, 1))) * 24)
+                .rounded() * 2 / max(width, 1))
             .blur(radius: (min(1, max(0, scrollY
                 / max(heroHeight * 0.55, 1))) * 24)
-                .rounded())
+                .rounded(), opaque: true)
     }
 }
 
