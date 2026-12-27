@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchHO-bootstrap.zip', 'batchHO-bootstrap.zip']
+    paths: ['**/batchHP-bootstrap.zip', 'batchHP-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,17 +15,17 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchHO-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchHP-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
           rm -f "$ZIP"
           echo "008b58c76bf1dce95cc4dfafd13cfb4a2eb507c6be585892557fb70e362b96cd  App/AlohaApp.swift" | sha256sum -c -
-          echo "58fc518a26692fbe07236de2dbe179f1882432f3710c8aaeb8088b2325fcdac0  Resources/en.lproj/Localizable.strings" | sha256sum -c -
-          echo "0f977e173f133d83a2fe2a1712632ed0dcdae057500a6f48860949655edce956  Resources/ja.lproj/Localizable.strings" | sha256sum -c -
-          echo "739077f53ece76c3bf593301dbdffe1b32c1d0d99d356c689ca85a5e9aff6a51  Resources/ko.lproj/Localizable.strings" | sha256sum -c -
-          echo "c047384fdd49b83af1b9bdeabb2ef889b50edc356d17f231ab2b35ee60d341fd  Resources/zh-Hans.lproj/Localizable.strings" | sha256sum -c -
-          echo "1b4fbec37f03076719c91276eb1bb9929787eb9f4d070bf89ee6110e579b2a15  Resources/zh-Hant.lproj/Localizable.strings" | sha256sum -c -
+          echo "332612adb62e4933cd87104504bdb58e90c6a37d32d27fc3b1a12165b7a53a27  Resources/en.lproj/Localizable.strings" | sha256sum -c -
+          echo "7053f56bad4d1768b124e0112d5bff995925540865bf474664d247fc7cb4694a  Resources/ja.lproj/Localizable.strings" | sha256sum -c -
+          echo "0b3e996cfee890d4d064c728eacbb82dfe71466f81d673c0c90dbcfa3b00fb7a  Resources/ko.lproj/Localizable.strings" | sha256sum -c -
+          echo "e7dab78798d9f2bb1f5221f8e885a8555b284252e708c7deb7c4d652bbb6c070  Resources/zh-Hans.lproj/Localizable.strings" | sha256sum -c -
+          echo "8b0a05bad8f82edb36dff93bd8ecd437cf0a2d16e47638be00d8a907d3d75ee4  Resources/zh-Hant.lproj/Localizable.strings" | sha256sum -c -
           echo "727832d5024b59c6fc2d4b87c7e18bcb9d1694bf0da769d29fcf5fc5831cfc95  Sources/AlohaCore/SourceResolver.swift" | sha256sum -c -
           echo "1df93af9623e1d93ccbf7ac7a04b2eee77fb315b305a776e9f164850c11247a9  Sources/AlohaUI/AlohaAccounts.swift" | sha256sum -c -
           echo "691772a08f1500f07f00a1c20506448909a9f3c114bb0650f2630f427acda4a8  Sources/AlohaUI/AlohaAutoMix.swift" | sha256sum -c -
@@ -38,7 +38,7 @@ jobs:
           echo "edf25c467b5341447614baa87d5e3c17caf4e7fc26d30c2e99668741e38bc965  Sources/AlohaUI/AlohaModule.swift" | sha256sum -c -
           echo "77ace9670e36e47dd37e59bbd0162eb596f28ceb5ee78a3aa87240c41dcb43d1  Sources/AlohaUI/AlohaMotionCover.swift" | sha256sum -c -
           echo "6962a59346257d61d6f6b50e4f284fd1cdd22be38f7a59e0b2ee8641e885df2c  Sources/AlohaUI/AlohaMusicVideos.swift" | sha256sum -c -
-          echo "b16d19260c2027d1ccf8473e394dd55ee7045f4efa16d589b5a254ccafe3b011  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
+          echo "1382d54194251fc1354e90d0554eb5724b051a2f4dd54d18755358a484d17515  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
           echo "9430a97866c3f2771d0af1ab7026b7827fff2fdbbc04c497e60689e8ad9330ff  Sources/AlohaUI/AlohaPluginInstall.swift" | sha256sum -c -
           echo "600b03171304c6d095ab304971652af9736d724559656bdb7de413a17f63204d  Sources/AlohaUI/AlohaPluginModels.swift" | sha256sum -c -
           echo "af769f952b5ec8ba1ab230ea805765bad253d6cb753faaca52c876698703483a  Sources/AlohaUI/AlohaPodcasts.swift" | sha256sum -c -
@@ -74,7 +74,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "ChromeBarPluginCallMainParams"
+          git commit -m "DetailSearchVideoFormTouchBaseline"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev
