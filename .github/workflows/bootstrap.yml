@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: ['**/batchIC-bootstrap.zip', 'batchIC-bootstrap.zip']
+    paths: ['**/batchID-bootstrap.zip', 'batchID-bootstrap.zip']
 permissions:
   contents: write
 jobs:
@@ -15,12 +15,12 @@ jobs:
           ref: dev
       - run: |
           set -eux
-          ZIP="$(find . -name 'batchIC-bootstrap.zip' -not -path './.git/*' | head -n 1)"
+          ZIP="$(find . -name 'batchID-bootstrap.zip' -not -path './.git/*' | head -n 1)"
           test -n "$ZIP"
           unzip -l "$ZIP"
           unzip -o "$ZIP" -x '.github/*'
           rm -f "$ZIP"
-          echo "41e57ed7e7471844ae7b826492f9825d971ad40dc5fb4a094df0f2f6224264ef  App/AlohaApp.swift" | sha256sum -c -
+          echo "c5aceae78a5deb993580e6c40b9fc3210a9521360b60e0a50c43969f2e4bfa8a  App/AlohaApp.swift" | sha256sum -c -
           echo "5ddb99cf2f57e6ce98c9311dc267e740e064f86b40dc33f8dc968bcfa6eebcfb  App/WidgetPublisher.swift" | sha256sum -c -
           echo "332612adb62e4933cd87104504bdb58e90c6a37d32d27fc3b1a12165b7a53a27  Resources/en.lproj/Localizable.strings" | sha256sum -c -
           echo "7053f56bad4d1768b124e0112d5bff995925540865bf474664d247fc7cb4694a  Resources/ja.lproj/Localizable.strings" | sha256sum -c -
@@ -31,15 +31,15 @@ jobs:
           echo "1df93af9623e1d93ccbf7ac7a04b2eee77fb315b305a776e9f164850c11247a9  Sources/AlohaUI/AlohaAccounts.swift" | sha256sum -c -
           echo "691772a08f1500f07f00a1c20506448909a9f3c114bb0650f2630f427acda4a8  Sources/AlohaUI/AlohaAutoMix.swift" | sha256sum -c -
           echo "81d47ea66a2bfaf8ed8faf2e4659e3b196f6735f9e18ad94c6d5f4cb66011a0e  Sources/AlohaUI/AlohaCodaPlayerSkin.swift" | sha256sum -c -
-          echo "c73922e7cc72cf68e60b19d3a1005389b7ab5f7cd7754a4a6fb35909c59b1132  Sources/AlohaUI/AlohaCoverFlow.swift" | sha256sum -c -
+          echo "386ee0cfbe2ad15a2afe2f967179c0573def37dc572c408080e20f11177270a4  Sources/AlohaUI/AlohaCoverFlow.swift" | sha256sum -c -
           echo "0d888b32444fd36c60f6d144329f6e9ead04c3c1222da3d0ff5279c3e050425d  Sources/AlohaUI/AlohaDrivePages.swift" | sha256sum -c -
-          echo "263578af2fb641199d00e86da4fb6c1d46b2893091a443768f5d4204749cacd6  Sources/AlohaUI/AlohaHomeView.swift" | sha256sum -c -
+          echo "9997a0e9a495c83b0331ae206d86f3df45834bd698232785ecb435245c4d06e0  Sources/AlohaUI/AlohaHomeView.swift" | sha256sum -c -
           echo "c2dd5ff424f8b7ac380a1176521fc1ec1d88de9254a84f6c54b393f8a1ab4d2f  Sources/AlohaUI/AlohaLibraryView.swift" | sha256sum -c -
           echo "254eaa25342fe79a7bcbf3dbea1382c89cd29decb760c06b56fa1f9062db0072  Sources/AlohaUI/AlohaListeningReport.swift" | sha256sum -c -
           echo "edf25c467b5341447614baa87d5e3c17caf4e7fc26d30c2e99668741e38bc965  Sources/AlohaUI/AlohaModule.swift" | sha256sum -c -
-          echo "09b38da00d8dc81c635b6befd2a4e53e8321c2b488629f6050c4a91394fec83c  Sources/AlohaUI/AlohaMotionCover.swift" | sha256sum -c -
+          echo "91a6153d612f3e53acd9c160c2ef8bcae852cd8274b7d49f8f3bb8906d0892c6  Sources/AlohaUI/AlohaMotionCover.swift" | sha256sum -c -
           echo "6962a59346257d61d6f6b50e4f284fd1cdd22be38f7a59e0b2ee8641e885df2c  Sources/AlohaUI/AlohaMusicVideos.swift" | sha256sum -c -
-          echo "65908805a6938ada18f00313e498de7f33c74aa326f0e9a0e6c98626e1b2a6e7  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
+          echo "1406570e505add65c35ff82728a96aab3d1dc110c72f10c145b8e8ce883ed627  Sources/AlohaUI/AlohaPluginBrowse.swift" | sha256sum -c -
           echo "9430a97866c3f2771d0af1ab7026b7827fff2fdbbc04c497e60689e8ad9330ff  Sources/AlohaUI/AlohaPluginInstall.swift" | sha256sum -c -
           echo "600b03171304c6d095ab304971652af9736d724559656bdb7de413a17f63204d  Sources/AlohaUI/AlohaPluginModels.swift" | sha256sum -c -
           echo "af769f952b5ec8ba1ab230ea805765bad253d6cb753faaca52c876698703483a  Sources/AlohaUI/AlohaPodcasts.swift" | sha256sum -c -
@@ -76,7 +76,7 @@ jobs:
             echo "payload already landed, nothing to commit"
             exit 0
           fi
-          git commit -m "DetailMotionArtworkInitHeight"
+          git commit -m "DetailCoverFillSafeWidthRailMini"
           for i in 1 2 3; do
             git push origin dev && exit 0
             git pull --rebase origin dev
