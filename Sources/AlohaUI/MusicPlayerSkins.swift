@@ -1216,6 +1216,9 @@ struct StudioSkinView: View {
     /// App/MusicStudioSkin.swift:805-819): header, deck,
     /// time, waveform card, transport, mode cards.
     private func portraitContent(_ size: CGSize) -> some View {
+        // Layout breakpoint, not a device test: at
+        // 560pt+ the wide portrait arrangement fits;
+        // which device it is does not matter here.
         if size.width >= 560 {
             return AnyView(widePortraitContent(size))
         }
@@ -1223,25 +1226,33 @@ struct StudioSkinView: View {
         // deck left, Shuffle / Repeat cards stacked on its
         // right like inner portrait, waveform taller.
         // Slab phones / iPad keep Yingxia's design below.
-        // Gate on the WINDOW, not this GeometryReader:
-        // the reader's size is safe-area reduced (status
-        // column / home indicator), so on device it can
-        // fall outside 430...500 x 600...730 and the old
-        // scaled design showed instead — Jack's 531
-        // screenshot: big top knobs, cards below, circled
-        // translation button, time off the card edge
-        // (2026-12-23). Window outer is 466x678 in either
-        // orientation (same test as DuoCameraFill.isDuo);
-        // the proxy fallback is widened to the outer
-        // aspect (~0.69; slab phones are ~0.46, iPads are
-        // wider than 520 here) for hosts that report no
-        // key window.
+        // Read officially (AlohaOfficialForm.duoOuter:
+        // compact width + verticalBarEdge, Prepare
+        // your app for iPhone Duo), never the
+        // GeometryReader: the reader's size is
+        // safe-area reduced (status column / home
+        // indicator) and the old scaled design showed
+        // instead — Jack's 531 screenshot: big top
+        // knobs, cards below, circled translation
+        // button, time off the card edge (2026-12-23).
+        // Pre-27.1 keeps the old window-geometry
+        // fallback; the proxy fallback (hosts that
+        // report no key window, so no official signal
+        // exists to read) is phone-idiom guarded so
+        // an iPad split-view window can never take
+        // the Duo outer form.
         let window = UIApplication.shared.appWindowScene?
             .keyWindow?.bounds.size ?? .zero
-        let windowOuter = UIDevice.current.userInterfaceIdiom == .phone
-            && (430...500).contains(min(window.width, window.height))
-            && (600...730).contains(max(window.width, window.height))
-        let proxyOuter = (400...520).contains(size.width)
+        let windowOuter: Bool
+        if let officialOuter = AlohaOfficialForm.duoOuter {
+            windowOuter = officialOuter
+        } else {
+            windowOuter = UIDevice.current.userInterfaceIdiom == .phone
+                && (430...500).contains(min(window.width, window.height))
+                && (600...730).contains(max(window.width, window.height))
+        }
+        let proxyOuter = UIDevice.current.userInterfaceIdiom == .phone
+            && (400...520).contains(size.width)
             && size.height > size.width
             && (0.58...0.82).contains(size.width / size.height)
         if windowOuter || proxyOuter {
@@ -1437,17 +1448,17 @@ struct StudioSkinView: View {
         // the status/time column overlays the top-right
         // and covered the header's ... knob, because the
         // wide header passed cornerPad: false and took no
-        // trailing avoidance. Inner = phone idiom with
-        // short side over 520 (same threshold as
-        // DuoCornerAvoidance.isDuo; outer landscape is
-        // 466 tall, slab phones under 430, iPads excluded
-        // by idiom), so only Duo inner landscape shifts:
-        // the four right knobs tighten (spacing 6 -> 2)
-        // and the row ends 64pt clear of the right edge,
-        // left of the time column. The reported corner
-        // inset wins when it is larger.
-        let innerDuoLandscape = UIDevice.current.userInterfaceIdiom == .phone
-            && size.height > 520
+        // trailing avoidance. Inner read officially
+        // (AlohaOfficialForm.duoInner: phone idiom +
+        // regular/regular size classes, Prepare your
+        // app for iPhone Duo; this content is already
+        // the landscape form), so only Duo inner
+        // landscape shifts: the four right knobs
+        // tighten (spacing 6 -> 2) and the row ends
+        // 64pt clear of the right edge, left of the
+        // time column. The reported corner inset wins
+        // when it is larger.
+        let innerDuoLandscape = AlohaOfficialForm.duoInner
         let headerTrailingPad = innerDuoLandscape
             ? max(64, duoCorner.topTrailingInset) : 0
         return VStack(spacing: 14) {
@@ -2608,7 +2619,10 @@ struct TurntableSkinView: View {
             // the chrome: controls eat to the right edge,
             // the header moves right only part-way so it
             // stays clear of the status column.
-            let duoPortrait = !wide && size.width > 600
+            // Official inner read (regular/regular,
+            // phone idiom); iPad portrait keeps its
+            // own safe area, no reclaim.
+            let duoPortrait = !wide && AlohaOfficialForm.duoInner
             let reclaim: CGFloat = duoPortrait ? insets.trailing : 0
             // Duo (Jack 2026-12-21): the stage ignored the
             // safe area and overflowed this reader, so it
@@ -2619,20 +2633,24 @@ struct TurntableSkinView: View {
             // the sync/caption/measure all speak reader
             // points; ordinary phones keep Yingxia's
             // full-screen stage.
-            // Judge Duo on the whole screen, never the
+            // Judge Duo officially (AlohaOfficialForm:
+            // size classes + verticalBarEdge, Prepare
+            // your app for iPhone Duo), never the
             // reader: the reader loses the vertical safe
-            // area, so outer landscape's short side fell
-            // under 430 and `duo` flipped off on rotation
-            // — stage, sync and caption jumped between
+            // area and `duo` flipped off on rotation —
+            // stage, sync and caption jumped between
             // reader points and full-screen points, the
             // deck shrank in landscape and slid down back
-            // in portrait (Jack 2026-12-21). Screen dims
-            // are the same either way round.
-            let duo = UIDevice.current.userInterfaceIdiom == .phone
-                && ((430...500).contains(min(screen.width, screen.height))
-                    && (600...730).contains(max(screen.width, screen.height))
-                    || min(screen.width, screen.height) > 520
-                    && max(screen.width, screen.height) > 680)
+            // in portrait (Jack 2026-12-21). The official
+            // reads are the same either way round.
+            // Pre-27.1 keeps the old whole-screen
+            // geometry fallback, behaviour unchanged.
+            let duo = AlohaOfficialForm.duo
+                ?? (UIDevice.current.userInterfaceIdiom == .phone
+                    && ((430...500).contains(min(screen.width, screen.height))
+                        && (600...730).contains(max(screen.width, screen.height))
+                        || min(screen.width, screen.height) > 520
+                        && max(screen.width, screen.height) > 680))
             let captionInsets = wide
                 ? EdgeInsets(top: insets.top, leading: 0, bottom: insets.bottom, trailing: 0)
                 : insets

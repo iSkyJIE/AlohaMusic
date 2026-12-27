@@ -269,6 +269,58 @@ enum AlohaPageSlideDirection {
 /// is `isPhoneLandscape` (IOSMainWindow.swift:819-822);
 /// the Duo inner display is regular in both
 /// orientations, so size class alone cannot say it here.
+/// Apple's own form reads only (Prepare your app for
+/// iPhone Duo; Jack 2026-12-26: official detection,
+/// three devices — iPhone, iPhone Duo, iPad — never
+/// geometry thresholds guessing the device):
+/// size classes instead of orientation/device checks
+/// (outer display compact width like other iPhones,
+/// inner display regular in both dimensions, iPad
+/// regular) and the verticalBarEdge trait (SwiftUI
+/// toolbarVerticalEdge, iOS 27.1+), .unspecified
+/// where the system never places a vertical bar.
+/// A Duo outer display reads compact width plus a
+/// vertical bar; the inner display reads
+/// regular/regular (portrait included, where bars
+/// stay horizontal); a slab iPhone reads neither;
+/// iPad is excluded by the phone-idiom guard.
+/// Pre-27.1 systems have no vertical-bar trait and
+/// keep the old geometry fallback at each call site,
+/// behaviour unchanged.
+enum AlohaOfficialForm {
+    /// Duo outer display, either orientation.
+    /// nil pre-27.1 (no official signal; caller
+    /// falls back to its old geometry test).
+    static var duoOuter: Bool? {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
+        guard #available(iOS 27.1, *) else { return nil }
+        guard let scene = UIApplication.shared.appWindowScene else { return false }
+        let window = scene.keyWindow ?? scene.windows.first
+        return scene.traitCollection.horizontalSizeClass == .compact
+            && (window.map {
+                $0.traitCollection.verticalBarEdge != .unspecified
+            } ?? false)
+    }
+
+    /// Duo inner display, either orientation.
+    /// Size classes exist on every supported OS,
+    /// so this read is official on all of them.
+    static var duoInner: Bool {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
+        guard let scene = UIApplication.shared.appWindowScene else { return false }
+        return scene.traitCollection.horizontalSizeClass == .regular
+            && scene.traitCollection.verticalSizeClass == .regular
+    }
+
+    /// Either Duo display. nil pre-27.1 when the
+    /// inner read is false and the outer display
+    /// cannot be told officially yet.
+    static var duo: Bool? {
+        if duoInner { return true }
+        return duoOuter
+    }
+}
+
 @MainActor
 final class AlohaLandscapeState: ObservableObject {
     static let shared = AlohaLandscapeState()
@@ -285,29 +337,32 @@ final class AlohaLandscapeState: ObservableObject {
     @Published private(set) var isWideScreen = false
     /// iPhone Duo OUTER display in landscape (Jack
     /// 2026-12-21): only there the chrome bar narrows
-    /// its icon spacing. Signature is the outer
-    /// panel's own geometry — 678x466 landscape, phone
-    /// idiom, not the wide inner form. No slab iPhone
-    /// landscape window is this short-and-tall (slabs
-    /// are >=736 wide, <=430 tall; SE 667x375), and the
-    /// inner display is isWideScreen, so inner and
-    /// ordinary phones never narrow.
+    /// its icon spacing. Read officially
+    /// (AlohaOfficialForm.duoOuter: compact width +
+    /// verticalBarEdge) with compact height for
+    /// landscape; pre-27.1 keeps the old outer-panel
+    /// geometry fallback. Inner display and ordinary
+    /// phones never narrow.
     @Published private(set) var isDuoOuterLandscape = false
-    /// Duo inner display in portrait (Jack 2026-12-21):
-    /// regular/regular at inner width (>=600pt), not
-    /// landscape. The minimized tab bar's inline accessory
+    /// Wide portrait (Duo inner / iPad portrait):
+    /// regular/regular size classes, not landscape
+    /// (official read, Prepare your app for iPhone
+    /// Duo). The minimized tab bar's inline accessory
     /// has room for prev/next there, unlike a phone.
     @Published private(set) var isWidePortrait = false
     /// Duo outer portrait vertical-rail form: portrait
-    /// window with a horizontal safe-area inset (the
-    /// native vertical navigation bar). The system
+    /// window where the system places its bars on a
+    /// vertical edge (the native vertical navigation
+    /// bar), read from Apple's verticalBarEdge trait
+    /// (iOS 27.1+, Prepare your app for iPhone Duo).
+    /// The system
     /// tab accessory anchors under that rail when the
     /// bar minimises and the mini player is clipped
     /// off the right edge (Jack 2026-12-26 17:24 HST
     /// artist screenshot), so this form carries the
     /// mini bar in the page inset instead of the
     /// accessory slot. Straight iPhone / inner screen
-    /// read zero horizontal insets and keep the slot.
+    /// report no vertical bar and keep the slot.
     @Published private(set) var isRailPortrait = false
     private var observers: [NSObjectProtocol] = []
     private var refreshToken = 0
@@ -358,30 +413,67 @@ final class AlohaLandscapeState: ObservableObject {
         let landscape = bounds.width > bounds.height && bounds.width > 0
         if landscape != isLandscape { isLandscape = landscape }
         let traits = scene.traitCollection
+        // Official size-class read only (Prepare your
+        // app for iPhone Duo): regular/regular is the
+        // wide form (Duo inner / iPad); no width
+        // threshold guessing the device. A narrow
+        // split-view window reads compact and stays
+        // in the phone form, as Apple intends.
         let wide = landscape
             && traits.horizontalSizeClass == .regular
             && traits.verticalSizeClass == .regular
-            && bounds.width >= 700
         if wide != isWideScreen { isWideScreen = wide }
-        let duoOuter = landscape && !wide
-            && UIDevice.current.userInterfaceIdiom == .phone
-            && (640...710).contains(bounds.width)
-            && (430...500).contains(bounds.height)
+        let duoOuter: Bool
+        if let officialOuter = AlohaOfficialForm.duoOuter {
+            // Compact height = outer landscape;
+            // outer portrait is compact/regular.
+            duoOuter = officialOuter
+                && traits.verticalSizeClass == .compact
+        } else {
+            // Pre-27.1: no vertical-bar trait; old
+            // outer-panel geometry fallback unchanged.
+            duoOuter = landscape && !wide
+                && UIDevice.current.userInterfaceIdiom == .phone
+                && (640...710).contains(bounds.width)
+                && (430...500).contains(bounds.height)
+        }
         if duoOuter != isDuoOuterLandscape {
             isDuoOuterLandscape = duoOuter
         }
         let widePortrait = !landscape
             && traits.horizontalSizeClass == .regular
             && traits.verticalSizeClass == .regular
-            && bounds.width >= 600
         if widePortrait != isWidePortrait {
             isWidePortrait = widePortrait
         }
-        let railPortrait = !landscape
-            && window.map {
-                $0.safeAreaInsets.left > 20
-                    || $0.safeAreaInsets.right > 20
-            } ?? false
+        // Apple's own vertical-bar read (Prepare your
+        // app for iPhone Duo; SwiftUI toolbarVerticalEdge
+        // / UIKit verticalBarEdge, iOS 27.1+): the trait
+        // reports the system's preferred vertical-bar
+        // edge, .unspecified where the system never
+        // places a vertical bar. Combined with the
+        // portrait posture above it replaces the old
+        // safe-area-inset threshold guess. Pre-27.1
+        // systems have no Duo vertical bar and keep the
+        // inset fallback, behaviour unchanged.
+        // Phone idiom only: iPad never takes the
+        // Duo rail form (its sidebar is a different
+        // system form), on either read.
+        let railPortrait: Bool
+        if #available(iOS 27.1, *) {
+            railPortrait = !landscape
+                && UIDevice.current.userInterfaceIdiom == .phone
+                && (window.map {
+                    $0.traitCollection.verticalBarEdge != .unspecified
+                } ?? false)
+        } else {
+            railPortrait = !landscape
+                && UIDevice.current.userInterfaceIdiom == .phone
+                && (window.map {
+                    $0.safeAreaInsets.left > 20
+                        || $0.safeAreaInsets.right > 20
+                } ?? false)
+        }
         if railPortrait != isRailPortrait {
             isRailPortrait = railPortrait
         }

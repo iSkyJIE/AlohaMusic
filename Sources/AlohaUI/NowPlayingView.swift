@@ -163,11 +163,14 @@ private struct DuoCameraFill<Content: View>: View {
         UIApplication.shared.appWindowScene?.keyWindow?.bounds.size ?? .zero
     }
 
-    /// Outer (466x678 either orientation) or inner
-    /// (short side over 520, long side over 680), phone
-    /// idiom only — ordinary phones and iPads keep their
-    /// safe area untouched.
+    /// Either Duo display, read officially
+    /// (AlohaOfficialForm: size classes +
+    /// verticalBarEdge, Prepare your app for iPhone
+    /// Duo) — ordinary phones and iPads keep their
+    /// safe area untouched. Pre-27.1 keeps the old
+    /// geometry fallback, behaviour unchanged.
     private func isDuo(_ size: CGSize) -> Bool {
+        if let official = AlohaOfficialForm.duo { return official }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
         let short = min(size.width, size.height)
         let long = max(size.width, size.height)

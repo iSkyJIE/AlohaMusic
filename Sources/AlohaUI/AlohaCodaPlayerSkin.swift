@@ -5971,29 +5971,62 @@ private struct AlohaPlaybackDeviceButton: View {
 
     /// iPhone Duo detection (Jack 2026-12-13: the guessed
     /// hardware id never matched his Duo, so it showed the
-    /// slab icon + "iPhone"). No slab iPhone is regular
-    /// width or has a >=500pt short screen side; the Duo
-    /// inner display is both. Only then the folded glyph +
-    /// "iPhone Duo"; other iPhones keep slab + "iPhone".
+    /// slab icon + "iPhone"). Apple's own reads only
+    /// (Prepare your app for iPhone Duo): size classes
+    /// instead of orientation or device checks — the
+    /// inner display is regular in both dimensions, the
+    /// outer display compact like other iPhones — and
+    /// the verticalBarEdge trait (SwiftUI
+    /// toolbarVerticalEdge, iOS 27.1+), which reports
+    /// the system's preferred vertical-bar edge and is
+    /// .unspecified where the system never places a
+    /// vertical bar. So a Duo reads regular width on
+    /// the inner display (portrait included, where bars
+    /// stay horizontal) and a non-.unspecified
+    /// verticalBarEdge on the outer display; a slab
+    /// iPhone reads neither. Only then the folded
+    /// glyph + "iPhone Duo"; other iPhones keep slab +
+    /// "iPhone".
+    ///
+    /// Three devices, not Duo only (Jack 2026-12-26):
+    /// iPad is also regular width, so regular alone
+    /// would misread it as a Duo. The phone-idiom
+    /// guard below runs first and iPad (.pad) is
+    /// always false here, on the 27.1 official reads
+    /// and on the pre-27.1 geometry fallback alike;
+    /// iPad keeps its own glyph + "iPad" above.
     private static var isIPhoneDuo: Bool {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
-        // Live window/scene geometry, not UIScreen.main
+        // Live window/scene traits, not UIScreen.main
         // (stale outer-display bounds on Duo inner screen
         // showed slab + "iPhone", Jack 2026-12-14).
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             if scene.traitCollection.horizontalSizeClass == .regular { return true }
-            let sb = scene.screen.bounds
-            if min(sb.width, sb.height) >= 500 { return true }
-            for window in scene.windows {
-                let b = window.bounds
-                if min(b.width, b.height) >= 500 { return true }
-                // Duo inner portrait carries a large side
-                // safe-area strip; slab portrait has none.
-                if b.height > b.width,
-                   max(window.safeAreaInsets.left, window.safeAreaInsets.right) > 20 {
-                    return true
+            if #available(iOS 27.1, *) {
+                if scene.windows.contains(where: {
+                    $0.traitCollection.verticalBarEdge != .unspecified
+                }) { return true }
+            } else {
+                // Pre-27.1 systems have no Duo vertical
+                // bar; keep the old geometry fallback,
+                // behaviour unchanged.
+                let sb = scene.screen.bounds
+                if min(sb.width, sb.height) >= 500 { return true }
+                for window in scene.windows {
+                    let b = window.bounds
+                    if min(b.width, b.height) >= 500 { return true }
+                    if b.height > b.width,
+                       max(window.safeAreaInsets.left, window.safeAreaInsets.right) > 20 {
+                        return true
+                    }
                 }
             }
+        }
+        if #available(iOS 27.1, *) {
+            // No scene/window yet: no official signal to
+            // read; the button re-reads on appear and on
+            // size-class change.
+            return false
         }
         let bounds = UIScreen.main.bounds
         return min(bounds.width, bounds.height) >= 500
