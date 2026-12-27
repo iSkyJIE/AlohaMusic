@@ -9309,6 +9309,43 @@ enum AlohaDetailPageWidth {
         return max(1, window.bounds.width - insets.left - insets.right)
     }
 
+    /// Window safe width + leading inset, read from
+    /// the window itself (batchIM, Jack 2026-12-26
+    /// 19:24 HST 628 playlist screenshot: cover left
+    /// two-thirds, ground band right, no mirror).
+    /// The cover backdrop used to derive its width
+    /// from its own GeometryReader size minus that
+    /// reader's safeAreaInsets. The reader sits in
+    /// the page background with ignoresSafeArea(top),
+    /// so its size already excluded the Duo rail
+    /// while its reported trailing inset still read
+    /// the rail: the rail was subtracted twice and
+    /// the container stopped a rail short of the
+    /// safe edge (window ~466, safe ~393, cover
+    /// ~307), leaving the ground band and putting
+    /// the container's right edge nowhere near the
+    /// rail, so the system mirror had no safe-area
+    /// edge to extend from. Yingxia reads its page
+    /// width once from the page GeometryReader
+    /// (DiscoverDetailView.swift:282-284) and never
+    /// re-derives it inside the background layer;
+    /// here the window bounds/insets are the one
+    /// unambiguous source, same as safeWidth above.
+    static func windowMetrics(fallback: CGFloat)
+        -> (safeWidth: CGFloat, leadingInset: CGFloat) {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let active = scenes.filter { $0.activationState == .foregroundActive }
+        let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
+        guard let window = windows.first(where: { $0.isKeyWindow })
+            ?? windows.first(where: { !$0.isHidden })
+            ?? windows.first
+        else { return (max(1, fallback), 0) }
+        let insets = window.safeAreaInsets
+        return (max(1, window.bounds.width - insets.left - insets.right),
+                insets.left)
+    }
+
     /// A stored page width, clamped synchronously to
     /// the window's current safe width at render time:
     /// even if the state holds a stale transient value,
@@ -9393,9 +9430,34 @@ struct AlohaPullDownSearchReveal: ViewModifier {
     @State private var restingRaw: CGFloat = 0
     @State private var baseline: CGFloat?
     @State private var latchedAtTouchStart = false
+    /// A non-interacting raw value has been seen
+    /// since appear (batchIM: capsule showing on
+    /// entry, 628). Until then restingRaw is the
+    /// 0 default, not this page's resting pull --
+    /// onChange never fires for the environment's
+    /// initial value -- so the first interacting
+    /// event of the push transition measured its
+    /// delta from 0, read as a full pull, and
+    /// latched the capsule open over the cover
+    /// top on entry.
+    @State private var hasResting = false
 
     func body(content: Content) -> some View {
-        content.onChange(of: signal) { _, signal in
+        content
+        // Entry always opens hidden (Jack 2026-12-25
+        // 20:30 HST video form), even when this
+        // header's state survived a previous visit
+        // in the stack; typing/focus keeps it open
+        // through keepVisible below.
+        .onAppear {
+            hasResting = false
+            baseline = nil
+            if !keepVisible {
+                latched = false
+                progress = 0
+            }
+        }
+        .onChange(of: signal) { _, signal in
             guard enabled else { return }
             if keepVisible {
                 if !latched {
@@ -9406,6 +9468,7 @@ struct AlohaPullDownSearchReveal: ViewModifier {
             }
             guard signal.interacting else {
                 restingRaw = signal.raw
+                hasResting = true
                 guard baseline != nil else { return }
                 baseline = nil
                 // Release: settle open past a short
@@ -9422,7 +9485,12 @@ struct AlohaPullDownSearchReveal: ViewModifier {
                 return
             }
             if baseline == nil {
-                baseline = restingRaw
+                // No resting value captured yet (push
+                // transition / first touch): this
+                // event is the baseline, delta zero,
+                // never a reveal measured from the
+                // 0 default.
+                baseline = hasResting ? restingRaw : signal.raw
                 latchedAtTouchStart = latched
             }
             guard let baseline else { return }
@@ -9781,20 +9849,32 @@ struct AlohaYingxiaDetailCover: ViewModifier {
 
     func body(content: Content) -> some View {
         if enabled {
-            content
-                .ignoresSafeArea(edges: .top)
+            // Yingxia's page structure
+            // (DiscoverDetailView.swift:285-310):
+            // one ZStack, cover background layer
+            // under the scroll view, whole page
+            // ignoresSafeArea top. batchIM moves the
+            // container out of the .background layer
+            // into this ZStack, the layer the #603
+            // approved mirror lived in (artwork in
+            // the scroll content): nested inside
+            // .background the extension never fired
+            // on device (628: solid ground under the
+            // rail, no mirrored copy), and the
+            // background reader's geometry double-
+            // subtracted the rail (windowMetrics).
+            // The sampled-colour ground stays the
+            // page background, filling the window
+            // under the rail; ground only, never a
+            // cover backing layer.
+            ZStack(alignment: .topLeading) {
+                backdrop
+                content
+            }
+            .ignoresSafeArea(edges: .top)
                 .background {
-                    ZStack(alignment: .topLeading) {
-                        // Page ground: the sampled colour
-                        // fills the whole window, under
-                        // the rail included. Ground only,
-                        // never a cover backing layer --
-                        // the cover container in backdrop
-                        // is the single extended view.
-                        (paint?.color ?? Color(white: 0.06))
-                            .ignoresSafeArea()
-                        backdrop
-                    }
+                    (paint?.color ?? Color(white: 0.06))
+                        .ignoresSafeArea()
                 }
                 .environment(\.colorScheme,
                              (paint?.isDark ?? true) ? .dark : .light)
@@ -9838,12 +9918,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// The cover container: safe-area width, top
     /// flush, one extended view. Only the top safe
     /// area is ignored (cover top at the window top,
-    /// #603); the horizontal insets stay in the
-    /// geometry, so the container's leading edge is
-    /// the safe-area leading edge whether this layer's
-    /// frame already starts there (insets read zero)
-    /// or spans the window under the rail (insets read
-    /// the rail). Duo outer portrait: left flush,
+    /// #603). Width and leading edge come from the
+    /// window (batchIM, windowMetrics), never this
+    /// layer's geometry insets. Duo outer portrait:
+    /// left flush,
     /// right edge at the rail, system mirror under
     /// the rail; rail-left forms mirror to that side
     /// the same way. A capped container (inner screen
@@ -9851,15 +9929,38 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// not extend -- no rail, ground colour around it.
     private var backdrop: some View {
         GeometryReader { geometry in
-            let insets = geometry.safeAreaInsets
-            let safeWidth = max(1, geometry.size.width
-                - insets.leading - insets.trailing)
+            // Width from the window, never this
+            // reader's size minus its insets
+            // (batchIM double-subtraction, see
+            // windowMetrics). The geometry reader
+            // remains only as the re-render trigger
+            // on rotation/fold and for the layer's
+            // global position below. A caller
+            // pageWidth narrower than the safe
+            // width (capped column) still caps the
+            // container; 1240 caps it on the inner
+            // screen, centred, extension off.
+            let metrics = AlohaDetailPageWidth.windowMetrics(
+                fallback: geometry.size.width)
+            let safeWidth = metrics.safeWidth
             let width = min(max(pageWidth ?? safeWidth, 1),
-                            safeWidth)
+                            safeWidth, 1240)
             let heroHeight = width < 600 ? width * 1.5
                 : min(760, width * 0.7)
-            let leading = insets.leading
+            // Container leading edge at the safe-area
+            // leading edge wherever this layer's
+            // frame actually starts: offset from the
+            // layer's global minX to the window's
+            // leading inset (plus centring when
+            // capped). No leading padding + outer
+            // maxWidth frame: that pair re-centred
+            // overflow when padding + width exceeded
+            // the reader's proposal and sat between
+            // the extended view and its copies.
+            let targetX = metrics.leadingInset
                 + max(0, (safeWidth - width) / 2)
+            let offsetX = targetX
+                - geometry.frame(in: .global).minX
             ZStack(alignment: .top) {
                 if let paint {
                     artwork(paint, width: width,
@@ -9898,10 +9999,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             .clipped()
             .alohaBackgroundExtension(
                 isEnabled: width >= safeWidth - 0.5)
-            .padding(.leading, leading)
-            .frame(maxWidth: .infinity,
-                   maxHeight: .infinity,
-                   alignment: .topLeading)
+            .offset(x: offsetX)
         }
         .ignoresSafeArea(edges: .top)
         .accessibilityHidden(true)
@@ -10195,7 +10293,13 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     @ViewBuilder var more: () -> More
     @State private var measuredWidth: CGFloat = 393
     private var effectiveWidth: CGFloat {
-        AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth)
+        // Same 1240 column cap as the cover
+        // container (batchIM): placeholder height
+        // and identity column derive from the
+        // container's width, so title/actions and
+        // cover share one column on every form.
+        min(AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth),
+            1240)
     }
     @State private var searchProgress: CGFloat = 0
     @State private var searchLatched = false
