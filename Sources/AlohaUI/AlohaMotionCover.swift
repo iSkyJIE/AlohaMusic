@@ -1337,10 +1337,20 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                                              videoAspect = aspect
                                          }
                                      }) {
-                                         if !ready {
-                                             ready = true
-                                             onReady?()
-                                         }
+                                         // Level, not edge:
+                                         // the caller resets
+                                         // motionReady on
+                                         // cover/query change
+                                         // while ready stays
+                                         // true, so onReady
+                                         // must fire on every
+                                         // first-frame callback
+                                         // or the still layer
+                                         // reappears under the
+                                         // fading motion layer
+                                         // while scrolling.
+                                         ready = true
+                                         onReady?()
                                      }
                     .id(videoURL)
                     .frame(width: side, height: height)
@@ -1581,11 +1591,21 @@ struct AlohaMotionCoverView: UIViewRepresentable {
     let onReady: () -> Void
     func makeUIView(context: Context) -> AlohaLoopingVideoView {
         let view = AlohaLoopingVideoView(url: url)
+        // Set before the view can become ready: a
+        // cached video may report ready during init,
+        // and a callback assigned only in updateUIView
+        // would miss it.
+        view.onReady = onReady
         view.fitWhole = fitWhole
         return view
     }
     func updateUIView(_ view: AlohaLoopingVideoView, context: Context) {
         view.onReady = onReady
+        // Level re-fire: if the layer is already ready
+        // (caller reset its motionReady meanwhile),
+        // report again instead of waiting for an edge
+        // that already passed.
+        view.fireReadyIfReady()
         view.onAspect = onAspect.map { callback in
             { aspect in
                 DispatchQueue.main.async { callback(aspect) }
@@ -1618,6 +1638,13 @@ struct AlohaMotionCoverView: UIViewRepresentable {
 
 final class AlohaLoopingVideoView: UIView {
     var onReady: () -> Void = {}
+    /// Re-report readiness if the layer already shows
+    /// a frame (level trigger for callers that reset
+    /// their ready state after the edge passed).
+    func fireReadyIfReady() {
+        guard playerLayer.isReadyForDisplay else { return }
+        DispatchQueue.main.async { [weak self] in self?.onReady() }
+    }
     var onAspect: ((CGFloat) -> Void)? = nil
     /// Report the current item's display aspect once
     /// known (presentationSize already accounts for
