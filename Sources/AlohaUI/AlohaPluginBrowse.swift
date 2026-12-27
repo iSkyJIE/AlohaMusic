@@ -9843,6 +9843,27 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         }
     }
 
+    /// Yingxia's foot fade (DiscoverArtwork.swift
+    /// :222-231): smoothstep from clear to `color`
+    /// between two heights of the box, then the
+    /// colour solid to its foot -- a straight ramp
+    /// shows as a band where it starts and ends.
+    fileprivate static func footFade(
+        _ color: Color, from: CGFloat, to: CGFloat
+    ) -> [Gradient.Stop] {
+        let steps = 8
+        var stops = (0...steps).map { step -> Gradient.Stop in
+            let x = Double(step) / Double(steps)
+            return .init(
+                color: color.opacity(x * x * (3 - 2 * x)),
+                location: from + (to - from) * CGFloat(x))
+        }
+        if to < 1 {
+            stops.append(.init(color: color, location: 1))
+        }
+        return stops
+    }
+
     /// The cover container: safe-area width, top
     /// flush, one extended view. Only the top safe
     /// area is ignored (cover top at the window top,
@@ -9941,18 +9962,43 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     }
                     .frame(width: width, height: heroHeight)
                     .clipped()
-                    // Same top-anchor pull stretch as
-                    // the still, so motion and painted
-                    // cover stay registered while the
-                    // search capsule reveals over them.
-                    // Vertical-only stretch (batchJN):
-                    // top stays flush, foot travels
-                    // heroHeight -> heroHeight + pull
-                    // with the title, width never
-                    // grows so no side crop.
+                    // Foot fade into the sampled colour
+                    // (batchJR): the dynamic layer's own
+                    // mask fades to clear, so its foot
+                    // met the page ground at a hard
+                    // edge where the video colour and
+                    // the ground differ (Jack 2026-12-27
+                    // 04:25 HST #647: 实色还在). Yingxia
+                    // draws the fade over the art in the
+                    // sampled colour, reaching solid
+                    // before the foot
+                    // (DiscoverArtwork.swift:318-341,
+                    // footFade :222-231); the endpoint
+                    // is paint.color, the page ground's
+                    // own colour, and the scaled overlay
+                    // carries solid past the box bottom
+                    // so no edge shows at the boundary.
+                    .overlay {
+                        if let paint {
+                            LinearGradient(
+                                stops: Self.footFade(
+                                    paint.color, from: 0.72, to: 1),
+                                startPoint: .top, endPoint: .bottom)
+                        }
+                    }
+                    // Same top-anchor pull scale as the
+                    // still, so motion and painted cover
+                    // stay registered while the search
+                    // capsule reveals over them. Uniform
+                    // scale (batchJR): JN's vertical-only
+                    // stretch elongated people (Jack
+                    // 2026-12-27 04:25 HST #647:
+                    // 人物都比拉长了); the dynamic
+                    // layer's original form, denominator
+                    // heroHeight, anchor top
+                    // (DiscoverArtwork.swift:318).
                     .scaleEffect(
-                        x: 1,
-                        y: 1 + max(0, -scrollY)
+                        1 + max(0, -scrollY)
                             / max(heroHeight, 1),
                         anchor: .top)
                     .offset(y: -max(0, scrollY) * 0.78)
@@ -10028,49 +10074,60 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // box (square/landscape), filling the box
         // height when taller (tall artist art).
         let pictureHeight = min(heroHeight, width / aspect)
-        // Pull geometry (batchJN, Jack 2026-12-27
-        // 02:54 HST #644: JI's whole-picture offset
-        // exposed a ground band above the cover and
-        // a huge gap before the title, dynamic page
-        // broken too; JJ's unclipped foot travelled
-        // past the box). Vertical-only stretch from
-        // the top anchor, same form as the dynamic
-        // layer: cover top = 0 always (no exposed
-        // band), cover foot = pictureHeight + pull
-        // (scale y = 1 + pull/pictureHeight), title
-        // top = placeholder + pull -- foot and
-        // title travel together, gap constant, no
-        // empty area; width unchanged, no side
-        // crop (JI's complaint was the uniform
-        // scale growing sideways). Yingxia
-        // DiscoverArtwork.swift:318-341 stretches
-        // from the top edge staying put, fade
-        // reaching solid before the foot.
+        // Pull geometry (batchJR, Jack 2026-12-27
+        // 04:25 HST #647: 人物都比拉长了，实色还在).
+        // JN's vertical-only stretch elongated
+        // people; uniform scale from the top anchor
+        // is the dynamic layer's original form and
+        // Yingxia's (DiscoverArtwork.swift:318:
+        // scaleEffect(1 + pull / pictureHeight,
+        // anchor: .top) fit-by-width, portrait
+        // 1.2 + pull / heroHeight centre), here
+        // denominator heroHeight for both layers,
+        // one framework: cover top = 0 always (no
+        // exposed band JI left), picture never
+        // deforms, sides crop under the container
+        // edges exactly as Yingxia's clipped box.
         let pull = max(0, -scrollY)
+        let foot = min(1, pictureHeight / max(heroHeight, 1))
         Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
             .frame(width: width, height: pictureHeight)
             // Clip tall art overflow to its frame.
             .clipped()
-            .scaleEffect(x: 1,
-                         y: 1 + pull / max(pictureHeight, 1),
+            .frame(width: width, height: heroHeight, alignment: .top)
+            // Foot fade drawn over the art in the
+            // sampled colour (batchJR, restoring
+            // Yingxia's overlay JO deleted): the
+            // baked fade alone ends at the picture
+            // foot, and below it the box ground met
+            // the cover at a hard solid edge on
+            // every cover page (Jack 2026-12-27
+            // 03:05/04:25 HST). Yingxia: "The fade
+            // ends at the picture's own foot, not
+            // the box's... the picture stopped at a
+            // hard edge above the colour"
+            // (DiscoverArtwork.swift:329-341),
+            // footFade smoothstep (:222-231) from
+            // foot-0.32 to foot, then the colour
+            // solid to the box foot. Endpoint is
+            // paint.color -- the page ground's own
+            // colour -- and the pull scale below
+            // carries that solid past the box
+            // bottom, so backdrop and page meet
+            // with no boundary line. Same overlay
+            // form as the dynamic layer above.
+            .overlay {
+                LinearGradient(
+                    stops: Self.footFade(
+                        paint.color,
+                        from: max(0, foot - 0.32), to: foot),
+                    startPoint: .top, endPoint: .bottom)
+            }
+            .scaleEffect(1 + pull / max(heroHeight, 1),
                          anchor: .top)
             .offset(y: -max(0, scrollY) * 0.78)
             .opacity(max(0, 1 - max(0, scrollY - heroHeight * 0.45)
                             / (heroHeight * 0.55)))
-            .frame(width: width, height: heroHeight, alignment: .top)
-            // No second gradient overlay (batchJO,
-            // Jack 2026-12-27 03:05 HST: 实色所有带
-            // 封面页都有): the painter already bakes
-            // the foot blur/fade into the sampled
-            // colour (DiscoverArtwork.swift:21-207);
-            // the overlay gradient laid a second,
-            // solid-ending mask over it -- flat
-            // colour from the picture foot to the
-            // box bottom, stretching on pull as a
-            // solid block that did not follow the
-            // cover. One cover framework, one mask:
-            // baked fade only, ground colour below
-            // is the page ground, no solid band.
     }
 }
 
