@@ -328,7 +328,7 @@ struct AppleMusicAlbumView: View {
         // past the search row, cover top shifted up
         // hiding it, pull down to reveal (Jack
         // 2026-12-25 20:30 HST video).
-        .alohaDetailSearchDrawer(enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
         .scrollClipDisabled()
         // Column width from the window's bounds minus
         // its horizontal safe-area insets, never the

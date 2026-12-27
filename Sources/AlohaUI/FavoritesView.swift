@@ -370,6 +370,7 @@ struct LikedSongsView: View {
             coverURL: mergedTracks.first?.coverURL,
             enabled: immersive)
         .modifier(LikedSearchGate(active: !immersive, query: $filter))
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
         .alohaPhoneCoverFlow(
             title: L.string("home.likedSongs"),
             items: filteredTracks.enumerated().map { index, track in

@@ -311,6 +311,7 @@ struct AlohaDownloadedView: View {
                 downloadsStore.localArtworkURL(for: $0)
                     ?? $0.coverURLString.flatMap(URL.init(string:))
             }, enabled: true)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: true)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -1495,6 +1496,7 @@ private struct MusicDownloadedCollectionView: View {
                 if !immersive { ThemeBackdrop(settings: player.themeSettings) }
             }
             .alohaYingxiaDetailCover(coverURL: collection.artworkURL, enabled: immersive)
+            .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
             .navigationTitle(immersive ? "" : collection.title)
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)

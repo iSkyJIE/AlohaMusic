@@ -9408,12 +9408,21 @@ private struct AlohaDetailSearchDrawerField: ViewModifier {
 }
 
 extension View {
-    /// Kept call-site hook: the drawer itself is
-    /// the system searchable field attached by
-    /// the header (AlohaDetailSearchDrawerField),
-    /// so the page ScrollView needs no reporter.
-    func alohaDetailSearchDrawer(enabled: Bool) -> some View {
-        self
+    /// Root mount (batchJT, Jack 2026-12-27:
+    /// 搜索条都是不对的): the system drawer must
+    /// attach to the page's root content under the
+    /// navigation container, not to the header
+    /// inside the scroll content -- attached in
+    /// the header, UIKit never associated it with
+    /// the scroll view, hidesSearchBarWhenScrolling
+    /// never engaged, and the field showed on
+    /// entry. On the root, .automatic hides it
+    /// under the bar on entry, pull-down reveals
+    /// it above the cover, scroll-up collapses.
+    func alohaDetailSearchDrawer(
+        filter: Binding<String>, enabled: Bool) -> some View {
+        modifier(AlohaDetailSearchDrawerField(
+            filter: filter, enabled: enabled))
     }
 
     /// Pull-to-refresh only where enabled. Artist /
@@ -9737,6 +9746,23 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     var enabled = true
     @State private var paint: AlohaYingxiaPaint?
     @State private var scrollY: CGFloat = 0
+    /// Search-drawer inset growth (batchJU, Jack
+    /// 2026-12-27 04:39 HST): revealing the system
+    /// search drawer grows the scroll view's top
+    /// content inset, pushing the scrolling title
+    /// down by that amount, while this backdrop
+    /// sits outside the scroll content and stayed
+    /// put -- a large empty band opened between
+    /// the cover foot and the title. The backdrop
+    /// follows the inset growth so the whole page
+    /// (search bar above the cover, cover, title)
+    /// moves down together, Apple Music's drawer
+    /// form, and the cover-foot-to-title gap is
+    /// constant. Baseline is the smallest inset
+    /// seen (drawer hidden); growth above it is
+    /// the drawer's.
+    @State private var baselineInsetTop: CGFloat?
+    @State private var searchInsetDelta: CGFloat = 0
     /// Dynamic cover first frame ready (batchIY):
     /// the painted still hides once it is, as
     /// Yingxia's does (DiscoverArtwork.swift:322),
@@ -9787,6 +9813,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 (paint?.color ?? Color(white: 0.06))
                     .ignoresSafeArea()
                 backdrop
+                    .offset(y: searchInsetDelta)
                 content
             }
             .ignoresSafeArea(edges: .top)
@@ -9794,7 +9821,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                              (paint?.isDark ?? true) ? .dark : .light)
                 .toolbarColorScheme((paint?.isDark ?? true) ? .dark : .light,
                                     for: .navigationBar)
-                .modifier(AlohaYingxiaScrollReporter(scrollY: $scrollY))
+                .modifier(AlohaYingxiaScrollReporter(
+                    scrollY: $scrollY,
+                    onInsetTop: { inset in
+                        if baselineInsetTop == nil
+                            || inset < baselineInsetTop! {
+                            baselineInsetTop = inset
+                        }
+                        searchInsetDelta = max(
+                            0, inset - (baselineInsetTop ?? inset))
+                    }))
                 .task(id: coverURL?.absoluteString ?? "") {
                     motionReady = false
                     guard let coverURL else { paint = nil; return }
@@ -10133,11 +10169,22 @@ struct AlohaYingxiaDetailCover: ViewModifier {
 
 private struct AlohaYingxiaScrollReporter: ViewModifier {
     @Binding var scrollY: CGFloat
+    var onInsetTop: (CGFloat) -> Void = { _ in }
+    private struct Metrics: Equatable {
+        var scrollY: CGFloat
+        var insetTop: CGFloat
+    }
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 18, *) {
-            content.onScrollGeometryChange(for: CGFloat.self) {
-                $0.contentOffset.y + $0.contentInsets.top
-            } action: { _, value in scrollY = value }
+            content.onScrollGeometryChange(for: Metrics.self) {
+                Metrics(
+                    scrollY: $0.contentOffset.y
+                        + $0.contentInsets.top,
+                    insetTop: $0.contentInsets.top)
+            } action: { _, value in
+                scrollY = value.scrollY
+                onInsetTop(value.insetTop)
+            }
         } else { content }
     }
 }
@@ -10395,13 +10442,9 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         // the cover, stays, scroll up hides back.
         // Artist: no search bar. Default style
         // keeps the in-flow capsule above.
-        .modifier(AlohaDetailSearchDrawerField(
-            filter: filter,
-            enabled: motionQuery?.kind != .artist
-                && (yingxiaCover
-                    || (artwork == nil
-                        && (motionQuery?.kind == .album
-                            || motionQuery?.kind == .playlist)))))
+        // Search drawer mounts on the page root
+        // (alohaDetailSearchDrawer), never here in
+        // the scroll content (batchJT).
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             if pageWidth == nil { measuredWidth = $0 }
@@ -10906,7 +10949,8 @@ private struct AlohaPluginSongListPage: View {
         // (Jack 2026-12-25 20:30 HST video). Artist
         // and plain lists open at the top.
         .alohaDetailSearchDrawer(
-            enabled: immersive && (album != nil || playlist != nil))
+            filter: $filter,
+            enabled: immersive && artist == nil)
         .scrollClipDisabled()
         // Column width from the window's bounds minus
         // its horizontal safe-area insets, never the
@@ -10937,7 +10981,8 @@ private struct AlohaPluginSongListPage: View {
         // No pull-to-refresh on artist/album/playlist
         // detail (Jack 2026-12-27); plain lists keep it.
         .alohaDetailRefreshable(
-            enabled: album == nil && playlist == nil
+            enabled: !immersive && album == nil
+                && playlist == nil
                 && artist == nil) { await reload?() }
         .sheet(isPresented: $showDescription) { descriptionSheet }
         .alert(L.string("coda.renamePlaylist"), isPresented: $showRename) {
@@ -11363,7 +11408,7 @@ private struct AlohaPluginSongListPage: View {
         // no search bar at the top, not even
         // pull-down (Jack 2026-12-25 15:43 HST).
         VStack(spacing: 0) {
-            if artist == nil, album == nil, playlist == nil {
+            if !immersive, artist == nil, album == nil, playlist == nil {
                 AlohaVideoSearchCapsule(
                     text: $filter, focused: $searchFocused,
                     disabled: isLoading,
@@ -11380,9 +11425,9 @@ private struct AlohaPluginSongListPage: View {
         // the page top segment on entry, pull down
         // reveals it above the cover, stays, scroll
         // up hides back. Artist/plain list: none.
-        .modifier(AlohaDetailSearchDrawerField(
-            filter: $filter,
-            enabled: immersive && (album != nil || playlist != nil)))
+        // Search drawer mounts on the page root
+        // (alohaDetailSearchDrawer), never here in
+        // the scroll content (batchJT).
     }
 
     /// This page's Apple Music motion artwork query:
@@ -11434,7 +11479,25 @@ private struct AlohaPluginSongListPage: View {
         if artist != nil {
             return AlohaDetailMotionQuery(kind: .artist, title: title)
         }
-        return nil
+        // Plain song shelves （新歌速递/为你推荐， Jack
+        // 2026-12-27): same cover framework as
+        // album/playlist -- playlist-kind query
+        // carrying the first song, so the backdrop
+        // gets the dynamic cover (first-song album
+        // fallback in the store) instead of a
+        // still-only page.
+        guard let first = songs.first else { return nil }
+        return AlohaDetailMotionQuery(
+            kind: .playlist, title: title,
+            track: PlaylistTrack(
+                videoId: "motion-cover",
+                title: first.title,
+                artist: first.artists,
+                durationSeconds: first.duration > 0
+                    ? first.duration : nil,
+                coverURLString: nil, source: nil,
+                album: first.album.isEmpty
+                    ? nil : first.album))
     }
 
     /// PlaylistDetailHero phoneHero (:287-388): artwork

@@ -4238,6 +4238,7 @@ struct HistoryAllView: View {
         .alohaYingxiaDetailCover(
             coverURL: entries.compactMap(\.track).first?.coverURL,
             enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
         // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1214):
         // the page is titled "Recently Played", the same as the home
         // section — not "全部最近播放".
@@ -5122,6 +5123,7 @@ struct TrackListView: View {
         .alohaYingxiaDetailCover(
             coverURL: currentPlaylist.tracks.first?.coverURL,
             enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)

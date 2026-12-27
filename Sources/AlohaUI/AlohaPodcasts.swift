@@ -1934,6 +1934,7 @@ struct PodcastShowView: View {
         .alohaYingxiaDetailCover(
             coverURL: show.artworkURLString.flatMap(URL.init(string:)),
             enabled: immersive)
+        .alohaDetailSearchDrawer(filter: $filter, enabled: immersive)
         .tint(accent)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
