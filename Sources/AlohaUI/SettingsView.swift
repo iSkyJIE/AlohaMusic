@@ -2755,7 +2755,16 @@ final class AlohaCloudSync: ObservableObject {
         return true
     }
 
-    func disable() { enabled = false }
+    func disable() {
+        enabled = false
+        // Heat audit (Jack 2026-12-27): the metadata query
+        // kept running after disable, spawning a pull task
+        // per update only to be turned away.
+        query?.stop()
+        query = nil
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
 
     /// Coda `setIncludesAccounts` (:330-336); turning it off
     /// removes this device's uploaded logins from iCloud
@@ -8489,7 +8498,7 @@ struct AlohaLoadingAnimationView: View {
             ZStack {
                 shape.fill(Color(red: 0.055, green: 0.055, blue: 0.06))
                 BreathingField(pattern: item, tuning: DotTuning.saved(item, in: tunings),
-                               shrink: Self.shrink, rate: 30).padding(5)
+                               shrink: Self.shrink, rate: 15).padding(5)
             }
             .frame(height: Self.tile.height)
             .overlay {

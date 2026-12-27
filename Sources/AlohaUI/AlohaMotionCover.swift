@@ -1571,7 +1571,11 @@ final class AlohaMotionCoverModel: ObservableObject {
     }
 
     func markReady(_ cover: AlohaMotionCover) {
-        if self.cover == cover { isReady = true }
+        // Heat (Jack 2026-12-27): onReady is level-triggered
+        // (JC), so this fires on every representable update;
+        // re-publishing the same true rebuilt the whole
+        // immersive skin body each time.
+        if self.cover == cover, !isReady { isReady = true }
     }
 
     private func show(_ cover: AlohaMotionCover?) {

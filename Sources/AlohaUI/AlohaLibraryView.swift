@@ -2192,13 +2192,14 @@ private struct AlohaLibrarySkeleton: View {
     let cornerRadius: CGFloat
     let panel: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var sweeping = false
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(panel.opacity(0.5))
             .overlay {
-                if !reduceMotion {
+                if !reduceMotion, scenePhase == .active {
                     GeometryReader { geo in
                         LinearGradient(colors: [.clear, .primary.opacity(0.08), .clear],
                                        startPoint: .leading, endPoint: .trailing)
@@ -2212,6 +2213,7 @@ private struct AlohaLibrarySkeleton: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onDisappear { sweeping = false }
     }
 }
 

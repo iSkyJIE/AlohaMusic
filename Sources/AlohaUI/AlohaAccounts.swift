@@ -978,7 +978,7 @@ struct AlohaAccountValidityBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isPulsing)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !isPulsing)) { context in
             Circle()
                 .fill(color)
                 .frame(width: 8, height: 8)
@@ -1422,7 +1422,7 @@ private struct AlohaPhoneLoginForm: View {
                 // wait is actually running; idle on this
                 // page it re-rendered every second for
                 // nothing (heat, Jack 2026-12-27).
-                if login.resendDate != nil {
+                if let resendDate = login.resendDate, resendDate > Date() {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         sendButton(wait: login.resendDate.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0)
                     }

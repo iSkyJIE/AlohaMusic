@@ -333,7 +333,7 @@ final class PodcastStore {
                     }
                     continue
                 }
-                try? await Task.sleep(for: .seconds(active ? (background ? 5 : 2) : 10))
+                try? await Task.sleep(for: .seconds(active ? (background ? 5 : 2) : 60))
                 self?.samplePlayer()
             }
         }

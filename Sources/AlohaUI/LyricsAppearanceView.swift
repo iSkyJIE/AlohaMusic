@@ -441,10 +441,11 @@ private struct LyricsPreviewLine: View {
     let faceKey: String
     let font: CTFont?
     @State private var start = Date()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let drawing = LyricsPreviewDrawing(line: line, fontSize: size, width: width, font: font)
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: reduceMotion || scenePhase != .active)) { context in
             let elapsed = context.date.timeIntervalSince(start).truncatingRemainder(dividingBy: 3.6)
             let time = reduceMotion ? line.time + 1.2 : line.time + min(elapsed, 3)
             Canvas { canvas, _ in

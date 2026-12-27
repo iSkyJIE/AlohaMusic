@@ -741,13 +741,28 @@ struct CodaPlayerSkinView: View {
             // screen (Coda sampling gate, PlayerService.swift:
             // 1223-1225); Reduce Motion keeps the tap off.
             .onAppear {
-                MusicSoundController.shared.setFluidSpectrumWanted(!reduceMotion)
+                // Heat (Jack 2026-12-27): spectrum sampling
+                // (tap + FFT, HLS second decode) only while
+                // the fluid is actually visible and playing;
+                // under the motion cover or paused it fed an
+                // invisible background.
+                MusicSoundController.shared.setFluidSpectrumWanted(
+                    !reduceMotion && player.isPlaying && !immersive)
             }
             .onDisappear {
                 MusicSoundController.shared.setFluidSpectrumWanted(false)
             }
             .onChange(of: reduceMotion) { _, reduced in
-                MusicSoundController.shared.setFluidSpectrumWanted(!reduced)
+                MusicSoundController.shared.setFluidSpectrumWanted(
+                    !reduced && player.isPlaying && !immersive)
+            }
+            .onChange(of: player.isPlaying) { _, playing in
+                MusicSoundController.shared.setFluidSpectrumWanted(
+                    !reduceMotion && playing && !immersive)
+            }
+            .onChange(of: immersive) { _, covered in
+                MusicSoundController.shared.setFluidSpectrumWanted(
+                    !reduceMotion && player.isPlaying && !covered)
             }
     }
 

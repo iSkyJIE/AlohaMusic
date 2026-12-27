@@ -5874,13 +5874,14 @@ private struct AlohaExploreSkeletonShape: View {
     var cornerRadius: CGFloat = 4
     var accent: Color = .secondary
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var sweeping = false
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(accent.opacity(0.16))
             .overlay {
-                if !reduceMotion {
+                if !reduceMotion, scenePhase == .active {
                     GeometryReader { geo in
                         LinearGradient(colors: [.clear, accent.opacity(0.22), .clear],
                                        startPoint: .leading, endPoint: .trailing)
@@ -5896,6 +5897,7 @@ private struct AlohaExploreSkeletonShape: View {
             .onAppear {
                 DispatchQueue.main.async { sweeping = true }
             }
+            .onDisappear { sweeping = false }
     }
 }
 
@@ -9682,14 +9684,29 @@ actor AlohaYingxiaPainter {
             "CIBlendWithMask",
             parameters: [kCIInputBackgroundImageKey: image,
                          kCIInputMaskImageKey: mask])
-        let tint = CIColor(red: rgb.0, green: rgb.1, blue: rgb.2)
-        let fade = CIFilter(name: "CILinearGradient", parameters: [
+        // Foot fades to transparent, never to a solid
+        // sampled colour (batchJY, Jack 2026-12-27
+        // 07:06 HST: 实色底色还在，去除不可以吗).
+        // The tint fade baked a solid band into the
+        // picture foot itself; masking the progressive
+        // blur out over clear lets the cover melt
+        // straight into the page ground behind it.
+        // Same fractions: opaque above fadeTop, clear
+        // at fadeBottom (CI y-up: white mask keeps the
+        // foreground, black takes the clear ground).
+        let alphaMask = CIFilter(name: "CILinearGradient", parameters: [
             "inputPoint0": CIVector(x: 0, y: rect.height * fadeTop),
             "inputPoint1": CIVector(x: 0, y: rect.height * fadeBottom),
-            "inputColor0": CIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 0),
-            "inputColor1": tint,
+            "inputColor0": CIColor.white,
+            "inputColor1": CIColor.black,
         ])!.outputImage!.cropped(to: rect)
-        let composited = fade.composited(over: progressive)
+        let composited = progressive.applyingFilter(
+            "CIBlendWithMask",
+            parameters: [kCIInputBackgroundImageKey:
+                            CIImage(color: CIColor(red: 0, green: 0,
+                                                   blue: 0, alpha: 0))
+                                .cropped(to: rect),
+                         kCIInputMaskImageKey: alphaMask])
         guard let result = context.createCGImage(composited, from: rect)
         else { return nil }
         return AlohaYingxiaPaint(image: result, red: rgb.0, green: rgb.1, blue: rgb.2)
@@ -9745,6 +9762,34 @@ actor AlohaYingxiaPainter {
 /// inset is outside the container, everything else
 /// fills; the inner screen's capped column centres
 /// the container with ground colour around it.
+/// Content placeholder height as a fraction of the
+/// cover width, published by AlohaYingxiaDetailCover
+/// (batchJZ, Jack 2026-12-27 07:08 HST: static
+/// square cover, large empty band under its foot,
+/// title far below). Yingxia's 0.95 placeholder
+/// (DiscoverDetailView.swift:354) is sized for a
+/// tall poster filling the 1.5 x width hero box;
+/// a static square picture is only 1.0 x width
+/// tall and its short foot fades from 30% above
+/// its foot (Foot.short), so the visible cover
+/// ends near 0.70 x width and the 0.95 placeholder
+/// left ~0.25 x width of empty ground above the
+/// title. The fraction therefore follows the
+/// picture's own foot: square/landscape stills
+/// use 0.70 / aspect (pictureHeight = width /
+/// aspect, opaque to 70% of it), tall artist art
+/// and a ready dynamic cover (which fills the
+/// hero box) keep Yingxia's 0.95.
+private struct AlohaYingxiaPlaceholderFractionKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0.95
+}
+extension EnvironmentValues {
+    var alohaYingxiaPlaceholderFraction: CGFloat {
+        get { self[AlohaYingxiaPlaceholderFractionKey.self] }
+        set { self[AlohaYingxiaPlaceholderFractionKey.self] = newValue }
+    }
+}
+
 struct AlohaYingxiaDetailCover: ViewModifier {
     let coverURL: URL?
     var motionQuery: AlohaDetailMotionQuery? = nil
@@ -9794,6 +9839,25 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// (`AlohaDetailSchemeVerdict`).
     @State private var verdictToken = UUID()
 
+    /// Placeholder fraction for the content title
+    /// (batchJZ, see AlohaYingxiaPlaceholderFractionKey):
+    /// dynamic ready or tall art keeps 0.95, a
+    /// square/landscape still ends at its faded
+    /// foot. Before the paint lands, non-artist
+    /// pages assume the square music cover so the
+    /// title does not jump when the paint arrives;
+    /// artist pages assume tall art.
+    private var placeholderFraction: CGFloat {
+        if motionReady { return 0.95 }
+        guard let paint else {
+            return motionQuery?.kind == .artist ? 0.95 : 0.70
+        }
+        let aspect = CGFloat(max(paint.image.width, 1))
+            / CGFloat(max(paint.image.height, 1))
+        guard aspect >= 1 else { return 0.95 }
+        return min(0.95, 0.70 / aspect)
+    }
+
     func body(content: Content) -> some View {
         if enabled {
             // Yingxia's page structure
@@ -9810,25 +9874,41 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // rail, no mirrored copy), and the
             // background reader's geometry double-
             // subtracted the rail (windowMetrics).
-            // The sampled-colour ground stays the
-            // page background, filling the window
-            // under the rail; ground only, never a
-            // cover backing layer.
+            // No solid ground layer (batchJY).
             ZStack(alignment: .topLeading) {
-                // Sampled-colour ground as the first
-                // layer of this stack, never a
-                // .background behind the whole page:
-                // the extension's mirrored copies are
-                // drawn by the backdrop container, and
-                // an opaque page background over the
-                // window left the rail solid ground
-                // with no mirror (Jack 2026-12-26
-                // 22:41 HST #636). #603's approved
-                // mirror had no page background at
-                // all; the ground stays under the
-                // container here, copies above it.
-                (paint?.color ?? Color(white: 0.06))
-                    .ignoresSafeArea()
+                // No sampled-colour ground layer at
+                // all (batchJY, Jack 2026-12-27 07:06
+                // HST: 实色底色还在，不知道是不是跑
+                // 顶部那里了，去除不可以吗). The solid
+                // ground filled the window and showed
+                // as a solid band wherever the cover
+                // did not reach -- foot, top on pull.
+                // Removed: the cover and its foot fade
+                // meet the page ground behind this
+                // stack directly, nothing solid in
+                // between. #603's approved mirror had
+                // no page background either, so the
+                // extension copies are unaffected.
+                // Dynamic cover rolled back to the
+                // #644 form (batchKA, Jack 2026-12-27
+                // 07:11 HST: 动态封面也破坏了，回退
+                // 上一版): when the dynamic cover is
+                // ready, the sampled-colour ground
+                // returns exactly as #644 had it --
+                // first layer of this stack, filling
+                // the window under the rail, the
+                // dynamic layer's clear foot fade
+                // melting into it. JR's footFade
+                // overlay over the dynamic layer and
+                // JY's ground removal are both gone
+                // for the dynamic form; a static-only
+                // page keeps JY's no-solid-ground
+                // form and the painter's transparent
+                // foot fade.
+                if motionReady {
+                    (paint?.color ?? Color(white: 0.06))
+                        .ignoresSafeArea()
+                }
                 // Backdrop top-flush always (batchJX):
                 // it extends under the revealed search
                 // bar, never offset down leaving a
@@ -9838,6 +9918,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // searchInsetDelta above).
                 backdrop
                 content
+                    .environment(\.alohaYingxiaPlaceholderFraction,
+                                 placeholderFraction)
                     .offset(y: -searchInsetDelta)
             }
             .ignoresSafeArea(edges: .top)
@@ -9901,27 +9983,6 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                         verdictToken)
                 }
         }
-    }
-
-    /// Yingxia's foot fade (DiscoverArtwork.swift
-    /// :222-231): smoothstep from clear to `color`
-    /// between two heights of the box, then the
-    /// colour solid to its foot -- a straight ramp
-    /// shows as a band where it starts and ends.
-    fileprivate static func footFade(
-        _ color: Color, from: CGFloat, to: CGFloat
-    ) -> [Gradient.Stop] {
-        let steps = 8
-        var stops = (0...steps).map { step -> Gradient.Stop in
-            let x = Double(step) / Double(steps)
-            return .init(
-                color: color.opacity(x * x * (3 - 2 * x)),
-                location: from + (to - from) * CGFloat(x))
-        }
-        if to < 1 {
-            stops.append(.init(color: color, location: 1))
-        }
-        return stops
     }
 
     /// The cover container: safe-area width, top
@@ -9990,11 +10051,21 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 // (backgroundExtensionEffect():
                 // copies placed around the view on
                 // any edge with available safe area),
-                // so the ground colour fills the box
-                // from frame one and the identity
+                // so a clear placeholder fills the box
+                // from frame one (batchJY: solid fill
+                // removed with the ground layer; the
+                // placeholder keeps the container
+                // non-empty for the extension exactly
+                // as the solid did) and the identity
                 // below re-registers the extension
                 // once the paint lands.
-                (paint?.color ?? Color(white: 0.06))
+                // Container fill: #644's sampled
+                // ground once the dynamic cover is
+                // ready (batchKA rollback above),
+                // clear for static-only pages (JY).
+                (motionReady
+                    ? (paint?.color ?? Color(white: 0.06))
+                    : Color.clear)
                     .frame(width: width, height: heroHeight)
                 if let paint {
                     artwork(paint, width: width,
@@ -10022,30 +10093,11 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                     }
                     .frame(width: width, height: heroHeight)
                     .clipped()
-                    // Foot fade into the sampled colour
-                    // (batchJR): the dynamic layer's own
-                    // mask fades to clear, so its foot
-                    // met the page ground at a hard
-                    // edge where the video colour and
-                    // the ground differ (Jack 2026-12-27
-                    // 04:25 HST #647: 实色还在). Yingxia
-                    // draws the fade over the art in the
-                    // sampled colour, reaching solid
-                    // before the foot
-                    // (DiscoverArtwork.swift:318-341,
-                    // footFade :222-231); the endpoint
-                    // is paint.color, the page ground's
-                    // own colour, and the scaled overlay
-                    // carries solid past the box bottom
-                    // so no edge shows at the boundary.
-                    .overlay {
-                        if let paint {
-                            LinearGradient(
-                                stops: Self.footFade(
-                                    paint.color, from: 0.72, to: 1),
-                                startPoint: .top, endPoint: .bottom)
-                        }
-                    }
+                    // No foot overlay: the dynamic
+                    // layer's own mask fades to clear
+                    // into the sampled ground, the
+                    // #644 form (batchKA rollback;
+                    // JR's overlay is gone).
                     // Same top-anchor pull scale as the
                     // still, so motion and painted cover
                     // stay registered while the search
@@ -10149,40 +10201,18 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // deforms, sides crop under the container
         // edges exactly as Yingxia's clipped box.
         let pull = max(0, -scrollY)
-        let foot = min(1, pictureHeight / max(heroHeight, 1))
         Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
             .frame(width: width, height: pictureHeight)
             // Clip tall art overflow to its frame.
             .clipped()
             .frame(width: width, height: heroHeight, alignment: .top)
-            // Foot fade drawn over the art in the
-            // sampled colour (batchJR, restoring
-            // Yingxia's overlay JO deleted): the
-            // baked fade alone ends at the picture
-            // foot, and below it the box ground met
-            // the cover at a hard solid edge on
-            // every cover page (Jack 2026-12-27
-            // 03:05/04:25 HST). Yingxia: "The fade
-            // ends at the picture's own foot, not
-            // the box's... the picture stopped at a
-            // hard edge above the colour"
-            // (DiscoverArtwork.swift:329-341),
-            // footFade smoothstep (:222-231) from
-            // foot-0.32 to foot, then the colour
-            // solid to the box foot. Endpoint is
-            // paint.color -- the page ground's own
-            // colour -- and the pull scale below
-            // carries that solid past the box
-            // bottom, so backdrop and page meet
-            // with no boundary line. Same overlay
-            // form as the dynamic layer above.
-            .overlay {
-                LinearGradient(
-                    stops: Self.footFade(
-                        paint.color,
-                        from: max(0, foot - 0.32), to: foot),
-                    startPoint: .top, endPoint: .bottom)
-            }
+            // No solid foot overlay (batchJY): the
+            // painter bakes the foot fade to
+            // transparent now, so the picture melts
+            // into the page ground; JR's sampled-
+            // colour overlay held solid to the box
+            // foot and was the band Jack asked to
+            // remove (2026-12-27 07:06 HST).
             .scaleEffect(1 + pull / max(heroHeight, 1),
                          anchor: .top)
             .offset(y: -max(0, scrollY) * 0.78)
@@ -10220,14 +10250,21 @@ private struct AlohaYingxiaScrollReporter: ViewModifier {
 /// 0.95 x width, wide 0.25
 /// (DiscoverDetailView.swift:354).
 struct AlohaYingxiaCoverPlaceholder: View {
+    @Environment(\.alohaYingxiaPlaceholderFraction)
+    private var placeholderFraction
     var body: some View {
         GeometryReader { geometry in
             let width = min(geometry.size.width, 1240)
             Color.clear.frame(
-                height: width < 600 ? width * 0.95 : width * 0.25)
+                height: width < 600
+                    ? width * placeholderFraction
+                    : width * 0.25)
         }
-        .aspectRatio(1 / 0.95, contentMode: .fit)
+        .aspectRatio(1 / max(placeholderFraction, 0.01),
+                     contentMode: .fit)
         .frame(maxHeight: 310)
+        .animation(.easeInOut(duration: 0.35),
+                   value: placeholderFraction)
         .accessibilityHidden(true)
     }
 }
@@ -10423,6 +10460,8 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.alohaYingxiaPlaceholderFraction)
+    private var placeholderFraction
 
     var body: some View {
         VStack(spacing: 0) {
@@ -10519,8 +10558,10 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                 VStack(spacing: 0) {
                     Color.clear.frame(
                         height: effectiveWidth < 600
-                            ? effectiveWidth * 0.95
+                            ? effectiveWidth * placeholderFraction
                             : effectiveWidth * 0.25)
+                        .animation(.easeInOut(duration: 0.35),
+                                   value: placeholderFraction)
                     identityBlock
                 }
             } else if let motionQuery, artwork == nil {
@@ -10836,6 +10877,8 @@ private struct AlohaPluginSongListPage: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.alohaYingxiaPlaceholderFraction)
+    private var placeholderFraction
 
     init(title: String, subtitle: String, coverURL: URL?,
          songs: [AlohaPluginSong], isLoading: Bool, error: String?,
@@ -11545,7 +11588,11 @@ private struct AlohaPluginSongListPage: View {
                 // 17:31 HST, batchIG).
                 VStack(spacing: 0) {
                     Color.clear.frame(
-                        height: width < 600 ? width * 0.95 : width * 0.25)
+                        height: width < 600
+                            ? width * placeholderFraction
+                            : width * 0.25)
+                        .animation(.easeInOut(duration: 0.35),
+                                   value: placeholderFraction)
                     identityBlock
                 }
             } else {

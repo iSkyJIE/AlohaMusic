@@ -6191,6 +6191,14 @@ public final class PlayerViewModel {
         var copy = queue
         guard let next = copy.next() else { return }
         if preparedFor == next.videoId {
+            // Heat (Jack 2026-12-27): the early prepare used
+            // to expire after 90 s and fully re-resolve the
+            // next song (all-channel race) two or three
+            // times per track. Mid-song the early result
+            // stands; only inside the lead window does an
+            // aged selection refresh once, against address
+            // expiry.
+            if !nearEnd { return }
             let fresh = preparedStartedAt.map { Date().timeIntervalSince($0) < 90 } ?? false
             if fresh { return }
         }
@@ -7450,8 +7458,13 @@ public final class PlayerViewModel {
         if tall == nil, lockMotionAttempted.insert(baseID).inserted {
             Task { [weak self] in
                 let got = await AlohaMotionCoverStore.shared.lockVideo(for: track)
-                if got == nil { self?.lockMotionAttempted.remove(baseID) }
-                self?.updateNowPlaying()
+                // Heat (Jack 2026-12-27): a miss used to clear
+                // the attempt mark and refresh Now Playing,
+                // which re-entered here at once — a busy loop
+                // (negative-cache hit) or unspaced network
+                // retries (unmatched). Keep the mark; only a
+                // landed tall cut needs the refresh.
+                if got != nil { self?.updateNowPlaying() }
             }
         }
         guard let video = tall
@@ -7473,9 +7486,10 @@ public final class PlayerViewModel {
                     if let frame = try? await gen.image(at: .zero).image {
                         self?.lockMotionPreview[id] = UIImage(cgImage: frame)
                         self?.updateNowPlaying()
-                    } else {
-                        self?.lockMotionAttempted.remove("preview|" + id)
                     }
+                    // Preview miss keeps its mark too: the
+                    // 30 s safety refresh would otherwise
+                    // re-generate every half minute forever.
                 }
             }
             return nil
@@ -7509,6 +7523,9 @@ public final class PlayerViewModel {
         if let local = localCoverURL(for: track),
            let data = try? Data(contentsOf: local),
            let image = UIImage(data: data) {
+            // Heat audit: 1024 artwork per song was kept
+            // for the whole session; cap the cache.
+            if artworkCache.count >= 8 { artworkCache.removeAll() }
             artworkCache[track.videoId] = Self.lockScreenArtwork(image)
             if currentTrack?.videoId == track.videoId {
                 updateNowPlaying()
@@ -7526,6 +7543,7 @@ public final class PlayerViewModel {
                     data = try? await URLSession.shared.data(from: candidate).0
                 }
                 guard let data, let image = UIImage(data: data) else { continue }
+                if artworkCache.count >= 8 { artworkCache.removeAll() }
                 artworkCache[track.videoId] = Self.lockScreenArtwork(image)
                 if currentTrack?.videoId == track.videoId {
                     updateNowPlaying()

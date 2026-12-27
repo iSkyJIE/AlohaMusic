@@ -479,7 +479,7 @@ struct GlassSkinView: View {
                     .overlay {
                         // Paused once nothing ripples. Only
                         // the rings re-render per frame.
-                        TimelineView(.animation(paused: ripples.isEmpty)) { timeline in
+                        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: ripples.isEmpty)) { timeline in
                             RippleRings(waves: liveRipples(at: timeline.date))
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 34, style: .circular))

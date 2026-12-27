@@ -51,6 +51,10 @@ final class AlohaWidgetPublisher {
     private var focusCache: [String: [Double]] = [:]
     /// A failed fetch retries, but not on every 500 ms tick.
     private var artworkRetryAfter = Date.distantPast
+    /// Consecutive artwork fetch failures per key, for
+    /// exponential backoff (heat audit 2026-12-27: a dead
+    /// cover link retried every ~9-15 s for the whole song).
+    private var artworkFailures: [String: Int] = [:]
     private var lastReload = Date.distantPast
     private var reloadTask: Task<Void, Never>?
     private var commandObserver: UnsafeMutableRawPointer?
@@ -91,7 +95,6 @@ final class AlohaWidgetPublisher {
                 // four): a widget-button command and the
                 // scenePhase flush still publish at once, so
                 // only a lock-screen pause waits for the poll.
-                let background = UIApplication.shared.applicationState == .background
                 // Heat (Jack 2026-12-26): one second in
                 // front forever, playing or not, woke the
                 // main actor to compare an unchanged
@@ -101,9 +104,12 @@ final class AlohaWidgetPublisher {
                 // land at once. Playing keeps a short
                 // poll, idle stretches to the background
                 // cadence.
-                let playing = self?.player?.isPlaying == true
+                // Whole-project heat audit (Jack 2026-12-27):
+                // foreground playing also 15 s — the tile is
+                // off-screen in front, and track/play changes
+                // publish at once via flush/publishNow/commands.
                 try? await Task.sleep(for: .seconds(
-                    background || !playing ? 15 : 2))
+                    15))
             }
         }
     }
@@ -279,8 +285,12 @@ final class AlohaWidgetPublisher {
                 // and the file is already complete (atomic).
                 self.artworkReadyKey = key
                 self.artworkRetryAfter = .distantPast
+                self.artworkFailures[key] = nil
             } else {
-                self.artworkRetryAfter = Date().addingTimeInterval(5)
+                let failures = (self.artworkFailures[key] ?? 0) + 1
+                self.artworkFailures[key] = failures
+                self.artworkRetryAfter = Date().addingTimeInterval(
+                    min(300, 5 * pow(2, Double(failures - 1))))
             }
             self.lastPublished = nil // republish with the artwork file set
             self.publishIfChanged()
