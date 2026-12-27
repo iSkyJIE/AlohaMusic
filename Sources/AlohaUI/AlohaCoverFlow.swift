@@ -1351,7 +1351,10 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                     ?? AlohaTabAccessoryGlassSync()
                 inkSync = sync
                 sync.updateThemeChromeIsDark(themeChromeIsDark, railDark: themeRailIsDark)
-                sync.refreshNow()
+                // batchIS: refreshNow() call removed — most
+                // suspicious launch-path addition since 628
+                // (probe update -> refresh -> override during
+                // first layout); start()/resume() still refresh.
                 sync.start { [weak self] in
                     guard let self, let root = self.window?.rootViewController
                     else { return nil }
