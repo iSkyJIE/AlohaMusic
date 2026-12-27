@@ -1164,13 +1164,25 @@ public struct TTMLLyricsSource: Sendable {
     /// network, no match, bad parse — the caller falls back to
     /// LRC). Never throws, never returns a partial lyric.
     public func lyrics(for track: PlaylistTrack) async -> Lyrics? {
+        await lyricsWithMatch(for: track)?.lyrics
+    }
+
+    /// As `lyrics(for:)`, plus whether the record was found by
+    /// the track's own catalog id (`matchedByID`, Coda
+    /// `AMLLLyricsAPI.swift:37-61`: own id in the index is an
+    /// id match, a title search hit is not — it must score by
+    /// its metadata like any other search candidate, never
+    /// claim the id-match 100).
+    public func lyricsWithMatch(
+        for track: PlaylistTrack
+    ) async -> (lyrics: Lyrics, matchedByID: Bool)? {
         guard enabled else { return nil }
         if let template = mirrorTemplate {
             guard Self.isValidMirrorTemplate(template) else { return nil }
             for (platform, songID) in Self.orderedIDs(for: track) {
                 guard let url = Self.mirrorURL(songID: songID, platform: platform, template: template) else { continue }
                 switch await fetchTTML(url: url) {
-                case .found(let lyrics): return lyrics
+                case .found(let lyrics): return (lyrics, true)
                 case .missing: continue
                 case .unavailable: return nil
                 }
@@ -1180,14 +1192,14 @@ public struct TTMLLyricsSource: Sendable {
         for (platform, songID) in Self.orderedIDs(for: track) {
             let url = Self.officialGetURL(songID: songID, platform: platform)
             switch await fetchEnvelope(url: url) {
-            case .found(let lyrics): return lyrics
+            case .found(let lyrics): return (lyrics, true)
             case .missing: continue
             case .unavailable: continue
             }
         }
         guard Self.canSearch(track) else { return nil }
         switch await search(track: track) {
-        case .found(let lyrics): return lyrics
+        case .found(let lyrics): return (lyrics, false)
         case .missing, .unavailable: return nil
         }
     }

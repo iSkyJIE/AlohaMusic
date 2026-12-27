@@ -276,7 +276,7 @@ final class LyricsStore: ObservableObject {
     /// Title without bracketed annotations (Coda
     /// `RecordingTitle.base`, via `titleMatch`
     /// `RecordingMatcher.swift:127-141`).
-    private static func lyricBaseTitle(_ title: String) -> String {
+    private static func lyricBaseTitle(_ title: String, artistHint: String = "") -> String {
         var base = title
         for pair in [("(", ")"), ("（", "）"), ("[", "]"), ("【", "】")] {
             while let open = base.range(of: pair.0),
@@ -285,7 +285,19 @@ final class LyricsStore: ObservableObject {
             }
         }
         if let dash = base.range(of: " - ") {
-            base = String(base[..<dash.lowerBound])
+            // "Artist - Title" (YouTube-style): when the prefix
+            // is the credited artist, the song name is the
+            // suffix — taking the prefix made the base the
+            // artist's name and every candidate mismatched.
+            // Otherwise Coda's dash-suffix annotation rule
+            // (`RecordingTitle.swift:44-49`) keeps the prefix.
+            let prefix = lyricNormalized(String(base[..<dash.lowerBound]))
+            let credits = lyricCredits(artistHint)
+            if !prefix.isEmpty, credits.contains(prefix) {
+                base = String(base[dash.upperBound...])
+            } else {
+                base = String(base[..<dash.lowerBound])
+            }
         }
         return lyricNormalized(base)
     }
@@ -334,8 +346,8 @@ final class LyricsStore: ObservableObject {
         title: String, artists: String, album: String, duration: Double,
         for track: PlaylistTrack, instrumental: Bool?
     ) -> Double? {
-        let hitBase = lyricBaseTitle(title)
-        let ownBase = lyricBaseTitle(track.title)
+        let hitBase = lyricBaseTitle(title, artistHint: artists)
+        let ownBase = lyricBaseTitle(track.title, artistHint: track.artist ?? "")
         guard !hitBase.isEmpty, !ownBase.isEmpty else { return nil }
         let hitTags = MusicVersionTag.tags(in: title).intersection(MusicVersionTag.strong)
         let ownTags = MusicVersionTag.tags(in: track.title).intersection(MusicVersionTag.strong)
@@ -417,7 +429,25 @@ final class LyricsStore: ObservableObject {
         if let native = scored.first(where: { $0.0.matchedByID && $0.0.instrumental }) {
             return native.0
         }
+        // Album identity outranks the word-coverage bonus
+        // (Jack 2026-12-27, most lyrics wrong): Coda's weights
+        // (`LyricsMatching.swift:48-72` word bonus ≤24,
+        // `RecordingMatcher.swift:147-193` album +20/−10) let
+        // a word-timed other-album version beat the correct
+        // album's plain lyric once duration closeness added
+        // in. Tier first — id match, same album, album
+        // unknown, album mismatch — Coda score within a tier.
+        func albumTier(_ candidate: PluginLyricCandidate) -> Int {
+            if candidate.matchedByID { return 3 }
+            let hit = lyricBaseTitle(candidate.album)
+            let own = lyricBaseTitle(track.album ?? "")
+            if hit.isEmpty || own.isEmpty { return 1 }
+            return hit == own ? 2 : 0
+        }
         let ranked = scored.sorted { lhs, rhs in
+            let leftTier = albumTier(lhs.0)
+            let rightTier = albumTier(rhs.0)
+            if leftTier != rightTier { return leftTier > rightTier }
             if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
             let left = lyricProviderRank(lhs.0.provider)
             let right = lyricProviderRank(rhs.0.provider)
@@ -439,6 +469,16 @@ final class LyricsStore: ObservableObject {
             providers.append("amll")
         }
         providers += AlohaPluginManager.shared.lyricProviders
+        // Host catalogs (QQ/NetEase/Kuwo) join as providers so
+        // a host-directory track's own catalog id is asked
+        // directly (`providerCandidates`), not only searched
+        // cross-platform (Jack 2026-12-27).
+        for platform in [MusicPlatform.qq, .netease, .kuwo]
+        where AlohaChannelPlugin.isAvailable(platform)
+            && !providers.contains(platform.rawValue)
+            && !providers.contains("aloha-\(platform.rawValue)") {
+            providers.append(platform.rawValue)
+        }
         providers.append("lrclib")
         return providers
     }
@@ -468,20 +508,52 @@ final class LyricsStore: ObservableObject {
         case "amll":
             let loader = loader()
             guard let ttml = loader.ttml,
-                  let lyrics = await ttml.lyrics(for: track) else { return [] }
+                  let found = await ttml.lyricsWithMatch(for: track) else { return [] }
+            // Coda `AMLLLyricsAPI.swift:37-83`: only an own-id
+            // record is `matchedByID`; a search hit scores by
+            // metadata with no duration (entry duration nil),
+            // never the fabricated id-match 100 (Jack
+            // 2026-12-27). The search gate itself already
+            // required exact title/artist/album, unique record.
             return [PluginLyricCandidate(
-                lyrics: lyrics, provider: provider, id: "amll",
+                lyrics: found.lyrics, provider: provider, id: "amll",
                 title: track.title, artists: track.artist ?? "",
                 album: track.album ?? "",
-                duration: track.durationSeconds ?? 0,
-                matchedByID: true, instrumental: false, curated: true,
-                realWordLines: lyrics.hasRealWordTimings ? lyrics.lines.count : 0)]
+                duration: found.matchedByID ? (track.durationSeconds ?? 0) : 0,
+                matchedByID: found.matchedByID, instrumental: false, curated: true,
+                realWordLines: found.lyrics.hasRealWordTimings ? found.lyrics.lines.count : 0)]
         case "lrclib":
             return await Self.lrclibCandidates(for: track)
         default:
             break
         }
         let manager = AlohaPluginManager.shared
+        // Host-directory track: its own catalog id in this
+        // platform is an id match (Coda
+        // `AlternativeLyricsAPI.swift:215-267` direct lookup
+        // by the track's own handle), asked before any
+        // cross-platform search. Previously only plugin
+        // `.ext` identity got this, so host QQ/NetEase songs
+        // were search-matched and often picked another
+        // version (Jack 2026-12-27).
+        let platformKey = provider.lowercased()
+            .replacingOccurrences(of: "aloha-", with: "")
+        if let platform = MusicPlatform(rawValue: platformKey == "qqmusic" ? "qq" : platformKey),
+           platform == .qq || platform == .netease || platform == .kuwo,
+           let songID = track.songID(for: platform),
+           let lyrics = try? await AlohaChannelPlugin.lyrics(platform, songID: songID),
+           !lyrics.lines.isEmpty {
+            let candidate = PluginLyricCandidate(
+                lyrics: lyrics, provider: provider, id: songID,
+                title: track.title, artists: track.artist ?? "",
+                album: track.album ?? "",
+                duration: track.durationSeconds ?? 0,
+                matchedByID: true, instrumental: false, curated: false,
+                realWordLines: lyrics.hasRealWordTimings ? lyrics.lines.count : 0)
+            if Self.lyricCandidateScore(candidate, for: track) != nil {
+                return [candidate]
+            }
+        }
         guard manager.canFetchLyrics(provider: provider) else { return [] }
         var ownSong: AlohaPluginSong?
         if let ext = track.catalogIDs?[.ext] {
