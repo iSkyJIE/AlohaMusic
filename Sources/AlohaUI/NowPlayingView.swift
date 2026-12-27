@@ -2991,7 +2991,7 @@ struct NowPlayingMoreMenu: View, Equatable {
         items.append(UIMenu(
             title: L.string("nowplaying.menu.playerStyle"),
             image: MenuIcon.uiImage("paintpalette"),
-            children: PlayerStyle.allCases.map { style in
+            children: PlayerStyle.offeredNow.map { style in
                 action(playerStyleName(style), "paintpalette",
                        state: player.presentedStyle == style ? .on : .off) {
                     player.setPlayerStyle(style)
@@ -3313,7 +3313,7 @@ struct NowPlayingMoreMenu: View, Equatable {
             get: { player.presentedStyle },
             set: { player.setPlayerStyle($0) }
         )) {
-            ForEach(PlayerStyle.allCases, id: \.self) { style in
+            ForEach(PlayerStyle.offeredNow, id: \.self) { style in
                 Text(playerStyleName(style)).tag(style)
             }
         } label: {

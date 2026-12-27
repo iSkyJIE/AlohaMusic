@@ -5,6 +5,29 @@ import MediaPlayer
 import SwiftUI
 import UIKit
 
+extension PlayerStyle {
+    /// Skins offered in the current style (Jack
+    /// 2026-12-26: default follows Yingxia, whose
+    /// skins are standard/glass/studio/turntable,
+    /// App/MusicPlayerSkins.swift:14-22, with the
+    /// offered/shown shape at :43-51; the immersive
+    /// skin is offered only in immersive).
+    static var offeredNow: [PlayerStyle] {
+        UserDefaults.standard.string(forKey: AlohaMiniBarStyle.key)
+            == AlohaMiniBarStyle.coda.rawValue
+            ? allCases
+            : [.standard, .glass, .studio, .turntable]
+    }
+
+    /// The stored skin as shown now: a skin outside
+    /// the offered set shows as standard, the stored
+    /// value untouched (Yingxia `shown(_:)`,
+    /// App/MusicPlayerSkins.swift:43-51).
+    var shownNow: PlayerStyle {
+        Self.offeredNow.contains(self) ? self : .standard
+    }
+}
+
 // MARK: - Player view model (AVPlayer)
 //
 // Owns the AVPlayer and the play queue. Audio URLs are resolved fresh
@@ -5602,7 +5625,7 @@ public final class PlayerViewModel {
     /// Open the full-screen Now Playing view. All four styles
     /// are free (1.0.10: no Pro trial, no counting, no refusal).
     public func openNowPlaying() {
-        presentedStyle = settingsStore?.settings.playerStyle ?? .standard
+        presentedStyle = (settingsStore?.settings.playerStyle ?? .standard).shownNow
         nowPlayingPresented = true
     }
 
@@ -5612,7 +5635,7 @@ public final class PlayerViewModel {
     /// choice waits for the next open.
     public func setPlayerStyle(_ style: PlayerStyle) {
         settingsStore?.settings.playerStyle = style
-        presentedStyle = style
+        presentedStyle = style.shownNow
     }
 
     /// Whether the lyrics toggle shows in Now Playing (Phase 4).

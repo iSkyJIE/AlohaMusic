@@ -306,11 +306,11 @@ struct AlohaDownloadedView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: downloadsStore.tracks.first.flatMap {
+        .alohaYingxiaDetailCover(
+            coverURL: downloadsStore.tracks.first.flatMap {
                 downloadsStore.localArtworkURL(for: $0)
                     ?? $0.coverURLString.flatMap(URL.init(string:))
-            }, enabled: true))
+            }, enabled: true)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -399,7 +399,8 @@ struct AlohaDownloadedView: View {
             leadingBadgeColor: viewModel.settingsStore.settings.themeAccent,
             leadingAccessibilityLabel: L.string("downloads.title"),
             onLeading: { showCached = true },
-            accent: .primary
+            accent: .primary,
+            yingxiaCover: true
         ) {
             // Jack 2026-12-20: 随机播放 first in the … menu
             // (Coda's menu is 排序方式 + 选择 only,
@@ -1004,7 +1005,7 @@ struct MusicDownloadsView: View {
         // the canvas to the whole page.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: player.themeSettings) }
-        .navigationTitle("")
+        .navigationTitle(L.string("downloads.title"))
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // 沉浸 landscape Cover Flow: Coda's 已下载 is a
@@ -1393,7 +1394,8 @@ private struct MusicDownloadedCollectionView: View {
                                     player.playLocalTracks(displayedTracks, at: 0)
                                 }
                             },
-                            accent: .primary
+                            accent: .primary,
+                            yingxiaCover: true
                         ) {
                             // Coda downloaded collection:
                             // 排序方式 + the complete-state
@@ -1492,8 +1494,8 @@ private struct MusicDownloadedCollectionView: View {
             .background {
                 if !immersive { ThemeBackdrop(settings: player.themeSettings) }
             }
-            .modifier(AlohaDetailArtworkBackground(artworkURL: collection.artworkURL, enabled: immersive))
-            .navigationTitle("")
+            .alohaYingxiaDetailCover(coverURL: collection.artworkURL, enabled: immersive)
+            .navigationTitle(immersive ? "" : collection.title)
             .alohaHiddenNavigationBarBackground()
             .navigationBarTitleDisplayMode(.inline)
             // Same Coda page with a collection

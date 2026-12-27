@@ -1022,6 +1022,7 @@ struct AlohaPodcastsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: PodcastMetrics.rowSpacing) {
+                if immersive { AlohaYingxiaCoverPlaceholder() }
                 // In-page large title (Jack 2026-12-25);
                 // rowSpacing 2 + 10 = the 12pt gap.
                 AlohaPageLargeTitle(title: L.string("podcast.title"))
@@ -1042,9 +1043,9 @@ struct AlohaPodcastsView: View {
         }
         // 沉浸:Coda artwork 背景,取首个节目封面(同
         // HistoryAllView AlohaHomeView.swift:3549-3550)。
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: store.shows.first?.artworkURLString.flatMap(URL.init(string:)),
-            enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: store.shows.first?.artworkURLString.flatMap(URL.init(string:)),
+            enabled: immersive)
         .tint(accent)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
@@ -1779,6 +1780,7 @@ private struct PodcastAllNewView: View {
         let fresh = store.freshEpisodes
         ScrollView {
             LazyVStack(alignment: .leading, spacing: PodcastMetrics.rowSpacing) {
+                if immersive { AlohaYingxiaCoverPlaceholder() }
                 // In-page large title (Jack 2026-12-25);
                 // rowSpacing 2 + 10 = the 12pt gap.
                 AlohaPageLargeTitle(title: L.string("podcast.newEpisodes"))
@@ -1804,9 +1806,9 @@ private struct PodcastAllNewView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: fresh.first?.show.artworkURLString.flatMap(URL.init(string:)),
-            enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: fresh.first?.show.artworkURLString.flatMap(URL.init(string:)),
+            enabled: immersive)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -1929,9 +1931,9 @@ struct PodcastShowView: View {
             if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
         }
         // 沉浸:Coda artwork 背景(同既有沉浸详情页)。
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: show.artworkURLString.flatMap(URL.init(string:)),
-            enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: show.artworkURLString.flatMap(URL.init(string:)),
+            enabled: immersive)
         .tint(accent)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
@@ -2189,7 +2191,8 @@ struct PodcastShowView: View {
                         playNext()
                     }
                 },
-                accent: .primary
+                accent: .primary,
+                yingxiaCover: true
             ) {
                 Button {
                     Task { await load(force: true) }

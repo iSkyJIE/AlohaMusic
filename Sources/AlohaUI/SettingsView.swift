@@ -1492,7 +1492,7 @@ struct SettingsView: View {
                 get: { settingsStore.settings.playerStyle },
                 set: { if let player { player.setPlayerStyle($0) } else { settingsStore.settings.playerStyle = $0 } }
             )) {
-                ForEach(PlayerStyle.allCases, id: \.self) { style in
+                ForEach(PlayerStyle.offeredNow, id: \.self) { style in
                     Text(playerStyleLabel(style)).tag(style)
                 }
             }
@@ -3139,8 +3139,8 @@ struct AlohaICloudSyncView: View {
                             }
                         )) {
                             SettingsFormLabel(symbol: "icloud.fill", tint: .blue,
-                                              title: L.string("coda.sync.title"),
-                                              titleColor: accent)
+                                              title: L.string("coda.sync.title")
+                                              )
                         }
                         Text(L.string("coda.sync.caption"))
                             .font(.caption).foregroundStyle(.secondary)
@@ -3166,8 +3166,8 @@ struct AlohaICloudSyncView: View {
                     } else if sync.enabled || errorMessage != nil {
                         Button { pickingFolder = true } label: {
                             SettingsActionLabel(symbol: "icloud.slash", tint: .blue,
-                                                title: L.string("coda.sync.reconnect"),
-                                                titleColor: accent)
+                                                title: L.string("coda.sync.reconnect")
+                                                )
                         }
                         .settingsFormRowButton()
                     }
@@ -3256,7 +3256,7 @@ struct AlohaICloudSyncView: View {
         } label: {
             HStack {
                 SettingsFormLabel(symbol: symbol, tint: .blue,
-                                  title: L.string(title), titleColor: accent)
+                                  title: L.string(title))
                 Spacer()
                 if sync.manualActivity == activity { AlohaLoadingMark(size: 18) }
             }
@@ -4842,8 +4842,8 @@ struct AlohaAppearancePage: View {
                     } label: {
                         HStack(spacing: 8) {
                             SettingsFormLabel(symbol: "paintpalette.fill", tint: .pink,
-                                              title: L.string("settings.appearance.appIcon"),
-                                              titleColor: accent)
+                                              title: L.string("settings.appearance.appIcon")
+                                              )
                                 .lineLimit(1).layoutPriority(1)
                             Spacer(minLength: 0)
                             Text(AlohaAppIcon.currentTitle)
@@ -4856,8 +4856,8 @@ struct AlohaAppearancePage: View {
                     } label: {
                         HStack(spacing: 8) {
                             SettingsFormLabel(symbol: "swatchpalette.fill", tint: .purple,
-                                              title: L.string("Color Theme"),
-                                              titleColor: accent)
+                                              title: L.string("Color Theme")
+                                              )
                                 .lineLimit(1).layoutPriority(1)
                             Spacer(minLength: 0)
                             // Value is the theme title only
@@ -4873,8 +4873,8 @@ struct AlohaAppearancePage: View {
                         Text(L.string("settings.appearance.dark")).tag("dark")
                     } label: {
                         SettingsFormLabel(symbol: "circle.lefthalf.filled", tint: .cyan,
-                                          title: L.string("settings.appearance.mode"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.mode")
+                                          )
                     }
                     // Yingxia `IconStylePicker`
                     // (SettingsView.swift:882-893): Kubai
@@ -4885,8 +4885,8 @@ struct AlohaAppearancePage: View {
                         Text(L.string("settings.appearance.iconStyleSystem")).tag("system")
                     } label: {
                         SettingsFormLabel(symbol: "square.grid.2x2.fill", tint: .indigo,
-                                          title: L.string("settings.appearance.iconStyle"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.iconStyle")
+                                          )
                     }
                     // The two mini-bar sets (Jack 2026-12-13):
                     // Aloha's original strip, or Coda's bar
@@ -4899,8 +4899,8 @@ struct AlohaAppearancePage: View {
                         Text(L.string("settings.appearance.miniBarCoda")).tag(AlohaMiniBarStyle.coda)
                     } label: {
                         SettingsFormLabel(symbol: "dock.rectangle", tint: .teal,
-                                          title: L.string("settings.appearance.miniBarStyle"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.miniBarStyle")
+                                          )
                     }
                     .accessibilityIdentifier("settings.miniBarStyle")
                 }
@@ -4916,8 +4916,8 @@ struct AlohaAppearancePage: View {
                         Text("한국어").tag("ko")
                     } label: {
                         SettingsFormLabel(symbol: "globe", tint: .blue,
-                                          title: L.string("settings.appearance.language"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.language")
+                                          )
                     }
                     .onChange(of: language) { _, code in
                         // Yingxia AppLanguage.choose (S:5009-5011):
@@ -4945,8 +4945,8 @@ struct AlohaAppearancePage: View {
                             SettingsFormLabel(
                                 symbol: "character.textbox", tint: .blue,
                                 title: L.string("settings.appearance.contentScript"),
-                                subtitle: L.string("settings.appearance.contentScriptNote"),
-                                titleColor: accent)
+                                subtitle: L.string("settings.appearance.contentScriptNote")
+                                )
                         }
                     }
                 } footer: {
@@ -4975,8 +4975,8 @@ struct AlohaAppearancePage: View {
                         }
                     } label: {
                         SettingsFormLabel(symbol: "house.fill", tint: .green,
-                                          title: L.string("settings.appearance.launchPage"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.launchPage")
+                                          )
                     }
                 }
                 Section {
@@ -4985,21 +4985,21 @@ struct AlohaAppearancePage: View {
                     } label: {
                         SettingsFormLabel(symbol: "arrow.up.arrow.down", tint: .teal,
                                           title: L.string("settings.appearance.editTabBar"),
-                                          subtitle: L.string("settings.appearance.editTabBarNote"),
-                                          titleColor: accent)
+                                          subtitle: L.string("settings.appearance.editTabBarNote")
+                                          )
                     }
                     #if ALOHA_APP
                     Toggle(isOn: $showsTabLabels) {
                         SettingsFormLabel(symbol: "dock.rectangle", tint: .mint,
-                                          title: L.string("settings.appearance.tabLabels"),
-                                          titleColor: accent)
+                                          title: L.string("settings.appearance.tabLabels")
+                                          )
                     }
                     if #available(iOS 26, *) {
                         Toggle(isOn: $collapsesTabBar) {
                             SettingsFormLabel(symbol: "arrow.down.right.and.arrow.up.left",
                                               tint: .yellow,
-                                              title: L.string("settings.appearance.collapseTabBar"),
-                                              titleColor: accent)
+                                              title: L.string("settings.appearance.collapseTabBar")
+                                              )
                         }
                     }
                     #endif
@@ -5014,8 +5014,8 @@ struct AlohaAppearancePage: View {
                         HStack(spacing: 8) {
                             SettingsFormLabel(symbol: "textformat",
                                               tint: settingsStore.settings.themeAmber,
-                                              title: L.string("lyrics.appearance"),
-                                              titleColor: accent)
+                                              title: L.string("lyrics.appearance")
+                                              )
                                 .lineLimit(1).layoutPriority(1)
                             Spacer(minLength: 0)
                             Text(LyricsLook.shared.appearance.isStandard

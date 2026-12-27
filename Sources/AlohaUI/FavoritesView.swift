@@ -148,7 +148,8 @@ struct LikedSongsView: View {
                                 playFiltered(from: 0)
                             }
                         },
-                        accent: .primary
+                        accent: .primary,
+                        yingxiaCover: true
                     ) {
                         // Coda liked-playlist menu
                         // (PlaylistDetailView.swift:351-390):
@@ -314,8 +315,9 @@ struct LikedSongsView: View {
                                 Task { await viewModel.toggleLike(track: track) }
                             } label: {
                                 Image(systemName: (viewModel.isLikedSync(track: track) || isPlatformLiked(track)) ? "heart.fill" : "heart")
-                                    .font(.title3)
-                                    .foregroundStyle((viewModel.isLikedSync(track: track) || isPlatformLiked(track)) ? viewModel.settingsStore.settings.themeAccent : .secondary)
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundStyle((viewModel.isLikedSync(track: track) || isPlatformLiked(track)) ? viewModel.settingsStore.settings.themeAccent : .tertiary)
+                                    .frame(width: 36, height: 44)
                             }
                             .buttonStyle(.plain)
                             .fixedSize()
@@ -348,8 +350,9 @@ struct LikedSongsView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: mergedTracks.first?.coverURL, enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: mergedTracks.first?.coverURL,
+            enabled: immersive)
         .modifier(LikedSearchGate(active: !immersive, query: $filter))
         .alohaPhoneCoverFlow(
             title: L.string("home.likedSongs"),
@@ -367,7 +370,7 @@ struct LikedSongsView: View {
             // to the library root (Jack 2026-12-16).
             isDetail: true, isSongList: true, allowsEmpty: true,
             onPlay: { playFiltered(from: $0) })
-        .navigationTitle("")
+        .navigationTitle(immersive ? "" : L.string("home.likedSongs"))
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.

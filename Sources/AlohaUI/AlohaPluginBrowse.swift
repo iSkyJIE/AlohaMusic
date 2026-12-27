@@ -9488,7 +9488,28 @@ private struct AlohaDetailPullReporter: ViewModifier {
 
 // MARK: - Yingxia on-demand detail cover (Jack 2026-12-26 16:42 HST)
 //
-// Album / playlist / artist detail cover follows Yingxia's
+// Per-page source map (Jack 2026-12-26 17:27 HST: 是
+// 发现页，进去的封面): Yingxia's Discover page opens
+// a WORK detail (DiscoverView.swift:764,1083,1314
+// RouteLink -> DiscoverDetailView), so this cover is
+// the album / playlist detail's -- plugin album,
+// plugin playlist, host collection (MusicCollection
+// View) and Apple album, whichever shelf (探索/推荐/
+// 音乐货架) pushed the same detail page. The artist
+// page is NOT a Discover work detail: Yingxia opens
+// a person page instead (DiscoverView.swift:882,898
+// -> DiscoverPersonView, poster wall + 90x135 photo,
+// DiscoverPersonView.swift:126-145), and Aloha's
+// artist detail source is Coda's ArtistDetailView
+// (artwork backdrop :68, PlaylistDetailHero) with
+// the #603 safe-area-complete + mirrored dynamic
+// cover. BatchHZ-IC applied this modifier to artist
+// too -- one modifier over every page -- and the
+// tall artist art aspect-fit into the 1.5x box read
+// two-thirds wide with a ground band (624). BatchIE
+// takes artist back off it; album/playlist keep it.
+//
+// Album / playlist detail cover follows Yingxia's
 // on-demand detail (jo32/tvbox-silicon bdd83ff2, 1.8.48;
 // Jack's installed build is newer -- values below are this
 // clone's, stated gap): the cover is an independent
@@ -9612,8 +9633,10 @@ private struct AlohaDetailPullReporter: ViewModifier {
 //   so nothing slides on entry (#603). Light/dark
 //   still follows the paint verdict (IA) for the
 //   navigation bar and the mini player. Classic
-//   pages never enable this modifier; host, Apple
-//   and plugin album/playlist/artist share it.
+//   pages never enable this modifier. Jack
+//   2026-12-26 17:31 HST: every immersive page
+//   uses this cover form (batchIG supersedes the
+//   batchIE/IF per-page narrowing).
 
 struct AlohaYingxiaPaint: @unchecked Sendable {
     let image: CGImage
@@ -9973,6 +9996,25 @@ private struct AlohaYingxiaScrollReporter: ViewModifier {
     }
 }
 
+/// Transparent content placeholder over the Yingxia
+/// Discover cover layer for immersive list pages
+/// without a collection header (Jack 2026-12-26
+/// 17:31 HST: 沉浸风格所有页都按这个来做):
+/// 0.95 x width, wide 0.25
+/// (DiscoverDetailView.swift:354).
+struct AlohaYingxiaCoverPlaceholder: View {
+    var body: some View {
+        GeometryReader { geometry in
+            let width = min(geometry.size.width, 1240)
+            Color.clear.frame(
+                height: width < 600 ? width * 0.95 : width * 0.25)
+        }
+        .aspectRatio(1 / 0.95, contentMode: .fit)
+        .frame(maxHeight: 310)
+        .accessibilityHidden(true)
+    }
+}
+
 extension View {
     func alohaYingxiaDetailCover(coverURL: URL?,
                                  motionQuery: AlohaDetailMotionQuery? = nil,
@@ -10203,7 +10245,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         // back into the reported pull amount.
         .overlay(alignment: .top) {
             if let filter, motionQuery?.kind != .artist,
-               motionQuery != nil, artwork == nil {
+               yingxiaCover || (motionQuery != nil && artwork == nil) {
                 AlohaVideoSearchCapsule(
                     text: filter, focused: $searchFocused,
                     disabled: searchDisabled,
@@ -10224,9 +10266,11 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             latched: $searchLatched,
             keepVisible: searchFocused
                 || !(filter?.wrappedValue.isEmpty ?? true),
-            enabled: artwork == nil
-                && (motionQuery?.kind == .album
-                    || motionQuery?.kind == .playlist)))
+            enabled: motionQuery?.kind != .artist
+                && (yingxiaCover
+                    || (artwork == nil
+                        && (motionQuery?.kind == .album
+                            || motionQuery?.kind == .playlist)))))
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             if pageWidth == nil { measuredWidth = $0 }
@@ -10733,7 +10777,7 @@ private struct AlohaPluginSongListPage: View {
         // (Jack 2026-12-25 20:30 HST video). Artist
         // and plain lists open at the top.
         .alohaDetailSearchDrawer(
-            enabled: album != nil || playlist != nil)
+            enabled: immersive && (album != nil || playlist != nil))
         .scrollClipDisabled()
         // Column width from the window's bounds minus
         // its horizontal safe-area insets, never the
@@ -10809,14 +10853,14 @@ private struct AlohaPluginSongListPage: View {
         .background {
             if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: coverURL,
-            enabled: immersive && album == nil && playlist == nil && artist == nil))
+        // Jack 2026-12-26 17:31 HST: every immersive
+        // page uses the Yingxia Discover cover form
+        // (batchIG; batchIE/IF narrowing superseded).
         .alohaYingxiaDetailCover(
             coverURL: coverURL,
             motionQuery: immersive ? motionQuery : nil,
             pageWidth: AlohaDetailPageWidth.clamped(pageWidth),
-            enabled: immersive && (album != nil || playlist != nil || artist != nil))
+            enabled: immersive)
         .tint(highlight)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
@@ -10826,7 +10870,7 @@ private struct AlohaPluginSongListPage: View {
             // navigation bar (Jack 2026-12-24); artist and
             // plain lists keep it in the action row, and
             // the classic page keeps Yingxia's own buttons.
-            if immersive, album != nil || playlist != nil {
+            if immersive {
                 // Visible primary action, vertical-bar
                 // preferred on Duo (iOS 27.1 axisBehavior):
                 // .secondaryAction lives in the system
@@ -11222,7 +11266,7 @@ private struct AlohaPluginSongListPage: View {
             progress: $searchProgress,
             latched: $searchLatched,
             keepVisible: searchFocused || !filter.isEmpty,
-            enabled: album != nil || playlist != nil))
+            enabled: immersive && (album != nil || playlist != nil)))
     }
 
     /// This page's Apple Music motion artwork query:
@@ -11260,40 +11304,53 @@ private struct AlohaPluginSongListPage: View {
         let size = min(AlohaDetailPageWidth.clamped(pageWidth) * 0.68, 300)
         let width = AlohaDetailPageWidth.clamped(pageWidth)
         return Group {
-            if immersive, motionQuery != nil {
-                // Yingxia on-demand cover: independent
-                // background layer (alohaYingxiaDetailCover
-                // on the page), content placeholder
-                // 0.95 x width (wide 0.25) then identity.
+            if immersive {
+                // Yingxia Discover work-detail cover:
+                // independent background layer
+                // (alohaYingxiaDetailCover on the page),
+                // content placeholder 0.95 x width
+                // (wide 0.25) then identity, every
+                // immersive page (Jack 2026-12-26
+                // 17:31 HST, batchIG).
                 VStack(spacing: 0) {
                     Color.clear.frame(
                         height: width < 600 ? width * 0.95 : width * 0.25)
                     identityBlock
                 }
-            } else if let motionQuery {
-                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL,
-                                             pageWidth: AlohaDetailPageWidth.clamped(pageWidth)) {
-                identityBlock
-                }
             } else {
-                VStack(spacing: 0) {
-                Group {
-                    if let coverURL {
-                        CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
-                            placeholder: { artworkPlaceholder }
-                    } else {
-                        artworkPlaceholder
+                // Default follows Yingxia: artist header
+                // 96pt circle photo (App/MusicView.swift:
+                // 981-1009), plain list 150pt cover r18
+                // (collection header :1113-1145), title
+                // beside the cover, no motion artwork.
+                HStack(alignment: .center, spacing: 19.6) {
+                    Group {
+                        if let coverURL {
+                            CachedCoverImage(url: coverURL) { image in image.resizable().scaledToFill() }
+                                placeholder: { artworkPlaceholder }
+                        } else { artworkPlaceholder }
                     }
+                    .frame(width: artist != nil ? 96 : 150,
+                           height: artist != nil ? 96 : 150)
+                    .clipped()
+                    .clipShape(artist != nil
+                        ? AnyShape(Circle())
+                        : AnyShape(RoundedRectangle(cornerRadius: 18)))
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(AlohaContentText.display(title))
+                            .font(.title2.bold()).lineLimit(2)
+                        Text(AlohaContentText.display(subtitle))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Text(metadataText)
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .frame(width: size, height: size)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: circularArtwork ? size / 2 : 12,
-                                            style: .continuous))
-                .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
-                .accessibilityHidden(true)
-                identityBlock
-                }
-                .padding(.top, 20)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
             }
         }
         .frame(maxWidth: .infinity)

@@ -2167,7 +2167,10 @@ struct AlohaHomeView: View {
             // Clearing the field swaps the shelves back in.
             Group {
                 if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   !hasActiveSource {
+                   !hasActiveSource, miniBarStyle == .coda {
+                    // Immersive only: default falls through
+                    // to the Yingxia empty state below
+                    // (App/MusicView.swift:520-525).
                     noContentPage
                 } else if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ScrollView {
@@ -2477,8 +2480,14 @@ struct AlohaHomeView: View {
                     .accessibilityLabel(L.string("nav.more"))
                 }
                 #endif
-                ToolbarItem(placement: .primaryAction) {
-                    styleMenu
+                // Default has no style menu button
+                // (Yingxia App/MusicView.swift:202-215:
+                // import + settings only; player style
+                // is a Music Settings row).
+                if miniBarStyle == .coda {
+                    ToolbarItem(placement: .primaryAction) {
+                        styleMenu
+                    }
                 }
                 // (1.0.110) Import Playlist in the bar, always
                 // (Jack 2026-12-10 23:14 HST: the side bar was
@@ -2600,7 +2609,7 @@ struct AlohaHomeView: View {
     /// happens in the player when Now Playing opens, never here.
     private var styleMenu: some View {
         Menu {
-            ForEach(PlayerStyle.allCases, id: \.self) { style in
+            ForEach(PlayerStyle.offeredNow, id: \.self) { style in
                 Button {
                     viewModel.player.setPlayerStyle(style)
                 } label: {
@@ -3396,7 +3405,7 @@ struct AlohaHomeView: View {
                     MusicTrackRow(track: track, viewModel: viewModel,
                                   showsFavoriteMark: false,
                                   downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
-                                  liftCoverSource: true)
+                                  liftCoverSource: miniBarStyle == .coda)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -4226,8 +4235,9 @@ struct HistoryAllView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: entries.compactMap(\.track).first?.coverURL, enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: entries.compactMap(\.track).first?.coverURL,
+            enabled: immersive)
         // Yingxia `MusicRecentlyPlayedView` (App/MusicView.swift:1214):
         // the page is titled "Recently Played", the same as the home
         // section — not "全部最近播放".
@@ -4394,7 +4404,7 @@ struct HistoryAllView: View {
                         MusicTrackRow(track: track, viewModel: viewModel,
                                       showsFavoriteMark: false,
                                       downloadedMark: downloadsStore.tracks.contains { $0.id == track.videoId },
-                                      liftCoverSource: true)
+                                      liftCoverSource: miniBarStyle == .coda)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -4569,7 +4579,8 @@ struct HistoryAllView: View {
             leadingAccessibilityLabel: L.string("collection.shuffle"),
             leadingDisabled: displayedTracks.isEmpty,
             onLeading: { playShuffledDisplayed() },
-            accent: .primary
+            accent: .primary,
+            yingxiaCover: true
         ) {
             AlohaCollectionSortMenu(sort: $sortOrder)
             if !entries.isEmpty {
@@ -5108,8 +5119,9 @@ struct TrackListView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: currentPlaylist.tracks.first?.coverURL, enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: currentPlaylist.tracks.first?.coverURL,
+            enabled: immersive)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -5687,7 +5699,8 @@ struct TrackListView: View {
                 // Coda checkmark is .primary, no accent
                 // tint (PlaylistDetailHero.swift:514).
                 menuTint: viewModel.settingsStore.settings.themeAccent,
-                accent: .primary
+                accent: .primary,
+                yingxiaCover: true
             ) {
                 Button(L.string("coda.renamePlaylist")) {
                     viewModel.playlistPrompt =

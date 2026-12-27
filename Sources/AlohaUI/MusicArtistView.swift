@@ -185,6 +185,8 @@ struct MusicArtistView: View {
                     accent: .primary,
                     pageWidth: pageWidth,
                     yingxiaCover: true
+                    // Jack 2026-12-26 17:31 HST: artist
+                    // page too, every immersive page.
                 ) {
                     Button {
                         for track in songs {
@@ -237,10 +239,13 @@ struct MusicArtistView: View {
             await load()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .alohaYingxiaDetailCover(
+        // Yingxia Discover cover form, every
+        // immersive page (Jack 2026-12-26 17:31 HST).
+        .alohaYingxiaDetailCover(
             coverURL: photoURL,
-            motionQuery: AlohaDetailMotionQuery(kind: .artist, title: name),
-            pageWidth: pageWidth,
+            motionQuery: AlohaDetailMotionQuery(
+                kind: .artist, title: name),
+            pageWidth: AlohaDetailPageWidth.clamped(pageWidth),
             enabled: true)
         .tint(accent)
         .navigationTitle("")
@@ -818,7 +823,7 @@ struct MusicArtistView: View {
         // #255), so they now sit on each row / ForEach.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle("")
+        .navigationTitle(name)
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.

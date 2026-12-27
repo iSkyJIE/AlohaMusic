@@ -361,7 +361,9 @@ struct AppleMusicAlbumView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-                .alohaYingxiaDetailCover(
+        // Jack 2026-12-26 17:31 HST: every immersive
+        // page uses the Yingxia Discover cover form.
+        .alohaYingxiaDetailCover(
             coverURL: metadata.artworkURL,
             motionQuery: immersive ? AlohaDetailMotionQuery(
                 kind: .album, title: metadata.title,
@@ -374,7 +376,7 @@ struct AppleMusicAlbumView: View {
                     album: metadata.title)) : nil,
             pageWidth: min(pageWidth, 1240),
             enabled: immersive)
-        .navigationTitle("")
+        .navigationTitle(immersive ? "" : metadata.title)
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.

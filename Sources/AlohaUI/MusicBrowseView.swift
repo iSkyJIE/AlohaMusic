@@ -283,7 +283,7 @@ struct MusicCollectionsPage: View {
         // canvas to the whole page.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
-        .navigationTitle("")
+        .navigationTitle(shelfTitle(section.id))
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.

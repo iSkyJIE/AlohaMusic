@@ -76,6 +76,7 @@ struct AlohaMusicVideosView: View {
         ScrollView {
             // rowSpacing 2 (MusicLayout, App/MusicView.swift:422)
             LazyVStack(alignment: .leading, spacing: 2) {
+                if immersive { AlohaYingxiaCoverPlaceholder() }
                 // MusicVideoViews.swift:140-150: the hint line
                 // over the list, 14 under it. The page title
                 // itself is the navigation title below
@@ -117,8 +118,8 @@ struct AlohaMusicVideosView: View {
         }
         // 沉浸: Coda artwork backdrop from the first listed
         // song (同 HistoryAllView / AlohaPodcastsView).
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: tracks.first?.coverURL, enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: tracks.first?.coverURL, enabled: immersive)
         .tint(accent)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()

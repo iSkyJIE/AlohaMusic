@@ -366,6 +366,11 @@ private struct AlohaMainNavigation: View {
         TabView(selection: selectionBinding) {
             ForEach(barTabs) { tab in
                 tabContent(tab)
+                    // Yingxia RootView.swift:396: the page
+                    // keeps the theme's dynamic accent;
+                    // the bar's own tint is fixed by the
+                    // resolved scheme (TabBarTint below).
+                    .tint(viewModel.settingsStore.settings.themeAccent)
                     .tabItem {
                         // The icon is the one picked in Edit
                         // Tab Bar > Icons, if any (Yingxia
@@ -391,6 +396,7 @@ private struct AlohaMainNavigation: View {
         // classic's sidebar form has no bar to
         // minimize, so the watcher follows the
         // accessory's phone-form gate below.
+        .modifier(AlohaTabBarTint(settingsStore: viewModel.settingsStore))
         .modifier(TabBarCollapseModifier(enabled: collapsesTabBar && !showsChromeBar))
         .background {
             if #available(iOS 26, *), collapsesTabBar, !showsChromeBar,
@@ -1833,6 +1839,29 @@ private struct AlohaTabBarScrollUpWatcher: UIViewRepresentable {
 ///   (App/MusicPlayerViews.swift:23-30). Content follows
 ///   the resolved colour scheme and primary foreground
 ///   (:154-158).
+/// Yingxia `TabBarTint` (App/RootView.swift:999-1005),
+/// verbatim in shape: the tab bar's accent, fixed for
+/// the app's appearance; the pages keep the accent
+/// that follows theirs. The glass bar resolved a
+/// light-and-dark accent by what was under it, so over
+/// a light cover the selected tab took the light
+/// appearance's accent on a dark bar — the colour
+/// theme not following (Jack 2026-12-26, Build #624).
+/// Observed, so a theme picked in Settings retints
+/// the bar at once; the scheme read here is the
+/// resolved one (custom theme first, then the
+/// appearance pick, then the system —
+/// App/ColorThemes.swift:425-428), handed down by
+/// the root's preferredColorScheme.
+private struct AlohaTabBarTint: ViewModifier {
+    @ObservedObject var settingsStore: PluginSettingsStore
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let palette = settingsStore.settings.themePalette
+        content.tint(scheme == .dark ? palette.accentDark : palette.accentLight)
+    }
+}
+
 private struct AlohaMiniAccessoryModifier: ViewModifier {
     let player: PlayerViewModel
     let immersive: Bool
