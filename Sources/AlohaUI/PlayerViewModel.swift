@@ -6647,16 +6647,25 @@ public final class PlayerViewModel {
             info[NowPlayingInfoKey.artwork] = artwork
         }
         // Lock-screen animated artwork (Apple MediaPlayer,
-        // iOS 26): MPMediaItemAnimatedArtwork under the 3:4
-        // key; the system plays it full-screen on the Lock
-        // Screen. Local file only, preview = first frame.
+        // iOS 26; "Providing animated artwork for media
+        // items"): MPMediaItemAnimatedArtwork under the key
+        // matching the video's aspect — 1x1 square or 3x4
+        // tall; the system ignores a variant whose key it
+        // does not support, and a square file under the 3x4
+        // key never engages. Our extraction prefers the
+        // square cut (AlohaMotionCover.swift:308), so the
+        // old 3x4-only wiring silently never showed. Local
+        // file only, preview = first frame. iOS 17-25 keep
+        // the static 1024 artwork above.
         if #available(iOS 26.0, *),
            UserDefaults.standard.bool(forKey: "aloha.motionCoverEnabled"),
            UserDefaults.standard.object(forKey: "aloha.lockMotionCoverEnabled") as? Bool ?? true,
-           MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
-               .contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
-            if let animated = lockMotionArtwork(for: track) {
-                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = animated
+           !ProcessInfo.processInfo.isLowPowerModeEnabled,
+           !UIAccessibility.isReduceMotionEnabled {
+            if let (key, animated) = lockMotionArtwork(for: track),
+               MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+                   .contains(key) {
+                info[key] = animated
             }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -7422,14 +7431,18 @@ public final class PlayerViewModel {
     }
 
     private var lockMotionCache: [String: NSObject] = [:]
+    private var lockMotionKeys: [String: String] = [:]
     private var lockMotionPreview: [String: UIImage] = [:]
     private var lockMotionAttempted: Set<String> = []
 
     @available(iOS 26.0, *)
-    private func lockMotionArtwork(for track: PlaylistTrack) -> MPMediaItemAnimatedArtwork? {
+    private func lockMotionArtwork(
+        for track: PlaylistTrack
+    ) -> (String, MPMediaItemAnimatedArtwork)? {
         let id = "\(track.artist ?? "")|\(track.album ?? track.title)"
-        if let cached = lockMotionCache[id] as? MPMediaItemAnimatedArtwork {
-            return cached
+        if let cached = lockMotionCache[id] as? MPMediaItemAnimatedArtwork,
+           let key = lockMotionKeys[id] {
+            return (key, cached)
         }
         guard let video = AlohaMotionCoverStore.shared.cached(for: track) else {
             // Fetch once; when it lands, republish Now Playing.
@@ -7454,12 +7467,22 @@ public final class PlayerViewModel {
             }
             return nil
         }
+        // Key by the video's own aspect (preview frame):
+        // near-square goes 1x1, tall goes 3x4. artworkID
+        // carries the variant so the system detects a
+        // change of cut for the same album.
+        let aspect = preview.size.height > 0
+            ? preview.size.width / preview.size.height : 1
+        let key = aspect > 0.875
+            ? MPNowPlayingInfoProperty1x1AnimatedArtwork
+            : MPNowPlayingInfoProperty3x4AnimatedArtwork
         let animated = MPMediaItemAnimatedArtwork(
-            artworkID: id,
+            artworkID: id + "|" + key,
             previewImageRequestHandler: { _ in preview },
             videoAssetFileURLRequestHandler: { _ in video })
         lockMotionCache[id] = animated
-        return animated
+        lockMotionKeys[id] = key
+        return (key, animated)
     }
 
     private func fetchArtwork(for track: PlaylistTrack) {

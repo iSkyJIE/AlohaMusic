@@ -171,10 +171,12 @@
 //   Aloha has no handoff); portraitPageBehindArtwork
 //   (NowPlayingView.swift:70-73,447,543-570).
 //
-// Gaps (stated, not invented): no motion cover (0.1.7
-// experimental, default off; NowPlayingView.swift:243-251,
-// NowPlayingMotionCover.swift — Aloha has no Apple Music
-// motion-cover source); no simulator in-app volume gain
+// Motion cover wired (batchIL): Coda NowPlayingView.swift:
+// 140-146 load task, :211-232 backdrop overlay, :243-251
+// gate/immersive, :643-655 still cover yields;
+// NowPlayingMotionCover.swift:85-117 full-bleed form via
+// AlohaNowPlayingMotionCover (AlohaMotionCover.swift).
+// Gaps (stated, not invented): no simulator in-app volume gain
 // (NowPlayingView.swift:1199-1208 — Aloha exposes no
 // player.volume, so the native MPVolumeView stands); no
 // offline / metered-download alerts on the player
@@ -197,8 +199,7 @@
 // scroll tracking and karaoke glyph renderer over Aloha's
 // word timings, without romaji / furigana / background
 // vocals (Aloha lines carry none of that data);
-// no motion cover (Aloha has no motion-cover video source,
-// NowPlayingMotionCover.swift); (Coda's LyricsLanguages
+// (Coda's LyricsLanguages
 // asset copied verbatim, and no initial-focus
 // callback, so "prepared" is marked when the track's lyrics
 // are present in the panel); scrubber position follows
@@ -257,6 +258,11 @@ struct CodaPlayerSkinView: View {
     /// the same center itself.
     @ObservedObject private var toasts = AlohaPluginToastCenter.shared
     @State private var artworkImage: UIImage?
+    /// Fullscreen motion cover (Coda NowPlayingView.swift:60
+    /// MotionCoverModel; Aloha model AlohaMotionCover.swift).
+    @StateObject private var motionCover = AlohaMotionCoverModel()
+    @AppStorage("aloha.motionCoverEnabled")
+    private var motionCoverSetting = false
     @State private var controlsCollapsed = false
     /// Lyrics entrance state machine (NowPlayingView.swift:63-65,
     /// :507-555): the panel scales/fades in only once presented.
@@ -293,6 +299,21 @@ struct CodaPlayerSkinView: View {
 
     private var accent: Color { player.themeAccent }
     private var showsArtwork: Bool { !showsLyrics && panel == .lyrics }
+    /// Coda motionCoverEnabled (NowPlayingView.swift:243-245):
+    /// phone, setting on, no Reduce Motion; Aloha adds the
+    /// low-power gate the detail cover already uses
+    /// (AlohaMotionCover.swift fetchEnabled).
+    private var motionCoverEnabled: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+            && motionCoverSetting && !reduceMotion
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+    /// Coda showsMotionCover (:249-251): ready for this track,
+    /// artwork page shown, portrait layout.
+    private func showsMotionCover(portraitLayout: Bool) -> Bool {
+        motionCover.isReady(for: player.currentTrack)
+            && showsArtwork && portraitLayout
+    }
     private var lyricsInterface: Bool {
         panel == .lyrics && player.lyricsStore?.lyrics?.lines.isEmpty == false
     }
@@ -421,7 +442,7 @@ struct CodaPlayerSkinView: View {
             // drag/scale/clip: layering ours over the system
             // zoom deformed the page into a double layer
             // (Jack 2026-12-14 screenshots).
-            .background { backdrop.ignoresSafeArea() }
+            .background { backdrop(portraitLayout: portraitLayout).ignoresSafeArea() }
         }
         .foregroundStyle(.white)
         .tint(.white)
@@ -447,6 +468,16 @@ struct CodaPlayerSkinView: View {
             // No stale cover on a track change; the backdrop
             // task reloads for the new URL.
             artworkImage = nil
+        }
+        // Coda load task (NowPlayingView.swift:140-146): a
+        // track change cancels the wait; browsing never
+        // triggers a lookup because this skin only mounts
+        // while the player is presented.
+        .task(id: AlohaMotionCoverRequest(
+            trackID: player.currentTrack?.videoId,
+            enabled: motionCoverEnabled)) {
+            await motionCover.load(
+                motionCoverEnabled ? player.currentTrack : nil)
         }
         // 音源优选 sheet for the quality badge, shared by the
         // floating controls and the iPad split column.
@@ -668,7 +699,7 @@ struct CodaPlayerSkinView: View {
 
     // MARK: Backdrop (Coda fluid Metal field)
 
-    private var backdrop: some View {
+    private func backdrop(portraitLayout: Bool) -> some View {
         // Fallback gradient is the artwork palette, fallback
         // colours without artwork (NowPlayingView.swift:
         // 201-217,257-275; ArtworkPalette.swift:6-13) — not
@@ -677,9 +708,33 @@ struct CodaPlayerSkinView: View {
             AlohaReportArtworkPalette.extract(
                 from: $0, cacheKey: player.currentCoverURL?.absoluteString ?? "")
         } ?? .fallback
+        let immersive = showsMotionCover(portraitLayout: portraitLayout)
+        // The flowing background rests while the motion cover
+        // hides it (Coda NowPlayingView.swift:211-217).
         return AlohaFluidBackground(artwork: artworkImage,
                              artworkKey: player.currentCoverURL?.absoluteString,
-                             colors: colors, playing: player.isPlaying)
+                             colors: colors,
+                             playing: player.isPlaying && !immersive)
+            .overlay {
+                if let cover = motionCover.cover, portraitLayout {
+                    // Mounted but paused behind the lyrics, so
+                    // returning to the artwork shows a frame at
+                    // once (Coda :221-230). Background stops it:
+                    // scenePhase must be active.
+                    AlohaNowPlayingMotionCover(
+                        cover: cover,
+                        playing: immersive && player.isPlaying
+                            && scenePhase == .active,
+                        onReady: { motionCover.markReady(cover) })
+                        .opacity(immersive ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.45),
+                                   value: immersive)
+                        .id(cover.url)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.45),
+                       value: motionCover.cover)
             .ignoresSafeArea()
             .task(id: player.currentCoverURL) { await loadArtwork() }
             // Music-reactive bands only while this skin is on
@@ -908,6 +963,17 @@ struct CodaPlayerSkinView: View {
                            value: expanded)
                 .animation(reduceMotion ? nil : .smooth(duration: 0.48),
                            value: player.isPlaying)
+                // The motion cover takes over the page; the
+                // still cover comes back as it travels to the
+                // lyrics header (Coda NowPlayingView.swift:
+                // 643-655).
+                .opacity(expanded
+                         && motionCover.isReady(for: player.currentTrack)
+                         ? 0 : 1)
+                .animation(.easeInOut(duration: 0.35),
+                           value: expanded
+                               && motionCover.isReady(
+                                   for: player.currentTrack))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -6755,6 +6821,13 @@ private struct AlohaCodaSymbolBounce: ViewModifier {
     }
 }
 
+/// Coda MotionCoverRequest (NowPlayingView.swift:237-241),
+/// minus presented: this skin mounts only while presented.
+private struct AlohaMotionCoverRequest: Equatable {
+    let trackID: String?
+    let enabled: Bool
+}
+
 private struct AlohaCodaLoginRequest: Identifiable {
     let source: String
     var id: String { source }
@@ -6787,7 +6860,7 @@ private struct AlohaCodaAddToPlaylistColumn: View {
 
     private var foreground: Color { isPlayerPanel ? .white : .primary }
     private var secondaryForeground: Color {
-        isPlayerPanel ? secondaryForeground : .secondary
+        isPlayerPanel ? .white.opacity(0.6) : .secondary
     }
     private var separator: Color {
         isPlayerPanel ? .white.opacity(0.08) : .primary.opacity(0.08)
