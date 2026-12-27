@@ -857,8 +857,8 @@ final class AlohaHLSFluidFeeder: @unchecked Sendable {
             // 点暂停了音乐仍发热). A still playhead sleeps
             // half a second; resume is picked up within
             // that, and the catch-up budget covers it.
-            let still = lastNow != nil && lastNow == item?.currentTime().seconds
-            lastNow = item?.currentTime().seconds
+            let still = lastNow != nil && lastNow == item.currentTime().seconds
+            lastNow = item.currentTime().seconds
             try? await Task.sleep(for: .milliseconds(still ? 500 : 40))
         }
     }
