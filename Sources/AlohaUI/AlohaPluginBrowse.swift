@@ -9415,6 +9415,23 @@ extension View {
     func alohaDetailSearchDrawer(enabled: Bool) -> some View {
         self
     }
+
+    /// Pull-to-refresh only where enabled. Artist /
+    /// album / playlist detail pages pass false (Jack
+    /// 2026-12-27: 下拉刷新没必要): the same pull-down
+    /// already reveals the search drawer and stretches
+    /// the cover, and Yingxia's DiscoverDetailView has
+    /// no refreshable. Plain song lists keep it.
+    @ViewBuilder
+    func alohaDetailRefreshable(
+        enabled: Bool,
+        action: @escaping () async -> Void) -> some View {
+        if enabled {
+            refreshable { await action() }
+        } else {
+            self
+        }
+    }
 }
 
 
@@ -9870,6 +9887,34 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             let heroHeight = width < 600 ? width * 1.5
                 : min(760, width * 0.7)
             ZStack(alignment: .top) {
+                // The extended container must never be
+                // empty on its first layout (batchJD,
+                // Jack 2026-12-27 00:21 HST #639:
+                // static cover mirror only appeared
+                // while pulling down, rail solid grey
+                // at rest; the dynamic page mirrored
+                // because its video layer inserts and
+                // re-renders). The painted still
+                // arrives asynchronously, so a
+                // static-only page first laid this
+                // container out empty and the system
+                // extension registered an empty view;
+                // the still inserting later did not
+                // refresh the mirrored copies until a
+                // pull changed scrollY and re-rendered
+                // the backdrop. Apple's form applies
+                // backgroundExtensionEffect to a
+                // single background view that is
+                // present in the safe area
+                // (backgroundExtensionEffect():
+                // copies placed around the view on
+                // any edge with available safe area),
+                // so the ground colour fills the box
+                // from frame one and the identity
+                // below re-registers the extension
+                // once the paint lands.
+                (paint?.color ?? Color(white: 0.06))
+                    .frame(width: width, height: heroHeight)
                 if let paint {
                     artwork(paint, width: width,
                             heroHeight: heroHeight)
@@ -9924,6 +9969,13 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // regular forms centre, extension off.
             .alohaBackgroundExtension(
                 isEnabled: width >= safeWidth - 0.5)
+            // Re-register the extension when the
+            // painted still lands (batchJD above):
+            // identity flips once, empty -> painted,
+            // before any dynamic cover is ready, so
+            // the mirror is live at rest, not only
+            // after a pull re-renders the backdrop.
+            .id(paint != nil)
             .frame(maxWidth: .infinity,
                    alignment: width >= safeWidth - 0.5
                        ? .topLeading : .top)
@@ -9971,12 +10023,26 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         // box (square/landscape), filling the box
         // height when taller (tall artist art).
         let pictureHeight = min(heroHeight, width / aspect)
+        let pullScale = pictureHeight < heroHeight
+            ? 1 + max(0, -scrollY) / max(pictureHeight, 1)
+            : 1 + max(0, -scrollY) / max(heroHeight, 1)
         Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
             .frame(width: width, height: pictureHeight)
-            .scaleEffect(landscapeArt
-                ? 1 + max(0, -scrollY) / max(pictureHeight, 1)
-                : 1 + max(0, -scrollY) / max(heroHeight, 1),
-                anchor: .top)
+            // Pull stretch denominator is the
+            // picture's own height whenever it fits
+            // by width (square/landscape), Yingxia
+            // DiscoverArtwork.swift:318 fitByWidth:
+            // the picture foot then travels the full
+            // overscroll distance with the title
+            // below it. Square art used heroHeight
+            // here (batchJD, Jack 2026-12-27
+            // 00:22 HST: 下拉后标题上面一大片空区):
+            // the foot only travelled
+            // pictureHeight/heroHeight of the pull
+            // while the title travelled all of it,
+            // opening a ground-colour gap. Tall art
+            // filling the box keeps heroHeight.
+            .scaleEffect(pullScale, anchor: .top)
             .offset(y: -max(0, scrollY) * 0.78)
             .opacity(max(0, 1 - max(0, scrollY - heroHeight * 0.45)
                             / (heroHeight * 0.55)))
@@ -9986,6 +10052,20 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 let foot = min(1, pictureHeight / max(heroHeight, 1))
                 // foot == 1 for tall art filling the
                 // box: fade runs to the box bottom.
+                // The mask takes the picture's own
+                // pull stretch and scroll drift
+                // (batchJH, Jack 2026-12-27 00:39
+                // HST: 下拉时蒙板不会下移、被固定
+                // 了): it sat fixed on the box while
+                // the picture foot travelled the
+                // pull, so the fade band stayed at
+                // the resting foot. Same top-anchor
+                // scale as the picture above
+                // (Yingxia DiscoverArtwork.swift
+                // :318-320) puts the fade end on the
+                // travelling foot; clipped to the
+                // box so the solid below the foot
+                // never paints past it.
                 LinearGradient(
                     stops: Self.footFade(
                         paint.color,
@@ -9994,7 +10074,10 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                             : foot * 0.72,
                         to: foot),
                     startPoint: .top, endPoint: .bottom)
+                    .scaleEffect(pullScale, anchor: .top)
+                    .offset(y: -max(0, scrollY) * 0.78)
             }
+            .clipped()
     }
 
     fileprivate static func footFade(_ color: Color, from: CGFloat,
@@ -10813,7 +10896,11 @@ private struct AlohaPluginSongListPage: View {
         .musicPickerBar(picker, tracks: songs.map(\.playlistTrack),
                         viewModel: viewModel, player: viewModel.player)
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await reload?() }
+        // No pull-to-refresh on artist/album/playlist
+        // detail (Jack 2026-12-27); plain lists keep it.
+        .alohaDetailRefreshable(
+            enabled: album == nil && playlist == nil
+                && artist == nil) { await reload?() }
         .sheet(isPresented: $showDescription) { descriptionSheet }
         .alert(L.string("coda.renamePlaylist"), isPresented: $showRename) {
             TextField(L.string("coda.playlistName"), text: $renameText)
@@ -11173,7 +11260,8 @@ private struct AlohaPluginSongListPage: View {
                 refreshPageWidthSoon()
             }
         }
-        .refreshable { await reload?() }
+        // No pull-to-refresh on album/playlist detail
+        // (Jack 2026-12-27).
     }
 
     /// Platform … functions in classic dress: same menu

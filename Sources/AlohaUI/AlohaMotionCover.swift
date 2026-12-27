@@ -1497,7 +1497,13 @@ final class AlohaMotionCoverModel: ObservableObject {
 
     func load(_ track: PlaylistTrack?) async {
         guard let track else { albumKey = nil; return show(nil) }
-        let saved = AlohaMotionCoverStore.shared.cached(for: track)
+        // Tall cut first, shared with the lock screen
+        // (Jack 2026-12-27): the immersive box is 3:4
+        // (Coda), so the square cut aspect-fills it
+        // enlarged 1.33x and cropped; the tall cut
+        // fills it uncropped. Square only returns as
+        // the matcher's no-tall fallback.
+        let saved = AlohaMotionCoverStore.shared.cachedLock(for: track)
         albumKey = Self.key(track)
         // The next song of the album keeps the video running.
         if let saved, saved == cover?.url { return objectWillChange.send() }
@@ -1506,7 +1512,7 @@ final class AlohaMotionCoverModel: ObservableObject {
             // Skipping through songs should not search each.
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
         }
-        guard let url = await AlohaMotionCoverStore.shared.video(for: track),
+        guard let url = await AlohaMotionCoverStore.shared.lockVideo(for: track),
               !Task.isCancelled else { return }
         let loaded = await AlohaMotionCover.load(url)
         guard !Task.isCancelled else { return }

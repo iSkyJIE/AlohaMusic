@@ -232,12 +232,9 @@ struct MusicArtistView: View {
                 refreshPageWidthSoon()
             }
         }
-        .refreshable {
-            loaded = false
-            loadFailed = false
-            codaResolutionTried = false
-            await load()
-        }
+        // No pull-to-refresh on the artist detail page
+        // (Jack 2026-12-27): pull-down stretches the
+        // cover; Yingxia's detail page has none either.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Yingxia Discover cover form, every
         // immersive page (Jack 2026-12-26 17:31 HST).
