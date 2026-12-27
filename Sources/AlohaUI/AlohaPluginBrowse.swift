@@ -2,6 +2,7 @@ import Combine
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
+import ImageIO
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -9384,7 +9385,14 @@ struct AlohaPullDownSearchReveal: ViewModifier {
     var enabled = true
 
     @Environment(\.alohaDetailPull) private var signal
+    /// Raw pull while no finger is down: the next
+    /// touch's baseline, captured before the touch
+    /// moves anything. Capturing the baseline from
+    /// the first interacting event instead ate the
+    /// first part of every direct pull.
+    @State private var restingRaw: CGFloat = 0
     @State private var baseline: CGFloat?
+    @State private var latchedAtTouchStart = false
 
     func body(content: Content) -> some View {
         content.onChange(of: signal) { _, signal in
@@ -9397,26 +9405,47 @@ struct AlohaPullDownSearchReveal: ViewModifier {
                 return
             }
             guard signal.interacting else {
+                restingRaw = signal.raw
+                guard baseline != nil else { return }
                 baseline = nil
-                return
-            }
-            guard let baseline else {
-                self.baseline = signal.raw
-                return
-            }
-            let delta = signal.raw - baseline
-            if latched {
-                if delta < -12 {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        latched = false
-                        progress = 0
-                    }
-                }
-            } else if delta > 28 {
+                // Release: settle open past a short
+                // pull, shrink away below it. The
+                // capsule follows the finger while
+                // dragging (below); only the settle
+                // is animated, easeOut 0.25 as FO.
+                let settleOpen = latchedAtTouchStart
+                    ? progress > 0.72 : progress > 0.35
                 withAnimation(.easeOut(duration: 0.25)) {
-                    latched = true
-                    progress = 1
+                    latched = settleOpen
+                    progress = settleOpen ? 1 : 0
                 }
+                return
+            }
+            if baseline == nil {
+                baseline = restingRaw
+                latchedAtTouchStart = latched
+            }
+            guard let baseline else { return }
+            let delta = signal.raw - baseline
+            // Continuous, finger-following progress,
+            // never a threshold latch: at the top
+            // the overscroll is rubber-band damped,
+            // so the content delta of a direct pull
+            // is a fraction of the finger travel
+            // and HP's delta > 28 latch was only
+            // reachable after pushing up first
+            // (normal 1:1 scrolling) and pulling
+            // back down (Jack 2026-12-26 16:26 HST:
+            // 还是需要先上推再下拉才出来). A
+            // damped pull of ~30 already reads as
+            // fully revealed; continued pulling
+            // keeps progress pinned at 1, and
+            // scrolling up shrinks it back with
+            // the finger.
+            if latchedAtTouchStart {
+                progress = min(1, max(0, 1 + delta / 44))
+            } else {
+                progress = min(1, max(0, delta / 30))
             }
         }
     }
@@ -9456,6 +9485,490 @@ private struct AlohaDetailPullReporter: ViewModifier {
 }
 
 
+
+// MARK: - Yingxia on-demand detail cover (Jack 2026-12-26 16:42 HST)
+//
+// Album / playlist / artist detail cover follows Yingxia's
+// on-demand detail (jo32/tvbox-silicon bdd83ff2, 1.8.48;
+// Jack's installed build is newer -- values below are this
+// clone's, stated gap): the cover is an independent
+// background layer under the scroll view
+// (App/DiscoverDetailView.swift:285-310), content starts
+// with a transparent placeholder 0.95 x width (wide
+// 0.25, :354), cover height width < 600 ? width * 1.5 :
+// min(760, width * 0.7) (:284), whole page
+// ignoresSafeArea top, navigation bar transparent over
+// the art with an empty title (:315-323). The picture is
+// pre-rendered into its own colour (DiscoverPainter,
+// App/DiscoverArtwork.swift:21-207): bottom progressive
+// blur (Gaussian radius width x 0.055, blur band height
+// 0.62 -> 0.38) fading into the sampled colour
+// (0.52 -> 0.015), page ground is that colour, no frosted
+// glass, no mirror. Landscape art fits by width whole
+// (pictureHeight = max(artWidth x h/w, heroHeight x 0.6));
+// portrait art fills the box scaled 1.2
+// (DiscoverArtwork.swift:308-340). Music square covers
+// take the portrait branch (only landscape fits by
+// width), so a square fills the 1.5 x width box at 1.2 --
+// cropped top/bottom/sides exactly as a portrait poster
+// is; that mapping is Yingxia's branch rule, not a new
+// square form. Pull down stretches from the top anchor
+// (fit-by-width) / centre at 1.2 (portrait), scroll up
+// drifts at 0.78 and fades past 0.45 of the cover height
+// (:317-322); the dynamic cover plays in this layer and
+// fades/stops past 0.35 (:349-356, DiscoverDetailView
+// .swift:1412-1413). Search stays Aloha's own pull-down
+// reveal (Jack 2026-12-26 16:43 HST, superseding the
+// delete-search instruction): the same overscroll pull
+// drives both -- cover stretch reads the absolute
+// scrollY, the capsule progress reads the touch delta
+// (AlohaPullDownSearchReveal) -- so one direct pull
+// stretches the cover and reveals the frosted capsule
+// over its top together, continued pulling keeps the
+// capsule latched while the cover keeps stretching, and
+// scrolling up shrinks the capsule while the cover
+// drifts/fades. Deviations, stated: cover bytes come
+// from Aloha's CoverImageCache (no TMDB w1280 rewrite,
+// no MetadataProxy headers), the dynamic cover is
+// Aloha's extracted motion artwork filling this box
+// (aspect-fill) instead of a trailer, and scrollY needs
+// iOS 18 onScrollGeometryChange as in Yingxia
+// (DiscoverDetailView.swift:1416-1422); on iOS 17 the
+// cover stands still.
+//
+// batchIB (Jack 2026-12-26 16:47 HST: 封面我们仍然是
+// 在安全区，镜像到导航栏) supersedes only the HZ
+// full-bleed width, the no-mirror line and the 1.2
+// portrait crop above; everything else in this
+// section stands. Coexistence, item by item:
+// - Independent background layer: still under the
+//   scroll view, still non-scrolling; the sampled
+//   colour ground fills the whole window (under the
+//   rail too -- page ground, not a cover backing, no
+//   rectangle edge), while the cover container is
+//   exactly the safe-area width (capped pageWidth on
+//   wide forms), top flush, leading at the safe-area
+//   leading edge (left flush on Duo outer portrait).
+// - Mirror: that one container (painted still +
+//   dynamic cover, nothing else -- no title, no
+//   search capsule) carries backgroundExtensionEffect
+//   when it fills the safe width, the Build #603 form
+//   Jack approved: the system duplicates it into
+//   mirrored, blurred copies under the vertical
+//   native navigation bar, whose glass reads frosted
+//   over them. No hand-drawn mirrored copy, no
+//   backing layer. Wide/capped forms (inner screen,
+//   1240 column cap) have no rail to mirror under:
+//   extension off, container centred on the column,
+//   ground colour fills the rest -- the #603 gate.
+// - Complete, uncropped: the painted picture is
+//   aspect-fit whole inside the cover box (safe
+//   width x mapped hero height), top flush, centred
+//   horizontally in the container. Square art fills
+//   the safe width exactly (left and right edges at
+//   the safe edges, height = width inside the 1.5x
+//   box); landscape art fits by width whole; very
+//   tall art fits by box height whole. No crop at
+//   the top, none at either side, at rest.
+// - Pre-rendered colour + bottom frosted transition:
+//   the painter's baked progressive blur/fade into
+//   the sampled colour stays, and the overlay
+//   gradient now runs from the picture's foot (72%
+//   of the picture, landscape foot-0.32 as HZ) to
+//   solid sampled colour at the picture's bottom
+//   edge and below it to the box bottom, so picture,
+//   title zone and page ground melt with no hard
+//   edge -- the #603 bottom transition in Yingxia's
+//   painted form, no second mask over the still.
+// - Placeholder + height mapping unchanged: content
+//   placeholder 0.95 x width (wide 0.25), box height
+//   width < 600 ? width * 1.5 : min(760, width * 0.7),
+//   identity over the painted foot as HZ. The box
+//   is taller than a square picture; the difference
+//   is painted foot/ground, never cropped art.
+// - Pull stretch: scale from the top anchor only
+//   (landscape 1 + pull/pictureHeight, otherwise
+//   1 + pull/heroHeight; the 1.2 base crop is gone),
+//   top edge stays flush, the container clip keeps
+//   the stretched sides at the safe edges and the
+//   mirrored copies carry the stretch under the
+//   rail. The dynamic cover stretches by the same
+//   top-anchor factor so still and motion stay
+//   registered. Our own pull-down search capsule
+//   (HY/HZ form) rides the same pull over the cover
+//   top, unchanged.
+// - Scroll-up parallax/fade unchanged values: drift
+//   0.78, still fades past 0.45 of the box, dynamic
+//   fades/stops past 0.35. The portrait pull offset
+//   is now up-only (HZ's centre-anchor 1.2 covered a
+//   downward offset; top-anchor complete art must
+//   not leave a ground strip at the top).
+// - Dynamic cover: same box, same layer, aspect-fit
+//   whole (fitWhole, top pinned), no grey placeholder
+//   square over the painted still, its foot fades
+//   over its last 28% into the painted foot below.
+// - Entry: box height/placeholder derive from width
+//   alone, paint and video only fill the fixed box,
+//   so nothing slides on entry (#603). Light/dark
+//   still follows the paint verdict (IA) for the
+//   navigation bar and the mini player. Classic
+//   pages never enable this modifier; host, Apple
+//   and plugin album/playlist/artist share it.
+
+struct AlohaYingxiaPaint: @unchecked Sendable {
+    let image: CGImage
+    let red: Double
+    let green: Double
+    let blue: Double
+    var color: Color { Color(red: red, green: green, blue: blue) }
+    var isDark: Bool { red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.58 }
+}
+
+actor AlohaYingxiaPainter {
+    static let shared = AlohaYingxiaPainter()
+    private lazy var context = CIContext(options: [.cacheIntermediates: false])
+    private var cache: [String: AlohaYingxiaPaint] = [:]
+    private var order: [String] = []
+    private var pending: [String: Task<AlohaYingxiaPaint?, Never>] = [:]
+
+    func paint(_ source: URL) async -> AlohaYingxiaPaint? {
+        let key = source.absoluteString
+        if let cached = cache[key] { return cached }
+        if let task = pending[key] { return await task.value }
+        let task = Task { await self.render(source) }
+        pending[key] = task
+        let result = await task.value
+        pending[key] = nil
+        if let result {
+            cache[key] = result
+            order.append(key)
+            if order.count > 12 { cache.removeValue(forKey: order.removeFirst()) }
+        }
+        return result
+    }
+
+    private func render(_ url: URL) async -> AlohaYingxiaPaint? {
+        guard let data = await CoverImageCache.shared.data(for: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1600,
+                kCGImageSourceShouldCacheImmediately: true,
+              ] as CFDictionary) else { return nil }
+        let rgb = palette(decoded)
+        // Foot fractions from the bottom (DiscoverArtwork
+        // .swift:58-61): sharp above blurTop, all blurred
+        // below blurBottom, fading into the colour from
+        // fadeTop down to fadeBottom.
+        let blurTop = 0.62, blurBottom = 0.38
+        let fadeTop = 0.52, fadeBottom = 0.015
+        let image = CIImage(cgImage: decoded)
+        let rect = image.extent
+        let blurred = image.clampedToExtent()
+            .applyingFilter("CIGaussianBlur",
+                            parameters: [kCIInputRadiusKey: rect.width * 0.055])
+            .cropped(to: rect)
+        let mask = CIFilter(name: "CILinearGradient", parameters: [
+            "inputPoint0": CIVector(x: 0, y: rect.height * blurTop),
+            "inputPoint1": CIVector(x: 0, y: rect.height * blurBottom),
+            "inputColor0": CIColor.black, "inputColor1": CIColor.white,
+        ])!.outputImage!.cropped(to: rect)
+        let progressive = blurred.applyingFilter(
+            "CIBlendWithMask",
+            parameters: [kCIInputBackgroundImageKey: image,
+                         kCIInputMaskImageKey: mask])
+        let tint = CIColor(red: rgb.0, green: rgb.1, blue: rgb.2)
+        let fade = CIFilter(name: "CILinearGradient", parameters: [
+            "inputPoint0": CIVector(x: 0, y: rect.height * fadeTop),
+            "inputPoint1": CIVector(x: 0, y: rect.height * fadeBottom),
+            "inputColor0": CIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 0),
+            "inputColor1": tint,
+        ])!.outputImage!.cropped(to: rect)
+        let composited = fade.composited(over: progressive)
+        guard let result = context.createCGImage(composited, from: rect)
+        else { return nil }
+        return AlohaYingxiaPaint(image: result, red: rgb.0, green: rgb.1, blue: rgb.2)
+    }
+
+    private func palette(_ image: CGImage) -> (Double, Double, Double) {
+        let width = 24, height = 36
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let bitmap = CGContext(
+            data: &pixels, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return (0.08, 0.08, 0.08) }
+        bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        struct Bin { var weight = 0.0; var r = 0.0; var g = 0.0; var b = 0.0 }
+        var bins: [Int: Bin] = [:]
+        for y in 0..<22 {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                let r = Double(pixels[i]) / 255
+                let g = Double(pixels[i + 1]) / 255
+                let b = Double(pixels[i + 2]) / 255
+                let high = max(r, g, b), low = min(r, g, b)
+                guard high > 0.055, low < 0.88 else { continue }
+                let saturation = high > 0 ? (high - low) / high : 0
+                let weight = (0.35 + saturation * 1.65) * (1 - Double(y) / 45)
+                let key = Int(r * 5) * 36 + Int(g * 5) * 6 + Int(b * 5)
+                var bin = bins[key, default: Bin()]
+                bin.weight += weight
+                bin.r += r * weight; bin.g += g * weight; bin.b += b * weight
+                bins[key] = bin
+            }
+        }
+        guard let dominant = bins.values.max(by: { $0.weight < $1.weight }),
+              dominant.weight > 0 else { return (0.08, 0.08, 0.08) }
+        return (dominant.r / dominant.weight,
+                dominant.g / dominant.weight,
+                dominant.b / dominant.weight)
+    }
+}
+
+/// The independent cover background layer
+/// (DiscoverBackdrop, DiscoverArtwork.swift:230-370),
+/// batchIB form: the sampled colour ground fills the
+/// whole window, but the cover itself sits complete
+/// inside the safe area (Jack 2026-12-26 16:47 HST)
+/// and the system mirrors that one container under
+/// the vertical native navigation bar
+/// (backgroundExtensionEffect, Build #603 form) --
+/// HZ's full-bleed art under the rail is superseded.
+/// Corner-only Duo avoidance: only the rail/camera
+/// inset is outside the container, everything else
+/// fills; the inner screen's capped column centres
+/// the container with ground colour around it.
+struct AlohaYingxiaDetailCover: ViewModifier {
+    let coverURL: URL?
+    var motionQuery: AlohaDetailMotionQuery? = nil
+    /// Page (safe-area) width for the cover height, as
+    /// Yingxia passes its GeometryReader width; the
+    /// cover container is this width, never wider than
+    /// the measured safe width.
+    var pageWidth: CGFloat? = nil
+    var enabled = true
+    @State private var paint: AlohaYingxiaPaint?
+    @State private var scrollY: CGFloat = 0
+    /// This cover's slot in the verdict stack
+    /// (`AlohaDetailSchemeVerdict`).
+    @State private var verdictToken = UUID()
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .ignoresSafeArea(edges: .top)
+                .background {
+                    ZStack(alignment: .topLeading) {
+                        // Page ground: the sampled colour
+                        // fills the whole window, under
+                        // the rail included. Ground only,
+                        // never a cover backing layer --
+                        // the cover container in backdrop
+                        // is the single extended view.
+                        (paint?.color ?? Color(white: 0.06))
+                            .ignoresSafeArea()
+                        backdrop
+                    }
+                }
+                .environment(\.colorScheme,
+                             (paint?.isDark ?? true) ? .dark : .light)
+                .toolbarColorScheme((paint?.isDark ?? true) ? .dark : .light,
+                                    for: .navigationBar, .tabBar)
+                .modifier(AlohaYingxiaScrollReporter(scrollY: $scrollY))
+                .task(id: coverURL?.absoluteString ?? "") {
+                    guard let coverURL else { paint = nil; return }
+                    paint = await AlohaYingxiaPainter.shared.paint(coverURL)
+                }
+                // Jack 2026-12-26 16:45: the mini player
+                // follows this same verdict as the
+                // navigation bar above — Yingxia's
+                // `dark = paint?.isDark ?? true`
+                // (DiscoverDetailView.swift:67), dark
+                // until the paint lands. Published
+                // while showing, cleared on leaving so
+                // the page/theme verdict switches back.
+                .onAppear {
+                    AlohaDetailSchemeVerdict.shared.set(
+                        verdictToken,
+                        isDark: paint?.isDark ?? true)
+                }
+                .onChange(of: paint?.isDark) { _, isDark in
+                    AlohaDetailSchemeVerdict.shared.set(
+                        verdictToken, isDark: isDark ?? true)
+                }
+                .onDisappear {
+                    AlohaDetailSchemeVerdict.shared.clear(
+                        verdictToken)
+                }
+        } else {
+            content
+                .onAppear {
+                    AlohaDetailSchemeVerdict.shared.clear(
+                        verdictToken)
+                }
+        }
+    }
+
+    /// The cover container: safe-area width, top
+    /// flush, one extended view. Only the top safe
+    /// area is ignored (cover top at the window top,
+    /// #603); the horizontal insets stay in the
+    /// geometry, so the container's leading edge is
+    /// the safe-area leading edge whether this layer's
+    /// frame already starts there (insets read zero)
+    /// or spans the window under the rail (insets read
+    /// the rail). Duo outer portrait: left flush,
+    /// right edge at the rail, system mirror under
+    /// the rail; rail-left forms mirror to that side
+    /// the same way. A capped container (inner screen
+    /// 1240 column) centres on the column and does
+    /// not extend -- no rail, ground colour around it.
+    private var backdrop: some View {
+        GeometryReader { geometry in
+            let insets = geometry.safeAreaInsets
+            let safeWidth = max(1, geometry.size.width
+                - insets.leading - insets.trailing)
+            let width = min(max(pageWidth ?? safeWidth, 1),
+                            safeWidth)
+            let heroHeight = width < 600 ? width * 1.5
+                : min(760, width * 0.7)
+            let leading = insets.leading
+                + max(0, (safeWidth - width) / 2)
+            ZStack(alignment: .top) {
+                if let paint {
+                    artwork(paint, width: width,
+                            heroHeight: heroHeight)
+                }
+                if let motionQuery, scrollY < heroHeight * 0.35 {
+                    AlohaDetailMotionArtwork(
+                        query: motionQuery, coverURL: nil,
+                        pageWidth: width,
+                        yingxiaBackgroundHeight: heroHeight) {
+                        Color.clear.frame(height: 0)
+                    }
+                    .frame(width: width, height: heroHeight)
+                    .clipped()
+                    // Same top-anchor pull stretch as
+                    // the still, so motion and painted
+                    // cover stay registered while the
+                    // search capsule reveals over them.
+                    .scaleEffect(
+                        1 + max(0, -scrollY)
+                            / max(heroHeight, 1),
+                        anchor: .top)
+                    .offset(y: -max(0, scrollY) * 0.78)
+                    .opacity(max(0, 1 - max(0, scrollY) / (heroHeight * 0.35)))
+                    .allowsHitTesting(false)
+                }
+            }
+            .frame(width: width, height: heroHeight,
+                   alignment: .top)
+            // Clip inside the extended view: pull
+            // stretch stops at the safe edges, the
+            // mirrored copies are generated from this
+            // clipped rendering and land outside it,
+            // under the rail (#603: a clip outside the
+            // extension would cut the copies off).
+            .clipped()
+            .alohaBackgroundExtension(
+                isEnabled: width >= safeWidth - 0.5)
+            .padding(.leading, leading)
+            .frame(maxWidth: .infinity,
+                   maxHeight: .infinity,
+                   alignment: .topLeading)
+        }
+        .ignoresSafeArea(edges: .top)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    /// The painted still, complete inside the safe
+    /// box (batchIB): aspect-fit whole, top flush,
+    /// centred in the container -- square art fills
+    /// the safe width edge to edge, landscape fits by
+    /// width, very tall fits by box height; no crop
+    /// at the top or either side at rest (HZ's 1.2
+    /// portrait fill and the landscape 0.6-height
+    /// floor both cropped and are gone). The frame
+    /// takes the picture's own aspect, so scaledToFill
+    /// here is whole-picture, never a crop. Pull
+    /// stretches from the top anchor (top stays
+    /// flush), scroll-up drifts 0.78 and fades past
+    /// 0.45, both HZ values; the overlay melts the
+    /// picture foot into the sampled colour and holds
+    /// it solid to the box bottom (bottom frosted
+    /// transition with the painter's baked blur).
+    @ViewBuilder
+    private func artwork(_ paint: AlohaYingxiaPaint,
+                         width: CGFloat, heroHeight: CGFloat) -> some View {
+        let landscapeArt = paint.image.width > paint.image.height
+        let aspect = CGFloat(max(paint.image.width, 1))
+            / CGFloat(max(paint.image.height, 1))
+        let pictureWidth = min(width, heroHeight * aspect)
+        let pictureHeight = pictureWidth / aspect
+        Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
+            .frame(width: pictureWidth, height: pictureHeight)
+            .scaleEffect(landscapeArt
+                ? 1 + max(0, -scrollY) / max(pictureHeight, 1)
+                : 1 + max(0, -scrollY) / max(heroHeight, 1),
+                anchor: .top)
+            .offset(y: -max(0, scrollY) * 0.78)
+            .opacity(max(0, 1 - max(0, scrollY - heroHeight * 0.45)
+                            / (heroHeight * 0.55)))
+            .frame(width: width, height: heroHeight, alignment: .top)
+            .clipped()
+            .overlay {
+                let foot = min(1, pictureHeight / max(heroHeight, 1))
+                LinearGradient(
+                    stops: Self.footFade(
+                        paint.color,
+                        from: landscapeArt
+                            ? max(0, foot - 0.32)
+                            : foot * 0.72,
+                        to: foot),
+                    startPoint: .top, endPoint: .bottom)
+            }
+    }
+
+    fileprivate static func footFade(_ color: Color, from: CGFloat,
+                                     to: CGFloat) -> [Gradient.Stop] {
+        let steps = 8
+        var stops = (0...steps).map { step -> Gradient.Stop in
+            let x = Double(step) / Double(steps)
+            return .init(color: color.opacity(x * x * (3 - 2 * x)),
+                         location: from + (to - from) * x)
+        }
+        if to < 1 { stops.append(.init(color: color, location: 1)) }
+        return stops
+    }
+}
+
+private struct AlohaYingxiaScrollReporter: ViewModifier {
+    @Binding var scrollY: CGFloat
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) {
+                $0.contentOffset.y + $0.contentInsets.top
+            } action: { _, value in scrollY = value }
+        } else { content }
+    }
+}
+
+extension View {
+    func alohaYingxiaDetailCover(coverURL: URL?,
+                                 motionQuery: AlohaDetailMotionQuery? = nil,
+                                 pageWidth: CGFloat? = nil,
+                                 enabled: Bool = true) -> some View {
+        modifier(AlohaYingxiaDetailCover(coverURL: coverURL,
+                                         motionQuery: motionQuery,
+                                         pageWidth: pageWidth,
+                                         enabled: enabled))
+    }
+}
+
 /// Video-form search capsule (Jack 2026-12-25
 /// 23:52 HST): light frosted capsule, magnifier,
 /// 搜索 placeholder, mic at the trailing edge
@@ -9472,6 +9985,15 @@ struct AlohaVideoSearchCapsule: View {
     /// no theme tint or hairline (Jack 2026-12-26:
     /// 外观和风格与录屏完全不一样).
     var accent: Color = .secondary
+    /// Drawer form over the cover: real frosted
+    /// glass (Liquid Glass on iOS 26,
+    /// ultraThinMaterial below, GlassKit.swift),
+    /// never the near-solid regularMaterial the
+    /// in-flow row uses (Jack 2026-12-26 16:26
+    /// HST: 不是毛玻璃是实心的). The recording's
+    /// capsule is almost fully translucent, the
+    /// cover showing through blurred.
+    var frostedGlass = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -9501,8 +10023,19 @@ struct AlohaVideoSearchCapsule: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 40)
-        .background(.regularMaterial, in: Capsule())
+        .modifier(AlohaSearchCapsuleSurface(frostedGlass: frostedGlass))
         .disabled(disabled)
+    }
+}
+
+private struct AlohaSearchCapsuleSurface: ViewModifier {
+    var frostedGlass: Bool
+    func body(content: Content) -> some View {
+        if frostedGlass {
+            content.glassSurface(.regular.interactive(), in: Capsule())
+        } else {
+            content.background(.regularMaterial, in: Capsule())
+        }
     }
 }
 
@@ -9590,6 +10123,17 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     /// whose artwork is capped at 300 and cannot feed
     /// back into the measured width.
     var pageWidth: CGFloat? = nil
+    /// Yingxia on-demand cover (Jack 2026-12-26): the
+    /// cover is the page's independent background layer
+    /// (alohaYingxiaDetailCover, batchIB safe-area
+    /// container mirrored to the navigation bar); this
+    /// header is only
+    /// the transparent placeholder (0.95 x width, wide
+    /// 0.25 -- DiscoverDetailView.swift:354) plus
+    /// title/subtitle/metadata/actions below it. The
+    /// pull-down search capsule stays Aloha's own
+    /// (16:43 HST), overlaying the cover top.
+    var yingxiaCover = false
     @ViewBuilder var more: () -> More
     @State private var measuredWidth: CGFloat = 393
     private var effectiveWidth: CGFloat {
@@ -9623,7 +10167,7 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             // Artist page: no search bar at the top,
             // not even pull-down (Jack 2026-12-25
             // 15:43 HST).
-            if let filter, motionQuery?.kind != .artist,
+            if let filter, !yingxiaCover, motionQuery?.kind != .artist,
                !(motionQuery != nil && artwork == nil) {
                 AlohaVideoSearchCapsule(
                     text: filter, focused: $searchFocused,
@@ -9648,9 +10192,12 @@ struct AlohaCodaCollectionHeader<More: View>: View {
                     text: filter, focused: $searchFocused,
                     disabled: searchDisabled,
                     placeholderKey: "coda.search",
-                    accent: accent)
+                    accent: accent,
+                    frostedGlass: true)
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
+                    .scaleEffect(0.96 + 0.04 * searchProgress,
+                                 anchor: .top)
                     .offset(y: -52 * (1 - searchProgress))
                     .opacity(searchProgress)
                     .allowsHitTesting(searchProgress > 0.9)
@@ -9710,53 +10257,17 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     private var hero: some View {
         let size = min(effectiveWidth * 0.68, 300)
         return Group {
-            if let motionQuery, artwork == nil {
-                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: effectiveWidth) {
-            Text(AlohaContentText.display(title))
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, 24)
-                .padding(.horizontal, 20)
-
-            if !subtitle.isEmpty {
-                HStack(spacing: 8) {
-                    if showsAvatar {
-                    Group {
-                        if let avatarURL {
-                            CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
-                                placeholder: { avatarPlaceholder }
-                        } else {
-                            avatarPlaceholder
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                    .clipShape(Circle())
-                    .accessibilityHidden(true)
-                    }
-                    Text(AlohaContentText.display(subtitle))
-                        .font(.subheadline)
-                        .lineLimit(1)
+            if yingxiaCover {
+                VStack(spacing: 0) {
+                    Color.clear.frame(
+                        height: effectiveWidth < 600
+                            ? effectiveWidth * 0.95
+                            : effectiveWidth * 0.25)
+                    identityBlock
                 }
-                .padding(.top, 8)
-                .padding(.horizontal, 20)
-            }
-
-            if !metadata.isEmpty {
-                Text(metadata)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.top, 8)
-                    .padding(.horizontal, 20)
-            }
-
-            if showsActions {
-                actionRow
-                    .padding(.top, 16)
-            }
+            } else if let motionQuery, artwork == nil {
+                AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL, pageWidth: effectiveWidth) {
+                identityBlock
                 }
             } else {
                 VStack(spacing: 0) {
@@ -9775,56 +10286,61 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
             .accessibilityHidden(true)
-            Text(AlohaContentText.display(title))
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, 24)
-                .padding(.horizontal, 20)
-
-            if !subtitle.isEmpty {
-                HStack(spacing: 8) {
-                    if showsAvatar {
-                    Group {
-                        if let avatarURL {
-                            CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
-                                placeholder: { avatarPlaceholder }
-                        } else {
-                            avatarPlaceholder
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                    .clipShape(Circle())
-                    .accessibilityHidden(true)
-                    }
-                    Text(AlohaContentText.display(subtitle))
-                        .font(.subheadline)
-                        .lineLimit(1)
-                }
-                .padding(.top, 8)
-                .padding(.horizontal, 20)
-            }
-
-            if !metadata.isEmpty {
-                Text(metadata)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.top, 8)
-                    .padding(.horizontal, 20)
-            }
-
-            if showsActions {
-                actionRow
-                    .padding(.top, 16)
-            }
+            identityBlock
                 }
                 .padding(.top, 20)
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var identityBlock: some View {
+        Text(AlohaContentText.display(title))
+            .font(.title2.bold())
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.top, 24)
+            .padding(.horizontal, 20)
+
+        if !subtitle.isEmpty {
+            HStack(spacing: 8) {
+                if showsAvatar {
+                Group {
+                    if let avatarURL {
+                        CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
+                            placeholder: { avatarPlaceholder }
+                    } else {
+                        avatarPlaceholder
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+                }
+                Text(AlohaContentText.display(subtitle))
+                    .font(.subheadline)
+                    .lineLimit(1)
+            }
+            .padding(.top, 8)
+            .padding(.horizontal, 20)
+        }
+
+        if !metadata.isEmpty {
+            Text(metadata)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.top, 8)
+                .padding(.horizontal, 20)
+        }
+
+        if showsActions {
+            actionRow
+                .padding(.top, 16)
+        }
+
     }
 
     private var artworkPlaceholder: some View {
@@ -10277,7 +10793,14 @@ private struct AlohaPluginSongListPage: View {
         .background {
             if !immersive { ThemeBackdrop(settings: settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(artworkURL: coverURL, enabled: immersive))
+        .modifier(AlohaDetailArtworkBackground(
+            artworkURL: coverURL,
+            enabled: immersive && album == nil && playlist == nil && artist == nil))
+        .alohaYingxiaDetailCover(
+            coverURL: coverURL,
+            motionQuery: immersive ? motionQuery : nil,
+            pageWidth: AlohaDetailPageWidth.clamped(pageWidth),
+            enabled: immersive && (album != nil || playlist != nil || artist != nil))
         .tint(highlight)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
@@ -10668,9 +11191,12 @@ private struct AlohaPluginSongListPage: View {
                     text: $filter, focused: $searchFocused,
                     disabled: isLoading,
                     placeholderKey: "coda.search",
-                    accent: settingsStore.settings.themeAccent)
+                    accent: settingsStore.settings.themeAccent,
+                    frostedGlass: true)
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
+                    .scaleEffect(0.96 + 0.04 * searchProgress,
+                                 anchor: .top)
                     .offset(y: -52 * (1 - searchProgress))
                     .opacity(searchProgress)
                     .allowsHitTesting(searchProgress > 0.9)
@@ -10716,49 +11242,22 @@ private struct AlohaPluginSongListPage: View {
     /// top section=20, bottom 0 in the header.
     private var hero: some View {
         let size = min(AlohaDetailPageWidth.clamped(pageWidth) * 0.68, 300)
+        let width = AlohaDetailPageWidth.clamped(pageWidth)
         return Group {
-            if let motionQuery {
+            if immersive, motionQuery != nil {
+                // Yingxia on-demand cover: independent
+                // background layer (alohaYingxiaDetailCover
+                // on the page), content placeholder
+                // 0.95 x width (wide 0.25) then identity.
+                VStack(spacing: 0) {
+                    Color.clear.frame(
+                        height: width < 600 ? width * 0.95 : width * 0.25)
+                    identityBlock
+                }
+            } else if let motionQuery {
                 AlohaDetailMotionArtwork(query: motionQuery, coverURL: coverURL,
                                              pageWidth: AlohaDetailPageWidth.clamped(pageWidth)) {
-                Text(AlohaContentText.display(title))
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.top, 24)
-                    .padding(.horizontal, 20)
-
-                HStack(spacing: 8) {
-                    if artist == nil {
-                    Group {
-                        if let avatarURL {
-                            CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
-                                placeholder: { avatarPlaceholder }
-                        } else {
-                            avatarPlaceholder
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                    .clipShape(Circle())
-                    .accessibilityHidden(true)
-                    }
-                    Text(AlohaContentText.display(subtitle))
-                        .font(.subheadline)
-                        .lineLimit(1)
-                }
-                .padding(.top, 8)
-                .padding(.horizontal, 20)
-
-                Text(metadataText)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.top, 8)
-                    .padding(.horizontal, 20)
-
-            actionRow
-                .padding(.top, 16)
+                identityBlock
                 }
             } else {
                 VStack(spacing: 0) {
@@ -10776,50 +11275,55 @@ private struct AlohaPluginSongListPage: View {
                                             style: .continuous))
                 .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
                 .accessibilityHidden(true)
-                Text(AlohaContentText.display(title))
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.top, 24)
-                    .padding(.horizontal, 20)
-
-                HStack(spacing: 8) {
-                    if artist == nil {
-                    Group {
-                        if let avatarURL {
-                            CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
-                                placeholder: { avatarPlaceholder }
-                        } else {
-                            avatarPlaceholder
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                    .clipShape(Circle())
-                    .accessibilityHidden(true)
-                    }
-                    Text(AlohaContentText.display(subtitle))
-                        .font(.subheadline)
-                        .lineLimit(1)
-                }
-                .padding(.top, 8)
-                .padding(.horizontal, 20)
-
-                Text(metadataText)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.top, 8)
-                    .padding(.horizontal, 20)
-
-            actionRow
-                .padding(.top, 16)
+                identityBlock
                 }
                 .padding(.top, 20)
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var identityBlock: some View {
+            Text(AlohaContentText.display(title))
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 24)
+                .padding(.horizontal, 20)
+
+            HStack(spacing: 8) {
+                if artist == nil {
+                Group {
+                    if let avatarURL {
+                        CachedCoverImage(url: avatarURL) { image in image.resizable().scaledToFill() }
+                            placeholder: { avatarPlaceholder }
+                    } else {
+                        avatarPlaceholder
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+                }
+                Text(AlohaContentText.display(subtitle))
+                    .font(.subheadline)
+                    .lineLimit(1)
+            }
+            .padding(.top, 8)
+            .padding(.horizontal, 20)
+
+            Text(metadataText)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.top, 8)
+                .padding(.horizontal, 20)
+
+        actionRow
+            .padding(.top, 16)
+
     }
 
     /// Page width for the hero artwork (PlaylistDetailHero
@@ -12684,6 +13188,7 @@ struct AlohaDetailArtworkBackground: ViewModifier {
     @State private var assets: AlohaDetailArtworkAssets?
     @State private var backgroundID = 0
     @State private var foregroundScheme: ColorScheme?
+    @State private var verdictToken = UUID()
 
     private var palette: AlohaDetailArtworkAssets {
         assets ?? .fallback(dark: systemScheme == .dark)
@@ -12731,6 +13236,25 @@ struct AlohaDetailArtworkBackground: ViewModifier {
                 withTransaction(transaction) {
                     foregroundScheme = loaded.isDark ? .dark : .light
                 }
+            }
+            // Same verdict to the mini player as to the
+            // bars above (Jack 2026-12-26 16:45): these
+            // artwork pages decide by their cover too.
+            // Only once the artwork verdict exists —
+            // before that the page/theme verdict stands,
+            // as the bars keep the system scheme.
+            .onChange(of: foregroundScheme) { _, scheme in
+                if enabled, let scheme {
+                    AlohaDetailSchemeVerdict.shared.set(
+                        verdictToken, isDark: scheme == .dark)
+                } else {
+                    AlohaDetailSchemeVerdict.shared.clear(
+                        verdictToken)
+                }
+            }
+            .onDisappear {
+                AlohaDetailSchemeVerdict.shared.clear(
+                    verdictToken)
             }
     }
 

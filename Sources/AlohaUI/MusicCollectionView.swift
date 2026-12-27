@@ -242,7 +242,8 @@ struct MusicCollectionView: View {
             onShuffle: { playShuffled(displayedTracks) },
             menuTint: viewModel.settingsStore.settings.themeAccent,
             accent: .primary,
-            pageWidth: min(pageWidth, 1240)
+            pageWidth: min(pageWidth, 1240),
+            yingxiaCover: true
         ) {
             if let artist = menuArtistName {
                 Button { pushedArtistName = artist } label: {
@@ -709,8 +710,22 @@ struct MusicCollectionView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(
-            artworkURL: apple?.artworkURL ?? collection.artworkURL, enabled: immersive))
+        .alohaYingxiaDetailCover(
+            coverURL: apple?.artworkURL ?? collection.artworkURL,
+            motionQuery: immersive ? (collection.kind == .album
+                ? AlohaDetailMotionQuery(
+                    kind: .album, title: collection.title,
+                    track: PlaylistTrack(
+                        videoId: "motion-cover",
+                        title: tracks.first?.title ?? collection.title,
+                        artist: tracks.first?.artist ?? collection.subtitle,
+                        durationSeconds: tracks.first?.durationSeconds,
+                        coverURLString: nil, source: nil,
+                        album: collection.title))
+                : AlohaDetailMotionQuery(kind: .playlist,
+                                         title: collection.title)) : nil,
+            pageWidth: min(pageWidth, 1240),
+            enabled: immersive)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)

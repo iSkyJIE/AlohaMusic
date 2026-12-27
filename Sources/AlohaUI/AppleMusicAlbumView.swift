@@ -138,7 +138,8 @@ struct AppleMusicAlbumView: View {
                                 album: metadata.title)),
                         menuTint: viewModel.settingsStore.settings.themeAccent,
                         accent: .primary,
-                        pageWidth: min(pageWidth, 1240)
+                        pageWidth: min(pageWidth, 1240),
+                        yingxiaCover: true
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {
                             Button { pushedArtistName = artist } label: {
@@ -360,7 +361,19 @@ struct AppleMusicAlbumView: View {
         .background {
             if !immersive { ThemeBackdrop(settings: viewModel.settingsStore.settings) }
         }
-        .modifier(AlohaDetailArtworkBackground(artworkURL: metadata.artworkURL, enabled: immersive))
+                .alohaYingxiaDetailCover(
+            coverURL: metadata.artworkURL,
+            motionQuery: immersive ? AlohaDetailMotionQuery(
+                kind: .album, title: metadata.title,
+                track: PlaylistTrack(
+                    videoId: "motion-cover",
+                    title: metadata.title,
+                    artist: metadata.artist,
+                    durationSeconds: nil,
+                    coverURLString: nil, source: nil,
+                    album: metadata.title)) : nil,
+            pageWidth: min(pageWidth, 1240),
+            enabled: immersive)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()
         .navigationBarTitleDisplayMode(.inline)

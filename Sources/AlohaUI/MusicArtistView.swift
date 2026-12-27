@@ -183,7 +183,8 @@ struct MusicArtistView: View {
                     motionQuery: AlohaDetailMotionQuery(
                         kind: .artist, title: name),
                     accent: .primary,
-                    pageWidth: pageWidth
+                    pageWidth: pageWidth,
+                    yingxiaCover: true
                 ) {
                     Button {
                         for track in songs {
@@ -236,7 +237,11 @@ struct MusicArtistView: View {
             await load()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(AlohaDetailArtworkBackground(artworkURL: photoURL, enabled: true))
+                .alohaYingxiaDetailCover(
+            coverURL: photoURL,
+            motionQuery: AlohaDetailMotionQuery(kind: .artist, title: name),
+            pageWidth: pageWidth,
+            enabled: true)
         .tint(accent)
         .navigationTitle("")
         .alohaHiddenNavigationBarBackground()

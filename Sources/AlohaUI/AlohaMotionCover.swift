@@ -699,6 +699,18 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
     let query: AlohaDetailMotionQuery
     let coverURL: URL?
     let pageWidth: CGFloat
+    /// Yingxia background layer (Jack 2026-12-26,
+    /// batchIB safe-area form): the dynamic cover sits
+    /// whole (aspect-fit, top pinned) inside the
+    /// safe-area cover box (pageWidth x this height)
+    /// over the painted still; the caller mirrors the
+    /// one container (still + dynamic) under the
+    /// navigation bar, so this view carries no
+    /// extension of its own and no grey placeholder
+    /// over the still. Its foot fades over its last
+    /// 28% into the painted foot. Nil keeps the
+    /// detail hero form.
+    var yingxiaBackgroundHeight: CGFloat? = nil
     @ViewBuilder var content: () -> Content
     @State private var videoURL: URL?
     /// The dynamic cover's own aspect (width/height),
@@ -839,6 +851,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // square artwork scaled to the column and only
         // its top wash showed (Jack 2026-12-25:
         // 退桌面再进封面没了只剩底色).
+        // batchIB: the Yingxia box is the safe-area
+        // container too -- never the window width
+        // (HZ's full-bleed dynamic cover is gone).
         let safeWidth = window.map {
             max($0.bounds.width - $0.safeAreaInsets.left
                 - $0.safeAreaInsets.right, 1)
@@ -892,7 +907,9 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             : horizontalSizeClass == .compact
                 ? layoutWidth
                 : min(layoutWidth, windowHeight * 0.54)
-        let artworkSide = stableArtworkSide > 0
+        let artworkSide = yingxiaBackgroundHeight != nil
+            ? layoutWidth
+            : stableArtworkSide > 0
             ? stableArtworkSide : measuredArtworkSide
         // Hero height follows the dynamic cover's own
         // aspect at the safe-area width (square static
@@ -911,7 +928,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // Frozen heroAspect, never the live probe:
         // height is final on the first frame and
         // cannot slide on entry (19:07 HST video).
-        let artworkHeight = min(
+        let artworkHeight = yingxiaBackgroundHeight ?? min(
             artworkSide / min(max(heroAspect, 0.4), 2.5),
             windowHeight * (verticalSizeClass == .compact
                             ? 0.92 : 0.78))
@@ -939,8 +956,13 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // margins reading as a backing again.
         ZStack(alignment: .bottom) {
             artwork(side: artworkSide, height: artworkHeight)
+                // Yingxia form: the caller's container
+                // (still + dynamic) is the one extended
+                // view; extending here too would mirror
+                // the dynamic cover twice.
                 .alohaBackgroundExtension(
-                    isEnabled: artworkSide >= layoutWidth - 0.5)
+                    isEnabled: yingxiaBackgroundHeight == nil
+                        && artworkSide >= layoutWidth - 0.5)
                 .frame(maxWidth: .infinity,
                        maxHeight: .infinity, alignment: .top)
                 .allowsHitTesting(false)
@@ -963,7 +985,8 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // so the revealed capsule sits over the
         // cover top (Jack 2026-12-25 20:30 HST
         // video), no hand-drawn cover backing.
-        .padding(.top, verticalSizeClass == .compact
+        .padding(.top, yingxiaBackgroundHeight != nil
+                 || verticalSizeClass == .compact
                  ? 0 : -stableTopInset)
         // No heroHeight animation: the height is
         // frozen before entry, and animating it
@@ -1165,7 +1188,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                     .opacity(videoURL != nil && ready ? 0 : 1)
                     .animation(.easeInOut(duration: 0.35),
                                value: ready)
-            } else {
+            } else if yingxiaBackgroundHeight == nil {
                 // Placeholder only inside the artwork
                 // rect, never a window-wide base.
                 Color.secondary.opacity(0.2)
@@ -1173,9 +1196,17 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                     .frame(width: side, height: height,
                            alignment: .top)
             }
+            // Yingxia form with no static cover: no
+            // placeholder at all -- the painted still
+            // behind this layer is the placeholder, and
+            // a grey square over it read as a backing
+            // layer around the whole dynamic cover.
             if let videoURL {
                 AlohaMotionCoverView(url: videoURL,
                                      playing: onScreen && scenePhase == .active && !reduceMotion,
+                                     // Whole in both forms
+                                     // (batchIB: no aspect-fill
+                                     // crop in the Yingxia box).
                                      fitWhole: true,
                                      onAspect: { aspect in
                                          if abs(aspect - videoAspect) > 0.01 {
@@ -1194,7 +1225,7 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             // part of the backing Jack saw). Inside
             // the extended view, so the mirrored
             // copies under the bar carry it too.
-            if colorScheme == .dark {
+            if colorScheme == .dark, yingxiaBackgroundHeight == nil {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     LinearGradient(stops: [
@@ -1227,11 +1258,31 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
         // a hero shorter than the square and cut
         // the cover's bottom off entirely.
         .mask {
-            LinearGradient(stops: [
-                .init(color: .black, location: 0),
-                .init(color: .black, location: 0.72),
-                .init(color: .clear, location: 1)],
-                startPoint: .top, endPoint: .bottom)
+            if yingxiaBackgroundHeight == nil {
+                LinearGradient(stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 0.72),
+                    .init(color: .clear, location: 1)],
+                    startPoint: .top, endPoint: .bottom)
+            } else {
+                // Yingxia box: fade the dynamic cover's
+                // own foot (last 28% of the video's
+                // whole height inside the box) into the
+                // painted foot below it -- the bottom
+                // frosted transition, measured on the
+                // video, not the taller box, so a square
+                // video in the 1.5x box still melts at
+                // its bottom edge instead of ending hard.
+                let videoHeight = min(
+                    height, side / min(max(videoAspect, 0.4), 2.5))
+                let foot = min(1, videoHeight / max(height, 1))
+                LinearGradient(stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: foot * 0.72),
+                    .init(color: .clear, location: foot),
+                    .init(color: .clear, location: 1)],
+                    startPoint: .top, endPoint: .bottom)
+            }
         }
     }
 }

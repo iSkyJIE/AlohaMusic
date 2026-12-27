@@ -6501,6 +6501,18 @@ struct PlayerBar: View {
     /// accessory (Jack 2026-12-26 16:21); nil — the
     /// floating form — follows the scheme as before.
     var ink: Color? = nil
+    /// Detail cover verdict (Jack 2026-12-26 16:45):
+    /// the floating strip takes the Yingxia on-demand
+    /// scheme while a detail shows, as the accessory
+    /// form does through the ink sync; nil off
+    /// detail, scheme as before.
+    @ObservedObject private var detailVerdict =
+        AlohaDetailSchemeVerdict.shared
+    @Environment(\.colorScheme) private var scheme
+    private var resolvedInk: Color? {
+        detailVerdict.isDark.map { $0 ? .white : .black }
+            ?? ink
+    }
     private var floating: Bool { !inline && !inAccessory }
     private var coverSize: CGFloat { inline ? 28 : 34 }
     /// Yingxia `MusicArtwork` (App/MusicMiniPlayer.swift:33):
@@ -6558,7 +6570,7 @@ struct PlayerBar: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(AlohaContentText.display(player.currentTrack?.title ?? ""))
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(ink ?? .primary)
+                        .foregroundStyle(resolvedInk ?? .primary)
                         .lineLimit(1)
                     if let errorKey = player.errorKey {
                         // Yingxia `MusicMiniPlayer` (`App/MusicMiniPlayer.swift:58-59`): plain
@@ -6577,7 +6589,7 @@ struct PlayerBar: View {
                         // (App/MusicMiniPlayer.swift:60-62).
                         Text(AlohaContentText.display(player.currentTrack?.displayArtist ?? L.string("player.unknownArtist")))
                             .font(.caption)
-                            .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
+                            .foregroundStyle(resolvedInk.map { $0.opacity(0.6) } ?? .secondary)
                             .lineLimit(1)
                     }
                 }
@@ -6617,7 +6629,7 @@ struct PlayerBar: View {
                     .accessibilityLabel(L.string("player.retry"))
                 } else if player.isResolving, !player.isPlaying {
                     ProgressView()
-                        .tint(ink ?? .primary)
+                        .tint(resolvedInk ?? .primary)
                         .frame(width: 36, height: 36)
                 } else {
                     Button {
@@ -6661,7 +6673,7 @@ struct PlayerBar: View {
                 }
             }
             .font(.title3)
-            .foregroundStyle(ink ?? .primary)
+            .foregroundStyle(resolvedInk ?? .primary)
         }
         // Yingxia App/MusicMiniPlayer.swift:87-91: 14pt in,
         // trailing 4 inline / 8 floating, full height of
@@ -6734,6 +6746,10 @@ struct PlayerBar: View {
         // Yingxia: the gutter/bottom space is outside the
         // strip's tap/swipe/menu area.
         .modifier(PlayerBarOuterPadding(floating: floating))
+        .environment(\.colorScheme,
+                     detailVerdict.isDark.map {
+                         $0 ? ColorScheme.dark : .light
+                     } ?? scheme)
     }
 }
 

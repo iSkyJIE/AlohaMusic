@@ -674,6 +674,83 @@ final class AlohaTabBarInk: ObservableObject {
     var color: Color? { isLight.map { $0 ? .white : .black } }
 }
 
+/// Jack 2026-12-26 16:45 HST: 导航栏的深浅和迷你
+/// 播放条也跟随映匣点播系统的深浅. Yingxia's
+/// on-demand detail decides light/dark from the
+/// cover's sampled colour alone —
+/// `dark = paint?.isDark ?? true`
+/// (App/DiscoverDetailView.swift:67), `isDark` the
+/// 0.2126/0.7152/0.0722 luminance under 0.58
+/// (App/DiscoverArtwork.swift:18) — then foreground
+/// white/black, the environment scheme and
+/// `toolbarColorScheme(..., for: .navigationBar)`
+/// all take that one verdict
+/// (DiscoverDetailView.swift:313-323). Its hero
+/// pages do the same while the hero shows, and fall
+/// back to the app scheme without one
+/// (App/DiscoverView.swift:453,
+/// App/WatchNowPhone.swift:87); every other page
+/// takes the app's resolved scheme — custom theme
+/// first, then the appearance pick, then the system
+/// (App/ColorThemes.swift:425-428) — with the tab
+/// accent fixed by that scheme, never resolved by
+/// the glass over the page (App/RootView.swift:
+/// 999-1005 `TabBarTint`). Yingxia's on-demand side
+/// has no mini player; its music mini strip takes
+/// the app resolved scheme and primary ink, no sync
+/// of its own (App/MusicMiniPlayer.swift:45-91,
+/// 145-167). Mapping, stated: while an Aloha detail
+/// cover shows, its paint verdict is the one source
+/// for navigation bar (toolbarColorScheme, HZ) and
+/// mini player (this store, read by the ink sync
+/// and the drawn-glass mini forms); leaving the
+/// detail clears it and the page/theme verdict
+/// below decides again — switch-back by clearing,
+/// never by a stale override. The automatic
+/// switching itself stays (Jack 2026-12-26 15:20);
+/// only its decision source on detail pages is now
+/// Yingxia's. Colour theme stays selection-accent
+/// only there: the cover colour outranks the theme
+/// canvas on a detail page, the canvas decides
+/// everywhere else.
+@MainActor
+final class AlohaDetailSchemeVerdict: ObservableObject {
+    static let shared = AlohaDetailSchemeVerdict()
+    static let changed = Notification.Name(
+        "aloha.detailSchemeVerdict.changed")
+    /// Topmost showing detail's verdict; nil off
+    /// detail pages.
+    @Published private(set) var isDark: Bool?
+    /// Stacked details (album -> artist -> album):
+    /// each cover modifier owns a token, the last
+    /// showing one wins, popping restores the one
+    /// under it instead of clearing to the theme.
+    private var entries: [(token: UUID, isDark: Bool)] = []
+
+    func set(_ token: UUID, isDark: Bool) {
+        if let index = entries.firstIndex(
+            where: { $0.token == token }) {
+            entries[index].isDark = isDark
+        } else {
+            entries.append((token, isDark))
+        }
+        publish()
+    }
+
+    func clear(_ token: UUID) {
+        entries.removeAll { $0.token == token }
+        publish()
+    }
+
+    private func publish() {
+        let top = entries.last?.isDark
+        guard top != isDark else { return }
+        isDark = top
+        NotificationCenter.default.post(
+            name: Self.changed, object: nil)
+    }
+}
+
 /// Coda `TabAccessoryGlassSync` (IOSMainWindow.swift:
 /// 1690-1812), line for line: over dark content iOS
 /// gives the container holding both the tab bar and
@@ -804,6 +881,15 @@ private final class AlohaTabAccessoryGlassSync {
                 center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.resume() }
                 },
+                // A detail cover's paint verdict landed
+                // or cleared (Jack 2026-12-26 16:45):
+                // re-decide now, not at the next tick,
+                // so entering/leaving a detail switches
+                // the mini player with the navigation
+                // bar and switches back on leaving.
+                center.addObserver(forName: AlohaDetailSchemeVerdict.changed, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refresh() }
+                },
             ]
         }
         resume()
@@ -908,6 +994,21 @@ private final class AlohaTabAccessoryGlassSync {
         // this form no longer uses is cleared before
         // any title is read.
         clearStaleOverrides(except: accessoryGlass)
+        // Yingxia on-demand verdict first (Jack
+        // 2026-12-26 16:45): while a detail cover
+        // shows, its sampled colour decides the mini
+        // player's ink and accessory glass exactly as
+        // it decides the navigation bar
+        // (DiscoverDetailView.swift:67,313-323) — the
+        // copied titles and the theme canvas stand
+        // down, so a light cover over a dark theme
+        // (or the reverse) cannot split bar and mini
+        // player. Cleared on leaving, the layers
+        // below decide again: that is the switch-back.
+        if let detailDark = AlohaDetailSchemeVerdict.shared.isDark {
+            apply(isLight: detailDark)
+            return
+        }
         if barShowing {
             if label.map({ !Self.isPlainTitle($0) }) ?? true {
                 label = Self.plainTitle(in: tabs.tabBar)
@@ -2561,6 +2662,14 @@ struct AlohaLandscapeChromeBar: View {
     var trailingClearance: CGFloat = 0
     var solidBacking = false
     @Environment(\.colorScheme) private var barScheme
+    /// Detail cover verdict (Jack 2026-12-26 16:45):
+    /// the landscape chrome bar — navigation capsules
+    /// and centre mini player together — follows the
+    /// Yingxia on-demand scheme while a detail shows,
+    /// as the portrait bar/mini do; cleared, the app
+    /// scheme decides again.
+    @ObservedObject private var detailVerdict =
+        AlohaDetailSchemeVerdict.shared
 
     /// `LandscapeChromeBar.sideInset`
     /// (GlassTabBar.swift:416-426): 52 with a home
@@ -2712,6 +2821,10 @@ struct AlohaLandscapeChromeBar: View {
         .padding(.horizontal, usesAdaptivePlayer ? 20 : 16)
         .padding(.trailing, trailingClearance)
         .padding(.bottom, 12 + bottomClearance)
+        .environment(\.colorScheme,
+                     detailVerdict.isDark.map {
+                         $0 ? ColorScheme.dark : .light
+                     } ?? barScheme)
         .onChange(of: current) { _ in chosen = nil }
         .onChange(of: currentTab) { _ in chosenTab = nil }
     }
@@ -4096,6 +4209,20 @@ struct AlohaCoverFlowMiniPlayer: View {
         !presentation.isInline || showsInlineTransport
     }
     @ObservedObject private var orientation = AlohaLandscapeState.shared
+    /// Detail cover verdict (Jack 2026-12-26 16:45):
+    /// the drawn-glass forms (portrait capsule,
+    /// landscape centre, plugin strip) take the
+    /// Yingxia on-demand scheme while a detail
+    /// shows, as the accessory form does through
+    /// the ink sync; nil off detail, scheme as
+    /// before.
+    @ObservedObject private var detailVerdict =
+        AlohaDetailSchemeVerdict.shared
+    @Environment(\.colorScheme) private var scheme
+    private var resolvedInk: Color? {
+        detailVerdict.isDark.map { $0 ? .white : .black }
+            ?? ink
+    }
     /// Duo outer landscape only (Jack 2026-12-21):
     /// the three transport buttons' spacing tightens
     /// 10 -> 4 and the title truncates; button targets
@@ -4131,7 +4258,7 @@ struct AlohaCoverFlowMiniPlayer: View {
             }
             Group {
                 if player.isResolving, !player.isPlaying {
-                    ProgressView().tint(ink ?? .primary)
+                    ProgressView().tint(resolvedInk ?? .primary)
                         .frame(width: 36, height: 36)
                 } else {
                     transport(player.isPlaying ? "pause.fill" : "play.fill",
@@ -4167,6 +4294,10 @@ struct AlohaCoverFlowMiniPlayer: View {
                       player.currentTrack != nil else { return }
                 player.openNowPlaying()
             })
+        .environment(\.colorScheme,
+                     detailVerdict.isDark.map {
+                         $0 ? ColorScheme.dark : .light
+                     } ?? scheme)
     }
 
     private var trackSummary: some View {
@@ -4189,7 +4320,7 @@ struct AlohaCoverFlowMiniPlayer: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(player.currentTrack?.title ?? L.string("coda.notPlaying"))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(ink ?? .primary)
+                    .foregroundStyle(resolvedInk ?? .primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if !presentation.isInline {
@@ -4198,7 +4329,7 @@ struct AlohaCoverFlowMiniPlayer: View {
                     // Aloha — brand, not layout.
                     Text(player.currentTrack?.displayArtist ?? "Aloha")
                         .font(.caption)
-                        .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
+                        .foregroundStyle(resolvedInk.map { $0.opacity(0.6) } ?? .secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -4222,12 +4353,12 @@ struct AlohaCoverFlowMiniPlayer: View {
             Image(systemName: icon)
                 .modifier(AlohaCodaSymbolTransition(symbol: icon))
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(ink ?? .primary)
+                .foregroundStyle(resolvedInk ?? .primary)
                 .frame(width: 36, height: 36)
                 .contentShape(Rectangle())
         }
         .buttonStyle(AlohaCodaTransportButtonStyle(
-            diameter: 36, tint: ink ?? .primary))
+            diameter: 36, tint: resolvedInk ?? .primary))
         .accessibilityLabel(label)
     }
 }
