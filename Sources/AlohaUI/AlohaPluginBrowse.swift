@@ -762,6 +762,7 @@ enum AlohaYouTubePlugin {
         return songs.map { song in
             PlaylistTrack(videoId: song.id, title: song.title,
                           artist: song.artists.isEmpty ? nil : song.artists,
+                          album: song.album.isEmpty ? nil : song.album,
                           durationSeconds: song.duration > 0 ? song.duration : nil,
                           coverURLString: song.coverURL?.absoluteString, source: .youtube)
         }
@@ -834,6 +835,7 @@ enum AlohaYouTubePlugin {
             tracks: songs.map { song in
                 PlaylistTrack(videoId: song.id, title: song.title,
                               artist: song.artists.isEmpty ? nil : song.artists,
+                              album: song.album.isEmpty ? nil : song.album,
                               durationSeconds: song.duration > 0 ? song.duration : nil,
                               coverURLString: song.coverURL?.absoluteString, source: .youtube)
             })
@@ -9356,199 +9358,55 @@ enum AlohaDetailPageWidth {
     }
 }
 
-/// Apple Music album/playlist search, video form
-/// (Jack 2026-12-25 23:52 HST video): entry shows
-/// no search bar, cover top flush; pulling down
-/// moves the whole page down and the light frosted
-/// capsule (magnifier, 搜索, mic) appears above the
-/// cover following the finger, stays when released;
-/// scrolling up hides it again. The page ScrollView
-/// reports its overscroll pull amount
-/// (alohaDetailSearchDrawer); the capsule overlays
-/// the cover's top and slides/fades in with the
-/// pull, latches open past the threshold, and
-/// hides on scroll-up while empty and unfocused.
-/// It must not grow an in-flow row: the growing
-/// row changed the content height while pulling,
-/// the scroll view compensated the offset, the
-/// reported pull flipped sign, and the bar only
-/// appeared after a scroll up/down and vanished
-/// again on a continued pull, sitting in a blank
-/// strip outside the cover (Jack 2026-12-26
-/// 03:42 HST recording). No pull-down exit:
-/// sliding never returns (Jack 2026-12-25
-/// 18:43 HST).
-private struct AlohaDetailPullSignal: Equatable {
-    var raw: CGFloat = 0
-    var interacting = false
-}
-
-private struct AlohaDetailPullKey: EnvironmentKey {
-    static var defaultValue = AlohaDetailPullSignal()
-}
-
-extension EnvironmentValues {
-    fileprivate var alohaDetailPull: AlohaDetailPullSignal {
-        get { self[AlohaDetailPullKey.self] }
-        set { self[AlohaDetailPullKey.self] = newValue }
-    }
-}
-
-/// FO/GK reveal motion (Jack: 外观和动效收缩做对过,
-/// 只是位置不对): pull past 28 reveals with
-/// easeOut 0.25, scroll up past -12 shrinks it away
-/// with the same curve, empty and unfocused only.
-/// Only the position changed since FO: the capsule
-/// overlays inside the cover's top instead of
-/// expanding an in-flow row above it.
-///
-/// The delta is measured from the raw pull at the
-/// start of the current touch, never from an
-/// absolute resting offset: the absolute value
-/// (-contentInsets.top - contentOffset.y) sits
-/// negative at rest on these pages (top inset
-/// counted twice against the flush hero), so a
-/// direct pull from entry never reached the old
-/// +36 latch and only the bounce after pushing up
-/// first overshot it (Jack 2026-12-26 14:51 HST:
-/// 先上推再下拉才出来). A touch-start baseline
-/// makes the first direct pull reveal, continued
-/// pulling keeps it latched, and scrolling up
-/// from rest hides it. No 350 ms hide timer.
-struct AlohaPullDownSearchReveal: ViewModifier {
-    @Binding var progress: CGFloat
-    @Binding var latched: Bool
-    var keepVisible: Bool
-    var enabled = true
-
-    @Environment(\.alohaDetailPull) private var signal
-    /// Raw pull while no finger is down: the next
-    /// touch's baseline, captured before the touch
-    /// moves anything. Capturing the baseline from
-    /// the first interacting event instead ate the
-    /// first part of every direct pull.
-    @State private var restingRaw: CGFloat = 0
-    @State private var baseline: CGFloat?
-    @State private var latchedAtTouchStart = false
-    /// A non-interacting raw value has been seen
-    /// since appear (batchIM: capsule showing on
-    /// entry, 628). Until then restingRaw is the
-    /// 0 default, not this page's resting pull --
-    /// onChange never fires for the environment's
-    /// initial value -- so the first interacting
-    /// event of the push transition measured its
-    /// delta from 0, read as a full pull, and
-    /// latched the capsule open over the cover
-    /// top on entry.
-    @State private var hasResting = false
-
+/// Apple Music album/playlist search drawer
+/// (Jack 2026-12-26 19:28 HST, recording
+/// dab96a2a): entering the page, its top is
+/// already indented up a little -- the search
+/// bar is hidden in that top segment; pulling
+/// down moves the whole page down, the top
+/// segment and the search bar appear together
+/// following the finger above the cover, stay
+/// when released, continued pulling does not
+/// hide it, scrolling up hides it back, and
+/// pulling never returns the page. That is the
+/// system search drawer, not an overlay capsule
+/// driven by our own progress: .searchable with
+/// .navigationBarDrawer(displayMode: .automatic)
+/// is hidden under the navigation bar on entry
+/// and revealed by pulling the content down
+/// (Apple SearchFieldPlacement; sarunw.com
+/// "Always show search bar in SwiftUI": by
+/// default hidden under the title, pull down to
+/// reveal, scroll up collapses it back). The
+/// system field is the recording's frosted
+/// capsule with magnifier, search prompt and
+/// mic. Earlier overlay-progress forms
+/// (HP/HY/IM) are deleted: a capsule floating
+/// over the cover is not the page top segment
+/// moving with the page.
+private struct AlohaDetailSearchDrawerField: ViewModifier {
+    var filter: Binding<String>?
+    var enabled: Bool
     func body(content: Content) -> some View {
-        content
-        // Entry always opens hidden (Jack 2026-12-25
-        // 20:30 HST video form), even when this
-        // header's state survived a previous visit
-        // in the stack; typing/focus keeps it open
-        // through keepVisible below.
-        .onAppear {
-            hasResting = false
-            baseline = nil
-            if !keepVisible {
-                latched = false
-                progress = 0
-            }
-        }
-        .onChange(of: signal) { _, signal in
-            guard enabled else { return }
-            if keepVisible {
-                if !latched {
-                    latched = true
-                    progress = 1
-                }
-                return
-            }
-            guard signal.interacting else {
-                restingRaw = signal.raw
-                hasResting = true
-                guard baseline != nil else { return }
-                baseline = nil
-                // Release: settle open past a short
-                // pull, shrink away below it. The
-                // capsule follows the finger while
-                // dragging (below); only the settle
-                // is animated, easeOut 0.25 as FO.
-                let settleOpen = latchedAtTouchStart
-                    ? progress > 0.72 : progress > 0.35
-                withAnimation(.easeOut(duration: 0.25)) {
-                    latched = settleOpen
-                    progress = settleOpen ? 1 : 0
-                }
-                return
-            }
-            if baseline == nil {
-                // No resting value captured yet (push
-                // transition / first touch): this
-                // event is the baseline, delta zero,
-                // never a reveal measured from the
-                // 0 default.
-                baseline = hasResting ? restingRaw : signal.raw
-                latchedAtTouchStart = latched
-            }
-            guard let baseline else { return }
-            let delta = signal.raw - baseline
-            // Continuous, finger-following progress,
-            // never a threshold latch: at the top
-            // the overscroll is rubber-band damped,
-            // so the content delta of a direct pull
-            // is a fraction of the finger travel
-            // and HP's delta > 28 latch was only
-            // reachable after pushing up first
-            // (normal 1:1 scrolling) and pulling
-            // back down (Jack 2026-12-26 16:26 HST:
-            // 还是需要先上推再下拉才出来). A
-            // damped pull of ~30 already reads as
-            // fully revealed; continued pulling
-            // keeps progress pinned at 1, and
-            // scrolling up shrinks it back with
-            // the finger.
-            if latchedAtTouchStart {
-                progress = min(1, max(0, 1 + delta / 44))
-            } else {
-                progress = min(1, max(0, delta / 30))
-            }
+        if enabled, let filter {
+            content.searchable(
+                text: filter,
+                placement: .navigationBarDrawer(
+                    displayMode: .automatic),
+                prompt: Text(L.string("coda.search")))
+        } else {
+            content
         }
     }
 }
 
 extension View {
-    /// Reports the detail page's raw overscroll
-    /// amount and whether a finger is interacting,
-    /// for the FO-threshold search reveal above.
-    /// The raw value is only ever compared against
-    /// the same touch's starting value.
+    /// Kept call-site hook: the drawer itself is
+    /// the system searchable field attached by
+    /// the header (AlohaDetailSearchDrawerField),
+    /// so the page ScrollView needs no reporter.
     func alohaDetailSearchDrawer(enabled: Bool) -> some View {
-        modifier(AlohaDetailPullReporter(enabled: enabled))
-    }
-}
-
-private struct AlohaDetailPullReporter: ViewModifier {
-    var enabled: Bool
-    @State private var signal = AlohaDetailPullSignal()
-
-    func body(content: Content) -> some View {
-        if enabled, #available(iOS 18, *) {
-            content
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    -geometry.contentInsets.top - geometry.contentOffset.y
-                } action: { _, raw in
-                    signal.raw = raw
-                }
-                .onScrollPhaseChange { _, phase in
-                    signal.interacting = phase == .interacting
-                }
-                .environment(\.alohaDetailPull, signal)
-        } else {
-            content
-        }
+        self
     }
 }
 
@@ -9611,11 +9469,11 @@ private struct AlohaDetailPullReporter: ViewModifier {
 // delete-search instruction): the same overscroll pull
 // drives both -- cover stretch reads the absolute
 // scrollY, the capsule progress reads the touch delta
-// (AlohaPullDownSearchReveal) -- so one direct pull
-// stretches the cover and reveals the frosted capsule
-// over its top together, continued pulling keeps the
-// capsule latched while the cover keeps stretching, and
-// scrolling up shrinks the capsule while the cover
+// (system search drawer) -- so one direct pull
+// stretches the cover and reveals the search bar
+// above it together, continued pulling keeps the
+// bar shown while the cover keeps stretching, and
+// scrolling up hides the bar while the cover
 // drifts/fades. Deviations, stated: cover bytes come
 // from Aloha's CoverImageCache (no TMDB w1280 rewrite,
 // no MetadataProxy headers), the dynamic cover is
@@ -9683,9 +9541,8 @@ private struct AlohaDetailPullReporter: ViewModifier {
 //   mirrored copies carry the stretch under the
 //   rail. The dynamic cover stretches by the same
 //   top-anchor factor so still and motion stay
-//   registered. Our own pull-down search capsule
-//   (HY/HZ form) rides the same pull over the cover
-//   top, unchanged.
+//   registered. The system search drawer rides
+//   the same pull above the cover top (batchIN).
 // - Scroll-up parallax/fade unchanged values: drift
 //   0.78, still fades past 0.45 of the box, dynamic
 //   fades/stops past 0.35. The portrait pull offset
@@ -9879,7 +9736,7 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 .environment(\.colorScheme,
                              (paint?.isDark ?? true) ? .dark : .light)
                 .toolbarColorScheme((paint?.isDark ?? true) ? .dark : .light,
-                                    for: .navigationBar, .tabBar)
+                                    for: .navigationBar)
                 .modifier(AlohaYingxiaScrollReporter(scrollY: $scrollY))
                 .task(id: coverURL?.absoluteString ?? "") {
                     guard let coverURL else { paint = nil; return }
@@ -9905,6 +9762,16 @@ struct AlohaYingxiaDetailCover: ViewModifier {
                 .onDisappear {
                     AlohaDetailSchemeVerdict.shared.clear(
                         verdictToken)
+                }
+                .onChange(of: enabled) { _, on in
+                    if on {
+                        AlohaDetailSchemeVerdict.shared.set(
+                            verdictToken,
+                            isDark: paint?.isDark ?? true)
+                    } else {
+                        AlohaDetailSchemeVerdict.shared.clear(
+                            verdictToken)
+                    }
                 }
         } else {
             content
@@ -10287,8 +10154,8 @@ struct AlohaCodaCollectionHeader<More: View>: View {
     /// the transparent placeholder (0.95 x width, wide
     /// 0.25 -- DiscoverDetailView.swift:354) plus
     /// title/subtitle/metadata/actions below it. The
-    /// pull-down search capsule stays Aloha's own
-    /// (16:43 HST), overlaying the cover top.
+    /// system search drawer stays Aloha's own
+    /// (16:43 HST), revealed above the cover top.
     var yingxiaCover = false
     @ViewBuilder var more: () -> More
     @State private var measuredWidth: CGFloat = 393
@@ -10301,8 +10168,6 @@ struct AlohaCodaCollectionHeader<More: View>: View {
         min(AlohaDetailPageWidth.clamped(pageWidth ?? measuredWidth),
             1240)
     }
-    @State private var searchProgress: CGFloat = 0
-    @State private var searchLatched = false
     @FocusState private var searchFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -10342,34 +10207,15 @@ struct AlohaCodaCollectionHeader<More: View>: View {
             }
             hero
         }
-        // Drawer capsule over the cover's top, inside
-        // the cover, never in a strip outside it
-        // (Jack 2026-12-26 03:42 HST): overlay only,
-        // no in-flow height, so pulling cannot feed
-        // back into the reported pull amount.
-        .overlay(alignment: .top) {
-            if let filter, motionQuery?.kind != .artist,
-               yingxiaCover || (motionQuery != nil && artwork == nil) {
-                AlohaVideoSearchCapsule(
-                    text: filter, focused: $searchFocused,
-                    disabled: searchDisabled,
-                    placeholderKey: "coda.search",
-                    accent: accent,
-                    frostedGlass: true)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .scaleEffect(0.96 + 0.04 * searchProgress,
-                                 anchor: .top)
-                    .offset(y: -52 * (1 - searchProgress))
-                    .opacity(searchProgress)
-                    .allowsHitTesting(searchProgress > 0.9)
-            }
-        }
-        .modifier(AlohaPullDownSearchReveal(
-            progress: $searchProgress,
-            latched: $searchLatched,
-            keepVisible: searchFocused
-                || !(filter?.wrappedValue.isEmpty ?? true),
+        // System search drawer (Jack 2026-12-26
+        // 19:28 HST recording): page top indented
+        // up hiding the bar on entry, pull down
+        // reveals top segment + bar together above
+        // the cover, stays, scroll up hides back.
+        // Artist: no search bar. Default style
+        // keeps the in-flow capsule above.
+        .modifier(AlohaDetailSearchDrawerField(
+            filter: filter,
             enabled: motionQuery?.kind != .artist
                 && (yingxiaCover
                     || (artwork == nil
@@ -10676,8 +10522,6 @@ private struct AlohaPluginSongListPage: View {
     /// and primary elements stay primary in 沉浸.
     private var highlight: Color { settingsStore.settings.themeAccent }
     @State private var filter = ""
-    @State private var searchProgress: CGFloat = 0
-    @State private var searchLatched = false
     /// 经典 picker (Yingxia MusicCollectionView.picker,
     /// MusicView.swift:1037): select songs together.
     @State private var picker = MusicSongPicker(.list)
@@ -11345,31 +11189,13 @@ private struct AlohaPluginSongListPage: View {
             }
             hero
         }
-        // Drawer capsule over the cover's top, inside
-        // the cover (Jack 2026-12-26 03:42 HST):
-        // overlay only, no in-flow height feeding
-        // back into the reported pull amount.
-        .overlay(alignment: .top) {
-            if artist == nil, album != nil || playlist != nil {
-                AlohaVideoSearchCapsule(
-                    text: $filter, focused: $searchFocused,
-                    disabled: isLoading,
-                    placeholderKey: "coda.search",
-                    accent: settingsStore.settings.themeAccent,
-                    frostedGlass: true)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .scaleEffect(0.96 + 0.04 * searchProgress,
-                                 anchor: .top)
-                    .offset(y: -52 * (1 - searchProgress))
-                    .opacity(searchProgress)
-                    .allowsHitTesting(searchProgress > 0.9)
-            }
-        }
-        .modifier(AlohaPullDownSearchReveal(
-            progress: $searchProgress,
-            latched: $searchLatched,
-            keepVisible: searchFocused || !filter.isEmpty,
+        // System search drawer, same recording form
+        // as AlohaCodaCollectionHeader: hidden in
+        // the page top segment on entry, pull down
+        // reveals it above the cover, stays, scroll
+        // up hides back. Artist/plain list: none.
+        .modifier(AlohaDetailSearchDrawerField(
+            filter: $filter,
             enabled: immersive && (album != nil || playlist != nil)))
     }
 

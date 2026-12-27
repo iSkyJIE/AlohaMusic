@@ -60,7 +60,7 @@ struct AlohaApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                AlohaMainNavigation(viewModel: model.viewModel, model: model)
+                AlohaMainNavigation(viewModel: model.viewModel, settingsStore: model.settingsStore, model: model)
                 NowPlayingPresenter(player: model.viewModel.player, viewModel: model.viewModel)
             }
             // No scroll indicators anywhere (Jack
@@ -114,6 +114,11 @@ private typealias MainTab = AlohaMainTab
 
 private struct AlohaMainNavigation: View {
     @ObservedObject var viewModel: AlohaViewModel
+    // Yingxia ThemeTint (ColorThemes.swift:421-428) is its
+    // own observing modifier; without observing the store
+    // here, theme picks did not re-decide scheme/accent
+    // until a page switch or foreground return.
+    @ObservedObject var settingsStore: PluginSettingsStore
     let model: AppModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass

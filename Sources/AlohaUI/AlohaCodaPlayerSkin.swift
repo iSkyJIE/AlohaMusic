@@ -262,7 +262,7 @@ struct CodaPlayerSkinView: View {
     /// MotionCoverModel; Aloha model AlohaMotionCover.swift).
     @StateObject private var motionCover = AlohaMotionCoverModel()
     @AppStorage("aloha.motionCoverEnabled")
-    private var motionCoverSetting = false
+    private var motionCoverSetting = true
     @State private var controlsCollapsed = false
     /// Lyrics entrance state machine (NowPlayingView.swift:63-65,
     /// :507-555): the panel scales/fades in only once presented.

@@ -948,6 +948,18 @@ private final class AlohaTabAccessoryGlassSync {
         timer = nil
     }
 
+    /// Page push/switch updates the probe; re-decide at
+    /// once and once more next runloop, when the
+    /// accessory has landed in the window after the
+    /// transition (628: only foreground return, which
+    /// rebuilds the hierarchy, made it normal).
+    func refreshNow() {
+        refresh()
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
     /// Sync switched off (经典 picked, probe left the
     /// window): hand every glass back to the system.
     /// Backgrounding only `stop()`s — the style stands
@@ -1339,6 +1351,7 @@ struct AlohaNativeTabBarVisibility: UIViewRepresentable {
                     ?? AlohaTabAccessoryGlassSync()
                 inkSync = sync
                 sync.updateThemeChromeIsDark(themeChromeIsDark, railDark: themeRailIsDark)
+                sync.refreshNow()
                 sync.start { [weak self] in
                     guard let self, let root = self.window?.rootViewController
                     else { return nil }

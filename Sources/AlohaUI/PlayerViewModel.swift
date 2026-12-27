@@ -7448,7 +7448,8 @@ public final class PlayerViewModel {
             // Fetch once; when it lands, republish Now Playing.
             if lockMotionAttempted.insert(id).inserted {
                 Task { [weak self] in
-                    _ = await AlohaMotionCoverStore.shared.video(for: track)
+                    let got = await AlohaMotionCoverStore.shared.video(for: track)
+                    if got == nil { self?.lockMotionAttempted.remove(id) }
                     self?.updateNowPlaying()
                 }
             }
@@ -7462,6 +7463,8 @@ public final class PlayerViewModel {
                     if let frame = try? await gen.image(at: .zero).image {
                         self?.lockMotionPreview[id] = UIImage(cgImage: frame)
                         self?.updateNowPlaying()
+                    } else {
+                        self?.lockMotionAttempted.remove("preview|" + id)
                     }
                 }
             }

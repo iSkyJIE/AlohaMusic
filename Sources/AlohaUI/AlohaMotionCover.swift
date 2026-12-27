@@ -282,7 +282,15 @@ enum AlohaMotionCoverMatcher {
         return artists.contains { let n = normalized($0); return !n.isEmpty && (n.contains(target) || target.contains(n)) }
     }
     static func accepts(_ album: AppleMusicPage.Album, track: PlaylistTrack) -> Bool {
-        guard let name = track.album, sameRelease(album.title, name) else { return false }
+        // Album unknown (YouTube/我的歌单 tracks carry none):
+        // the song search branch already verified title +
+        // credits on the hit; here verify credits on the
+        // album plus track-in-album + duration below.
+        if let name = track.album, !name.isEmpty {
+            guard sameRelease(album.title, name) else { return false }
+        } else if let artist = track.artist, !credits(album.artists, artist) {
+            return false
+        }
         return album.tracks.contains { t in
             normalized(t.title) == normalized(track.title)
                 && (track.durationSeconds == nil || t.duration == 0
@@ -292,8 +300,8 @@ enum AlohaMotionCoverMatcher {
     static func find(_ track: PlaylistTrack,
                      searchPage: @Sendable (String) async throws -> String,
                      albumPage: @Sendable (String) async throws -> String) async throws -> Outcome {
-        guard let albumName = track.album, !albumName.isEmpty,
-              let artist = track.artist, !artist.isEmpty else { return .unmatched }
+        guard let artist = track.artist, !artist.isEmpty else { return .unmatched }
+        let albumName = track.album ?? 
         var opened = Set<String>(); var matched = false
         func open(_ ids: [String]) async throws -> Outcome? {
             for id in ids where opened.count < 4 && opened.insert(id).inserted {
@@ -309,7 +317,8 @@ enum AlohaMotionCoverMatcher {
             }
             return nil
         }
-        if let hits = AppleMusicPage.search(try await searchPage("\(albumName) \(artist)")) {
+        if !albumName.isEmpty,
+           let hits = AppleMusicPage.search(try await searchPage("\(albumName) \(artist)")) {
             let albums = hits.albums.filter { sameRelease($0.title, albumName) && credits($0.artists, artist) }
             if let f = try await open(albums.map(\.id)) { return f }
         }
@@ -347,9 +356,12 @@ final class AlohaMotionCoverStore {
             from: Data(contentsOf: directory.appendingPathComponent("index.json")))) ?? [:]
     }
     private static func key(_ t: PlaylistTrack) -> String? {
-        guard let a = t.album, let ar = t.artist else { return nil }
-        let k = "\(AlohaMotionCoverMatcher.normalized(ar))|\(AlohaMotionCoverMatcher.normalized(a))"
-        return k.count > 1 ? k : nil
+        guard let ar = t.artist, !ar.isEmpty else { return nil }
+        // v2: pre-IO negative entries (album-keyed, incl.
+        // album=nil dead chain) must not keep blocking.
+        let tail = (t.album?.isEmpty == false) ? t.album! : t.title
+        let k = "v2|\(AlohaMotionCoverMatcher.normalized(ar))|\(AlohaMotionCoverMatcher.normalized(tail))"
+        return k.count > 4 ? k : nil
     }
     func cached(for t: PlaylistTrack) -> URL? {
         guard let k = Self.key(t), let f = entries[k]?.file else { return nil }
@@ -587,7 +599,10 @@ final class AlohaMotionCoverStore {
             case .noVideo:
                 entries[key] = Entry(file: nil, matched: true, checkedAt: Date()); save(); return nil
             case .unmatched:
-                entries[key] = Entry(file: nil, matched: false, checkedAt: Date()); save(); return nil
+                // Coda MotionCoverStore:51-53,111: unmatched
+                // is per-song, never poisons the album; do
+                // not persist it (retry next session).
+                return nil
             }
         } catch { return nil }
     }

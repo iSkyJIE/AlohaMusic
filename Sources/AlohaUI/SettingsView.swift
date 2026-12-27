@@ -1440,7 +1440,7 @@ struct SettingsView: View {
 
     // MARK: - 2. Player style
 
-    @AppStorage("aloha.motionCoverEnabled") private var motionCoverEnabled = false
+    @AppStorage("aloha.motionCoverEnabled") private var motionCoverEnabled = true
     @AppStorage("aloha.lockMotionCoverEnabled") private var lockMotionCoverEnabled = true
     @AppStorage("aloha.detailMotionCoversEnabled") private var detailMotionCoversEnabled = true
 
