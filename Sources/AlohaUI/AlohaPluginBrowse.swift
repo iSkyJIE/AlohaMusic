@@ -1862,6 +1862,7 @@ struct AlohaPluginPlaylistCard: View {
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(.black.opacity(0.45), in: Capsule())
                     .padding(8)
+                    .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -2654,9 +2655,15 @@ private struct AlohaSongMenuOverlay: UIViewRepresentable {
             touchStarted = nil
             touchStartLocation = nil
             // A long press that presented the menu is not
-            // the row's tap, however it ends.
-            guard !menuPresented, let started,
-                  Date().timeIntervalSince(started) <= 0.45 else { return }
+            // the row's tap, however it ends. No duration
+            // cap (batchIR): this transparent overlay
+            // covers the card/link under it, and a tap
+            // held past the old 0.45s cap — or delayed by
+            // the shelf scroll view — was swallowed, so
+            // 探索/音乐 covers felt blocked by a layer
+            // (Jack 2026-12-26). menuPresented already
+            // separates the long-press menu from a tap.
+            guard !menuPresented, started != nil else { return }
             if let startLocation,
                hypot(location.x - startLocation.x,
                      location.y - startLocation.y) > 12 {

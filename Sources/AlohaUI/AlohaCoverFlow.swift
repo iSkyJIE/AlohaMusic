@@ -2085,7 +2085,14 @@ struct AlohaCoverFlowRootOverlay: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .ignoresSafeArea()
-        .allowsHitTesting(displayed != nil && offset == 0 && leaving == nil)
+        // batchIR: only a landscape row actually up may
+        // take touches. A stale `displayed` in portrait
+        // drew nothing here yet this full-screen
+        // GeometryReader still hit-tested, so 探索/音乐
+        // covers under it were dead (Jack 2026-12-26).
+        .allowsHitTesting(miniBarStyle == .coda
+            && orientation.isLandscape
+            && displayed != nil && offset == 0 && leaving == nil)
         .onAppear { sync(); armCoverTimeout() }
         .onChange(of: entry?.owner) { _, _ in sync(); armCoverTimeout() }
         .onChange(of: expected) { _, _ in sync(); armCoverTimeout() }
@@ -3124,8 +3131,10 @@ struct AlohaWideTopChrome: View {
             .onChange(of: orientation.isLandscape) { _, _ in
                 scrollHidden = false
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity,
-                   alignment: .topTrailing)
+            // batchIR: no full-screen frame — the root
+            // overlay's topTrailing alignment already
+            // places this pair; a max-size frame made
+            // the whole page its hit area in landscape.
         }
     }
 }
