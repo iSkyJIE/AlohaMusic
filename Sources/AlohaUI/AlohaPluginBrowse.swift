@@ -9615,9 +9615,22 @@ actor AlohaYingxiaPainter {
         // Foot fractions from the bottom (DiscoverArtwork
         // .swift:58-61): sharp above blurTop, all blurred
         // below blurBottom, fading into the colour from
-        // fadeTop down to fadeBottom.
-        let blurTop = 0.62, blurBottom = 0.38
-        let fadeTop = 0.52, fadeBottom = 0.015
+        // fadeTop down to fadeBottom. That long foot is
+        // for a tall poster; on square/landscape music
+        // art it blurred and faded the lower half of
+        // the picture (Jack 2026-12-26 22:41 HST #636:
+        // 蒙板几乎挡了半张封面), the same failure
+        // Yingxia's shortFootWhenWide exists for
+        // (DiscoverArtwork.swift:29-31: a wide picture
+        // "blurs and fades only its lowest third, not
+        // its lower half"). Square/landscape art takes
+        // Yingxia's Foot.short values (:57); tall
+        // artist art keeps the poster foot.
+        let shortFoot = decoded.width >= decoded.height
+        let blurTop = shortFoot ? 0.36 : 0.62
+        let blurBottom = shortFoot ? 0.14 : 0.38
+        let fadeTop = shortFoot ? 0.3 : 0.52
+        let fadeBottom = shortFoot ? 0.0 : 0.015
         let image = CIImage(cgImage: decoded)
         let rect = image.extent
         let blurred = image.clampedToExtent()
@@ -9715,6 +9728,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
     /// (Jack 2026-12-26 #636 上滑重叠封面).
     /// Reset whenever the cover or query changes.
     @State private var motionReady = false
+    @Environment(\.horizontalSizeClass)
+    private var horizontalSizeClass
     /// This cover's slot in the verdict stack
     /// (`AlohaDetailSchemeVerdict`).
     @State private var verdictToken = UUID()
@@ -9740,14 +9755,24 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             // under the rail; ground only, never a
             // cover backing layer.
             ZStack(alignment: .topLeading) {
+                // Sampled-colour ground as the first
+                // layer of this stack, never a
+                // .background behind the whole page:
+                // the extension's mirrored copies are
+                // drawn by the backdrop container, and
+                // an opaque page background over the
+                // window left the rail solid ground
+                // with no mirror (Jack 2026-12-26
+                // 22:41 HST #636). #603's approved
+                // mirror had no page background at
+                // all; the ground stays under the
+                // container here, copies above it.
+                (paint?.color ?? Color(white: 0.06))
+                    .ignoresSafeArea()
                 backdrop
                 content
             }
             .ignoresSafeArea(edges: .top)
-                .background {
-                    (paint?.color ?? Color(white: 0.06))
-                        .ignoresSafeArea()
-                }
                 .environment(\.colorScheme,
                              (paint?.isDark ?? true) ? .dark : .light)
                 .toolbarColorScheme((paint?.isDark ?? true) ? .dark : .light,
@@ -9829,24 +9854,21 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             let metrics = AlohaDetailPageWidth.windowMetrics(
                 fallback: geometry.size.width)
             let safeWidth = metrics.safeWidth
-            let width = min(max(pageWidth ?? safeWidth, 1),
-                            safeWidth, 1240)
+            // Compact width (Duo outer, straight
+            // iPhone -- official size class): the
+            // container IS the safe width, never a
+            // measured pageWidth a point short of
+            // it, which switched the extension gate
+            // below off and left the rail unmirrored
+            // (#603's exact failure, GN: side below
+            // layoutWidth disabled the mirror).
+            // Regular forms keep the capped column.
+            let width = horizontalSizeClass == .compact
+                ? safeWidth
+                : min(max(pageWidth ?? safeWidth, 1),
+                      safeWidth, 1240)
             let heroHeight = width < 600 ? width * 1.5
                 : min(760, width * 0.7)
-            // Container leading edge at the safe-area
-            // leading edge wherever this layer's
-            // frame actually starts: offset from the
-            // layer's global minX to the window's
-            // leading inset (plus centring when
-            // capped). No leading padding + outer
-            // maxWidth frame: that pair re-centred
-            // overflow when padding + width exceeded
-            // the reader's proposal and sat between
-            // the extended view and its copies.
-            let targetX = metrics.leadingInset
-                + max(0, (safeWidth - width) / 2)
-            let offsetX = targetX
-                - geometry.frame(in: .global).minX
             ZStack(alignment: .top) {
                 if let paint {
                     artwork(paint, width: width,
@@ -9889,16 +9911,22 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             }
             .frame(width: width, height: heroHeight,
                    alignment: .top)
-            // Clip inside the extended view: pull
-            // stretch stops at the safe edges, the
-            // mirrored copies are generated from this
-            // clipped rendering and land outside it,
-            // under the rail (#603: a clip outside the
-            // extension would cut the copies off).
-            .clipped()
+            // #603's approved form, restored: the
+            // extension directly on the container,
+            // then a maxWidth frame placing it at
+            // the safe-area leading edge -- no
+            // GeometryReader offset, no clip around
+            // the extended view (the still/dynamic
+            // layers clip themselves inside). The
+            // offset+clip pair sat between the
+            // extended view and its copies and the
+            // rail stayed solid (#636). Capped
+            // regular forms centre, extension off.
             .alohaBackgroundExtension(
                 isEnabled: width >= safeWidth - 0.5)
-            .offset(x: offsetX)
+            .frame(maxWidth: .infinity,
+                   alignment: width >= safeWidth - 0.5
+                       ? .topLeading : .top)
         }
         .ignoresSafeArea(edges: .top)
         .accessibilityHidden(true)
