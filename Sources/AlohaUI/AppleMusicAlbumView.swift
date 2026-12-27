@@ -23,6 +23,9 @@ struct AppleMusicAlbumView: View {
     @State private var isLoading = false
     @State private var loadFailed = false
     @State private var filter = ""
+    /// 查看歌手 local destination (see
+    /// MusicCollectionView.pushedArtistName).
+    @State private var pushedArtistName: String?
     /// Measured scroll viewport width; content column
     /// pinned to it (see body).
     @State private var pageWidth: CGFloat = 393
@@ -138,7 +141,7 @@ struct AppleMusicAlbumView: View {
                         pageWidth: min(pageWidth, 1240)
                     ) {
                         if let artist = metadata.artist, !artist.isEmpty {
-                            Button { viewModel.artistDestination = artist } label: {
+                            Button { pushedArtistName = artist } label: {
                                 Label(L.string("coda.viewArtist"),
                                       menuIcon: "person.fill")
                             }
@@ -176,7 +179,7 @@ struct AppleMusicAlbumView: View {
                             .lineLimit(2)
                         if let artist = metadata.artist, !artist.isEmpty {
                             Button {
-                                viewModel.artistDestination = artist
+                                pushedArtistName = artist
                             } label: {
                                 Text(detailsText)
                                     .font(.subheadline)
@@ -363,6 +366,14 @@ struct AppleMusicAlbumView: View {
         .navigationBarTitleDisplayMode(.inline)
         // (1.0.54) Yingxia `musicPlayerInset`: this page carries its own strip inset.
         .alohaPlayerInset(player: viewModel.player)
+        .navigationDestination(isPresented: Binding(
+            get: { pushedArtistName != nil },
+            set: { if !$0 { pushedArtistName = nil } }
+        )) {
+            if let pushedArtistName {
+                MusicArtistView(name: pushedArtistName, viewModel: viewModel)
+            }
+        }
         .task {
             await loadTracks()
         }

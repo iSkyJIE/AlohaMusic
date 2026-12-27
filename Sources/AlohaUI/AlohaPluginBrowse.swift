@@ -9350,7 +9350,7 @@ private struct AlohaDetailPullKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    var alohaDetailPull: AlohaDetailPullSignal {
+    fileprivate var alohaDetailPull: AlohaDetailPullSignal {
         get { self[AlohaDetailPullKey.self] }
         set { self[AlohaDetailPullKey.self] = newValue }
     }
@@ -10003,6 +10003,20 @@ private struct AlohaPluginSongListPage: View {
     @State private var picker = MusicSongPicker(.list)
     @State private var sortOrder: AlohaDetailSort = .addedNewestFirst
     @State private var showDescription = false
+    /// 查看歌手 pushed from this page's … menu: a local
+    /// destination on the detail page itself, so the
+    /// artist page stacks on top of this album/playlist
+    /// in whichever tab stack shows it and back returns
+    /// here. The old row was a NavigationLink inside
+    /// the auxiliary-bar toolbar Menu (Coda's row sits
+    /// in its action-row Menu, AlbumDetailView.swift:
+    /// 235-240; Aloha moved the menu to the toolbar,
+    /// Jack 2026-12-24) and the link never pushed
+    /// (Jack 2026-12-26). A name-only credit (no artist
+    /// id) opens the host artist page by name, the
+    /// song menu's fallback.
+    @State private var menuArtistRoute: AlohaBrowseRoute?
+    @State private var menuArtistName: String?
     @State private var subscribed: Bool?
     /// Which page/account `subscribed` belongs to, so a
     /// reload's saved-state pass cannot overwrite the state
@@ -10323,6 +10337,74 @@ private struct AlohaPluginSongListPage: View {
             allowsEmpty: album != nil || playlist != nil,
             hasRow: artist == nil,
             onPlay: { alohaPlayPluginSongs(displayed, at: $0, title: title, viewModel: viewModel) })
+        .navigationDestination(isPresented: Binding(
+            get: { menuArtistRoute != nil },
+            set: { if !$0 { menuArtistRoute = nil } }
+        )) {
+            if let menuArtistRoute {
+                AlohaBrowseDestination(route: menuArtistRoute,
+                                       valuePushed: true,
+                                       viewModel: viewModel)
+            }
+        }
+        .navigationDestination(isPresented: Binding(
+            get: { menuArtistName != nil },
+            set: { if !$0 { menuArtistName = nil } }
+        )) {
+            if let menuArtistName {
+                MusicArtistView(name: menuArtistName, viewModel: viewModel)
+            }
+        }
+    }
+
+    /// The … menu's 查看歌手 identity: an album's
+    /// credited artist (Coda AlbumDetailView.swift:
+    /// 235-240); a playlist has no artist credit in
+    /// Coda (PlaylistDetailView.swift:351-390) and its
+    /// creator is a platform user, not an artist, so
+    /// the row opens the first track's credited main
+    /// artist (Jack 2026-12-26: 歌单页查看歌手有问题).
+    /// No credit and no name: no row, never a dead one.
+    private var menuArtist: (route: AlohaBrowseRoute?, name: String?)? {
+        if let album, let platform {
+            if let artistID = album.artistID, !artistID.isEmpty {
+                return (.artist(
+                    AlohaPluginArtist(id: artistID, name: album.artistName,
+                                      coverURL: album.artistAvatarURL,
+                                      provider: platform.provider),
+                    provider: platform.provider), nil)
+            }
+            let name = album.artistName.trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : (nil, name)
+        }
+        if playlist != nil, let platform, let first = songs.first {
+            let credit = (first.data[AlohaPluginModels.artistsKey]?.array ?? [])
+                .first { !($0["id"]?.string ?? "").isEmpty }
+            if let credit, let id = credit["id"]?.string {
+                return (.artist(
+                    AlohaPluginArtist(
+                        id: id,
+                        name: credit["name"]?.string ?? first.artists,
+                        coverURL: nil, provider: platform.provider),
+                    provider: platform.provider), nil)
+            }
+            let name = first.artists.components(separatedBy: " / ")
+                .first?.trimmingCharacters(in: .whitespaces) ?? ""
+            return name.isEmpty ? nil : (nil, name)
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private var viewArtistMenuItem: some View {
+        if let menuArtist {
+            Button {
+                menuArtistRoute = menuArtist.route
+                menuArtistName = menuArtist.name
+            } label: {
+                Label(L.string("coda.viewArtist"), menuIcon: "person.fill")
+            }
+        }
     }
 
 
@@ -10507,15 +10589,7 @@ private struct AlohaPluginSongListPage: View {
     /// items as Coda's, Yingxia iconOnly glass button.
     private var classicMoreMenu: some View {
         Menu {
-            if let album, let artistID = album.artistID, !artistID.isEmpty, let platform {
-                NavigationLink(value: AlohaBrowseRoute.artist(
-                    AlohaPluginArtist(id: artistID, name: album.artistName,
-                                      coverURL: album.artistAvatarURL,
-                                      provider: platform.provider),
-                    provider: platform.provider)) {
-                    Label(L.string("coda.viewArtist"), menuIcon: "person.fill")
-                }
-            }
+            viewArtistMenuItem
             if let descriptionText,
                !descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button { showDescription = true } label: {
@@ -11065,15 +11139,7 @@ private struct AlohaPluginSongListPage: View {
 
     @ViewBuilder
     private var moreMenuItems: some View {
-            if let album, let artistID = album.artistID, !artistID.isEmpty, let platform {
-                NavigationLink(value: AlohaBrowseRoute.artist(
-                    AlohaPluginArtist(id: artistID, name: album.artistName,
-                                      coverURL: album.artistAvatarURL,
-                                      provider: platform.provider),
-                    provider: platform.provider)) {
-                    Label(L.string("coda.viewArtist"), menuIcon: "person.fill")
-                }
-            }
+            viewArtistMenuItem
             if let descriptionText,
                !descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                artist == nil {

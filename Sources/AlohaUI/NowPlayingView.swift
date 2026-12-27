@@ -1401,15 +1401,23 @@ struct NowPlayingOpening: View {
     /// (Standard) layout needs no initialization — no 3D
     /// deck to build — so it shows at once with no centered
     /// loading (Yingxia 1.8.52, `MusicNowPlayingScreen
-    /// .swift:746-790`, #6177). The other styles keep the
-    /// wait; 简约 keeps its own opening unchanged. This only
+    /// .swift:746-790`, #6177). 简约 (.coda) likewise shows
+    /// at once: Jack 2026-12-26 ordered the immersive
+    /// opening loading animation removed, and Coda itself
+    /// presents the player directly with no wait layer
+    /// (`IOSMainWindow.swift:1551`, fullScreenCover straight
+    /// to the cover). This deviates from Main 1.26.1222,
+    /// whose gate waited for every non-Standard style.
+    /// Glass/Turntable/Studio keep the wait. This only
     /// gates what is visible: the phase machine still runs
     /// to `.open`, so switching style later cannot strand
     /// the player on the wait screen. (Yingxia also skips
     /// sideways Glass/Studio, which show the standard layout
     /// there; Aloha's skins stay themselves sideways, so
     /// they keep the wait.)
-    private var needsWait: Bool { player.presentedStyle != .standard }
+    private var needsWait: Bool {
+        player.presentedStyle != .standard && player.presentedStyle != .coda
+    }
 
     var body: some View {
         ZStack {

@@ -27,6 +27,13 @@ struct MusicCollectionView: View {
     let collection: MusicCollection
     @ObservedObject var viewModel: AlohaViewModel
     @State private var tracks: [PlaylistTrack] = []
+    /// 查看歌手 pushed from this page's … menu as a
+    /// local destination, so it stacks on this
+    /// album/playlist in whichever tab shows it and
+    /// back returns here; the global artistDestination
+    /// is root-anchored and owner-latched to a guessed
+    /// showing stack (Jack 2026-12-26).
+    @State private var pushedArtistName: String?
     /// 沉浸 Coda header search (PlaylistDetailHero.swift:
     /// 44-62); classic keeps Yingxia's header, no field.
     @State private var filter = ""
@@ -165,12 +172,24 @@ struct MusicCollectionView: View {
     /// .swift:351-390). Host gaps, no fake items: the host
     /// collection carries no description and no platform-
     /// switch data, so 简介/切换平台 never show; 查看歌手
-    /// shows only for an album naming its artist (subtitle)
-    /// and jumps by name, as the row menu does. Shuffle /
+    /// jumps by name (album subtitle / playlist first
+    /// track), as the row menu does. Shuffle /
     /// select are Yingxia's and stay classic-only.
     private var isThisListQueue: Bool {
         viewModel.player.isCurrentQueue(
             trackIDs: displayedTracks.map(\.videoId))
+    }
+
+    /// 查看歌手 identity: an album's credited artist
+    /// (subtitle); a playlist's creator is not an
+    /// artist, so its first track's main artist.
+    /// Neither: no row, never a dead one.
+    private var menuArtistName: String? {
+        let raw = collection.kind == .album
+            ? collection.subtitle
+            : tracks.first?.artist?.components(separatedBy: " / ").first
+        let name = raw?.trimmingCharacters(in: .whitespaces) ?? ""
+        return name.isEmpty ? nil : name
     }
 
     private var codaHeader: some View {
@@ -225,9 +244,8 @@ struct MusicCollectionView: View {
             accent: .primary,
             pageWidth: min(pageWidth, 1240)
         ) {
-            if collection.kind == .album,
-               let artist = collection.subtitle, !artist.isEmpty {
-                Button { viewModel.artistDestination = artist } label: {
+            if let artist = menuArtistName {
+                Button { pushedArtistName = artist } label: {
                     Label(L.string("coda.viewArtist"), menuIcon: "person.fill")
                 }
             }
@@ -245,6 +263,14 @@ struct MusicCollectionView: View {
 
     var body: some View {
         exportPresentation
+            .navigationDestination(isPresented: Binding(
+                get: { pushedArtistName != nil },
+                set: { if !$0 { pushedArtistName = nil } }
+            )) {
+                if let pushedArtistName {
+                    MusicArtistView(name: pushedArtistName, viewModel: viewModel)
+                }
+            }
     }
 
     /// The export presentation chain (1.0.91): the share sheet,

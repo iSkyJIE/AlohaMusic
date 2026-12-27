@@ -117,6 +117,7 @@ private struct AlohaMainNavigation: View {
     let model: AppModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
     /// Yingxia `openingSection` (App/Store.swift:224-226): the
     /// launch page, unless it is not offered now — then home
     /// （音乐）. Only `launchChoices` (App/RootView.swift:14-15)
@@ -443,7 +444,8 @@ private struct AlohaMainNavigation: View {
         // (LandscapeChromeBar.bottomInset).
         .background(AlohaNativeTabBarVisibility(
             hidesBar: showsChromeBar,
-            syncsAccessoryInk: miniBarStyle == .coda))
+            syncsAccessoryInk: miniBarStyle == .coda,
+            themeChromeIsDark: themeChromeIsDark))
         .environment(\.alohaLandscapeChromeAtRoot, miniBarStyle == .coda)
         .environment(\.alohaClassicAccessoryAtRoot, miniBarStyle != .coda)
         // Cover Flow at the window root, above the tab
@@ -628,6 +630,31 @@ private struct AlohaMainNavigation: View {
         viewModel.settingsStore.settings.customScheme
             ?? (appearance == "light" ? .light
                 : appearance == "dark" ? .dark : nil)
+    }
+
+    /// Whether the colour theme's chrome canvas is
+    /// dark in the resolved scheme: a mixed theme's
+    /// sidebar region (what Duo's rail floats over),
+    /// else the page backdrop. The ink sync's
+    /// stand-in where no tab title can be copied
+    /// (rail form, labels off) — Jack 2026-12-26
+    /// 15:20: keep the automatic light/dark
+    /// switching, make it accurate and able to
+    /// switch back, and count the colour theme in.
+    /// Same 0.18 luminance line as `customScheme`
+    /// (ColorThemes.swift), so canvas, page ink and
+    /// bar/mini glass agree; the accent stays
+    /// selection-only.
+    private var themeChromeIsDark: Bool {
+        let palette = viewModel.settingsStore.settings.themePalette
+        let dark = (resolvedScheme ?? colorScheme) == .dark
+        let colors = palette.regions.map {
+            dark ? $0.sidebarDark : $0.sidebarLight
+        } ?? [dark ? palette.backdropDark : palette.backdropLight]
+        let luminance = colors
+            .map { ThemeRGB($0).luminance }
+            .reduce(0, +) / Double(max(colors.count, 1))
+        return luminance <= 0.18
     }
 
     /// Coda `applyWindowStyle` (IOSMainWindow.swift:
