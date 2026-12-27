@@ -298,6 +298,17 @@ final class AlohaLandscapeState: ObservableObject {
     /// landscape. The minimized tab bar's inline accessory
     /// has room for prev/next there, unlike a phone.
     @Published private(set) var isWidePortrait = false
+    /// Duo outer portrait vertical-rail form: portrait
+    /// window with a horizontal safe-area inset (the
+    /// native vertical navigation bar). The system
+    /// tab accessory anchors under that rail when the
+    /// bar minimises and the mini player is clipped
+    /// off the right edge (Jack 2026-12-26 17:24 HST
+    /// artist screenshot), so this form carries the
+    /// mini bar in the page inset instead of the
+    /// accessory slot. Straight iPhone / inner screen
+    /// read zero horizontal insets and keep the slot.
+    @Published private(set) var isRailPortrait = false
     private var observers: [NSObjectProtocol] = []
     private var refreshToken = 0
 
@@ -353,6 +364,14 @@ final class AlohaLandscapeState: ObservableObject {
             && bounds.width >= 600
         if widePortrait != isWidePortrait {
             isWidePortrait = widePortrait
+        }
+        let railPortrait = !landscape
+            && window.map {
+                $0.safeAreaInsets.left > 20
+                    || $0.safeAreaInsets.right > 20
+            } ?? false
+        if railPortrait != isRailPortrait {
+            isRailPortrait = railPortrait
         }
         #endif
     }

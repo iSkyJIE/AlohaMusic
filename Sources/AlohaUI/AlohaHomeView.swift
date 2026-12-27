@@ -5860,7 +5860,11 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
     /// (compact); before that there is no way to hide the
     /// slot, so pages show the floating strip themselves.
     private var classicAccessoryUsed: Bool {
-        guard miniBarStyle != .coda, classicAccessoryAtRoot, compact else { return false }
+        // batchID: rail portrait carries the strip in
+        // the page inset; the accessory slot clips it
+        // under the vertical bar.
+        guard miniBarStyle != .coda, classicAccessoryAtRoot, compact,
+              !orientation.isRailPortrait else { return false }
         if #available(iOS 26.1, *) { return true }
         return false
     }
@@ -5914,6 +5918,7 @@ private struct AlohaPlayerInsetModifier: ViewModifier {
                         Color.clear.frame(height: 52)
                     }
                 } else if miniBarStyle == .coda, chromeAtRoot,
+                          !orientation.isRailPortrait,
                           #available(iOS 26.0, *) {
                     // App root: iOS 26 tabViewBottomAccessory
                     // (Coda IOSMainWindow.swift:1815-1870)

@@ -1206,10 +1206,20 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
             if let videoURL {
                 AlohaMotionCoverView(url: videoURL,
                                      playing: onScreen && scenePhase == .active && !reduceMotion,
-                                     // Whole in both forms
-                                     // (batchIB: no aspect-fill
-                                     // crop in the Yingxia box).
-                                     fitWhole: true,
+                                     // Hero form whole;
+                                     // Yingxia box fills the
+                                     // safe width (batchID:
+                                     // fit-whole tall video
+                                     // sat narrower than the
+                                     // safe area with ground
+                                     // bands both sides and
+                                     // no mirror under the
+                                     // rail -- Yingxia's
+                                     // portrait branch fills
+                                     // its box,
+                                     // DiscoverArtwork
+                                     // .swift:308-325).
+                                     fitWhole: yingxiaBackgroundHeight == nil,
                                      onAspect: { aspect in
                                          if abs(aspect - videoAspect) > 0.01 {
                                              videoAspect = aspect
@@ -1275,8 +1285,10 @@ struct AlohaDetailMotionArtwork<Content: View>: View {
                 // video, not the taller box, so a square
                 // video in the 1.5x box still melts at
                 // its bottom edge instead of ending hard.
-                let videoHeight = min(
-                    height, side / min(max(videoAspect, 0.4), 2.5))
+                // batchID: the video fills the box
+                // width and height, so its foot is
+                // the box bottom.
+                let videoHeight = height
                 let foot = min(1, videoHeight / max(height, 1))
                 LinearGradient(stops: [
                     .init(color: .black, location: 0),

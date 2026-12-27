@@ -9907,10 +9907,24 @@ struct AlohaYingxiaDetailCover: ViewModifier {
         let landscapeArt = paint.image.width > paint.image.height
         let aspect = CGFloat(max(paint.image.width, 1))
             / CGFloat(max(paint.image.height, 1))
-        let pictureWidth = min(width, heroHeight * aspect)
-        let pictureHeight = pictureWidth / aspect
+        // batchID (Jack 2026-12-26 17:24 HST artist
+        // screenshot): aspect-fit whole inside the
+        // 1.5x box made tall art narrower than the
+        // safe width (pictureWidth = heroHeight x
+        // aspect), leaving a ground-colour band
+        // between the cover's right edge and the
+        // rail, and the extension mirrored that
+        // transparent band -- no mirror under the
+        // rail, cover two-thirds wide. Yingxia's
+        // portrait branch fills the box
+        // (DiscoverArtwork.swift:308-325); the
+        // picture now always takes the full safe
+        // width, whole when its height fits the
+        // box (square/landscape), filling the box
+        // height when taller (tall artist art).
+        let pictureHeight = min(heroHeight, width / aspect)
         Image(decorative: paint.image, scale: 1).resizable().scaledToFill()
-            .frame(width: pictureWidth, height: pictureHeight)
+            .frame(width: width, height: pictureHeight)
             .scaleEffect(landscapeArt
                 ? 1 + max(0, -scrollY) / max(pictureHeight, 1)
                 : 1 + max(0, -scrollY) / max(heroHeight, 1),
@@ -9922,6 +9936,8 @@ struct AlohaYingxiaDetailCover: ViewModifier {
             .clipped()
             .overlay {
                 let foot = min(1, pictureHeight / max(heroHeight, 1))
+                // foot == 1 for tall art filling the
+                // box: fade runs to the box bottom.
                 LinearGradient(
                     stops: Self.footFade(
                         paint.color,

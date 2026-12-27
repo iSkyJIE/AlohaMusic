@@ -1838,7 +1838,13 @@ private struct AlohaMiniAccessoryModifier: ViewModifier {
     let immersive: Bool
     let enabled: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var orientation = AlohaLandscapeState.shared
     func body(content: Content) -> some View {
+        // batchID: vertical-rail portrait -- the
+        // accessory slot anchors under the rail and
+        // clips the mini bar offscreen; pages carry
+        // it in their inset there (alohaPlayerInset).
+        let enabled = enabled && !orientation.isRailPortrait
         if immersive {
             if #available(iOS 26.1, *) {
                 content.tabViewBottomAccessory(isEnabled: enabled && player.currentTrack != nil) { accessory }
