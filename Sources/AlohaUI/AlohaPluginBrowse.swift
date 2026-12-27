@@ -9640,8 +9640,65 @@ actor AlohaYingxiaPainter {
         return result
     }
 
+    /// batchKN (Jack 2026-12-27 10:46 HST: 静态封面
+    /// 的清晰度能高清吗): catalog covers arrive at
+    /// shelf size (QQ R300, NetEase param=300, Apple
+    /// 600) and the hero stretched them. Ask each CDN
+    /// for its large tier -- same host rules as the
+    /// lock-screen artwork1024URL (Coda resizedImageURL
+    /// tiers), sized for the full-width hero: Apple
+    /// mzstatic 3000, QQ R1200, NetEase 1400,
+    /// googleusercontent w1920, Kugou 1024. Unknown
+    /// hosts keep their URL (signed queries untouched);
+    /// a failed large fetch falls back to the original.
+    static func highResURL(_ url: URL) -> URL {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return url }
+        if c.scheme == "http" { c.scheme = "https" }
+        let host = c.host?.lowercased() ?? ""
+        if host.hasSuffix("mzstatic.com") {
+            c.path = c.path.replacingOccurrences(
+                of: #"\d+x\d+(bb)?\.(jpg|png)"#, with: "3000x3000bb.$2",
+                options: .regularExpression)
+            return c.url ?? url
+        }
+        if host == "y.gtimg.cn" || host.hasSuffix(".qpic.cn") {
+            c.path = c.path.replacingOccurrences(
+                of: #"(T00[12])(?:R\d+x\d+)?(M000)"#,
+                with: "$1R1200x1200$2", options: .regularExpression)
+            return c.url ?? url
+        }
+        if host.hasSuffix("music.126.net") || host.hasSuffix("music.127.net") {
+            var items = c.percentEncodedQuery?.components(separatedBy: "&").filter {
+                $0.components(separatedBy: "=").first?.removingPercentEncoding != "param"
+            } ?? []
+            items.append("param=1400y1400")
+            c.percentEncodedQuery = items.joined(separator: "&")
+            return c.url ?? url
+        }
+        if host.hasSuffix("googleusercontent.com") {
+            c.path = c.path.replacingOccurrences(
+                of: #"=w\d+-h\d+.*$"#, with: "=w1920-h1920-l90-rj",
+                options: .regularExpression)
+            return c.url ?? url
+        }
+        if host == "kugou.com" || host.hasSuffix(".kugou.com") {
+            var seg = c.path.components(separatedBy: "/")
+            if seg.count > 3, ["stdmusic", "softhead", "custom"].contains(seg[1]),
+               Int(seg[2]) != nil { seg[2] = "1024"; c.path = seg.joined(separator: "/") }
+            c.path = c.path.replacingOccurrences(of: "{size}", with: "1024")
+            return c.url ?? url
+        }
+        return url
+    }
+
     private func render(_ url: URL) async -> AlohaYingxiaPaint? {
-        guard let data = await CoverImageCache.shared.data(for: url),
+        let large = Self.highResURL(url)
+        var fetched = await CoverImageCache.shared.data(for: large)
+        if fetched == nil, large != url {
+            fetched = await CoverImageCache.shared.data(for: url)
+        }
+        guard let data = fetched,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
